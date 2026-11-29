@@ -322,10 +322,12 @@
                   <div class="gem-name-line">
                     <span class="gem-dot flow" aria-hidden="true"></span>
                     <span class="rule-name">Auto Re-Battle</span>
+                  </div>
+                  <div class="rule-sub-line">
+                    <span class="gem-status">Tap BATTLE on main menu</span>
                     <span id="runsRestarted" class="gem-count" title="Runs restarted this session">0</span>
                     <button id="resetRunsBtn" class="mini-btn" type="button" title="Reset session run counter">Reset</button>
                   </div>
-                  <div class="gem-status">Tap BATTLE on main menu</div>
                 </div>
                 <button id="autoBattleBtn" class="toggle-btn flow" type="button" aria-pressed="false">OFF</button>
               </div>
@@ -405,7 +407,7 @@
       </div>
 
       <!-- Column 3: Fixed-Height Tabbed Workspace (single scroller) -->
-      <aside id="runsSidebar" class="card sidebar workspace-col" aria-label="History, Loadout, and Telemetry">
+      <aside id="runsSidebar" class="card sidebar workspace-col workspace-auto"aria-label="History, Loadout, and Telemetry">
         <div id="sidebarTabs" class="sidebar-tabs workspace-tabs" role="tablist" aria-label="Workspace Panels">
           <button type="button" role="tab" data-tab="runs" aria-selected="true" class="active">History</button>
           <button type="button" role="tab" data-tab="loadout" aria-selected="false">Loadout</button>
@@ -430,6 +432,7 @@
               <ul id="runLedgerList" class="ledger-list">
                 <li class="ledger-empty">No completed runs logged yet.</li>
               </ul>
+              <button id="ledgerMoreBtn" class="mini-btn ledger-more-btn" type="button" hidden>Show more runs</button>
             </div>
           </div>
 

@@ -5,6 +5,8 @@ let lastRunsLogged = -1;
 let lastProfilesStore = null;
 let lastMetrics = null;
 let lastRunsPayload = null;
+const LEDGER_STEP = 6;
+let ledgerShown = LEDGER_STEP; // survives background refreshes
 let metricsScope = "all_time";
 let lastMetricsSig = "";
 let lastMetricsFetchTs = 0;
@@ -69,6 +71,17 @@ function fmtTime(ts) {
   }
   if (!Number.isFinite(Number(ts))) return "--:--:--";
   return new Date(Number(ts) * 1000).toTimeString().slice(0, 8);
+}
+
+// Ledger rows carry the day: runs last ~10h, so a bare clock time is ambiguous
+function fmtRunWhen(ts) {
+  let ms = NaN;
+  if (typeof ts === "string" && ts.includes("T")) ms = Date.parse(ts);
+  else if (Number.isFinite(Number(ts))) ms = Number(ts) * 1000;
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const day = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${day} ${d.toTimeString().slice(0, 5)}`;
 }
 
 function fmtInt(val) {
@@ -878,7 +891,11 @@ function renderLedger(payload) {
   const byTier = Array.isArray(payload && payload.by_tier) ? payload.by_tier : [];
   const runs = Array.isArray(payload && payload.runs) ? payload.runs : [];
 
-  $("ledgerCount").textContent = String(runs.length);
+  const shown = Math.min(ledgerShown, runs.length);
+  $("ledgerCount").textContent = runs.length > 0 ? `${shown} of ${runs.length}` : "0";
+  const moreBtn = $("ledgerMoreBtn");
+  moreBtn.hidden = runs.length <= shown;
+  moreBtn.textContent = `Show more runs (${runs.length - shown} left)`;
 
   tierBox.textContent = "";
   if (byTier.length === 0) {
@@ -926,6 +943,9 @@ function renderLedger(payload) {
     }
   }
 
+  // Background refreshes rebuild the list: remember which run had keyboard focus and give it back after
+  const focusedLi = document.activeElement && document.activeElement.closest ? document.activeElement.closest("#runLedgerList > li") : null;
+  const focusKey = focusedLi ? focusedLi.dataset.runKey : null;
   ledgerList.textContent = "";
   if (runs.length === 0) {
     const li = document.createElement("li");
@@ -935,9 +955,14 @@ function renderLedger(payload) {
     return;
   }
 
-  for (const run of runs.slice(0, 20)) {
+  for (const run of runs.slice(0, shown)) {
     const li = document.createElement("li");
     li.className = "ledger-item";
+    // Timestamped runs key on their timestamp; Battle History rows reuse its dedup fields (history_entry_key),
+    // which never change on a later sync (a duration correction keeps focus on the same run)
+    li.dataset.runKey = (run.ts ?? run.ended_at) != null
+      ? `t:${run.ts ?? run.ended_at}`
+      : `h:${run.date ?? ""}|${run.tier ?? ""}|${run.tournament ? 1 : 0}|${run.wave ?? ""}|${run.total_coins_raw || run.coins_raw || ""}`;
 
     const top = document.createElement("div");
     top.className = "ledger-top";
@@ -1008,11 +1033,14 @@ function renderLedger(payload) {
 
     const timeMeta = document.createElement("span");
     if (run.ts !== undefined && run.ts !== null) {
-      timeMeta.textContent = fmtTime(run.ts);
+      timeMeta.textContent = fmtRunWhen(run.ts);
     } else if (run.ended_at) {
-      timeMeta.textContent = fmtTime(run.ended_at);
+      timeMeta.textContent = fmtRunWhen(run.ended_at);
     } else if (run.date) {
-      timeMeta.textContent = String(run.date);
+      const dayMs = Date.parse(String(run.date));
+      timeMeta.textContent = Number.isFinite(dayMs)
+        ? new Date(dayMs).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+        : String(run.date);
     } else {
       timeMeta.textContent = "";
     }
@@ -1023,6 +1051,13 @@ function renderLedger(payload) {
     li.appendChild(top);
     li.appendChild(meta);
     ledgerList.appendChild(li);
+  }
+  if (focusKey) {
+    const again = [...ledgerList.children].find((el) => el.dataset.runKey === focusKey);
+    if (again) {
+      again.tabIndex = -1;
+      again.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -2444,6 +2479,8 @@ async function pollStatus() {
 function selectSidebarTab(tabName) {
   const activeTab = (tabName === "loadout" || tabName === "telemetry") ? tabName : "runs";
   $("tabRuns").hidden = activeTab !== "runs";
+  // History grows with the page; Loadout and Telemetry keep the fixed-height panel and its own scroll
+  $("runsSidebar").classList.toggle("workspace-auto", activeTab === "runs");
   $("tabLoadout").hidden = activeTab !== "loadout";
   if ($("tabTelemetry")) {
     $("tabTelemetry").hidden = activeTab !== "telemetry";
@@ -2605,6 +2642,19 @@ document.addEventListener("keydown", (e) => {
 
 // Loadout & Battle Menu routine bindings
 $("loadoutPrimaryBtn").addEventListener("click", triggerLoadoutPrimaryAction);
+$("ledgerMoreBtn").addEventListener("click", () => {
+  const firstNew = Math.min(ledgerShown, (lastRunsPayload && lastRunsPayload.runs || []).length);
+  ledgerShown += LEDGER_STEP;
+  if (lastRunsPayload) renderLedger(lastRunsPayload);
+  if ($("ledgerMoreBtn").hidden) {
+    // The button vanished with the last batch: keep keyboard focus on the first newly revealed run
+    const item = $("runLedgerList").children[firstNew];
+    if (item) {
+      item.tabIndex = -1;
+      item.focus();
+    }
+  }
+});
 $("cancelScanBtn").addEventListener("click", cancelInventoryScan);
 $("runHistoryBtn").addEventListener("click", () => runBattleMenuRoutine("history", "Battle History sync"));
 $("runDailyBtn").addEventListener("click", () => runBattleMenuRoutine("daily_quests", "Daily Quests check"));
