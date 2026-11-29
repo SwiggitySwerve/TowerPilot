@@ -2365,6 +2365,8 @@ function render(data) {
   const holding = Boolean(flow.holding);
   const holdBanner = $("holdBanner");
   const resumeBtn = $("resumeHoldBtn");
+  const outlook = data.run_outlook || {};
+  $("sidebarStatePill").title = "";
   if (holding) {
     setPill($("sidebarStatePill"), "Holding", "amber");
     $("holdBannerText").textContent = flow.status ? String(flow.status) : "Holding at Home";
@@ -2377,6 +2379,19 @@ function render(data) {
   } else if (battle.frozen) {
     setPill($("sidebarStatePill"), "Frozen", "red");
     holdBanner.hidden = true;
+  } else if (running && anyFlow && outlook.will_start === false) {
+    // The server says no battle starts after this run: never show Active.
+    const why = String(outlook.text || "");
+    if (battle.live) {
+      setPill($("sidebarStatePill"), "Finishing", "amber");
+      $("sidebarStatePill").title = why;
+      holdBanner.hidden = true;
+    } else {
+      setPill($("sidebarStatePill"), "Holding", "amber");
+      $("holdBannerText").textContent = why || "Holding at Home";
+      holdBanner.hidden = false;
+      resumeBtn.hidden = true;
+    }
   } else if (running && anyFlow) {
     setPill($("sidebarStatePill"), rules.finish_and_stop ? "Finishing" : "Active", rules.finish_and_stop ? "amber" : "green");
     holdBanner.hidden = true;

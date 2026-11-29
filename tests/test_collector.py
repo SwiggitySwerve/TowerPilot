@@ -222,6 +222,7 @@ def test_collector_status_matches_minimal_contract():
         "setup_test",
         "routines",
         "battle_menu",
+        "run_outlook",
         "recent",
     }
     assert set(st["profile"].keys()) == {
