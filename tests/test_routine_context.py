@@ -69,10 +69,13 @@ def ctx(tmp_path: Path):
 
 def test_every_battle_menu_task_has_a_path_and_home_paths_are_mapped_per_goal():
     assert set(ROUTINE_PATHS) == set(battle_menu.VALID_TASKS)
-    home = {"cards": "scan", "modules": "scan", "event_missions": "home_menu", "guild_rewards": "home_menu"}
+    home = {
+        "cards": "scan", "modules": "scan",
+        "event_missions": "home_menu", "guild_rewards": "home_menu", "daily_quests": "home_menu",
+    }
     for task, paths in ROUTINE_PATHS.items():
         assert paths.get("battle") == "battle_menu"
-        assert paths.get("home") == home.get(task), task  # Daily Quests / History stay battle-only
+        assert paths.get("home") == home.get(task), task  # History stays battle-only
 
 
 @pytest.mark.parametrize("task", battle_menu.VALID_TASKS)
@@ -87,7 +90,7 @@ def test_in_battle_every_task_starts_through_the_side_menu(ctx, task):
     assert body["battle_menu"]["active"] is True and body["battle_menu"]["task"] == task
 
 
-@pytest.mark.parametrize("task", ["daily_quests", "history"])
+@pytest.mark.parametrize("task", ["history"])
 def test_off_battle_battle_only_tasks_are_refused_with_a_reason(ctx, task):
     client, collector, frames = ctx
     frames.set_frame(_obscured_frame())
@@ -165,14 +168,14 @@ def test_status_availability_matches_the_context(ctx, monkeypatch):
     frames.set_frame(_obscured_frame())
     monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name="home"))
     avail = client.get("/api/status").get_json()["routines"]["availability"]
-    for task in ("event_missions", "guild_rewards"):
+    for task in ("event_missions", "guild_rewards", "daily_quests"):
         assert avail[task] == {"context": "off_battle", "via": "home_menu", "available": True, "reason": None, "message": None}
-    assert avail["daily_quests"]["available"] is False
-    assert avail["daily_quests"]["reason"] == "battle_only"
+    assert avail["history"]["available"] is False
+    assert avail["history"]["reason"] == "battle_only"
     assert avail["cards"] == {"context": "off_battle", "via": "scan", "available": True, "reason": None, "message": None}
 
 
-@pytest.mark.parametrize("task", ["event_missions", "guild_rewards"])
+@pytest.mark.parametrize("task", ["event_missions", "guild_rewards", "daily_quests"])
 def test_off_battle_event_and_guild_start_from_a_confirmed_home(ctx, monkeypatch, task):
     client, collector, frames = ctx
     frames.set_frame(_obscured_frame())

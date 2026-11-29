@@ -17,9 +17,10 @@ or disrupting a live battle:
                    stopping at the first COMPLETED card. Never touches the Event Boost
                    price button, Event Shop, or Bots.
 
-`guild_rewards` and `event_missions` also have a Home entry (`entry="home"`): off-battle,
-on a confirmed Home, tap the rail's Event / Guild "Ends in" label, verify the opened
-screen's header, run the same claim work, and return via the verified bar to Home.
+`guild_rewards`, `event_missions` and `daily_quests` also have a Home entry (`entry="home"`):
+off-battle, on a confirmed Home, tap the rail's Event / Guild "Ends in" label or the top-right
+MISSIONS button, verify the opened screen's header, run the same claim work, and return via
+the verified bar to Home.
 
 Safety invariants (CLAUDE.md Rules 2 & 3):
 - Runs 1 step per collector tick (0 extra threads) with fresh ADB + foreground
@@ -75,10 +76,12 @@ REF_FORBIDDEN_GUILD_STORE = (620, 235, 330, 105)
 
 VALID_TASKS = ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions")
 
-# Off-battle the same overlays open from the Home left rail: task -> (rail entry, header token on the opened screen)
+# Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
+# top-right MISSIONS button): task -> (Home entry / overlay name, header token on the opened screen)
 _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = {
     "event_missions": ("event", "EVENT"),
     "guild_rewards": ("guild", "GUILD"),
+    "daily_quests": ("daily", "DAILY"),
 }
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
@@ -185,6 +188,21 @@ def _clean_amount(raw: str | None) -> str | None:
 def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
     x, y, w, h = rect
     return x <= pt[0] <= x + w and y <= pt[1] <= y + h
+
+
+_CHEST_CLAIMED_GREEN_MIN = 0.035  # live claimed Weekly Challenge chests read ~0.15
+# Grey cube outline of a Weekly Challenge chest: live chest boxes read ~0.29, the banner between chests ~0.18,
+# a blank box 0. Calibrated on claimed chests only, so a Home chest claim fails safe (no tap) if unclaimed
+# chests look different; the battle entry still claims them.
+_CHEST_ART_GREY_MIN = 0.22
+
+
+def _chest_artwork_ratio(crop: np.ndarray) -> float:
+    """Fraction of light-grey pixels (the chest's cube outline) inside a chest box."""
+    if crop is None or crop.size == 0:
+        return 0.0
+    grey = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV), (0, 0, 100), (180, 50, 200))
+    return float(np.count_nonzero(grey)) / float(crop.shape[0] * crop.shape[1])
 
 
 def _green_checkmark_ratio(crop: np.ndarray) -> float:
@@ -469,7 +487,7 @@ def detect_daily_missions_claimables(
             cy = max(chest_h // 2, ly - int(round(78 * sy)))
             rect = (cx - chest_w // 2, cy - chest_h // 2, chest_w, chest_h)
             crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
-            if _green_checkmark_ratio(crop) >= 0.035:
+            if _green_checkmark_ratio(crop) >= _CHEST_CLAIMED_GREEN_MIN:
                 continue
             if _white_lock_ratio(crop) >= 0.14:
                 continue
@@ -1112,14 +1130,14 @@ class BattleMenuRoutine:
             x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]
         ):
             return "tap point inside the inset margin"
-        if target.name.startswith("rail_"):
-            # Home identified and the rail label re-read on this frame by the open step
+        if target.name.startswith("rail_") or target.name == "home_missions":
+            # Home identified and the entry label re-read on this frame by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
         # Inside an overlay: name the actual screen on this frame, then validate the target against it
         overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
         actual = screens.identify_rail_overlay(self._read_header(frame), self._read_return_bar(frame))
         if actual is None:
-            return "screen not identified as an Event or Guild overlay"
+            return "screen not identified as an Event, Guild or Daily Missions overlay"
         if target.name != "return" and actual != overlay:
             return f"screen is the {actual.title()} overlay, not {overlay.title()}"
         if not screens.validate_target(actual, target, frame.shape):
@@ -1332,6 +1350,12 @@ class BattleMenuRoutine:
         lines = self._read_lines(frame[ry : ry + rh, rx : rx + rw], scale=2.0)
         return [(y + ry, x + rx, t) for y, x, t in lines]
 
+    def _read_missions_lines(self, frame: np.ndarray) -> list[tuple[int, int, str]]:
+        """OCR the Home top-right MISSIONS button region; lines come back in frame coordinates."""
+        rx, ry, rw, rh = detectors.scale_rect(screens.REF_HOME_MISSIONS_ROI, frame.shape)
+        lines = self._read_lines(frame[ry : ry + rh, rx : rx + rw], scale=1.0)  # 2.0 misreads it as "Miss10Ns"
+        return [(y + ry, x + rx, t) for y, x, t in lines]
+
     def _step_open_home_target(self, now: float) -> bool:
         """Menu tap: fresh ADB frame, game in front, identified Home, rail label re-read on that frame, 16px inset."""
         grabbed = self._verified_grab_and_fg()
@@ -1343,7 +1367,10 @@ class BattleMenuRoutine:
         scr = screens.identify(fresh)
         target = pt = None
         why = f"screen is {scr.name}"
-        if scr.name == "home":
+        if scr.name == "home" and rail_entry == "daily":
+            target = screens.home_missions_target(self._read_missions_lines(fresh), fresh.shape)
+            why = "MISSIONS button label not found unambiguously"
+        elif scr.name == "home":
             target = screens.home_rail_target(
                 self._read_rail_lines(fresh), rail_entry, fresh.shape, scr.facts.get("trophy_rect")
             )
@@ -1576,6 +1603,16 @@ class BattleMenuRoutine:
             return self._step_event_work(fresh, disp, now)
 
         if task == "daily_quests":
+            if self._waiting_dismiss and self.entry == "home":
+                # From Home there is no fixed-point dismiss: wait until Daily Missions is identified again
+                if screens.identify_rail_overlay(self._read_header(fresh), self._read_return_bar(fresh)) != "daily":
+                    self._failures += 1
+                    if self._failures >= _MAX_FAILURES:
+                        return self._abort("Weekly chest reward popup did not clear; not tapping an unidentified popup")
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
+                self._waiting_dismiss = False
+                self._failures = 0
             if self._waiting_dismiss:
                 self._waiting_dismiss = False
                 self._tap_verified_reward_dismiss(fresh, disp, reason="battle_menu:dismiss_daily_reward")
@@ -1590,20 +1627,27 @@ class BattleMenuRoutine:
             lines = self._read_lines(fresh, scale=1.5)
             found = detect_daily_missions_claimables(fresh, lines, button_ocr_fn=self._button_ocr_fn)
 
+            # From Home, mission claims are picked and counted by the exact CLAIM label only
+            home_labels = self._home_daily_claim_labels(fresh, lines) if self.entry == "home" else []
+            claim_count = len(home_labels) if self.entry == "home" else len(found["mission_claims"])
+
             # Verify any pending claim from previous tick before tapping again
             if self._pending_claim is not None:
                 pk = self._pending_claim.get("kind")
                 if pk == "daily_quest":
                     prev_cnt = int(self._pending_claim.get("prev_count", 0))
-                    still = len(found["mission_claims"]) >= prev_cnt
+                    still = claim_count >= prev_cnt
                     self._confirm_pending_claim(kind="daily_quest", still_present=still)
                 elif pk == "daily_chest":
-                    ms = self._pending_claim.get("key")
-                    still = any(m == ms for m, _ in found["chest_claims"])
+                    # Positive evidence only: the tapped chest box now shows the claimed checkmark
+                    x, y, w, h = self._pending_claim.get("rect") or (0, 0, 0, 0)
+                    still = _green_checkmark_ratio(fresh[y : y + h, x : x + w]) < _CHEST_CLAIMED_GREEN_MIN
                     self._confirm_pending_claim(kind="daily_chest", still_present=still)
 
             if self._claim_attempts < _MAX_CLAIMS_PER_RUN:
-                if found["mission_claims"]:
+                if home_labels:
+                    return self._tap_home_daily_claim(fresh, disp, lines, home_labels, now)
+                if found["mission_claims"] and self.entry != "home":
                     rect = found["mission_claims"][0]
                     pt = detectors.sample_interior_point(rect, inset_px=10)
                     res = self._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp)
@@ -1616,11 +1660,26 @@ class BattleMenuRoutine:
                     return self.active
                 if found["chest_claims"]:
                     ms, rect = found["chest_claims"][0]
-                    pt = detectors.sample_interior_point(rect, inset_px=14)
-                    res = self._safe_tap(pt, fresh, reason=f"battle_menu:claim_weekly_{ms}", input_display=disp)
+                    if self.entry == "home" and (
+                        not screens.daily_chest_row_clean(lines, fresh.shape) or screens.text_in_rect(lines, rect, fresh.shape)
+                    ):
+                        return self._abort_via_return("unexpected text in the Weekly Challenge row; not tapping a chest")
+                    x, y, w, h = rect
+                    if self.entry == "home" and _chest_artwork_ratio(fresh[y : y + h, x : x + w]) < _CHEST_ART_GREY_MIN:
+                        return self._abort_via_return(f"no chest artwork at Weekly chest ({ms}); not tapping")
+                    pt = self._tap_point(rect, 14)
+                    if pt is None:
+                        return self._abort_via_return(f"Weekly chest ({ms}) too small for an inset tap")
+                    res = self._safe_tap(
+                        pt,
+                        fresh,
+                        reason=f"battle_menu:claim_weekly_{ms}",
+                        input_display=disp,
+                        target=screens.Target("daily_chest", rect, str(ms), ("daily",)),
+                    )
                     if res is not None:
                         self._claim_attempts += 1
-                        self._pending_claim = {"kind": "daily_chest", "key": ms}
+                        self._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
                         self._waiting_dismiss = True
                         self._failures = 0
                         self.detail = f"Claiming weekly chest ({ms})"
@@ -2039,6 +2098,52 @@ class BattleMenuRoutine:
         self.detail = f"Scrolling Modules inventory (page {self._mod_inv_page + 1}, {len(self._seen_items)} unique)"
         self._next_step_at = now + 0.75
         return True
+
+    @staticmethod
+    def _home_daily_claim_labels(fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+        """Exact CLAIM labels on the Daily mission cards, top first (left of the reroll icons)."""
+        sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
+        return sorted(
+            (int(ly), int(lx), t)
+            for ly, lx, t in lines
+            if t.strip().upper() == "CLAIM" and lx <= 860 * sx and 560 * sy <= ly <= 2280 * sy
+        )
+
+    def _tap_home_daily_claim(
+        self,
+        fresh: np.ndarray,
+        disp: int | None,
+        lines: list[tuple[int, int, str]],
+        labels: list[tuple[int, int, str]],
+        now: float,
+    ) -> bool:
+        """Home-entry Daily claim: tap the real CLAIM button under the topmost exact CLAIM label on a mission
+        card, only when that label is the button's only text. The battle entry keeps its own aim."""
+        sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
+        ly, lx, text = labels[0]
+        label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
+        lane = (int(round(120 * sx)), ly - int(round(40 * sy)), int(round(740 * sx)), int(round(130 * sy)))
+        button = detect_event_claim_button(fresh, label_box, lane)
+        if button is None:
+            return self._abort_via_return("Daily CLAIM button not found unambiguously; not tapping")
+        outer, _fill = button
+        if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, labels[0], outer, fresh.shape):
+            return self._abort_via_return("other text on the Daily CLAIM button; not tapping")
+        tap_rect = screens.event_claim_tap_rect(outer, lane)
+        if tap_rect is None or not screens.box_inside(label_box, tap_rect):
+            return self._abort_via_return("Daily CLAIM label is off the claim lane; not tapping")
+        pt = self._tap_point(tap_rect, 16)
+        if pt is None:
+            return self._abort_via_return("Daily CLAIM button too small for an inset tap")
+        target = screens.Target("daily_claim", tap_rect, text, ("daily",), label_box=label_box)
+        res = self._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp, target=target)
+        if res is not None:
+            self._claim_attempts += 1
+            self._pending_claim = {"kind": "daily_quest", "prev_count": len(labels)}
+            self._failures = 0
+            self.detail = f"Claiming daily quest ({self._claim_attempts})"
+            self._next_step_at = now + self._step_delay_sec
+        return self.active
 
     def _step_event_work(self, fresh: np.ndarray, disp: int | None, now: float) -> bool:
         """Claim completed Event Missions top-down; stop at the first COMPLETED card or the list footer.

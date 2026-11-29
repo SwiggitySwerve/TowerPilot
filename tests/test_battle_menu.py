@@ -1176,8 +1176,8 @@ def test_auto_event_missions_toggle_persists_and_runs_on_schedule(tmp_path: Path
         # Off-battle the countdown stays visible: Event Missions also runs from the Home rail
         collector.battle_live = False
         assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] is not None
-        collector._cfg["routines"]["auto_claim_daily"] = True
-        assert collector.battle_menu_status()["next_auto_sec"]["daily_quests"] is None  # battle-only
+        collector._cfg["routines"]["auto_sync_history"] = True
+        assert collector.battle_menu_status()["next_auto_sec"]["history"] is None  # battle-only
     finally:
         collector.running = False
         app.extensions["towerpilot"]["shutdown"]()
