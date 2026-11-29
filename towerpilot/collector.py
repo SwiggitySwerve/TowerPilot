@@ -1,6 +1,7 @@
 """Minimal background gem collector supporting OCR/vision detection or timer mode.
 
-Only taps Ad Gems and Floating Gems during verified battles, and delegates all
+Taps Ad Gems and Floating Gems during verified battles and the Home rail Ad Gem as a
+verified menu tap (one harvest entry point; the screen picks the routine), and delegates all
 off-battle navigation (GAME STATS -> HOME/RETRY, Home -> Cards/Modules/Tier/BATTLE/RESUME)
 to `towerpilot.nav.MenuNavigator`. Never surrenders or cancels an active run.
 """
@@ -17,7 +18,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import adb, detectors, run_rules
+from towerpilot import adb, detectors, run_rules, screens
 from towerpilot.battle_menu import VALID_TASKS as BATTLE_MENU_TASKS, BattleHistoryStore, BattleMenuRoutine
 from towerpilot.capture import CaptureError, FrameSource
 from towerpilot.input import TapRefused, Tapper
@@ -37,6 +38,8 @@ _AD_SCAN_INTERVAL_SEC = 2.0
 _AD_DELAY_SEC = (2.0, 6.0)
 _AD_COOLDOWN_SEC = 60.0
 _AD_DEFAULT_TAP_POINT = (120, 680)
+_HOME_AD_VERIFY_SEC = 2.0
+_MENU_TAP_INSET_PX = 16
 
 _FG_SCAN_INTERVAL_SEC = 1.5
 _FG_COOLDOWN_SEC = 45.0
@@ -215,6 +218,9 @@ class GemCollector:
         self.ad_visible_hit: detectors.AdGemHit | None = None
         self.ad_status = "stopped" if cfg["ad_gems"]["enabled"] else "off"
         self.ad_count = 0
+        # Home-screen Ad Gem (same goal, Home rail button, menu-tap rules)
+        self._home_ad_due_at: float | None = None
+        self._home_ad_verify_at: float | None = None
 
         # Floating Gem routine state
         self.fg_last_scan = 0.0
@@ -285,6 +291,7 @@ class GemCollector:
             "history": now_mono + 60.0,
             "daily_quests": now_mono + 90.0,
             "guild_rewards": now_mono + 120.0,
+            "event_missions": now_mono + 150.0,
         }
 
         self._reset_timers(now_mono)
@@ -327,6 +334,7 @@ class GemCollector:
                 ("auto_sync_history", "history"),
                 ("auto_claim_daily", "daily_quests"),
                 ("auto_claim_guild", "guild_rewards"),
+                ("auto_claim_event", "event_missions"),
             ):
                 if self.running and self.battle_live and bool(rcfg.get(key, False)):
                     due = self._auto_routine_next_at.get(task, now_mono)
@@ -425,9 +433,11 @@ class GemCollector:
                 "message": f"{label} scan queued; it starts once the Home screen is confirmed",
             }
 
-    def _queue_scan_until_home(self, scope: str, frame: np.ndarray | None) -> dict[str, Any]:
+    def _queue_scan_until_home(
+        self, scope: str, frame: np.ndarray | None, *, allow_paused_run: bool = False
+    ) -> dict[str, Any]:
         """Off-battle is not proof of Home (popups, run-end stats): queue, then start only if `frame` confirms it."""
-        self._scanner.request_scan(scope=scope, battle_live=True, queue_if_battle=True)
+        self._scanner.request_scan(scope=scope, battle_live=True, queue_if_battle=True, allow_paused_run=allow_paused_run)
         if frame is not None:
             self._scanner.try_start_from_frame(frame, time.monotonic())
         return self._scanner.status()
@@ -438,22 +448,28 @@ class GemCollector:
         scope: str = "all",
         queue_if_battle: bool = True,
         require_running: bool = True,
+        allow_paused_run: bool = False,
     ) -> dict[str, Any]:
+        """`allow_paused_run`: the user opted in to scanning while Home shows RESUME (run left via Go Home)."""
         with self._lock:
             if require_running and not self.running:
                 raise RuntimeError("Turn Gem Harvesting ON before starting an inventory scan")
             validate_scan_scope(scope)
             frame = self._fresh_frame()
             if frame is not None and detectors.menu_toggle_visible(frame):
-                return self._scanner.request_scan(scope=scope, battle_live=True, queue_if_battle=queue_if_battle)
+                return self._scanner.request_scan(
+                    scope=scope, battle_live=True, queue_if_battle=queue_if_battle, allow_paused_run=allow_paused_run
+                )
             if queue_if_battle:
-                return self._queue_scan_until_home(scope, frame)
+                return self._queue_scan_until_home(scope, frame, allow_paused_run=allow_paused_run)
             # No queueing: start only on a confirmed Home, and refuse without touching scan state otherwise
             if self._scanner.queued:
                 raise RuntimeError("A scan is already queued for the Home screen")
-            if not self._scanner.running and (frame is None or not self._scanner.home_confirmed(frame)):
+            if not self._scanner.running and (
+                frame is None or not self._scanner.home_confirmed(frame, allow_paused_run=allow_paused_run)
+            ):
                 raise RuntimeError("Home screen not confirmed; open Home or allow the scan to queue")
-            return self._scanner.request_scan(scope=scope, battle_live=False)
+            return self._scanner.request_scan(scope=scope, battle_live=False, allow_paused_run=allow_paused_run)
 
     def cancel_scan(self) -> dict[str, Any]:
         with self._lock:
@@ -659,6 +675,7 @@ class GemCollector:
                 ("auto_sync_history", "history"),
                 ("auto_claim_daily", "daily_quests"),
                 ("auto_claim_guild", "guild_rewards"),
+                ("auto_claim_event", "event_missions"),
             ):
                 if new_routines.get(key) and not old_routines.get(key):
                     self._auto_routine_next_at[task] = now + 2.0
@@ -1257,24 +1274,8 @@ class GemCollector:
             if self._scanner.running:
                 self._scanner.step(frame, now)
                 return
-            if self._scanner.queued:
-                if self._scanner.try_start_from_frame(frame, now):
-                    self._scanner.step(frame, now)
-                    return
-                self._nav.current_tier = self.current_tier
-                acted = self._nav.step(
-                    frame,
-                    now,
-                    cfg=self._cfg,
-                    profile_store=self._profile_store,
-                    on_run_ended_fn=self._record_run_ended,
-                    on_battle_started_fn=self._on_battle_started,
-                    force_home=True,
-                )
-                if self._nav.current_tier is not None:
-                    self.current_tier = self._nav.current_tier
-                if acted:
-                    return
+            if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
+                self._scanner.step(frame, now)
                 return
             self._nav.current_tier = self.current_tier
             acted = self._nav.step(
@@ -1284,6 +1285,7 @@ class GemCollector:
                 profile_store=self._profile_store,
                 on_run_ended_fn=self._record_run_ended,
                 on_battle_started_fn=self._on_battle_started,
+                force_home=self._scanner.queued,
             )
             if self._nav.current_tier is not None:
                 self.current_tier = self._nav.current_tier
@@ -1301,18 +1303,15 @@ class GemCollector:
             self._step_wave_watch(frame, now)
             self._step_hud_meta(frame, now)
 
-        if not ok:
-            if self._cfg["ad_gems"]["enabled"]:
-                self.ad_status = f"waiting ({why})"
-            else:
-                self.ad_status = "off"
-            if self._cfg["floating_gems"]["enabled"]:
-                self.fg_status = f"waiting ({why})"
-            else:
-                self.fg_status = "off"
+        # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.
+        if not in_battle_hud:
+            off_why = why if not ok else "off_battle"
+            self.fg_status = f"waiting ({off_why})" if self._cfg["floating_gems"]["enabled"] else "off"
             self.ad_pending_due_at = None
+            self._step_home_ad_gem(frame, now, waiting_why=off_why)
             return
 
+        self._settle_home_ad_gem_for_battle()
         self._step_ad_gems(frame, now)
         self._step_floating_gems(frame, now)
         self._step_auto_routines(now)
@@ -1338,6 +1337,7 @@ class GemCollector:
             ("history", bool(rcfg.get("auto_sync_history", False)), max(5, int(rcfg.get("history_interval_min", 60) or 60)) * 60.0),
             ("daily_quests", bool(rcfg.get("auto_claim_daily", False)), max(5, int(rcfg.get("daily_interval_min", 30) or 30)) * 60.0),
             ("guild_rewards", bool(rcfg.get("auto_claim_guild", False)), max(5, int(rcfg.get("guild_interval_min", 60) or 60)) * 60.0),
+            ("event_missions", bool(rcfg.get("auto_claim_event", False)), max(5, int(rcfg.get("event_interval_min", 30) or 30)) * 60.0),
         )
         for task, enabled, interval_sec in schedule:
             if not enabled:
@@ -1625,6 +1625,165 @@ class GemCollector:
             return
         self.ad_status = "timer armed"
 
+    def _clear_home_ad_gem(self) -> None:
+        self._home_ad_due_at = None
+        self._home_ad_verify_at = None
+
+    def _settle_home_ad_gem_for_battle(self) -> None:
+        """Battle took the screen: drop a pending Home tap; a tap awaiting its check stays unverified."""
+        if self._home_ad_verify_at is not None:
+            self.ad_cooldown_until = max(self.ad_cooldown_until, time.monotonic() + _AD_COOLDOWN_SEC)
+            self.log(
+                "Home Ad Gem claim unverified (battle started)",
+                event="ad_gem_unverified",
+                context="home",
+                reason="battle_started",
+            )
+        self._clear_home_ad_gem()
+
+    def _step_home_ad_gem(self, frame: np.ndarray, now: float, *, waiting_why: str) -> None:
+        """Off-battle harvest: claim the Home rail Ad Gem, the Home-screen form of the battle Ad Gem."""
+        if not self._cfg["ad_gems"]["enabled"]:
+            self._clear_home_ad_gem()
+            self.ad_status = "off"
+            return
+        if self._home_ad_verify_at is not None:
+            if now >= self._home_ad_verify_at:
+                self._verify_home_ad_gem()
+            else:
+                self.ad_status = "verifying (home)"
+            return
+        if now < self.ad_cooldown_until:
+            self.ad_status = f"cooldown ({int(self.ad_cooldown_until - now)}s)"
+            return
+        if self._cfg["mode"] != "ocr":
+            self.ad_status = f"waiting ({waiting_why})"
+            return
+        if self._home_ad_due_at is not None:
+            if now >= self._home_ad_due_at:
+                self._collect_home_ad_gem()
+                return
+            self.ad_status = f"tapping in {self._home_ad_due_at - now:.1f}s (home)"
+            return
+        if now - self.ad_last_scan < _AD_SCAN_INTERVAL_SEC:
+            return
+        self.ad_last_scan = now
+        try:
+            hit = detectors.detect_ad_gem(frame, search_roi=detectors.REF_HOME_AD_GEM_ROI)
+            on_home = hit is not None and screens.identify(frame).name == "home"
+        except Exception as exc:
+            self.ad_status = "ocr error"
+            self.log(f"Home Ad Gem OCR failed: {exc}", event="ad_gem_error", trigger="ocr", context="home", error=str(exc))
+            return
+        if hit is None:
+            self.ad_status = "watching (off-battle)"
+            return
+        if not screens.validate_home_ad_gem(hit.text, hit.rect, frame.shape):
+            self.ad_status = "waiting (label not allowed)"
+            return
+        if not on_home:
+            self.ad_status = "waiting (not home)"
+            return
+        dmin, dmax = self._ad_delay_sec
+        delay = self._rng.uniform(float(dmin), float(dmax))
+        self._home_ad_due_at = now + delay
+        self.ad_status = f"tapping in {delay:.1f}s (home)"
+        self.log(
+            f"Home Ad Gem spotted ({hit.text}), tapping in {delay:.1f}s",
+            event="ad_gem_spotted",
+            context="home",
+            ocr_text=hit.text,
+            rect=list(hit.rect),
+            delay_sec=round(delay, 2),
+        )
+        if delay <= 0.05:
+            self._collect_home_ad_gem()
+
+    def _fail_home_ad_gem(self, status: str, msg: str, **fields: Any) -> None:
+        self._clear_home_ad_gem()
+        self._fail_ad_attempt()
+        self.ad_status = status
+        self.log(msg, context="home", **fields)
+
+    def _collect_home_ad_gem(self) -> None:
+        """Menu tap: fresh ADB frame, game in front, identified Home, re-detected CLAIM, 16px inset."""
+        self._home_ad_due_at = None
+        try:
+            fresh, input_display = self._grab_verified_frame()
+        except Exception as exc:
+            self._fail_home_ad_gem("capture error", f"Home Ad Gem capture failed: {exc}", event="ad_gem_error", error=str(exc))
+            return
+        fg_ok, fg_why = self._check_foreground(input_display)
+        if not fg_ok:
+            self._fail_home_ad_gem(
+                f"skipped ({fg_why})", f"Home Ad Gem skipped: {fg_why}", event="ad_gem_skipped", reason=fg_why
+            )
+            return
+        try:
+            screen_name = screens.identify(fresh).name
+            hit = detectors.detect_ad_gem(fresh, search_roi=detectors.REF_HOME_AD_GEM_ROI) if screen_name == "home" else None
+        except Exception as exc:
+            self._fail_home_ad_gem("ocr error", f"Home Ad Gem OCR recheck failed: {exc}", event="ad_gem_error", error=str(exc))
+            return
+        if screen_name != "home":
+            self._fail_home_ad_gem(
+                "skipped (not home)", f"Home Ad Gem skipped: screen is {screen_name}", event="ad_gem_skipped", reason="not_home"
+            )
+            return
+        if hit is None:
+            self._fail_home_ad_gem("offer gone", "Home Ad Gem disappeared before tap", event="ad_gem_gone")
+            return
+        if not screens.validate_home_ad_gem(hit.text, hit.rect, fresh.shape):
+            self._fail_home_ad_gem(
+                "skipped (label not allowed)",
+                f"Home Ad Gem skipped: label {hit.text!r} at {list(hit.rect)} not allowed",
+                event="ad_gem_skipped",
+                reason="label_not_allowed",
+            )
+            return
+        pt = detectors.sample_interior_point(hit.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)
+        res = self._dispatch_menu_tap(pt, fresh, reason="ad_gem:home", input_display=input_display)
+        if res is None:
+            self._clear_home_ad_gem()
+            self._fail_ad_attempt()
+            return
+        self._home_ad_verify_at = time.monotonic() + _HOME_AD_VERIFY_SEC
+        self.ad_status = "verifying (home)"
+        self.log(
+            f"Home Ad Gem tapped at {res['x']},{res['y']}",
+            event="ad_gem_tapped",
+            context="home",
+            x=res["x"],
+            y=res["y"],
+        )
+
+    def _verify_home_ad_gem(self) -> None:
+        """Post-condition: still on Home and the CLAIM button is gone. Only then does it count."""
+        self._home_ad_verify_at = None
+        self.ad_cooldown_until = time.monotonic() + _AD_COOLDOWN_SEC
+        try:
+            fresh, _input_display = self._grab_verified_frame()
+            screen_name = screens.identify(fresh).name
+            still_there = detectors.detect_ad_gem(fresh, search_roi=detectors.REF_HOME_AD_GEM_ROI) is not None
+        except Exception as exc:
+            self.ad_status = "unverified (home)"
+            self.log(f"Home Ad Gem claim unverified: {exc}", event="ad_gem_unverified", context="home", error=str(exc))
+            return
+        if screen_name == "home" and not still_there:
+            self.ad_count += 1
+            self.ad_status = "collected (home)"
+            self.log(
+                "Ad Gem collected (home)",
+                event="home_ad_gem_collected",
+                trigger="ocr",
+                context="home",
+                count=self.ad_count,
+            )
+            return
+        why = "button_still_shown" if screen_name == "home" else f"screen_{screen_name}"
+        self.ad_status = "unverified (home)"
+        self.log(f"Home Ad Gem claim unverified ({why})", event="ad_gem_unverified", context="home", reason=why)
+
     def _step_floating_gems(self, frame: np.ndarray, now: float) -> None:
         fg_cfg = self._cfg["floating_gems"]
         if not fg_cfg["enabled"]:
@@ -1801,9 +1960,11 @@ class GemCollector:
                     "auto_sync_history": bool(self._routines_cfg().get("auto_sync_history", False)),
                     "auto_claim_daily": bool(self._routines_cfg().get("auto_claim_daily", False)),
                     "auto_claim_guild": bool(self._routines_cfg().get("auto_claim_guild", False)),
+                    "auto_claim_event": bool(self._routines_cfg().get("auto_claim_event", False)),
                     "history_interval_min": int(self._routines_cfg().get("history_interval_min", 60) or 60),
                     "daily_interval_min": int(self._routines_cfg().get("daily_interval_min", 30) or 30),
                     "guild_interval_min": int(self._routines_cfg().get("guild_interval_min", 60) or 60),
+                    "event_interval_min": int(self._routines_cfg().get("event_interval_min", 30) or 30),
                     "availability": self.routine_availability(),
                 },
                 "battle_menu": self.battle_menu_status(),

@@ -145,6 +145,7 @@ class InventoryScanner:
 
         self.running: bool = False
         self.queued: bool = False
+        self.allow_paused_run: bool = False
         self.scope: str = "all"
         self.phase: str = "idle"
         self.detail: str = ""
@@ -161,6 +162,7 @@ class InventoryScanner:
         self._awaiting_preset: str | None = None
         self._cancelling: bool = False
         self._abort_after_restore: tuple[str, str] | None = None
+        self._run_paused: bool = False  # Home showed RESUME: the game locks preset switching
 
         self._orig_card_preset: str | None = None
         self._card_presets: list[str | None] = []
@@ -207,19 +209,29 @@ class InventoryScanner:
             "returning",
         ]
 
-    def request_scan(self, *, scope: str = "all", battle_live: bool, queue_if_battle: bool = True) -> dict[str, Any]:
+    def request_scan(
+        self,
+        *,
+        scope: str = "all",
+        battle_live: bool,
+        queue_if_battle: bool = True,
+        allow_paused_run: bool = False,
+    ) -> dict[str, Any]:
+        """`allow_paused_run`: the user opted in to scanning while Home shows RESUME (run left via Go Home)."""
         validate_scope(scope)
         if self.running:
             return self.status()
         if battle_live:
             if queue_if_battle:
                 self._reset_cursor()
+                self.allow_paused_run = allow_paused_run
                 self.scope, self.running, self.queued = scope, False, True
                 self.phase, self.detail, self.progress, self.error = "queued", "Waiting for run boundary", "", None
                 self._log(f"Inventory scan queued for next boundary ({scope})", event="inventory_scan_queued", scope=scope)
                 return self.status()
             raise RuntimeError("Battle is live; queue for next boundary or wait until battle ends")
 
+        self.allow_paused_run = allow_paused_run
         self._start_now(scope)
         self._log(f"Inventory scan started ({scope})", event="inventory_scan_started", scope=scope)
         return self.status()
@@ -309,8 +321,9 @@ class InventoryScanner:
     def _detect_mod_inv(self, frame: np.ndarray) -> dict[str, Any]:
         return self._detect_mod_inv_fn(frame) if self._detect_mod_inv_fn is not None else loadouts.detect_module_inventory_tiles(frame)
 
-    def home_confirmed(self, frame: np.ndarray) -> bool:
-        """True when `frame` is the Home screen with no pending RESUME (read-only; no scan state changes).
+    def home_confirmed(self, frame: np.ndarray, *, allow_paused_run: bool | None = None) -> bool:
+        """True when `frame` is the Home screen, without a pending RESUME unless a paused run is allowed
+        (read-only; no scan state changes). `allow_paused_run` defaults to the current scan request's.
 
         Only Home has markers no in-battle overlay shares (BATTLE header, difficulty panel, BATTLE
         button); an in-battle side-menu Cards/Modules overlay can read like the Home-side screens.
@@ -321,7 +334,8 @@ class InventoryScanner:
             scr = self._identify(frame)
         except Exception:
             return False
-        return scr.name == "home" and not _home_has_resume(scr)
+        allow = self.allow_paused_run if allow_paused_run is None else allow_paused_run
+        return scr.name == "home" and (allow or not _home_has_resume(scr))
 
     def try_start_from_frame(self, frame: np.ndarray, now: float) -> bool:
         """Promote a queued scan to running once cleanly on the Home screen."""
@@ -382,7 +396,7 @@ class InventoryScanner:
     ) -> bool:
         """Return True when already on target_preset; otherwise tap pill and return False."""
         active_preset = screen.facts.get("active_preset")
-        if not target_preset or active_preset == target_preset:
+        if self._run_paused or not target_preset or active_preset == target_preset:  # paused: presets are locked
             self._awaiting_preset = None
             self._failures = 0
             return True
@@ -461,8 +475,10 @@ class InventoryScanner:
 
     def _route_to(self, fresh: np.ndarray, input_display: int | None, screen: screens.Screen, dst: str, now: float) -> bool:
         if _home_has_resume(screen):
-            self._abort("Paused: crashed-run RESUME pending on Home", reason="home_resume_pending")
-            return False
+            if not self.allow_paused_run:
+                self._abort("Paused: crashed-run RESUME pending on Home", reason="home_resume_pending")
+                return False
+            self._run_paused = True
         path = screens.plan_path(screen.name, dst)
         if not path:
             self._record_failure(f"Unexpected screen '{screen.name}' while routing to {dst}")
@@ -530,6 +546,8 @@ class InventoryScanner:
             self._failures = 0
             self._orig_card_preset = active_preset
             self._card_presets = _order_presets(screen.facts.get("presets"), active_preset)
+            if self._run_paused:  # presets are locked while a run is paused: read the active one, never switch
+                self._card_presets = [active_preset]
             self._card_preset_idx = 0
             self._substate = "preset_select"
 
@@ -635,6 +653,8 @@ class InventoryScanner:
             self._failures = 0
             self._orig_mod_preset = active_preset
             self._mod_presets = _order_presets(screen.facts.get("presets"), active_preset)
+            if self._run_paused:  # "MODULES LOCKED" while a run is paused: read the active preset, never switch
+                self._mod_presets = [active_preset]
             self._mod_preset_idx = 0
             self._substate = "preset_select"
 

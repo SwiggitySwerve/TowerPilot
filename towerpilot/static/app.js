@@ -2268,6 +2268,7 @@ function render(data) {
   setToggle($("autoSyncHistoryBtn"), Boolean(routinesCfg.auto_sync_history), "flow");
   setToggle($("autoClaimDailyBtn"), Boolean(routinesCfg.auto_claim_daily), "flow");
   setToggle($("autoClaimGuildBtn"), Boolean(routinesCfg.auto_claim_guild), "flow");
+  setToggle($("autoClaimEventBtn"), Boolean(routinesCfg.auto_claim_event), "flow");
 
   const bm = data.battle_menu || {};
   const bmActive = Boolean(bm.active);
@@ -2306,6 +2307,15 @@ function render(data) {
       : `Waits for battle (every ${routinesCfg.guild_interval_min || 60}m)`;
   } else {
     $("guildRoutineMeta").textContent = `Every ${routinesCfg.guild_interval_min || 60}m when ON`;
+  }
+
+  const eNext = nextAuto.event_missions;
+  if (routinesCfg.auto_claim_event) {
+    $("eventRoutineMeta").textContent = (eNext !== null && eNext !== undefined)
+      ? `Next in ${fmtDuration(eNext)} (every ${routinesCfg.event_interval_min || 30}m)`
+      : `Waits for battle (every ${routinesCfg.event_interval_min || 30}m)`;
+  } else {
+    $("eventRoutineMeta").textContent = `Every ${routinesCfg.event_interval_min || 30}m when ON`;
   }
 
   // Run buttons follow the server's per-context availability (battle-only routines grey out off-battle)
@@ -2594,6 +2604,10 @@ $("autoClaimDailyBtn").addEventListener("click", () => {
 $("autoClaimGuildBtn").addEventListener("click", () => {
   const next = !(lastStatus && lastStatus.routines && lastStatus.routines.auto_claim_guild);
   updateRoutines({ auto_claim_guild: next }, next ? "Auto Claim Guild Rewards ON" : "Auto Claim Guild Rewards OFF");
+});
+$("autoClaimEventBtn").addEventListener("click", () => {
+  const next = !(lastStatus && lastStatus.routines && lastStatus.routines.auto_claim_event);
+  updateRoutines({ auto_claim_event: next }, next ? "Auto Claim Event Missions ON" : "Auto Claim Event Missions OFF");
 });
 $("cancelSetupTestBtn").addEventListener("click", () => {
   postJson("/api/setup-test", { action: "cancel" }, "Setup test cancelled");

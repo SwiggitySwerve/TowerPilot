@@ -23,6 +23,9 @@ REF_H = 2560
 REF_SIDE_MENU_TOGGLE = (965, 18, 95, 92)
 REF_SIDE_MENU_COLUMN = (840, 0, 240, 1100)
 REF_AD_GEM_RAIL = (0, 200, 320, 2200)
+# Home shows its Ad Gem CLAIM at the top of the left rail, above Tournament/Event/Guild; scanning
+# only this band keeps any other rail control out of the candidate set.
+REF_HOME_AD_GEM_ROI = (0, 180, 320, 300)
 REF_HUD_DIAMOND = (25, 190, 55, 54)
 REF_FIELD = (0, 300, 1080, 1330)
 REF_ABILITY_ROW = (10, 1495, 420, 120)

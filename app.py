@@ -45,9 +45,11 @@ _ROUTINES_KEYS = frozenset(
         "auto_sync_history",
         "auto_claim_daily",
         "auto_claim_guild",
+        "auto_claim_event",
         "history_interval_min",
         "daily_interval_min",
         "guild_interval_min",
+        "event_interval_min",
     }
 )
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -469,8 +471,13 @@ def create_app(
             queue_if_battle = payload.get("queue_if_battle", True)
             if not isinstance(queue_if_battle, bool):
                 return jsonify({"error": "queue_if_battle must be a boolean"}), 400
+            allow_paused_run = payload.get("allow_paused_run", False)
+            if not isinstance(allow_paused_run, bool):
+                return jsonify({"error": "allow_paused_run must be a boolean"}), 400
             try:
-                scan_state = gem_collector.request_scan(scope=scope, queue_if_battle=queue_if_battle)
+                scan_state = gem_collector.request_scan(
+                    scope=scope, queue_if_battle=queue_if_battle, allow_paused_run=allow_paused_run
+                )
             except ValueError as exc:
                 return jsonify({"error": str(exc)}), 400
             except RuntimeError as exc:

@@ -33,6 +33,7 @@ _SEVERITY_NUMBERS = {"INFO": 9, "WARN": 13, "ERROR": 17}
 
 EVENT_OTEL_MAP: dict[str, str] = {
     "ad_gem_collected": "towerpilot.gem.ad.collected",
+    "home_ad_gem_collected": "towerpilot.gem.ad.home.collected",
     "ad_gem_attempted": "towerpilot.gem.ad.attempted",
     "ad_gem_spotted": "towerpilot.gem.ad.spotted",
     "ad_gem_skipped": "towerpilot.gem.ad.skipped",
@@ -69,6 +70,8 @@ _ITER_ATTACH_EVENTS = frozenset({
     "battle_live", "home_resume_tapped", "ad_gem_collected", "ad_gem_attempted",
     "floating_gem_collected", "floating_gem_attempted",
 })
+# Outside any run: never stamped with the current iteration or profile.
+_UNSCOPED_EVENTS = frozenset({"home_ad_gem_collected"})
 _NAV_TAP_EVENTS = frozenset({
     "nav_step", "nav_tap", "end_stats_home_tapped", "end_stats_retry_tapped",
     "home_battle_tapped", "home_resume_tapped", "tournament_entered", "tournament_stats_ok_tapped",
@@ -251,7 +254,7 @@ class MetricsStore:
         return b
 
     def _apply_counters(self, target: dict[str, Any], event: str, severity: str, record: dict[str, Any]) -> None:
-        if event == "ad_gem_collected":
+        if event in ("ad_gem_collected", "home_ad_gem_collected"):  # Home gems count in totals, never in a run
             target["ad_gems"] += 1
             target["total_gems"] += 1
         elif event == "floating_gem_collected":
@@ -559,6 +562,8 @@ class EventLogger:
             eff_pid = profile_id if profile_id is not None else (data.get("profile_id") or self._profile_id)
             eff_pname = profile_name if profile_name is not None else (data.get("profile_name") or data.get("profile") or self._profile_name)
             eff_iter = self._resolve_iteration(event, iteration_id)
+            if event in _UNSCOPED_EVENTS:
+                eff_pid = eff_pname = eff_iter = None
             attrs = {k: v for k, v in data.items() if k not in _ENVELOPE_KEYS}
             entry: dict[str, Any] = {
                 "ts": ts, "iso": iso, "event": event, "msg": msg, "schema_version": SCHEMA_VERSION,
