@@ -61,6 +61,11 @@ function fmtDuration(sec) {
   return `${r}s`;
 }
 
+// Routine chips: whole minutes once a countdown passes a minute ("12m", "1h 02m").
+function fmtCountdown(sec) {
+  return fmtDuration(sec).replace(/^(\d+m) \d+s$/, "$1");
+}
+
 function fmtTime(ts) {
   if (ts === null || ts === undefined) return "--:--:--";
   if (typeof ts === "string" && ts.includes("T")) {
@@ -2327,19 +2332,19 @@ function render(data) {
   const nextAuto = (bm.next_auto_sec && typeof bm.next_auto_sec === "object") ? bm.next_auto_sec : {};
   const hCount = Number(bm.history_count || 0);
   const hNext = nextAuto.history;
-  const hBase = hCount > 0 ? `${hCount} runs` : "No runs yet";
+  $("historyCount").textContent = String(hCount);
   if (routinesCfg.auto_sync_history) {
     $("historySyncMeta").textContent = (hNext !== null && hNext !== undefined)
-      ? `${hBase} \u00b7 next ${fmtDuration(hNext)}`
-      : `${hBase} \u00b7 waiting`;
+      ? `in ${fmtCountdown(hNext)}`
+      : "waiting";
   } else {
-    $("historySyncMeta").textContent = hBase;
+    $("historySyncMeta").textContent = "off";
   }
 
   const dNext = nextAuto.daily_quests;
   if (routinesCfg.auto_claim_daily) {
     $("dailyRoutineMeta").textContent = (dNext !== null && dNext !== undefined)
-      ? `next ${fmtDuration(dNext)}`
+      ? `in ${fmtCountdown(dNext)}`
       : `waiting \u00b7 ${routinesCfg.daily_interval_min || 30}m`;
   } else {
     $("dailyRoutineMeta").textContent = `off \u00b7 ${routinesCfg.daily_interval_min || 30}m`;
@@ -2348,7 +2353,7 @@ function render(data) {
   const gNext = nextAuto.guild_rewards;
   if (routinesCfg.auto_claim_guild) {
     $("guildRoutineMeta").textContent = (gNext !== null && gNext !== undefined)
-      ? `next ${fmtDuration(gNext)}`
+      ? `in ${fmtCountdown(gNext)}`
       : `waiting \u00b7 ${routinesCfg.guild_interval_min || 60}m`;
   } else {
     $("guildRoutineMeta").textContent = `off \u00b7 ${routinesCfg.guild_interval_min || 60}m`;
@@ -2357,7 +2362,7 @@ function render(data) {
   const eNext = nextAuto.event_missions;
   if (routinesCfg.auto_claim_event) {
     $("eventRoutineMeta").textContent = (eNext !== null && eNext !== undefined)
-      ? `next ${fmtDuration(eNext)}`
+      ? `in ${fmtCountdown(eNext)}`
       : `waiting \u00b7 ${routinesCfg.event_interval_min || 30}m`;
   } else {
     $("eventRoutineMeta").textContent = `off \u00b7 ${routinesCfg.event_interval_min || 30}m`;
