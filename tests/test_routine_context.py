@@ -230,6 +230,35 @@ def test_r3_s7_home_cache_is_keyed_to_the_exact_preview_frame(ctx, monkeypatch):
     assert avail["available"] is False and avail["reason"] == "not_home"
 
 
+def test_r4_s9_status_identify_runs_outside_the_collector_lock(ctx, monkeypatch):
+    """Sol: the advisory status OCR held the collector lock, so a slow read stalled the next collector tick."""
+    import threading
+
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    lock_free: list[bool] = []
+
+    def try_lock(out: list[bool]) -> None:  # an RLock is released by the thread that took it
+        got = collector._lock.acquire(timeout=0.3)
+        if got:
+            collector._lock.release()
+        out.append(got)
+
+    def slow_identify(f, *a, **kw):
+        probe: list[bool] = []
+        t = threading.Thread(target=try_lock, args=(probe,))
+        t.start()
+        t.join()
+        lock_free.append(probe[0])
+        return screens.Screen(name="home")
+
+    monkeypatch.setattr(screens, "identify", slow_identify)
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+
+    assert lock_free == [True], "another thread (the collector loop) could take the lock during the status identify"
+    assert avail["available"] is True
+
+
 @pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])
 def test_off_battle_event_is_refused_off_home(ctx, monkeypatch, screen_name):
     client, collector, frames = ctx

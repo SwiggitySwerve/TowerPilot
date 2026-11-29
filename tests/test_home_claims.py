@@ -133,6 +133,26 @@ _GUILD_PAGE = [
 _GUILD_DONE = [line for line in _GUILD_PAGE if line[2] != "100"]
 
 
+# Event CLAIM button, measured on the live h1_event capture (1080x2560; label "CLAIM 20 A" OCR top-left (395,1944)):
+# dark fill (19,6,6) with dark-magenta stripe rows (~(35,7,25)) spanning (166,1955,728,42), i.e. 11px below the label
+# top; a magenta glow border (~(169,39,113)) with a white core ~22px outside the fill; mission card behind (83,32,33).
+_CARD_BGR = (83, 32, 33)
+
+
+def _draw_event_claim_button(frame: np.ndarray, label_y: int, k: float = 1.0) -> None:
+    s = lambda v: int(round(v * k))  # noqa: E731
+    x0, x1 = s(166), s(166 + 728)
+    y0 = label_y + s(11)
+    y1 = y0 + s(42)
+    frame[y0 - s(22) : y1 + s(22), x0 - s(22) : x1 + s(22)] = (255, 255, 255)  # white core
+    frame[y0 - s(18) : y1 + s(18), x0 - s(18) : x1 + s(18)] = (169, 39, 113)  # magenta glow
+    frame[y0:y1, x0:x1] = (19, 6, 6)
+    for yy in range(y0 + 3, y1, 8):
+        frame[yy : min(yy + 4, y1), x0:x1] = (35, 7, 25)
+    for gx in range(s(400), s(650), s(28)):  # label glyphs cut the fill into pieces
+        frame[label_y : label_y + s(36), gx : gx + s(20)] = (255, 255, 255)
+
+
 def _home_routine(
     tmp_path: Path,
     monkeypatch,
@@ -164,7 +184,10 @@ def _home_routine(
     rx, ry, rw, _rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, shape)
     bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, shape)[2]
     hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, shape)[2]
-    frame = np.zeros(shape, dtype=np.uint8)
+    frame = np.full(shape, _CARD_BGR, dtype=np.uint8)
+    for y, x, t in evt_pages[0]:
+        if screens.EVENT_CLAIM_LABEL_RE.match(t):
+            _draw_event_claim_button(frame, y, k)
     state = {"screen": "home", "event_page": 0, "guild_page": 0, "tap_kw": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
@@ -445,7 +468,7 @@ def test_r2_s1b_claim_label_must_sit_inside_the_tapped_button(tmp_path, monkeypa
 
 
 def test_r2_small_frame_claims_with_jitter_capped_to_the_button(tmp_path, monkeypatch):
-    """At 720x1707 the Event CLAIM rect is 40px tall: keep 16px + drift, cap jitter to the room left, claim."""
+    """At 720x1707 a small Event CLAIM still claims: 16px + drift always, jitter capped to the room left."""
     shape = (1707, 720, 3)
     k = 720 / 1080
     rail = [(round(y * k), round(x * k), t) for y, x, t in _RAIL_LINES]
@@ -458,13 +481,17 @@ def test_r2_small_frame_claims_with_jitter_capped_to_the_button(tmp_path, monkey
     claim_kw = [kw for reason, kw in state["tap_kw"] if reason == "battle_menu:claim_event_mission"]
     assert len(claim_kw) == 1
     jitter = claim_kw[0]["jitter_px"]
-    assert 0 <= jitter < 5, "capped below the global 5px jitter"
     (px, py), _r = next(t for t in taps if t[1] == "battle_menu:claim_event_mission")
-    rect = battle_menu.detect_event_mission_claims(
-        [(round(y * k), round(x * k), t) for y, x, t in _EVENT_PAGE], shape
-    )["claims"][0]
+    found = battle_menu.detect_event_mission_claims([(round(y * k), round(x * k), t) for y, x, t in _EVENT_PAGE], shape)
+    ly, lx, text = found["claim_labels"][0]
+    outer, _fill = battle_menu.detect_event_claim_button(frame, screens.ocr_label_box(ly, lx, text, shape), found["claims"][0])
+    x, y, w, h = screens.event_claim_tap_rect(outer, found["claims"][0])
+    assert battle_menu._home_tap_fit((x, y, w, h)) == (16 + battle_menu.TAP_DRIFT_PX + jitter, jitter)
     edge = 16 + battle_menu.TAP_DRIFT_PX + jitter
-    assert rect[1] + edge <= py <= rect[1] + rect[3] - 1 - edge
+    assert x + edge <= px <= x + w - 1 - edge and y + edge <= py <= y + h - 1 - edge
+    # The cap itself: a 40px-tall target keeps 16px + 2px drift and allows 1px of jitter; 35px allows none
+    assert battle_menu._home_tap_fit((0, 0, 200, 40)) == (19, 1)
+    assert battle_menu._home_tap_fit((0, 0, 200, 35)) is None
 
 
 # --- Sol round 3 regressions ------------------------------------------------
@@ -482,26 +509,62 @@ def test_r3_s1b_other_text_on_the_claim_row_refuses_the_claim(tmp_path, monkeypa
     assert ctrl.phase == "aborted"
 
 
-def test_r3_s1b_live_h1_claim_taps_on_its_own_label():
-    """Numbers measured on the real h1_event capture (1080x2560): lane (360,1939,360,60), label (395,1944,260,40)."""
+# --- Sol round 4 regressions ------------------------------------------------
+
+
+def test_r4_s1b_price_text_on_the_claim_button_refuses(tmp_path, monkeypatch):
+    """Sol: "$" and "100" beside CLAIM were accepted as split reward text and the tap landed on "100"."""
+    row = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM"), (1604, 540, "$"), (1604, 562, "100")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[row])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r4_s1b_live_h1_button_is_detected_and_validated():
+    """Built from the h1_event measurements: lane (360,1939,360,60), label (395,1944,260,40), fill (166,1955,728,42)."""
+    frame = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)
+    _draw_event_claim_button(frame, 1944)
     lane = (360, 1939, 360, 60)
     label = (1944, 395, "CLAIM 20 A")
     box = screens.ocr_label_box(*label, _SHAPE)
     assert box == (395, 1944, 260, 40)
+
+    found = battle_menu.detect_event_claim_button(frame, box, lane)
+    assert found is not None
+    outer, inner = found
+    assert inner == (166, 1955, 728, 42)
     neighbours = [
         (1843, 41, "Have a total lab research time of 89d 19h"),
         (1890, 41, "(rushed labs count)"),
         (1827, 985, "3/3"),
         label,
     ]
-    assert screens.event_claim_row_clear(neighbours, label, lane, _SHAPE)
-    tap_rect = screens.event_claim_tap_rect(box, lane)
-    assert tap_rect == (395, 1939, 260, 60)
+    assert screens.only_label_on(neighbours, label, inner, _SHAPE)
+    tap_rect = screens.event_claim_tap_rect(outer, lane)
     target = screens.Target("event_claim", tap_rect, label[2], ("event",), label_box=box)
     assert screens.validate_target("event", target, _SHAPE)
-    # A medal glyph or reward count split off the label on the same row is still the label
-    split = [(1944, 395, "CLAIM 20"), (1946, 600, "a")]
-    assert screens.event_claim_row_clear(split, split[0], lane, _SHAPE)
+    assert battle_menu._home_tap_fit(tap_rect) == (23, 5)  # full inset + drift + jitter fit
+
+
+def test_r4_s1b_no_button_or_two_candidates_means_no_target():
+    lane, box = (360, 1939, 360, 60), (395, 1944, 260, 40)
+    plain = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)
+    assert battle_menu.detect_event_claim_button(plain, box, lane) is None
+    split = plain.copy()
+    _draw_event_claim_button(split, 1944)
+    split[1955:1997, 500:560] = _CARD_BGR  # a 60px gap under the label: two fill regions, too wide to bridge
+    assert battle_menu.detect_event_claim_button(split, box, lane) is None
+    stacked = plain.copy()  # two button-sized fills both under the label: ambiguous
+    stacked[1900:1950, 166:894] = (19, 6, 6)
+    stacked[1962:2004, 166:894] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(stacked, box, lane) is None
+    bar = plain.copy()  # one fill region, but progress-bar sized (under 600px wide)
+    bar[1955:1997, 300:800] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(bar, box, lane) is None
 
 
 # --- Auto routines on an idle Home (collector) -----------------------------

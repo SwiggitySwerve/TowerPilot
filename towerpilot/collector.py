@@ -435,17 +435,17 @@ class GemCollector:
         with self._lock:
             preview = getattr(self._frames, "last_frame", None)
             on_hud = preview is not None and detectors.menu_toggle_visible(preview)
-
-            def on_home() -> bool:
-                # identify() is OCR: answer once per preview frame (the frame object is held, so `is` cannot alias)
-                if preview is None:
-                    return False
-                if preview is not self._avail_home_frame:
-                    self._avail_home = self._home_confirmed(preview)
-                    self._avail_home_frame = preview
-                return self._avail_home
-
-            return {task: self._routine_decision(task, on_hud, on_home) for task in ROUTINE_PATHS}
+            # Answered once per preview frame (the frame object is held, so `is` cannot alias)
+            home = self._avail_home if preview is not None and preview is self._avail_home_frame else None
+            needed: list[bool] = []
+            decisions = {task: self._routine_decision(task, on_hud, lambda: needed.append(True) or bool(home)) for task in ROUTINE_PATHS}
+            if not needed or home is not None or preview is None:
+                return decisions
+        # identify() is OCR: run it without the collector lock so a slow read never stalls the collector loop
+        home = self._home_confirmed(preview)
+        with self._lock:
+            self._avail_home, self._avail_home_frame = home, preview
+            return {task: self._routine_decision(task, on_hud, lambda: home) for task in ROUTINE_PATHS}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
         """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
@@ -1908,6 +1908,7 @@ class GemCollector:
 
     def status(self) -> dict[str, Any]:
         """Minimal status payload matching the shared /api/status contract."""
+        availability = self.routine_availability()  # may OCR the preview: outside the collector lock
         with self._lock:
             now = time.monotonic()
             mode = self._cfg["mode"]
@@ -2045,7 +2046,7 @@ class GemCollector:
                     "daily_interval_min": int(self._routines_cfg().get("daily_interval_min", 30) or 30),
                     "guild_interval_min": int(self._routines_cfg().get("guild_interval_min", 60) or 60),
                     "event_interval_min": int(self._routines_cfg().get("event_interval_min", 30) or 30),
-                    "availability": self.routine_availability(),
+                    "availability": availability,
                 },
                 "battle_menu": self.battle_menu_status(),
                 "recent": self._telemetry.recent(limit=20),

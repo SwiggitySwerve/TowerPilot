@@ -574,6 +574,48 @@ def detect_event_mission_claims(
     }
 
 
+# Event CLAIM button, calibrated on a live 1080x2560 capture: a dark fill (19,6,6) striped with ~(35,7,25) rows,
+# 728x42 at (166,1955) under a label read at (395,1944), inside a white-cored magenta border ~24px out.
+# Mission cards (83,32,33) and the page (45,21,24) are outside the fill's colour range; progress bars share the
+# fill colour but are under 560px wide.
+_EVT_BTN_FILL_MAX_BGR = (45, 12, 30)
+_EVT_BTN_W = (600, 820)
+_EVT_BTN_H = (30, 60)
+_EVT_BTN_BORDER_PX = 24
+
+
+def detect_event_claim_button(
+    frame: np.ndarray, label_box: tuple[int, int, int, int], lane: tuple[int, int, int, int]
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]] | None:
+    """The real CLAIM button under a CLAIM label: (button with border, fill), or None when there is no
+    button-sized fill region under the label or more than one region meets the label."""
+    fh, fw = frame.shape[:2]
+    sx, sy = fw / float(detectors.REF_W), fh / float(detectors.REF_H)
+    y0 = max(0, lane[1] - int(round(100 * sy)))
+    y1 = min(fh, lane[1] + lane[3] + int(round(100 * sy)))
+    mask = cv2.inRange(frame[y0:y1], (0, 0, 0), _EVT_BTN_FILL_MAX_BGR)
+    # Bridge the label glyphs that cut the fill into pieces
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(round(31 * sx))), max(3, int(round(9 * sy)))))
+    closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    n, _labels, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=4)
+    lx, ly, lw, lh = label_box
+    hits = []
+    for i in range(1, n):
+        x, y, w, h = (int(v) for v in stats[i][:4])
+        y += y0
+        if x < lx + lw and lx < x + w and y < ly + lh and ly < y + h:
+            hits.append((x, y, w, h))
+    if len(hits) != 1:
+        return None
+    x, y, w, h = hits[0]
+    if not (_EVT_BTN_W[0] * sx <= w <= _EVT_BTN_W[1] * sx and _EVT_BTN_H[0] * sy <= h <= _EVT_BTN_H[1] * sy):
+        return None
+    px, py = int(round(_EVT_BTN_BORDER_PX * sx)), int(round(_EVT_BTN_BORDER_PX * sy))
+    bx0, by0 = max(0, x - px), max(0, y - py)
+    bx1, by1 = min(fw, x + w + px), min(fh, y + h + py)
+    return (bx0, by0, bx1 - bx0, by1 - by0), (x, y, w, h)
+
+
 def detect_guild_claimables(
     frame: np.ndarray,
     lines: list[tuple[int, int, str]],
@@ -2085,10 +2127,18 @@ class BattleMenuRoutine:
             lane = tap_rect = found["claims"][0]
             label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
             if self.entry == "home":
-                # Tap on the CLAIM label itself, and only when nothing else (BUY, a price) shares its row
-                tap_rect = screens.event_claim_tap_rect(label_box, lane)
-                if tap_rect is None or not screens.event_claim_row_clear(lines, (ly, lx, text), lane, fresh.shape):
-                    return self._abort_via_return("other text on the Event claim row; not tapping")
+                # Tap the real CLAIM button under this label, only when the label is its only text
+                button = detect_event_claim_button(fresh, label_box, lane)
+                if button is None:
+                    return self._abort_via_return("Event CLAIM button not found unambiguously; not tapping")
+                outer, fill = button
+                tap_rect = screens.event_claim_tap_rect(outer, lane)
+                if (
+                    tap_rect is None
+                    or not screens.box_inside(label_box, outer)
+                    or not screens.only_label_on(lines, (ly, lx, text), fill, fresh.shape)
+                ):
+                    return self._abort_via_return("other text on the Event CLAIM button; not tapping")
             pt = self._tap_point(tap_rect, 16)
             if pt is None:
                 return self._abort_via_return("Event claim button too small for an inset tap")
