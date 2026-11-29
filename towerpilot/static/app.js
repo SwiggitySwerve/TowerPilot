@@ -958,7 +958,11 @@ function renderLedger(payload) {
   for (const run of runs.slice(0, shown)) {
     const li = document.createElement("li");
     li.className = "ledger-item";
-    li.dataset.runKey = `${run.ts ?? run.ended_at ?? run.date ?? ""}|T${run.tier ?? "?"}|W${run.wave ?? "?"}|${run.total_coins_raw ?? ""}|${run.duration_sec ?? ""}`;
+    // Timestamped runs key on their timestamp; Battle History rows reuse its dedup fields (history_entry_key),
+    // which never change on a later sync (a duration correction keeps focus on the same run)
+    li.dataset.runKey = (run.ts ?? run.ended_at) != null
+      ? `t:${run.ts ?? run.ended_at}`
+      : `h:${run.date ?? ""}|${run.tier ?? ""}|${run.tournament ? 1 : 0}|${run.wave ?? ""}|${run.total_coins_raw || run.coins_raw || ""}`;
 
     const top = document.createElement("div");
     top.className = "ledger-top";
