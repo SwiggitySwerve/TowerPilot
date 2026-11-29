@@ -334,6 +334,20 @@
       min-width: 0;
     }
 
+    /* Bento: the controls column splits into two tracks when it is wide enough, one track otherwise */
+    .controls-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      align-items: start;
+    }
+
+    .controls-track {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
     .brand {
       display: flex;
       align-items: baseline;
