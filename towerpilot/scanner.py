@@ -223,7 +223,9 @@ class InventoryScanner:
             return self.status()
         if battle_live:
             if queue_if_battle and self.queued:
-                if scope != self.scope:  # widen, never replace: a second inventory click adds to the queued scan
+                # Widen, never replace: a second inventory click adds to the queued scan, but only under the same
+                # paused-run permission; a different one leaves the queued scan exactly as it was.
+                if scope != self.scope and allow_paused_run == self.allow_paused_run:
                     self.scope = "all"
                     self._log(f"Queued inventory scan widened to all ({scope} added)", event="inventory_scan_queued", scope="all")
                 return self.status()
