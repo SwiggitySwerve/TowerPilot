@@ -1,0 +1,126 @@
+{
+  "entry": {
+    "aliases": [],
+    "cached": true,
+    "category": "card",
+    "excerpt": "## Damage\nIncreases tower damage.\nLevel | Bonus\n1 | +10%\n2 | +20%",
+    "fetched_at": 1768392000,
+    "name": "Damage",
+    "page_title": "Cards",
+    "revid": 1000,
+    "slug": "card:damage",
+    "url": "https://example.invalid/wiki/Cards"
+  },
+  "search": {
+    "results": [
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Area of Effect",
+        "rarity": "epic",
+        "slot": "",
+        "slug": "card:area_of_effect",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Attack Speed",
+        "rarity": "common",
+        "slot": "",
+        "slug": "card:attack_speed",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Berserker",
+        "rarity": "epic",
+        "slot": "",
+        "slug": "card:berserker",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Cash",
+        "rarity": "common",
+        "slot": "",
+        "slug": "card:cash",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Cells",
+        "rarity": "rare",
+        "slot": "",
+        "slug": "card:cells",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Coins",
+        "rarity": "common",
+        "slot": "",
+        "slug": "card:coins",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Critical Chance",
+        "rarity": "common",
+        "slot": "",
+        "slug": "card:critical_chance",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Critical Coin",
+        "rarity": "rare",
+        "slot": "",
+        "slug": "card:critical_coin",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Damage",
+        "rarity": "common",
+        "slot": "",
+        "slug": "card:damage",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Death Ray",
+        "rarity": "epic",
+        "slot": "",
+        "slug": "card:death_ray",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Demon Mode",
+        "rarity": "epic",
+        "slot": "",
+        "slug": "card:demon_mode",
+        "wiki_page": "Cards"
+      },
+      {
+        "aliases": [],
+        "category": "card",
+        "name": "Enemy Balance",
+        "rarity": "common",
+        "slot": "",
+        "slug": "card:enemy_balance",
+        "wiki_page": "Cards"
+      }
+    ]
+  }
+}

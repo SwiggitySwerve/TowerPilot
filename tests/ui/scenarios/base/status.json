@@ -1,0 +1,285 @@
+{
+  "ad_gems": {
+    "count": 14,
+    "enabled": true,
+    "next_timer_sec": null,
+    "status": "watching",
+    "timer_interval_sec": 900.0
+  },
+  "battle": {
+    "blocker": null,
+    "coins_raw": "6.4T",
+    "elapsed_sec": 1830.0,
+    "frozen": false,
+    "live": true,
+    "live_coins_per_hour": 4100000000000.0,
+    "live_coins_per_hour_fmt": "4.10T",
+    "menu_state": "closed",
+    "tier": 9,
+    "wave": 4231
+  },
+  "battle_menu": {
+    "active": false,
+    "detail": "",
+    "error": null,
+    "history_count": 3,
+    "history_synced_at": 1768476600,
+    "last_completed_at": {
+      "daily_quests": 1768475400,
+      "history": 1768476600
+    },
+    "last_result": null,
+    "next_auto_sec": {
+      "daily_quests": 540,
+      "event_missions": null,
+      "guild_rewards": 1260,
+      "history": 300
+    },
+    "phase": "idle",
+    "task": null
+  },
+  "floating_gems": {
+    "count": 37,
+    "enabled": true,
+    "next_timer_sec": null,
+    "status": "watching",
+    "timer_interval_sec": 300.0
+  },
+  "mode": "ocr",
+  "profile": {
+    "active_id": "farm-default",
+    "active_kind": "farm",
+    "active_name": "Farming",
+    "auto_continue": true,
+    "done": {},
+    "nav_state": "battle",
+    "next_hold": null,
+    "next_id": "farm-default",
+    "next_name": "Farming",
+    "next_source": "loop",
+    "next_wait": null,
+    "queued_id": null,
+    "queued_name": null,
+    "screen": "battle",
+    "verified_cards": null,
+    "verified_modules": null
+  },
+  "recent": [
+    {
+      "event": "run_ended",
+      "iso": "2026-01-15T11:59:00",
+      "iteration_id": "iter-0003",
+      "msg": "run ended",
+      "otel_event": "towerpilot.run.ended",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768478340.0
+    },
+    {
+      "event": "floating_gem_collected",
+      "iso": "2026-01-15T11:58:00",
+      "iteration_id": "iter-0003",
+      "msg": "gem",
+      "otel_event": "towerpilot.gem.floating.collected",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768478280.0
+    },
+    {
+      "event": "ad_gem_collected",
+      "iso": "2026-01-15T11:57:00",
+      "iteration_id": "iter-0003",
+      "msg": "gem",
+      "otel_event": "towerpilot.gem.ad.collected",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768478220.0
+    },
+    {
+      "event": "run_ended",
+      "iso": "2026-01-15T11:56:00",
+      "iteration_id": "iter-0002",
+      "msg": "run ended",
+      "otel_event": "towerpilot.run.ended",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768478160.0
+    },
+    {
+      "event": "floating_gem_collected",
+      "iso": "2026-01-15T11:55:00",
+      "iteration_id": "iter-0002",
+      "msg": "gem",
+      "otel_event": "towerpilot.gem.floating.collected",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768478100.0
+    },
+    {
+      "event": "ad_gem_collected",
+      "iso": "2026-01-15T11:54:00",
+      "iteration_id": "iter-0002",
+      "msg": "gem",
+      "otel_event": "towerpilot.gem.ad.collected",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768478040.0
+    },
+    {
+      "event": "run_ended",
+      "iso": "2026-01-15T11:53:00",
+      "iteration_id": "iter-0001",
+      "msg": "run ended",
+      "otel_event": "towerpilot.run.ended",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768477980.0
+    },
+    {
+      "event": "floating_gem_collected",
+      "iso": "2026-01-15T11:52:00",
+      "iteration_id": "iter-0001",
+      "msg": "gem",
+      "otel_event": "towerpilot.gem.floating.collected",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768477920.0
+    },
+    {
+      "event": "ad_gem_collected",
+      "iso": "2026-01-15T11:51:00",
+      "iteration_id": "iter-0001",
+      "msg": "gem",
+      "otel_event": "towerpilot.gem.ad.collected",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "severity_text": "INFO",
+      "ts": 1768477860.0
+    }
+  ],
+  "routines": {
+    "auto_claim_daily": true,
+    "auto_claim_event": false,
+    "auto_claim_guild": true,
+    "auto_sync_history": true,
+    "availability": {
+      "cards": {
+        "available": true,
+        "context": "battle",
+        "message": "",
+        "reason": null,
+        "via": "battle_menu"
+      },
+      "daily_quests": {
+        "available": true,
+        "context": "battle",
+        "message": "",
+        "reason": null,
+        "via": "battle_menu"
+      },
+      "event_missions": {
+        "available": true,
+        "context": "battle",
+        "message": "",
+        "reason": null,
+        "via": "battle_menu"
+      },
+      "guild_rewards": {
+        "available": true,
+        "context": "battle",
+        "message": "",
+        "reason": null,
+        "via": "battle_menu"
+      },
+      "history": {
+        "available": true,
+        "context": "battle",
+        "message": "",
+        "reason": null,
+        "via": "battle_menu"
+      },
+      "modules": {
+        "available": true,
+        "context": "battle",
+        "message": "",
+        "reason": null,
+        "via": "battle_menu"
+      }
+    },
+    "daily_interval_min": 30,
+    "event_interval_min": 30,
+    "guild_interval_min": 60,
+    "history_interval_min": 60
+  },
+  "run_flow": {
+    "auto_battle": true,
+    "auto_home": true,
+    "auto_resume": true,
+    "auto_retry": true,
+    "hold_reason": null,
+    "holding": false,
+    "runs_logged": 3,
+    "runs_restarted": 3,
+    "status": "battle"
+  },
+  "run_outlook": {
+    "code": "retry",
+    "route": "retry_likely",
+    "text": "RETRY after this run",
+    "will_start": true
+  },
+  "run_rules": {
+    "expected_tier": 0,
+    "finish_and_stop": false,
+    "freeze_timeout_min": 10,
+    "max_runs": 0,
+    "no_start_enabled": false,
+    "no_start_from": "23:00",
+    "no_start_until": "07:00",
+    "notify_on_death": true,
+    "profile_name": ""
+  },
+  "running": true,
+  "scan": {
+    "detail": "",
+    "error": null,
+    "last_scan_at": 1768471200,
+    "phase": "idle",
+    "progress": "",
+    "queued": false,
+    "running": false,
+    "scope": "all"
+  },
+  "setup_test": {
+    "active": false,
+    "detail": "",
+    "error": null,
+    "iterations_completed": 0,
+    "max_wave": 50,
+    "mode": "idle",
+    "phase": "idle"
+  },
+  "stream": {
+    "backend": "mumu",
+    "error": null,
+    "frame_size": [
+      1080,
+      2560
+    ]
+  },
+  "telemetry": {
+    "all_time_gems": 6,
+    "all_time_runs": 3,
+    "iteration_id": "iter-0004",
+    "session_id": "sess0001"
+  },
+  "version": "2.0.0-alpha"
+}
