@@ -83,6 +83,7 @@ class Target:
     label: str
     expects: tuple[str, ...]
     inset_px: int = 16
+    label_box: tuple[int, int, int, int] | None = None  # where `label` was read, when it must sit on the target
 
     @property
     def center(self) -> tuple[int, int]:
@@ -212,6 +213,23 @@ EVENT_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM(?:\s*\d{1,4}(?:\s+[A-Z]{1,2}|\s*\W
 _GUILD_CHEST_LABELS = frozenset({"100", "250", "500", "750"})
 
 
+def ocr_label_box(ly: int, lx: int, text: str, frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
+    """Box of a positioned OCR line: OCR gives its top-left; width and height are estimated from the text.
+
+    ~26px per glyph and ~40px cap height at 1080x2560 (live "CLAIM 20" + medal icon spans ~250px).
+    """
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    return (int(lx), int(ly), int(round(len((text or "").strip()) * 26 * sx)), int(round(40 * sy)))
+
+
+def _box_inside(box: tuple[int, int, int, int] | None, rect: tuple[int, int, int, int]) -> bool:
+    if box is None:
+        return False
+    bx, by, bw, bh = box
+    x, y, w, h = rect
+    return x <= bx and y <= by and bx + bw <= x + w and by + bh <= y + h
+
+
 def is_return_bar_label(text: str) -> bool:
     return bool(_RETURN_BAR_LABEL_RE.match(text or ""))
 
@@ -233,9 +251,11 @@ def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tup
         bx, by, bw, bh = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
         return is_return_bar_label(label) and bx <= x and by <= y and x + w <= bx + bw and y + h <= by + bh
     if overlay == "event" and name == "event_claim":
-        # Rule 2 carve-out: an OCR-verified mission CLAIM inside the list, left of the Event Boost price button
+        # Rule 2 carve-out: an OCR-verified mission CLAIM inside the list, left of the Event Boost price button,
+        # whose own label box sits on the button being tapped
         return (
             bool(EVENT_CLAIM_LABEL_RE.match(label))
+            and _box_inside(target.label_box, target.rect)
             and "$" not in label
             and "GEM" not in label.upper()
             and int(round(380 * sy)) <= y

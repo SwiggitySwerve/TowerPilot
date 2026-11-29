@@ -84,6 +84,16 @@ HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
 
+
+def _home_tap_fit(rect: tuple[int, int, int, int]) -> tuple[int, int] | None:
+    """(edge margin, jitter cap) for a Home-entry tap in `rect`: the 16px inset and press drift always hold;
+    jitter only goes as far as the rect leaves room. None when even inset + drift does not fit."""
+    room = (min(rect[2], rect[3]) - 1) // 2 - 16 - TAP_DRIFT_PX
+    if room < 0:
+        return None
+    jitter = min(TAP_JITTER_PX, room)
+    return 16 + TAP_DRIFT_PX + jitter, jitter
+
 _STEP_DELAY_SEC = 1.0
 _MOD_STEP_DELAY_SEC = 0.55
 _MAX_FAILURES = 4
@@ -528,15 +538,15 @@ def detect_event_mission_claims(
             raw_claims.append((ly, lx, up))
 
     claims: list[tuple[int, int, int, int]] = []
-    claim_texts: list[str] = []  # the OCR label each claim rect was found by (re-validated by Home-entry taps)
+    claim_labels: list[tuple[int, int, str]] = []  # the OCR line (y, x, text) each claim rect came from
     rw, rh = int(round(360 * sx)), int(round(60 * sy))
     cx = int(round(540 * sx))
-    for ly, _lx, up in sorted(raw_claims):
+    for ly, lx, up in sorted(raw_claims):
         if any(abs(ly - py) < guard for py in purchase_ys):
             continue
         cy = ly + int(round(25 * sy))
         claims.append((cx - rw // 2, cy - rh // 2, rw, rh))
-        claim_texts.append(up)
+        claim_labels.append((ly, lx, up))
 
     # Mission description lines: safe places to start a scroll drag (a drag that starts on a
     # progress bar does not scroll the list), and a page signature for stall detection.
@@ -554,7 +564,7 @@ def detect_event_mission_claims(
 
     return {
         "claims": claims,
-        "claim_texts": claim_texts,
+        "claim_labels": claim_labels,
         "desc": desc,
         "medals": medals,
         "on_missions": stage_seen or completed_seen or bool(raw_claims),
@@ -1033,33 +1043,40 @@ class BattleMenuRoutine:
                 else:
                     self._abort_via_return(msg)
                 return None
+            # Jitter capped to the room inside the verified target (target is set: the gate passed)
+            fit = _home_tap_fit(target.rect) if target is not None else None
+            return self._tap(pt, frame, reason=reason, input_display=input_display, jitter_px=fit[1] if fit else 0)
         return self._tap(pt, frame, reason=reason, input_display=input_display)
 
     def _home_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
         """Rule 3 menu-tap gate for a Home-entry tap: why it is refused on this frame, or None."""
         if target is None:
             return "no validated target"
-        overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
-        screen_name = "home" if target.name.startswith("rail_") else overlay
-        if not screens.validate_target(screen_name, target, frame.shape):
-            return f"target {target.name} not allowed on {screen_name}"
+        fit = _home_tap_fit(target.rect)
         x, y, w, h = target.rect
-        m = _HOME_TAP_MARGIN_PX
-        if not (x + m <= pt[0] <= x + w - 1 - m and y + m <= pt[1] <= y + h - 1 - m):
+        if fit is None or not (
+            x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]
+        ):
             return "tap point inside the inset margin"
-        if screen_name == "home":
-            return None  # Home identified and the rail label re-read on this frame by the open step
-        bar = self._read_return_bar(frame)
-        if target.name == "return":
-            return None if screens.is_return_bar_label(bar) else f"return bar reads '{bar[:32]}'"
-        if screens.identify_rail_overlay(self._read_header(frame), bar) != overlay:
-            return f"screen not identified as the {overlay.title()} overlay"
+        if target.name.startswith("rail_"):
+            # Home identified and the rail label re-read on this frame by the open step
+            return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
+        # Inside an overlay: name the actual screen on this frame, then validate the target against it
+        overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
+        actual = screens.identify_rail_overlay(self._read_header(frame), self._read_return_bar(frame))
+        if actual is None:
+            return "screen not identified as an Event or Guild overlay"
+        if target.name != "return" and actual != overlay:
+            return f"screen is the {actual.title()} overlay, not {overlay.title()}"
+        if not screens.validate_target(actual, target, frame.shape):
+            return f"target {target.name} not allowed on the {actual.title()} overlay"
         return None
 
     def _tap_point(self, rect: tuple[int, int, int, int], battle_inset: int) -> tuple[int, int] | None:
-        """Battle taps sample as before; Home-entry taps keep the full margin or get no point."""
+        """Battle taps sample as before; Home-entry taps keep the inset plus drift (and capped jitter) or get no point."""
         if self.entry == "home":
-            return detectors.sample_strict_interior_point(rect, margin_px=_HOME_TAP_MARGIN_PX)
+            fit = _home_tap_fit(rect)
+            return None if fit is None else detectors.sample_strict_interior_point(rect, margin_px=fit[0])
         return detectors.sample_interior_point(rect, inset_px=battle_inset)
 
     def _frame_has_forbidden_overlay(self, frame: np.ndarray) -> str | None:
@@ -2067,7 +2084,10 @@ class BattleMenuRoutine:
             pt = self._tap_point(found["claims"][0], 16)
             if pt is None:
                 return self._abort_via_return("Event claim button too small for an inset tap")
-            claim_target = screens.Target("event_claim", found["claims"][0], found["claim_texts"][0], ("event",))
+            ly, lx, text = found["claim_labels"][0]
+            claim_target = screens.Target(
+                "event_claim", found["claims"][0], text, ("event",), label_box=screens.ocr_label_box(ly, lx, text, fresh.shape)
+            )
             res = self._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
             if res is not None:
                 self._claim_attempts += 1

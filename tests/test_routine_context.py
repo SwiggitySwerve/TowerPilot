@@ -200,6 +200,22 @@ def test_s7_status_and_dispatch_share_the_home_decision(ctx, monkeypatch, screen
     assert avail["cards"]["available"] is True  # the scan path still queues off Home
 
 
+def test_r2_s7_home_cache_drops_when_the_preview_changes(ctx, monkeypatch):
+    """Sol round 2: Home -> GAME STATS inside the cache window kept Run enabled while dispatch refused it."""
+    client, collector, frames = ctx
+    shown = {"name": "home"}
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=shown["name"]))
+    frames.set_frame(_obscured_frame())
+    assert client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]["available"] is True
+
+    stats = _obscured_frame()
+    stats[900:1700, 100:980] = (90, 60, 40)  # the GAME STATS panel covers the middle of the screen
+    frames.set_frame(stats)
+    shown["name"] = "game_stats"
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+    assert avail["available"] is False and avail["reason"] == "not_home"
+
+
 @pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])
 def test_off_battle_event_is_refused_off_home(ctx, monkeypatch, screen_name):
     client, collector, frames = ctx

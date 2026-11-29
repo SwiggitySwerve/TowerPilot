@@ -143,18 +143,29 @@ def _home_routine(
     bar: str = "Tap To Return To Game",
     refuse_open: bool = False,
     shape: tuple[int, int, int] = _SHAPE,
+    header: str | None = None,
+    event_pages=None,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
     `opens` maps the task's rail entry to the screen the tap really opens (to fake a wrong pick); `bar` is what
-    the overlay's bottom bar reads; `refuse_open` makes the tapper refuse the rail tap.
+    the overlay's bottom bar reads; `header` overrides the overlay header; `refuse_open` makes the tapper refuse
+    the rail tap. Event / Guild page lines are given at 1080x2560 and scaled to `shape`. Each tap's keyword
+    arguments are kept in `state["tap_kw"]`.
     """
     rail = list(_RAIL_LINES if rail_lines is None else rail_lines)
+    k = shape[1] / 1080
+
+    def _scaled(lines):
+        return [(round(y * k), round(x * k), t) for y, x, t in lines]
+
+    evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
+    guild_pages = [_scaled(_GUILD_PAGE), _scaled(_GUILD_DONE)]
     rx, ry, rw, _rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, shape)
     bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, shape)[2]
     hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, shape)[2]
     frame = np.zeros(shape, dtype=np.uint8)
-    state = {"screen": "home", "event_page": 0, "guild_page": 0}
+    state = {"screen": "home", "event_page": 0, "guild_page": 0, "tap_kw": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
 
@@ -167,16 +178,19 @@ def _home_routine(
             return [[(10, 10, bar)]] if scr != "home" else [[]]
         if w == hdr_w:  # header crop
             hdr = {"home": "BATTLE", "event": "EVENT - HOWLING WOLF", "guild": "GUILD"}[scr]
-            return [[(30, 33, hdr)]]
+            if scr != "home" and header is not None:
+                hdr = header
+            return [[(30, 33, hdr)]] if hdr else [[]]
         if scr == "event":
-            return [[_EVENT_PAGE, _EVENT_DONE][min(state["event_page"], 1)]]
+            return [evt_pages[min(state["event_page"], len(evt_pages) - 1)]]
         if scr == "guild":
-            return [[_GUILD_PAGE, _GUILD_DONE][min(state["guild_page"], 1)]]
+            return [guild_pages[min(state["guild_page"], 1)]]
         return [[]]
 
     def tap(pt, f, **kw):
         reason = kw.get("reason", "")
         taps.append((pt, reason))
+        state["tap_kw"].append((reason, kw))
         if reason.startswith("battle_menu:home_open_"):
             if refuse_open:
                 return None  # TapRefused inside the collector's dispatcher
@@ -404,6 +418,55 @@ def test_s6_refused_rail_taps_count_against_the_retry_limit_with_a_delay(tmp_pat
     assert len(taps) == battle_menu._MAX_FAILURES
 
 
+# --- Sol round 2 regressions ------------------------------------------------
+
+
+def test_r2_s1a_return_tap_needs_the_overlay_identified_not_just_the_bar(tmp_path, monkeypatch):
+    """An unread header plus a full return label is not an identified Event / Guild screen: no return tap."""
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, header="")
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "return_to_game"
+    _run(ctrl, frame)
+
+    assert taps == []
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_r2_s1b_claim_label_must_sit_inside_the_tapped_button(tmp_path, monkeypatch):
+    """A CLAIM line read at x=160 does not authorize a tap in the x=360..720 button rect."""
+    stray = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 160, "CLAIM 20 a")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[stray])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r2_small_frame_claims_with_jitter_capped_to_the_button(tmp_path, monkeypatch):
+    """At 720x1707 the Event CLAIM rect is 40px tall: keep 16px + drift, cap jitter to the room left, claim."""
+    shape = (1707, 720, 3)
+    k = 720 / 1080
+    rail = [(round(y * k), round(x * k), t) for y, x, t in _RAIL_LINES]
+    trophy = tuple(round(v * k) for v in _TROPHY)
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, rail_lines=rail, trophy=trophy, shape=shape)
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    claim_kw = [kw for reason, kw in state["tap_kw"] if reason == "battle_menu:claim_event_mission"]
+    assert len(claim_kw) == 1
+    jitter = claim_kw[0]["jitter_px"]
+    assert 0 <= jitter < 5, "capped below the global 5px jitter"
+    (px, py), _r = next(t for t in taps if t[1] == "battle_menu:claim_event_mission")
+    rect = battle_menu.detect_event_mission_claims(
+        [(round(y * k), round(x * k), t) for y, x, t in _EVENT_PAGE], shape
+    )["claims"][0]
+    edge = 16 + battle_menu.TAP_DRIFT_PX + jitter
+    assert rect[1] + edge <= py <= rect[1] + rect[3] - 1 - edge
+
+
 # --- Auto routines on an idle Home (collector) -----------------------------
 
 
@@ -470,12 +533,44 @@ def test_s5_auto_waits_while_nav_verifies_its_last_tap(monkeypatch, tmp_path):
     collector, _state = _home_collector(monkeypatch, tmp_path)
     started: list = []
     monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
-    collector._nav._expected_next = ("battle",)  # a BATTLE tap is awaiting its check
+    collector._cfg["run_flow"]["auto_home"] = True  # nav is on
+    collector._nav._expected_next = ("home",)  # it just tapped GAME STATS -> HOME ...
+    collector._nav.cooldown_until = time.monotonic() + 60.0  # ... and verifies once its cooldown ends
     assert collector._nav.pending_action is None
 
     collector.step_once()
 
     assert started == []
+
+
+def test_r2_s5_nav_expectation_never_sticks_with_run_flow_off(monkeypatch, tmp_path):
+    """A GAME STATS -> HOME expectation left behind (the scan took Home, then released it) must not block Home auto."""
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    started: list = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+    collector._nav._expected_next, collector._nav._expected_from = ("home",), "game_stats"
+    assert collector._nav.owns_screen()
+
+    collector.step_once()  # run flow off, nothing queued
+    collector._home_auto_check_at = 0.0
+    collector.step_once()
+
+    assert not collector._nav.owns_screen()
+    assert started, "Home auto runs once nav has nothing outstanding"
+
+
+def test_r2_s5_nav_verifies_the_home_frame_before_a_scan_takes_it(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False)
+    collector._nav._expected_next, collector._nav._expected_from = ("home",), "game_stats"
+    collector._scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+    assert collector._scanner.queued
+
+    collector.step_once()  # Home confirmed: the scan starts on this frame
+
+    assert collector._scanner.running or not collector._scanner.queued
+    assert collector._nav._expected_next is None, "nav settled its GAME STATS -> HOME tap on the Home frame"
+    assert collector._nav.step_failures == 0
 
 
 def test_auto_waits_while_the_home_ad_gem_is_mid_tap(monkeypatch, tmp_path):

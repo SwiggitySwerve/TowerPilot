@@ -303,6 +303,7 @@ class GemCollector:
         self._home_auto_check_at: float = 0.0
         self._avail_home: bool = False
         self._avail_home_at: float = -math.inf
+        self._avail_home_sig: bytes | None = None
 
         self._reset_timers(now_mono)
 
@@ -423,6 +424,19 @@ class GemCollector:
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
 
     @staticmethod
+    def _preview_sig(frame: np.ndarray | None) -> bytes | None:
+        """Coarse screen signature (8x16 block means, 8 levels): a screen change moves it, Home's animation does not."""
+        if frame is None or frame.ndim != 3:
+            return None
+        f = frame[::8, ::8]
+        gh, gw = 16, 8
+        h, w = (f.shape[0] // gh) * gh, (f.shape[1] // gw) * gw
+        if h == 0 or w == 0:
+            return None
+        blocks = f[:h, :w].reshape(gh, h // gh, gw, w // gw, f.shape[2]).mean(axis=(1, 3))
+        return (blocks // 32).astype(np.uint8).tobytes()
+
+    @staticmethod
     def _home_confirmed(frame: np.ndarray) -> bool:
         """Home eligibility for the Home rail routines, shared by status, manual runs and auto runs."""
         try:
@@ -436,11 +450,13 @@ class GemCollector:
             preview = getattr(self._frames, "last_frame", None)
             on_hud = preview is not None and detectors.menu_toggle_visible(preview)
 
-            def on_home() -> bool:  # identify() is OCR and status is polled every second: reuse a recent answer
+            def on_home() -> bool:
+                # identify() is OCR and status is polled every second: reuse a recent answer while the screen holds
                 now = time.monotonic()
-                if now - self._avail_home_at >= _HOME_AUTO_CHECK_SEC:
+                sig = self._preview_sig(preview)
+                if sig != self._avail_home_sig or now - self._avail_home_at >= _HOME_AUTO_CHECK_SEC:
                     self._avail_home = preview is not None and self._home_confirmed(preview)
-                    self._avail_home_at = now
+                    self._avail_home_at, self._avail_home_sig = now, sig
                 return self._avail_home
 
             return {task: self._routine_decision(task, on_hud, on_home) for task in ROUTINE_PATHS}
@@ -976,16 +992,23 @@ class GemCollector:
         *,
         reason: str,
         input_display: int | None = None,
+        jitter_px: int | None = None,
     ) -> dict[str, Any] | None:
-        """Dispatch a MenuNavigator-validated off-battle tap through Tapper."""
+        """Dispatch a MenuNavigator-validated off-battle tap through Tapper.
+
+        `jitter_px` caps this tap's jitter (a small verified target); it never raises the configured jitter.
+        """
         if self._stop_event.is_set():
             return None
+        tap_cfg = self._tap_cfg()
+        if jitter_px is not None:
+            tap_cfg["safety"]["jitter_px"] = max(0, min(int(tap_cfg["safety"]["jitter_px"]), int(jitter_px)))
         try:
             return self._tapper.tap(
                 self._cfg["adb"]["serial"],
                 pt[0],
                 pt[1],
-                cfg=self._tap_cfg(),
+                cfg=tap_cfg,
                 input_display=input_display,
                 reason=reason,
                 frame_size=(int(frame.shape[1]), int(frame.shape[0])),
@@ -1313,6 +1336,7 @@ class GemCollector:
                 self._scanner.step(frame, now)
                 return
             if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
+                self._nav.verify_on(frame, cfg=self._cfg)  # nav's GAME STATS -> HOME tap landed on this Home
                 self._scanner.step(frame, now)
                 return
             self._nav.current_tier = self.current_tier
