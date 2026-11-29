@@ -5,6 +5,8 @@ let lastRunsLogged = -1;
 let lastProfilesStore = null;
 let lastMetrics = null;
 let lastRunsPayload = null;
+const LEDGER_STEP = 6;
+let ledgerShown = LEDGER_STEP; // survives background refreshes
 let metricsScope = "all_time";
 let lastMetricsSig = "";
 let lastMetricsFetchTs = 0;
@@ -69,6 +71,17 @@ function fmtTime(ts) {
   }
   if (!Number.isFinite(Number(ts))) return "--:--:--";
   return new Date(Number(ts) * 1000).toTimeString().slice(0, 8);
+}
+
+// Ledger rows carry the day: runs last ~10h, so a bare clock time is ambiguous
+function fmtRunWhen(ts) {
+  let ms = NaN;
+  if (typeof ts === "string" && ts.includes("T")) ms = Date.parse(ts);
+  else if (Number.isFinite(Number(ts))) ms = Number(ts) * 1000;
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const day = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${day} ${d.toTimeString().slice(0, 5)}`;
 }
 
 function fmtInt(val) {
@@ -878,7 +891,11 @@ function renderLedger(payload) {
   const byTier = Array.isArray(payload && payload.by_tier) ? payload.by_tier : [];
   const runs = Array.isArray(payload && payload.runs) ? payload.runs : [];
 
-  $("ledgerCount").textContent = String(runs.length);
+  const shown = Math.min(ledgerShown, runs.length);
+  $("ledgerCount").textContent = runs.length > shown ? `${shown} of ${runs.length}` : String(runs.length);
+  const moreBtn = $("ledgerMoreBtn");
+  moreBtn.hidden = runs.length <= shown;
+  moreBtn.textContent = `Show more runs (${runs.length - shown} left)`;
 
   tierBox.textContent = "";
   if (byTier.length === 0) {
@@ -935,7 +952,7 @@ function renderLedger(payload) {
     return;
   }
 
-  for (const run of runs.slice(0, 20)) {
+  for (const run of runs.slice(0, shown)) {
     const li = document.createElement("li");
     li.className = "ledger-item";
 
@@ -1008,11 +1025,14 @@ function renderLedger(payload) {
 
     const timeMeta = document.createElement("span");
     if (run.ts !== undefined && run.ts !== null) {
-      timeMeta.textContent = fmtTime(run.ts);
+      timeMeta.textContent = fmtRunWhen(run.ts);
     } else if (run.ended_at) {
-      timeMeta.textContent = fmtTime(run.ended_at);
+      timeMeta.textContent = fmtRunWhen(run.ended_at);
     } else if (run.date) {
-      timeMeta.textContent = String(run.date);
+      const dayMs = Date.parse(String(run.date));
+      timeMeta.textContent = Number.isFinite(dayMs)
+        ? new Date(dayMs).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+        : String(run.date);
     } else {
       timeMeta.textContent = "";
     }
@@ -2444,6 +2464,8 @@ async function pollStatus() {
 function selectSidebarTab(tabName) {
   const activeTab = (tabName === "loadout" || tabName === "telemetry") ? tabName : "runs";
   $("tabRuns").hidden = activeTab !== "runs";
+  // History grows with the page; Loadout and Telemetry keep the fixed-height panel and its own scroll
+  $("runsSidebar").classList.toggle("workspace-auto", activeTab === "runs");
   $("tabLoadout").hidden = activeTab !== "loadout";
   if ($("tabTelemetry")) {
     $("tabTelemetry").hidden = activeTab !== "telemetry";
@@ -2605,6 +2627,10 @@ document.addEventListener("keydown", (e) => {
 
 // Loadout & Battle Menu routine bindings
 $("loadoutPrimaryBtn").addEventListener("click", triggerLoadoutPrimaryAction);
+$("ledgerMoreBtn").addEventListener("click", () => {
+  ledgerShown += LEDGER_STEP;
+  if (lastRunsPayload) renderLedger(lastRunsPayload);
+});
 $("cancelScanBtn").addEventListener("click", cancelInventoryScan);
 $("runHistoryBtn").addEventListener("click", () => runBattleMenuRoutine("history", "Battle History sync"));
 $("runDailyBtn").addEventListener("click", () => runBattleMenuRoutine("daily_quests", "Daily Quests check"));
