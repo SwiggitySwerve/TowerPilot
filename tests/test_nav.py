@@ -848,3 +848,144 @@ def test_fable_safety_and_contract_regressions(tmp_path: Path, monkeypatch):
     sim6["max_unlocked"] = 16
     _tick_now(c6)
     assert sim6["tier"] == 16
+
+
+_OUTLOOK_FLOW_ON = {"auto_home": True, "auto_battle": True, "auto_retry": True, "auto_resume": True}
+_OUTLOOK_BASE: dict[str, Any] = {
+    "running": True, "flow": _OUTLOOK_FLOW_ON, "screen": "home", "resume_pending": False,
+    "hold_reason": None, "pending_start": False, "next_hold": None,
+    "tier_hold": None, "retry_ok": False, "run_settled": True, "foreground_blocker": None, "scan_queued": False,
+}
+_NO_HOME = {**_OUTLOOK_FLOW_ON, "auto_home": False}
+
+
+def _outlook_row(overrides: dict[str, Any]) -> tuple[Any, str, str]:
+    from towerpilot.nav import run_outlook
+
+    out = run_outlook(**{**_OUTLOOK_BASE, **overrides})
+    assert isinstance(out["text"], str) and out["text"], out
+    return out["will_start"], out["route"], out["code"]
+
+
+def test_run_outlook_table_one_row_per_code():
+    rows = [
+        ({"running": False}, False, "none", "harvest_off"),
+        ({"flow": {}}, False, "none", "flow_off"),
+        ({"pending_start": True}, None, "home_battle", "confirming_start"),
+        ({"foreground_blocker": "covered_by:com.mumu.store"}, None, "unknown", "foreground_blocked"),
+        ({"resume_pending": True}, True, "resume", "resume"),
+        ({"resume_pending": True, "flow": {**_OUTLOOK_FLOW_ON, "auto_resume": False}}, False, "none", "auto_resume_off"),
+        ({"hold_reason": "nav_verify_failed"}, False, "none", "nav_hold"),
+        ({"scan_queued": True}, None, "unknown", "scan_queued"),
+        ({"screen": "game_stats", "retry_ok": True}, True, "retry_likely", "retry"),
+        ({"screen": "battle"}, None, "unknown", "run_in_progress"),
+        ({"screen": "game_stats", "flow": _NO_HOME}, False, "none", "auto_home_off"),
+        ({"screen": "game_stats", "flow": _NO_HOME, "tier_hold": "tier_mismatch"}, False, "none", "tier_hold"),
+        ({"next_hold": "max_runs"}, False, "none", "next_hold"),
+        ({"flow": {**_OUTLOOK_FLOW_ON, "auto_battle": False}}, False, "none", "auto_battle_off"),
+        ({"hold_reason": "preset_missing"}, None, "unknown", "holding"),
+        ({}, True, "home_battle", "home_battle"),
+        ({"screen": "unknown"}, None, "unknown", "screen_unknown"),
+    ]
+    for overrides, will_start, route, code in rows:
+        assert _outlook_row(overrides) == (will_start, route, code), overrides
+    assert len({code for *_, code in rows}) == len(rows)
+
+
+def test_run_outlook_never_says_false_from_facts_nav_has_not_judged_yet():
+    # Live battle: holds, tier and RETRY are judged at GAME STATS after the run is credited (a `then` profile may
+    # queue, a quiet window may end, the tier may be read there). Only toggles decide False mid-run.
+    assert _outlook_row({"screen": "battle", "flow": _NO_HOME, "tier_hold": "tier_mismatch"})[0] is None
+    assert _outlook_row({"screen": "battle", "next_hold": "auto_continue_off"})[0] is None
+    assert _outlook_row({"screen": "battle", "flow": {**_OUTLOOK_FLOW_ON, "auto_battle": False}})[0] is None  # RETRY on
+    no_retry_home = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    assert _outlook_row({"screen": "battle", "flow": no_retry_home})[2] == "auto_battle_off"
+    stays = {"auto_home": False, "auto_battle": True, "auto_retry": False, "auto_resume": False}
+    assert _outlook_row({"screen": "battle", "flow": stays, "next_hold": "no_start_window"})[2] == "auto_home_off"
+    # GAME STATS before the run is credited or its tier read: nav judges again on the next scan.
+    unsettled = {"screen": "game_stats", "run_settled": False}
+    assert _outlook_row({**unsettled, "flow": _NO_HOME, "tier_hold": "tier_mismatch"})[0] is None
+    assert _outlook_row({**unsettled, "flow": _NO_HOME, "next_hold": "auto_continue_off"})[0] is None
+    assert _outlook_row({**unsettled, "flow": stays, "next_hold": "auto_continue_off"})[2] == "auto_home_off"
+    # A policy hold nav stored last scan is re-derived on the next one: the current preview answers instead.
+    assert _outlook_row({"hold_reason": "no_start_window"})[0] is None
+    assert _outlook_row({"hold_reason": "no_start_window", "next_hold": "no_start_window"})[2] == "next_hold"
+
+
+def _outlook_collector(
+    tmp_path: Path, monkeypatch, flow: dict[str, bool], sim: dict[str, Any]
+) -> tuple[GemCollector, SpyTapper]:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = flow
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+
+    def fake_identify(_frame: np.ndarray) -> screens.Screen:
+        if sim["screen"] == "game_stats":
+            return _make_game_stats_screen()
+        if sim["screen"] == "home":
+            return _make_home_screen(has_resume=bool(sim.get("resume")))
+        return screens.Screen("battle", {"menu_state": "closed"}, {})
+
+    def on_tap(rec: dict[str, Any]) -> None:
+        if sim["screen"] == "game_stats" and _point_in_rect(rec["x"], rec["y"], screens.REF_STATS_DEFAULT_HOME):
+            sim["screen"] = "home"
+        else:
+            raise AssertionError(f"Unexpected tap at ({rec['x']},{rec['y']}) on {sim['screen']} ({rec['reason']})")
+
+    monkeypatch.setattr(screens, "identify", fake_identify)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    monkeypatch.setattr(
+        detectors, "read_end_stats",
+        lambda _f: run_rules.parse_end_stats("GAME STATS Wave 8996 Tier 9 Highest Wave: 9020 Killed By Scatter", "10T + 5T = 15T"),
+    )
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        profile_store=store, telemetry=Telemetry(event_log_path=tmp_path / "events.jsonl"),
+    )
+    collector.running = True
+    return collector, tapper
+
+
+def _outlook_key(collector: GemCollector) -> tuple[Any, str, str]:
+    out = collector.status()["run_outlook"]
+    return out["will_start"], out["route"], out["code"]
+
+
+def test_auto_battle_off_with_auto_home_on_never_taps_battle_and_outlook_says_why(tmp_path: Path, monkeypatch):
+    """The reported case: End Stats -> Home on, Auto Re-Battle off. The pill said Active; no battle ever starts."""
+    sim: dict[str, Any] = {"screen": "battle"}
+    collector, tapper = _outlook_collector(
+        tmp_path, monkeypatch, {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}, sim,
+    )
+
+    _tick_now(collector)
+    assert collector.navigator.current_screen == "battle"
+    assert _outlook_key(collector) == (False, "none", "auto_battle_off")
+
+    sim["screen"] = "game_stats"
+    _tick_now(collector)
+    assert sim["screen"] == "home"
+    for _ in range(3):
+        _tick_now(collector)
+
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:end_stats_home"]
+    assert collector.navigator.hold_reason is None  # never written as a nav hold
+    assert _outlook_key(collector) == (False, "none", "auto_battle_off")
+
+
+def test_outlook_reads_resume_from_the_stored_home_fact(tmp_path: Path, monkeypatch):
+    sim: dict[str, Any] = {"screen": "home", "resume": True}
+    collector, tapper = _outlook_collector(
+        tmp_path, monkeypatch, {"auto_home": True, "auto_battle": False, "auto_retry": True, "auto_resume": False}, sim,
+    )
+
+    _tick_now(collector)
+    assert tapper.calls == []
+    assert collector.navigator.resume_pending is True
+    assert _outlook_key(collector) == (False, "none", "auto_resume_off")
+
+    sim["resume"] = False
+    _tick_now(collector)
+    assert collector.navigator.resume_pending is False
