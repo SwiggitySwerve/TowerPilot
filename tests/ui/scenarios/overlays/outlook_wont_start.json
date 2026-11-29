@@ -1,0 +1,13 @@
+{
+  "status": {
+    "run_outlook": {
+      "code": "max_runs",
+      "route": "stop",
+      "text": "NO NEW RUN after this one (max runs reached)",
+      "will_start": false
+    },
+    "run_rules": {
+      "max_runs": 3
+    }
+  }
+}

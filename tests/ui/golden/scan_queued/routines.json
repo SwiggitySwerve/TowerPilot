@@ -1,0 +1,811 @@
+{
+  "attrs": {
+    "aria-label": "Routines"
+  },
+  "children": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Routines"
+          ],
+          "classes": [
+            "title"
+          ],
+          "id": "",
+          "tag": "span"
+        }
+      ],
+      "classes": [
+        "card-header"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {},
+      "children": [
+        "Rewards"
+      ],
+      "classes": [
+        "routine-group-heading",
+        "section-heading"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "aria-label": "Reward Routines"
+      },
+      "children": [
+        {
+          "attrs": {
+            "title": "Claim quests & weekly chests"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Daily Quests"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "in 9m"
+                      ],
+                      "classes": [
+                        "gem-status",
+                        "routine-chip"
+                      ],
+                      "id": "dailyRoutineMeta",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "routine-main"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "data-base-title": "Check & claim Daily Quests now",
+                        "title": "Check & claim Daily Quests now",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Run"
+                      ],
+                      "classes": [
+                        "cyan",
+                        "mini-btn"
+                      ],
+                      "id": "runDailyBtn",
+                      "tag": "button"
+                    },
+                    {
+                      "attrs": {
+                        "aria-pressed": "true",
+                        "type": "button"
+                      },
+                      "children": [
+                        "ON"
+                      ],
+                      "classes": [
+                        "flow",
+                        "on",
+                        "toggle-btn"
+                      ],
+                      "id": "autoClaimDailyBtn",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "routine-controls"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row",
+            "routine-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {
+            "title": "Claim 100/250/500/750 chests"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Guild Rewards"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "in 21m"
+                      ],
+                      "classes": [
+                        "gem-status",
+                        "routine-chip"
+                      ],
+                      "id": "guildRoutineMeta",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "routine-main"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "data-base-title": "Check & claim Guild Rewards now",
+                        "title": "Check & claim Guild Rewards now",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Run"
+                      ],
+                      "classes": [
+                        "cyan",
+                        "mini-btn"
+                      ],
+                      "id": "runGuildBtn",
+                      "tag": "button"
+                    },
+                    {
+                      "attrs": {
+                        "aria-pressed": "true",
+                        "type": "button"
+                      },
+                      "children": [
+                        "ON"
+                      ],
+                      "classes": [
+                        "flow",
+                        "on",
+                        "toggle-btn"
+                      ],
+                      "id": "autoClaimGuildBtn",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "routine-controls"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row",
+            "routine-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {
+            "title": "Claim completed event missions"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Event Missions"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "off · 30m"
+                      ],
+                      "classes": [
+                        "gem-status",
+                        "routine-chip"
+                      ],
+                      "id": "eventRoutineMeta",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "routine-main"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "data-base-title": "Check & claim Event Missions now",
+                        "title": "Check & claim Event Missions now",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Run"
+                      ],
+                      "classes": [
+                        "cyan",
+                        "mini-btn"
+                      ],
+                      "id": "runEventBtn",
+                      "tag": "button"
+                    },
+                    {
+                      "attrs": {
+                        "aria-pressed": "false",
+                        "type": "button"
+                      },
+                      "children": [
+                        "OFF"
+                      ],
+                      "classes": [
+                        "flow",
+                        "toggle-btn"
+                      ],
+                      "id": "autoClaimEventBtn",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "routine-controls"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row",
+            "routine-row"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "automation-list",
+        "gem-list"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {},
+      "children": [
+        "Data Sync"
+      ],
+      "classes": [
+        "routine-group-heading",
+        "section-heading"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "aria-label": "Sync Routines"
+      },
+      "children": [
+        {
+          "attrs": {
+            "title": "Exact timings & Coins/hr"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Battle History"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Runs synced"
+                          },
+                          "children": [
+                            "3"
+                          ],
+                          "classes": [
+                            "gem-count"
+                          ],
+                          "id": "historyCount",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "in 5m"
+                      ],
+                      "classes": [
+                        "gem-status",
+                        "routine-chip"
+                      ],
+                      "id": "historySyncMeta",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "routine-main"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "data-base-title": "Open Battle History now",
+                        "title": "Open Battle History now",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Run"
+                      ],
+                      "classes": [
+                        "cyan",
+                        "mini-btn"
+                      ],
+                      "id": "runHistoryBtn",
+                      "tag": "button"
+                    },
+                    {
+                      "attrs": {
+                        "aria-pressed": "true",
+                        "type": "button"
+                      },
+                      "children": [
+                        "ON"
+                      ],
+                      "classes": [
+                        "flow",
+                        "on",
+                        "toggle-btn"
+                      ],
+                      "id": "autoSyncHistoryBtn",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "routine-controls"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row",
+            "routine-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {
+            "title": "Unlocked cards: battle menu read or Home scan"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Card Inventory"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Unlocked"
+                          },
+                          "children": [
+                            "6/32"
+                          ],
+                          "classes": [
+                            "gem-count"
+                          ],
+                          "id": "syncCardsCount",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "scan queued"
+                      ],
+                      "classes": [
+                        "gem-status",
+                        "routine-chip"
+                      ],
+                      "id": "cardsSyncMeta",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "routine-main"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "data-base-title": "Sync card inventory now",
+                        "disabled": "",
+                        "title": "Sync card inventory now",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Run"
+                      ],
+                      "classes": [
+                        "cyan",
+                        "mini-btn"
+                      ],
+                      "id": "runCardsBtn",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "routine-controls"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row",
+            "routine-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {
+            "title": "Unlocked modules: battle menu read or Home scan"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Module Inventory"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Unlocked"
+                          },
+                          "children": [
+                            "4/28"
+                          ],
+                          "classes": [
+                            "gem-count"
+                          ],
+                          "id": "syncModulesCount",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "scan queued"
+                      ],
+                      "classes": [
+                        "gem-status",
+                        "routine-chip"
+                      ],
+                      "id": "modulesSyncMeta",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "routine-main"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "data-base-title": "Sync module inventory now",
+                        "disabled": "",
+                        "title": "Sync module inventory now",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Run"
+                      ],
+                      "classes": [
+                        "cyan",
+                        "mini-btn"
+                      ],
+                      "id": "runModulesBtn",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "routine-controls"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row",
+            "routine-row"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "automation-list",
+        "gem-list"
+      ],
+      "id": "",
+      "tag": "div"
+    }
+  ],
+  "classes": [
+    "card"
+  ],
+  "id": "",
+  "tag": "section"
+}

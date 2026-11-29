@@ -1,0 +1,974 @@
+{
+  "attrs": {
+    "aria-label": "Profile Editor Drawer"
+  },
+  "children": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Edit Profile"
+              ],
+              "classes": [
+                "title"
+              ],
+              "id": "profileDrawerTitle",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "tier-push"
+              ],
+              "classes": [
+                "version"
+              ],
+              "id": "profileDrawerIdBadge",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "header-left"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "title": "Close Profile Editor",
+                "type": "button"
+              },
+              "children": [
+                "×"
+              ],
+              "classes": [
+                "icon-btn"
+              ],
+              "id": "closeProfileDrawerBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "sidebar-header-actions"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "card-header"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "novalidate": ""
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "profName"
+                  },
+                  "children": [
+                    "Name"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "autocomplete": "off",
+                    "maxlength": "40",
+                    "placeholder": "e.g. T9 eHP Farm",
+                    "required": "",
+                    "type": "text"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "text"
+                  ],
+                  "id": "profName",
+                  "tag": "input",
+                  "value": "Tier Push"
+                }
+              ],
+              "classes": [
+                "rule-field-row",
+                "stacked"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "for": "profKind"
+                      },
+                      "children": [
+                        "Kind"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "label"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farm"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "farm"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Tier Push"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": true,
+                          "tag": "option",
+                          "value": "push"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Tournament"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "tournament"
+                        }
+                      ],
+                      "classes": [
+                        "compact-input",
+                        "select"
+                      ],
+                      "id": "profKind",
+                      "tag": "select",
+                      "value": "push"
+                    }
+                  ],
+                  "classes": [
+                    "rule-field-row",
+                    "stacked"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "for": "profPriority"
+                      },
+                      "children": [
+                        "Priority",
+                        {
+                          "attrs": {},
+                          "children": [
+                            "(1–100)"
+                          ],
+                          "classes": [
+                            "hint"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "label"
+                    },
+                    {
+                      "attrs": {
+                        "inputmode": "numeric",
+                        "max": "100",
+                        "min": "1",
+                        "step": "1",
+                        "type": "number"
+                      },
+                      "checked": false,
+                      "children": [],
+                      "classes": [
+                        "compact-input",
+                        "full",
+                        "num"
+                      ],
+                      "id": "profPriority",
+                      "tag": "input",
+                      "value": "20"
+                    }
+                  ],
+                  "classes": [
+                    "rule-field-row",
+                    "stacked"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "drawer-two-col"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Enabled"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Let the scheduler cut in with this profile"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "false",
+                    "type": "button"
+                  },
+                  "children": [
+                    "OFF"
+                  ],
+                  "classes": [
+                    "flow",
+                    "toggle-btn"
+                  ],
+                  "id": "profEnabledBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "drawer-toggle-row",
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [],
+              "classes": [
+                "drawer-divider"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "profTierMode"
+                  },
+                  "children": [
+                    "Tier Mode"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Current Tier"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "selected": false,
+                      "tag": "option",
+                      "value": "current"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Fixed Tier"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "selected": false,
+                      "tag": "option",
+                      "value": "fixed"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Highest Unlocked"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "selected": true,
+                      "tag": "option",
+                      "value": "highest_unlocked"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Ignore (Tournament)"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "selected": false,
+                      "tag": "option",
+                      "value": "ignore"
+                    }
+                  ],
+                  "classes": [
+                    "compact-input",
+                    "select"
+                  ],
+                  "id": "profTierMode",
+                  "tag": "select",
+                  "value": "highest_unlocked"
+                }
+              ],
+              "classes": [
+                "rule-field-row",
+                "stacked"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "hidden": ""
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "for": "profTierValue"
+                  },
+                  "children": [
+                    "Fixed Tier",
+                    {
+                      "attrs": {},
+                      "children": [
+                        "(1–24)"
+                      ],
+                      "classes": [
+                        "hint"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "24",
+                    "min": "1",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "num"
+                  ],
+                  "id": "profTierValue",
+                  "tag": "input",
+                  "value": "1"
+                }
+              ],
+              "classes": [
+                "rule-field-row"
+              ],
+              "id": "profTierValueRow",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "for": "profCardsPreset"
+                      },
+                      "children": [
+                        "Card Preset"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "label"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "None"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": true,
+                          "tag": "option",
+                          "value": ""
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 1"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 1"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 2"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 2"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 3"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 3"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 4"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 4"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 5"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 5"
+                        }
+                      ],
+                      "classes": [
+                        "compact-input",
+                        "select"
+                      ],
+                      "id": "profCardsPreset",
+                      "tag": "select",
+                      "value": ""
+                    }
+                  ],
+                  "classes": [
+                    "rule-field-row",
+                    "stacked"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "for": "profModulesPreset"
+                      },
+                      "children": [
+                        "Module Preset"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "label"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "None"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": true,
+                          "tag": "option",
+                          "value": ""
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 1"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 1"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Preset 2"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "Preset 2"
+                        }
+                      ],
+                      "classes": [
+                        "compact-input",
+                        "select"
+                      ],
+                      "id": "profModulesPreset",
+                      "tag": "select",
+                      "value": ""
+                    }
+                  ],
+                  "classes": [
+                    "rule-field-row",
+                    "stacked"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "drawer-two-col"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [],
+              "classes": [
+                "drawer-divider"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "for": "profMaxRuns"
+                      },
+                      "children": [
+                        "Max Runs",
+                        {
+                          "attrs": {},
+                          "children": [
+                            "(0 = ∞)"
+                          ],
+                          "classes": [
+                            "hint"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "label"
+                    },
+                    {
+                      "attrs": {
+                        "inputmode": "numeric",
+                        "max": "9999",
+                        "min": "0",
+                        "step": "1",
+                        "type": "number"
+                      },
+                      "checked": false,
+                      "children": [],
+                      "classes": [
+                        "compact-input",
+                        "full",
+                        "num"
+                      ],
+                      "id": "profMaxRuns",
+                      "tag": "input",
+                      "value": "1"
+                    }
+                  ],
+                  "classes": [
+                    "rule-field-row",
+                    "stacked"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "for": "profThen"
+                      },
+                      "children": [
+                        "Fallback Profile"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "label"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "None"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": ""
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": true,
+                          "tag": "option",
+                          "value": "farm-default"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Tournament"
+                          ],
+                          "classes": [],
+                          "id": "",
+                          "selected": false,
+                          "tag": "option",
+                          "value": "tournament"
+                        }
+                      ],
+                      "classes": [
+                        "compact-input",
+                        "select"
+                      ],
+                      "id": "profThen",
+                      "tag": "select",
+                      "value": "farm-default"
+                    }
+                  ],
+                  "classes": [
+                    "rule-field-row",
+                    "stacked"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "drawer-two-col"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Quiet Window"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Skip starting this profile during hours"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "amber",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "profQuietEnabledBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "drawer-toggle-row",
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "profQuietFrom"
+                  },
+                  "children": [
+                    "From"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "type": "time"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "time"
+                  ],
+                  "id": "profQuietFrom",
+                  "tag": "input",
+                  "value": "22:00"
+                },
+                {
+                  "attrs": {
+                    "for": "profQuietUntil"
+                  },
+                  "children": [
+                    "Until"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "type": "time"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "time"
+                  ],
+                  "id": "profQuietUntil",
+                  "tag": "input",
+                  "value": "06:30"
+                }
+              ],
+              "classes": [
+                "time-window-row"
+              ],
+              "id": "profQuietTimesRow",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "Completed: 0r"
+              ],
+              "classes": [
+                "runtime-info-box"
+              ],
+              "id": "profRuntimeInfo",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "profile-form-body"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "type": "button"
+                  },
+                  "children": [
+                    "Reset Stats"
+                  ],
+                  "classes": [
+                    "amber",
+                    "mini-btn"
+                  ],
+                  "id": "resetProfileStatsBtn",
+                  "tag": "button"
+                },
+                {
+                  "attrs": {
+                    "type": "button"
+                  },
+                  "children": [
+                    "Delete"
+                  ],
+                  "classes": [
+                    "mini-btn",
+                    "red"
+                  ],
+                  "id": "deleteProfileBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "drawer-footer-left"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "type": "submit"
+              },
+              "children": [
+                "Save"
+              ],
+              "classes": [
+                "drawer-save-btn",
+                "primary-btn"
+              ],
+              "id": "saveProfileBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "drawer-footer"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "profile-form"
+      ],
+      "id": "profileForm",
+      "tag": "form"
+    }
+  ],
+  "classes": [
+    "profile-drawer",
+    "wiki-drawer"
+  ],
+  "id": "profileDrawer",
+  "tag": "aside"
+}

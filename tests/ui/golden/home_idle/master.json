@@ -1,0 +1,494 @@
+{
+  "attrs": {
+    "aria-label": "Automation Controls"
+  },
+  "children": [
+    {
+      "attrs": {
+        "aria-pressed": "true",
+        "type": "button"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "aria-hidden": "true"
+              },
+              "children": [],
+              "classes": [
+                "power-dot"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "Gem Harvesting: ON"
+              ],
+              "classes": [
+                "harvest-label"
+              ],
+              "id": "harvestLabel",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "harvest-left"
+          ],
+          "id": "",
+          "tag": "span"
+        },
+        {
+          "attrs": {},
+          "children": [
+            "RUNNING"
+          ],
+          "classes": [
+            "harvest-badge"
+          ],
+          "id": "harvestBadge",
+          "tag": "span"
+        }
+      ],
+      "classes": [
+        "harvest-btn",
+        "on"
+      ],
+      "id": "harvestBtn",
+      "tag": "button"
+    },
+    {
+      "attrs": {
+        "aria-label": "Collection Mode"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Collection Mode"
+              ],
+              "classes": [],
+              "id": "",
+              "tag": "strong"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "OCR & vision detection"
+              ],
+              "classes": [],
+              "id": "modeHint",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "mode-title"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {
+            "aria-label": "Collection Mode",
+            "role": "group"
+          },
+          "children": [
+            {
+              "attrs": {
+                "aria-pressed": "true",
+                "data-mode": "ocr",
+                "type": "button"
+              },
+              "children": [
+                "OCR"
+              ],
+              "classes": [
+                "active"
+              ],
+              "id": "",
+              "tag": "button"
+            },
+            {
+              "attrs": {
+                "aria-pressed": "false",
+                "data-mode": "timer",
+                "type": "button"
+              },
+              "children": [
+                "Timer"
+              ],
+              "classes": [],
+              "id": "",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "seg"
+          ],
+          "id": "modeSeg",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "mode-strip"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "aria-label": "Automation Routines"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "ad",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Ad Gems"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Collected this session"
+                          },
+                          "children": [
+                            "14"
+                          ],
+                          "classes": [
+                            "gem-count"
+                          ],
+                          "id": "adCount",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "waiting (hud_obscured)"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "adStatus",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "gem-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "ad",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "adToggleBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "hidden": ""
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "for": "adTimerInput"
+                  },
+                  "children": [
+                    "Interval"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "86400",
+                    "min": "5",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "timer-input"
+                  ],
+                  "id": "adTimerInput",
+                  "tag": "input",
+                  "value": "900"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "sec"
+                  ],
+                  "classes": [
+                    "timer-unit"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "15m 00s"
+                  ],
+                  "classes": [
+                    "timer-human"
+                  ],
+                  "id": "adTimerHuman",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "timer-row"
+              ],
+              "id": "adTimerRow",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "floating",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Floating Gems"
+                          ],
+                          "classes": [
+                            "gem-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Collected this session"
+                          },
+                          "children": [
+                            "37"
+                          ],
+                          "classes": [
+                            "gem-count"
+                          ],
+                          "id": "floatingCount",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "waiting (off_battle)"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "floatingStatus",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "gem-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "floating",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "floatingToggleBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "hidden": ""
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "for": "floatingTimerInput"
+                  },
+                  "children": [
+                    "Interval"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "86400",
+                    "min": "5",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "timer-input"
+                  ],
+                  "id": "floatingTimerInput",
+                  "tag": "input",
+                  "value": "300"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "sec"
+                  ],
+                  "classes": [
+                    "timer-unit"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "5m 00s"
+                  ],
+                  "classes": [
+                    "timer-human"
+                  ],
+                  "id": "floatingTimerHuman",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "timer-row"
+              ],
+              "id": "floatingTimerRow",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "gem-row"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "automation-list",
+        "gem-list"
+      ],
+      "id": "",
+      "tag": "div"
+    }
+  ],
+  "classes": [
+    "card",
+    "master-card"
+  ],
+  "id": "",
+  "tag": "section"
+}

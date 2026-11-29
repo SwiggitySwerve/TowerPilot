@@ -1,0 +1,649 @@
+{
+  "attrs": {
+    "aria-label": "Profiles"
+  },
+  "children": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Profiles"
+          ],
+          "classes": [
+            "title"
+          ],
+          "id": "",
+          "tag": "span"
+        },
+        {
+          "attrs": {
+            "title": "Create a new profile",
+            "type": "button"
+          },
+          "children": [
+            "+ New"
+          ],
+          "classes": [
+            "cyan",
+            "mini-btn"
+          ],
+          "id": "newProfileBtn",
+          "tag": "button"
+        }
+      ],
+      "classes": [
+        "card-header"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "aria-label": "Active Profile"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "FARM"
+              ],
+              "classes": [
+                "farm",
+                "kind-pill"
+              ],
+              "id": "activeKindPill",
+              "tag": "span"
+            },
+            {
+              "attrs": {
+                "title": "Farming"
+              },
+              "children": [
+                "Farming"
+              ],
+              "classes": [
+                "active-profile-name"
+              ],
+              "id": "activeProfileName",
+              "tag": "span"
+            },
+            {
+              "attrs": {
+                "title": "battle"
+              },
+              "children": [
+                "battle"
+              ],
+              "classes": [
+                "nav-state-text"
+              ],
+              "id": "navStateText",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "profile-strip-main"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    "Auto-Continue"
+                  ],
+                  "classes": [
+                    "rule-name"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Loop the selected profile after each run"
+                  ],
+                  "classes": [
+                    "gem-status"
+                  ],
+                  "id": "autoContinueHint",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "rule-info"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "aria-pressed": "true",
+                "type": "button"
+              },
+              "children": [
+                "ON"
+              ],
+              "classes": [
+                "flow",
+                "on",
+                "toggle-btn"
+              ],
+              "id": "autoContinueBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "rule-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "title": "Up next: same (looping)"
+                  },
+                  "children": [
+                    "Up next: same (looping)"
+                  ],
+                  "classes": [],
+                  "id": "queuedProfileText",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Cancel queued profile",
+                    "hidden": "",
+                    "title": "Cancel queued profile",
+                    "type": "button"
+                  },
+                  "children": [
+                    "×"
+                  ],
+                  "classes": [
+                    "queued-cancel-btn"
+                  ],
+                  "id": "cancelQueuedBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "queued-chip"
+              ],
+              "id": "",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "queued-chip-row"
+          ],
+          "id": "queuedChipRow",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "profile-screen-strip"
+      ],
+      "id": "activeProfileStrip",
+      "tag": "div"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "FARM"
+                          ],
+                          "classes": [
+                            "farm",
+                            "kind-pill"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Farming"
+                          },
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-row-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "ACTIVE"
+                          },
+                          "children": [
+                            "ACTIVE"
+                          ],
+                          "classes": [
+                            "green",
+                            "pill"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "LOOPING"
+                          },
+                          "children": [
+                            "LOOPING"
+                          ],
+                          "classes": [
+                            "green",
+                            "pill"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-row-title"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "title": "Edit Farming",
+                            "type": "button"
+                          },
+                          "children": [
+                            "Edit"
+                          ],
+                          "classes": [
+                            "mini-btn"
+                          ],
+                          "id": "",
+                          "tag": "button"
+                        }
+                      ],
+                      "classes": [
+                        "profile-row-actions"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "profile-row-top"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "Current tier · Cards unchanged · Modules unchanged"
+                  },
+                  "children": [
+                    "Runs Current tier · Cards unchanged · Modules unchanged"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "never (loops)"
+                  },
+                  "children": [
+                    "Stops never (loops)"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "T9 W4210 · 1h 30m · 5.8T · killed by Fast"
+                  },
+                  "children": [
+                    "Last T9 W4210 · 1h 30m · 5.8T · killed by Fast"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "is-active",
+                "profile-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "PUSH"
+                          ],
+                          "classes": [
+                            "kind-pill",
+                            "push"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Tier Push"
+                          },
+                          "children": [
+                            "Tier Push"
+                          ],
+                          "classes": [
+                            "profile-row-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-row-title"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "title": "Run this profile from the next run boundary",
+                            "type": "button"
+                          },
+                          "children": [
+                            "Run next"
+                          ],
+                          "classes": [
+                            "cyan",
+                            "mini-btn"
+                          ],
+                          "id": "",
+                          "tag": "button"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Edit Tier Push",
+                            "type": "button"
+                          },
+                          "children": [
+                            "Edit"
+                          ],
+                          "classes": [
+                            "mini-btn"
+                          ],
+                          "id": "",
+                          "tag": "button"
+                        }
+                      ],
+                      "classes": [
+                        "profile-row-actions"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "profile-row-top"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "Highest unlocked · Cards unchanged · Modules unchanged"
+                  },
+                  "children": [
+                    "Runs Highest unlocked · Cards unchanged · Modules unchanged"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "on new PB or after 1 run (0/1) → then Farming · quiet 22:00–06:30"
+                  },
+                  "children": [
+                    "Stops on new PB or after 1 run (0/1) → then Farming · quiet 22:00–06:30"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "No runs yet"
+                  },
+                  "children": [
+                    "Last No runs yet"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "is-disabled",
+                "profile-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "TOURNEY"
+                          ],
+                          "classes": [
+                            "kind-pill",
+                            "tournament"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Tournament"
+                          },
+                          "children": [
+                            "Tournament"
+                          ],
+                          "classes": [
+                            "profile-row-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-row-title"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "title": "Run this profile from the next run boundary",
+                            "type": "button"
+                          },
+                          "children": [
+                            "Run next"
+                          ],
+                          "classes": [
+                            "cyan",
+                            "mini-btn"
+                          ],
+                          "id": "",
+                          "tag": "button"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Edit Tournament",
+                            "type": "button"
+                          },
+                          "children": [
+                            "Edit"
+                          ],
+                          "classes": [
+                            "mini-btn"
+                          ],
+                          "id": "",
+                          "tag": "button"
+                        }
+                      ],
+                      "classes": [
+                        "profile-row-actions"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "profile-row-top"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "Tournament bracket · Cards unchanged · Modules unchanged"
+                  },
+                  "children": [
+                    "Runs Tournament bracket · Cards unchanged · Modules unchanged"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "once per tournament or after 1 run (0/1) → then Farming · window 18:00–20:00"
+                  },
+                  "children": [
+                    "Stops once per tournament or after 1 run (0/1) → then Farming · window 18:00–20:00"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "title": "No runs yet"
+                  },
+                  "children": [
+                    "Last No runs yet"
+                  ],
+                  "classes": [
+                    "profile-row-summary"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "is-disabled",
+                "profile-row"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "profiles-grid",
+            "profiles-list"
+          ],
+          "id": "profilesList",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "sidebar-section"
+      ],
+      "id": "",
+      "tag": "div"
+    }
+  ],
+  "classes": [
+    "card"
+  ],
+  "id": "",
+  "tag": "section"
+}

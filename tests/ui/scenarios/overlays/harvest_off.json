@@ -1,0 +1,40 @@
+{
+  "status": {
+    "ad_gems": {
+      "enabled": true,
+      "next_timer_sec": 120.0,
+      "status": "watching"
+    },
+    "battle": {
+      "blocker": "foreground:com.android.chrome"
+    },
+    "floating_gems": {
+      "enabled": false,
+      "status": "off"
+    },
+    "mode": "timer",
+    "recent": [
+      {
+        "event": "ad_gem_collected",
+        "iso": "2026-01-15T11:50:00",
+        "msg": "gem a",
+        "ts": 1768477800.0
+      },
+      {
+        "event": "ad_gem_collected",
+        "iso": "2026-01-15T11:51:00",
+        "msg": "gem b",
+        "ts": 1768477860.0
+      }
+    ],
+    "run_rules": {
+      "freeze_timeout_min": 0
+    },
+    "running": false,
+    "stream": {
+      "backend": "none",
+      "error": "MuMu frame source unavailable",
+      "frame_size": null
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "status": {
+    "battle": {
+      "live_coins_per_hour_fmt": null
+    },
+    "run_flow": {
+      "auto_battle": false,
+      "auto_home": false,
+      "auto_resume": false,
+      "auto_retry": false
+    },
+    "setup_test": {
+      "active": true,
+      "detail": "Setup test: waiting for wave 5",
+      "mode": "running",
+      "phase": "arming"
+    }
+  }
+}

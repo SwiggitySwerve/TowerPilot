@@ -1,0 +1,1023 @@
+{
+  "$defs": {
+    "AdGems": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "next_timer_sec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Timer Sec"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "timer_interval_sec": {
+          "title": "Timer Interval Sec",
+          "type": "number"
+        }
+      },
+      "required": [
+        "enabled",
+        "timer_interval_sec",
+        "status",
+        "next_timer_sec",
+        "count"
+      ],
+      "title": "AdGems",
+      "type": "object"
+    },
+    "Battle": {
+      "additionalProperties": false,
+      "properties": {
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Blocker"
+        },
+        "coins_raw": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Coins Raw"
+        },
+        "elapsed_sec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Elapsed Sec"
+        },
+        "frozen": {
+          "title": "Frozen",
+          "type": "boolean"
+        },
+        "live": {
+          "title": "Live",
+          "type": "boolean"
+        },
+        "live_coins_per_hour": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Live Coins Per Hour"
+        },
+        "live_coins_per_hour_fmt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Live Coins Per Hour Fmt"
+        },
+        "menu_state": {
+          "title": "Menu State",
+          "type": "string"
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Tier"
+        },
+        "wave": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Wave"
+        }
+      },
+      "required": [
+        "live",
+        "menu_state",
+        "blocker",
+        "wave",
+        "tier",
+        "elapsed_sec",
+        "frozen",
+        "coins_raw",
+        "live_coins_per_hour",
+        "live_coins_per_hour_fmt"
+      ],
+      "title": "Battle",
+      "type": "object"
+    },
+    "BattleMenu": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "title": "Active",
+          "type": "boolean"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "history_count": {
+          "title": "History Count",
+          "type": "integer"
+        },
+        "history_synced_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "History Synced At"
+        },
+        "last_completed_at": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Last Completed At",
+          "type": "object"
+        },
+        "last_result": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Result"
+        },
+        "next_auto_sec": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Next Auto Sec",
+          "type": "object"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string"
+        },
+        "task": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Task"
+        }
+      },
+      "required": [
+        "active",
+        "task",
+        "phase",
+        "detail",
+        "error",
+        "last_result",
+        "last_completed_at",
+        "history_synced_at",
+        "history_count",
+        "next_auto_sec"
+      ],
+      "title": "BattleMenu",
+      "type": "object"
+    },
+    "FloatingGems": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "title": "Count",
+          "type": "integer"
+        },
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "next_timer_sec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Timer Sec"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "timer_interval_sec": {
+          "title": "Timer Interval Sec",
+          "type": "number"
+        }
+      },
+      "required": [
+        "enabled",
+        "timer_interval_sec",
+        "status",
+        "next_timer_sec",
+        "count"
+      ],
+      "title": "FloatingGems",
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "properties": {
+        "active_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Active Id"
+        },
+        "active_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Active Kind"
+        },
+        "active_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Active Name"
+        },
+        "auto_continue": {
+          "title": "Auto Continue",
+          "type": "boolean"
+        },
+        "done": {
+          "additionalProperties": true,
+          "title": "Done",
+          "type": "object"
+        },
+        "nav_state": {
+          "title": "Nav State",
+          "type": "string"
+        },
+        "next_hold": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Hold"
+        },
+        "next_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Id"
+        },
+        "next_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Name"
+        },
+        "next_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Source"
+        },
+        "next_wait": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Wait"
+        },
+        "queued_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Queued Id"
+        },
+        "queued_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Queued Name"
+        },
+        "screen": {
+          "title": "Screen",
+          "type": "string"
+        },
+        "verified_cards": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Verified Cards"
+        },
+        "verified_modules": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Verified Modules"
+        }
+      },
+      "required": [
+        "active_id",
+        "active_name",
+        "active_kind",
+        "queued_id",
+        "queued_name",
+        "auto_continue",
+        "next_id",
+        "next_name",
+        "next_source",
+        "next_wait",
+        "next_hold",
+        "done",
+        "screen",
+        "nav_state",
+        "verified_cards",
+        "verified_modules"
+      ],
+      "title": "Profile",
+      "type": "object"
+    },
+    "RoutineAvailability": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "context": {
+          "enum": [
+            "battle",
+            "off_battle"
+          ],
+          "title": "Context",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Message"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "harvesting_off",
+                "setup_test_active",
+                "routine_active",
+                "scan_running",
+                "battle_only",
+                "not_home"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "enum": [
+                "battle_menu",
+                "home_menu",
+                "scan"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Via"
+        }
+      },
+      "required": [
+        "context",
+        "via",
+        "available",
+        "reason",
+        "message"
+      ],
+      "title": "RoutineAvailability",
+      "type": "object"
+    },
+    "Routines": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_claim_daily": {
+          "title": "Auto Claim Daily",
+          "type": "boolean"
+        },
+        "auto_claim_event": {
+          "title": "Auto Claim Event",
+          "type": "boolean"
+        },
+        "auto_claim_guild": {
+          "title": "Auto Claim Guild",
+          "type": "boolean"
+        },
+        "auto_sync_history": {
+          "title": "Auto Sync History",
+          "type": "boolean"
+        },
+        "availability": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RoutineAvailability"
+          },
+          "title": "Availability",
+          "type": "object"
+        },
+        "daily_interval_min": {
+          "title": "Daily Interval Min",
+          "type": "integer"
+        },
+        "event_interval_min": {
+          "title": "Event Interval Min",
+          "type": "integer"
+        },
+        "guild_interval_min": {
+          "title": "Guild Interval Min",
+          "type": "integer"
+        },
+        "history_interval_min": {
+          "title": "History Interval Min",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "auto_sync_history",
+        "auto_claim_daily",
+        "auto_claim_guild",
+        "auto_claim_event",
+        "history_interval_min",
+        "daily_interval_min",
+        "guild_interval_min",
+        "event_interval_min",
+        "availability"
+      ],
+      "title": "Routines",
+      "type": "object"
+    },
+    "RunFlow": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_battle": {
+          "title": "Auto Battle",
+          "type": "boolean"
+        },
+        "auto_home": {
+          "title": "Auto Home",
+          "type": "boolean"
+        },
+        "auto_resume": {
+          "title": "Auto Resume",
+          "type": "boolean"
+        },
+        "auto_retry": {
+          "title": "Auto Retry",
+          "type": "boolean"
+        },
+        "hold_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Hold Reason"
+        },
+        "holding": {
+          "title": "Holding",
+          "type": "boolean"
+        },
+        "runs_logged": {
+          "title": "Runs Logged",
+          "type": "integer"
+        },
+        "runs_restarted": {
+          "title": "Runs Restarted",
+          "type": "integer"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "auto_home",
+        "auto_battle",
+        "auto_retry",
+        "auto_resume",
+        "status",
+        "runs_restarted",
+        "holding",
+        "hold_reason",
+        "runs_logged"
+      ],
+      "title": "RunFlow",
+      "type": "object"
+    },
+    "RunOutlook": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "route": {
+          "enum": [
+            "none",
+            "home_battle",
+            "unknown",
+            "resume",
+            "retry_likely"
+          ],
+          "title": "Route",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "will_start": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Will Start"
+        }
+      },
+      "required": [
+        "will_start",
+        "route",
+        "code",
+        "text"
+      ],
+      "title": "RunOutlook",
+      "type": "object"
+    },
+    "RunRules": {
+      "additionalProperties": false,
+      "properties": {
+        "expected_tier": {
+          "title": "Expected Tier",
+          "type": "integer"
+        },
+        "finish_and_stop": {
+          "title": "Finish And Stop",
+          "type": "boolean"
+        },
+        "freeze_timeout_min": {
+          "title": "Freeze Timeout Min",
+          "type": "integer"
+        },
+        "max_runs": {
+          "title": "Max Runs",
+          "type": "integer"
+        },
+        "no_start_enabled": {
+          "title": "No Start Enabled",
+          "type": "boolean"
+        },
+        "no_start_from": {
+          "title": "No Start From",
+          "type": "string"
+        },
+        "no_start_until": {
+          "title": "No Start Until",
+          "type": "string"
+        },
+        "notify_on_death": {
+          "title": "Notify On Death",
+          "type": "boolean"
+        },
+        "profile_name": {
+          "title": "Profile Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile_name",
+        "finish_and_stop",
+        "max_runs",
+        "expected_tier",
+        "no_start_enabled",
+        "no_start_from",
+        "no_start_until",
+        "freeze_timeout_min",
+        "notify_on_death"
+      ],
+      "title": "RunRules",
+      "type": "object"
+    },
+    "Scan": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "last_scan_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Last Scan At"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string"
+        },
+        "progress": {
+          "title": "Progress",
+          "type": "string"
+        },
+        "queued": {
+          "title": "Queued",
+          "type": "boolean"
+        },
+        "running": {
+          "title": "Running",
+          "type": "boolean"
+        },
+        "scope": {
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "running",
+        "queued",
+        "scope",
+        "phase",
+        "detail",
+        "progress",
+        "last_scan_at",
+        "error"
+      ],
+      "title": "Scan",
+      "type": "object"
+    },
+    "SetupTest": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "title": "Active",
+          "type": "boolean"
+        },
+        "detail": {
+          "title": "Detail",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "iterations_completed": {
+          "title": "Iterations Completed",
+          "type": "integer"
+        },
+        "max_wave": {
+          "title": "Max Wave",
+          "type": "integer"
+        },
+        "mode": {
+          "title": "Mode",
+          "type": "string"
+        },
+        "phase": {
+          "title": "Phase",
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "mode",
+        "phase",
+        "max_wave",
+        "detail",
+        "error",
+        "iterations_completed"
+      ],
+      "title": "SetupTest",
+      "type": "object"
+    },
+    "Stream": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "title": "Backend",
+          "type": "string"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Error"
+        },
+        "frame_size": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Frame Size",
+          "type": "array"
+        }
+      },
+      "required": [
+        "backend",
+        "frame_size",
+        "error"
+      ],
+      "title": "Stream",
+      "type": "object"
+    },
+    "Telemetry": {
+      "additionalProperties": false,
+      "properties": {
+        "all_time_gems": {
+          "title": "All Time Gems",
+          "type": "integer"
+        },
+        "all_time_runs": {
+          "title": "All Time Runs",
+          "type": "integer"
+        },
+        "iteration_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Iteration Id"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "iteration_id",
+        "all_time_gems",
+        "all_time_runs"
+      ],
+      "title": "Telemetry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "ad_gems": {
+      "$ref": "#/$defs/AdGems"
+    },
+    "battle": {
+      "$ref": "#/$defs/Battle"
+    },
+    "battle_menu": {
+      "$ref": "#/$defs/BattleMenu"
+    },
+    "floating_gems": {
+      "$ref": "#/$defs/FloatingGems"
+    },
+    "mode": {
+      "title": "Mode",
+      "type": "string"
+    },
+    "profile": {
+      "$ref": "#/$defs/Profile"
+    },
+    "recent": {
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Recent",
+      "type": "array"
+    },
+    "routines": {
+      "$ref": "#/$defs/Routines"
+    },
+    "run_flow": {
+      "$ref": "#/$defs/RunFlow"
+    },
+    "run_outlook": {
+      "$ref": "#/$defs/RunOutlook"
+    },
+    "run_rules": {
+      "$ref": "#/$defs/RunRules"
+    },
+    "running": {
+      "title": "Running",
+      "type": "boolean"
+    },
+    "scan": {
+      "$ref": "#/$defs/Scan"
+    },
+    "setup_test": {
+      "$ref": "#/$defs/SetupTest"
+    },
+    "stream": {
+      "$ref": "#/$defs/Stream"
+    },
+    "telemetry": {
+      "$ref": "#/$defs/Telemetry"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "version",
+    "running",
+    "mode",
+    "ad_gems",
+    "floating_gems",
+    "run_flow",
+    "run_rules",
+    "profile",
+    "telemetry",
+    "stream",
+    "battle",
+    "scan",
+    "setup_test",
+    "routines",
+    "battle_menu",
+    "run_outlook",
+    "recent"
+  ],
+  "title": "StatusModel",
+  "type": "object"
+}

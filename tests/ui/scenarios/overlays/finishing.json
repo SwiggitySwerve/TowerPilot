@@ -1,0 +1,9 @@
+{
+  "status": {
+    "run_outlook": null,
+    "run_rules": {
+      "finish_and_stop": true,
+      "no_start_enabled": true
+    }
+  }
+}

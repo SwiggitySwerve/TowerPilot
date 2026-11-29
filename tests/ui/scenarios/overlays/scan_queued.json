@@ -1,0 +1,9 @@
+{
+  "status": {
+    "scan": {
+      "detail": "Scan queued: waiting for the next battle boundary",
+      "phase": "queued",
+      "queued": true
+    }
+  }
+}
