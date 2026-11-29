@@ -175,6 +175,7 @@
     }
 
     .workspace-col.workspace-auto {
+      position: static;
       height: auto;
     }
 

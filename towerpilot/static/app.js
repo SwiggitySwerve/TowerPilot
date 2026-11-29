@@ -892,7 +892,7 @@ function renderLedger(payload) {
   const runs = Array.isArray(payload && payload.runs) ? payload.runs : [];
 
   const shown = Math.min(ledgerShown, runs.length);
-  $("ledgerCount").textContent = runs.length > shown ? `${shown} of ${runs.length}` : String(runs.length);
+  $("ledgerCount").textContent = runs.length > 0 ? `${shown} of ${runs.length}` : "0";
   const moreBtn = $("ledgerMoreBtn");
   moreBtn.hidden = runs.length <= shown;
   moreBtn.textContent = `Show more runs (${runs.length - shown} left)`;
@@ -2628,8 +2628,17 @@ document.addEventListener("keydown", (e) => {
 // Loadout & Battle Menu routine bindings
 $("loadoutPrimaryBtn").addEventListener("click", triggerLoadoutPrimaryAction);
 $("ledgerMoreBtn").addEventListener("click", () => {
+  const firstNew = Math.min(ledgerShown, (lastRunsPayload && lastRunsPayload.runs || []).length);
   ledgerShown += LEDGER_STEP;
   if (lastRunsPayload) renderLedger(lastRunsPayload);
+  if ($("ledgerMoreBtn").hidden) {
+    // The button vanished with the last batch: keep keyboard focus on the first newly revealed run
+    const item = $("runLedgerList").children[firstNew];
+    if (item) {
+      item.tabIndex = -1;
+      item.focus();
+    }
+  }
 });
 $("cancelScanBtn").addEventListener("click", cancelInventoryScan);
 $("runHistoryBtn").addEventListener("click", () => runBattleMenuRoutine("history", "Battle History sync"));
