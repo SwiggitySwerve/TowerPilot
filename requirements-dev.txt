@@ -1,2 +1,6 @@
 -r requirements.txt
 pytest>=8.0
+hypothesis>=6
+time-machine>=2
+pytest-playwright>=0.5
+pyflakes>=3
