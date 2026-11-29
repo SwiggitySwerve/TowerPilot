@@ -852,38 +852,64 @@ def test_fable_safety_and_contract_regressions(tmp_path: Path, monkeypatch):
 
 _OUTLOOK_FLOW_ON = {"auto_home": True, "auto_battle": True, "auto_retry": True, "auto_resume": True}
 _OUTLOOK_BASE: dict[str, Any] = {
-    "running": True, "flow": _OUTLOOK_FLOW_ON, "screen": "battle", "resume_pending": False,
-    "hold_reason": None, "pending_start": False, "pending_action": None, "next_hold": None,
-    "tier_hold": None, "retry_ok": False, "foreground_blocker": None, "scan_queued": False,
+    "running": True, "flow": _OUTLOOK_FLOW_ON, "screen": "home", "resume_pending": False,
+    "hold_reason": None, "pending_start": False, "next_hold": None,
+    "tier_hold": None, "retry_ok": False, "run_settled": True, "foreground_blocker": None, "scan_queued": False,
 }
+_NO_HOME = {**_OUTLOOK_FLOW_ON, "auto_home": False}
+
+
+def _outlook_row(overrides: dict[str, Any]) -> tuple[Any, str, str]:
+    from towerpilot.nav import run_outlook
+
+    out = run_outlook(**{**_OUTLOOK_BASE, **overrides})
+    assert isinstance(out["text"], str) and out["text"], out
+    return out["will_start"], out["route"], out["code"]
 
 
 def test_run_outlook_table_one_row_per_code():
-    from towerpilot.nav import run_outlook
-
     rows = [
         ({"running": False}, False, "none", "harvest_off"),
         ({"flow": {}}, False, "none", "flow_off"),
         ({"pending_start": True}, None, "home_battle", "confirming_start"),
         ({"foreground_blocker": "covered_by:com.mumu.store"}, None, "unknown", "foreground_blocked"),
-        ({"screen": "home", "resume_pending": True}, True, "resume", "resume"),
-        ({"screen": "home", "resume_pending": True, "flow": {**_OUTLOOK_FLOW_ON, "auto_resume": False}}, False, "none", "auto_resume_off"),
-        ({"screen": "home", "hold_reason": "nav_verify_failed"}, False, "none", "nav_hold"),
-        ({"screen": "home", "pending_action": "home_battle"}, True, "home_battle", "start_scheduled"),
+        ({"resume_pending": True}, True, "resume", "resume"),
+        ({"resume_pending": True, "flow": {**_OUTLOOK_FLOW_ON, "auto_resume": False}}, False, "none", "auto_resume_off"),
+        ({"hold_reason": "nav_verify_failed"}, False, "none", "nav_hold"),
         ({"scan_queued": True}, None, "unknown", "scan_queued"),
-        ({"retry_ok": True}, True, "retry_likely", "retry"),
-        ({"flow": {**_OUTLOOK_FLOW_ON, "auto_home": False}}, False, "none", "auto_home_off"),
-        ({"flow": {**_OUTLOOK_FLOW_ON, "auto_home": False}, "tier_hold": "tier_mismatch"}, False, "none", "tier_hold"),
-        ({"screen": "home", "next_hold": "max_runs"}, False, "none", "next_hold"),
+        ({"screen": "game_stats", "retry_ok": True}, True, "retry_likely", "retry"),
+        ({"screen": "battle"}, None, "unknown", "run_in_progress"),
+        ({"screen": "game_stats", "flow": _NO_HOME}, False, "none", "auto_home_off"),
+        ({"screen": "game_stats", "flow": _NO_HOME, "tier_hold": "tier_mismatch"}, False, "none", "tier_hold"),
+        ({"next_hold": "max_runs"}, False, "none", "next_hold"),
         ({"flow": {**_OUTLOOK_FLOW_ON, "auto_battle": False}}, False, "none", "auto_battle_off"),
+        ({"hold_reason": "preset_missing"}, None, "unknown", "holding"),
         ({}, True, "home_battle", "home_battle"),
         ({"screen": "unknown"}, None, "unknown", "screen_unknown"),
     ]
     for overrides, will_start, route, code in rows:
-        out = run_outlook(**{**_OUTLOOK_BASE, **overrides})
-        assert (out["will_start"], out["route"], out["code"]) == (will_start, route, code), overrides
-        assert isinstance(out["text"], str) and out["text"], code
+        assert _outlook_row(overrides) == (will_start, route, code), overrides
     assert len({code for *_, code in rows}) == len(rows)
+
+
+def test_run_outlook_never_says_false_from_facts_nav_has_not_judged_yet():
+    # Live battle: holds, tier and RETRY are judged at GAME STATS after the run is credited (a `then` profile may
+    # queue, a quiet window may end, the tier may be read there). Only toggles decide False mid-run.
+    assert _outlook_row({"screen": "battle", "flow": _NO_HOME, "tier_hold": "tier_mismatch"})[0] is None
+    assert _outlook_row({"screen": "battle", "next_hold": "auto_continue_off"})[0] is None
+    assert _outlook_row({"screen": "battle", "flow": {**_OUTLOOK_FLOW_ON, "auto_battle": False}})[0] is None  # RETRY on
+    no_retry_home = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    assert _outlook_row({"screen": "battle", "flow": no_retry_home})[2] == "auto_battle_off"
+    stays = {"auto_home": False, "auto_battle": True, "auto_retry": False, "auto_resume": False}
+    assert _outlook_row({"screen": "battle", "flow": stays, "next_hold": "no_start_window"})[2] == "auto_home_off"
+    # GAME STATS before the run is credited or its tier read: nav judges again on the next scan.
+    unsettled = {"screen": "game_stats", "run_settled": False}
+    assert _outlook_row({**unsettled, "flow": _NO_HOME, "tier_hold": "tier_mismatch"})[0] is None
+    assert _outlook_row({**unsettled, "flow": _NO_HOME, "next_hold": "auto_continue_off"})[0] is None
+    assert _outlook_row({**unsettled, "flow": stays, "next_hold": "auto_continue_off"})[2] == "auto_home_off"
+    # A policy hold nav stored last scan is re-derived on the next one: the current preview answers instead.
+    assert _outlook_row({"hold_reason": "no_start_window"})[0] is None
+    assert _outlook_row({"hold_reason": "no_start_window", "next_hold": "no_start_window"})[2] == "next_hold"
 
 
 def _outlook_collector(

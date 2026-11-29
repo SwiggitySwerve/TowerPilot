@@ -2367,6 +2367,7 @@ function render(data) {
   const resumeBtn = $("resumeHoldBtn");
   const outlook = data.run_outlook || {};
   $("sidebarStatePill").title = "";
+  // Precedence: a nav hold keeps its own label and Resume control, and Frozen (an alarm) outranks the outlook.
   if (holding) {
     setPill($("sidebarStatePill"), "Holding", "amber");
     $("holdBannerText").textContent = flow.status ? String(flow.status) : "Holding at Home";

@@ -2103,8 +2103,8 @@ class GemCollector:
                 "run_outlook": run_outlook(
                     running=self.running, flow=flow_cfg, screen=screen_name, resume_pending=self._nav.resume_pending,
                     hold_reason=self._nav.hold_reason, pending_start=bool(self._nav.pending_start_ids),
-                    pending_action=self._nav.pending_action[0] if self._nav.pending_action else None,
                     next_hold=nxt["hold"], tier_hold=tier_hold, retry_ok=retry_ok,
+                    run_settled=self._stats_logged_for_run and self.current_tier is not None,
                     foreground_blocker=blocker, scan_queued=self._scanner.queued,
                 ),
                 "recent": self._telemetry.recent(limit=20),

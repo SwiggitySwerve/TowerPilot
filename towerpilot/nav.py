@@ -70,18 +70,17 @@ def _preset_target_name(screen_name: str, preset_label: str | None) -> str | Non
     return None
 
 
-_START_ROUTES = {"home_battle": "home_battle", "end_stats_retry": "retry_likely", "home_resume": "resume"}
-
-
 def run_outlook(
     *, running: bool, flow: dict[str, Any], screen: str, resume_pending: bool, hold_reason: str | None,
-    pending_start: bool, pending_action: str | None, next_hold: str | None, tier_hold: str | None,
-    retry_ok: bool, foreground_blocker: str | None, scan_queued: bool,
+    pending_start: bool, next_hold: str | None, tier_hold: str | None,
+    retry_ok: bool, run_settled: bool, foreground_blocker: str | None, scan_queued: bool,
 ) -> dict[str, Any]:
     """Pure status-time answer to "will a battle start after this run, and if not, why".
 
     `will_start` is False only where `step` refuses for the same toggle, stored fact or hold function result;
-    anything nav would decide from a frame it has not seen yet is None (unknown), never False.
+    anything nav would decide from a frame it has not seen yet is None (unknown), never False. Until the run is
+    settled (credited from GAME STATS with its tier read) that means toggles only: nav re-judges holds, tier and
+    RETRY on every GAME STATS scan, and crediting can queue a `then` profile.
     """
     auto_home, auto_battle = bool(flow.get("auto_home")), bool(flow.get("auto_battle"))
     auto_retry, auto_resume = bool(flow.get("auto_retry")), bool(flow.get("auto_resume"))
@@ -101,21 +100,18 @@ def run_outlook(
         if auto_resume:
             return out(True, "resume", "resume", "RESUME next")
         return out(False, "none", "auto_resume_off", "RESUME is showing and Crash Auto-Resume is off")
-    if hold_reason:
+    if hold_reason in _HARD_NAV_HOLDS:
         return out(False, "none", "nav_hold", f"Holding ({hold_reason})")
-    if pending_action in _START_ROUTES and not scan_queued and not next_hold and (
-        (pending_action == "home_battle" and auto_battle)
-        or (pending_action == "end_stats_retry" and auto_retry)
-        or (pending_action == "home_resume" and auto_resume)
-    ):
-        return out(True, _START_ROUTES[pending_action], "start_scheduled", "Start tap scheduled")
     if scan_queued:
         return out(None, "unknown", "scan_queued", "Inventory scan first")
+    in_run = screen == "battle" or not run_settled
     if screen in ("battle", "game_stats"):
         if auto_retry and retry_ok:
             return out(True, "retry_likely", "retry", "RETRY after this run")
+        if in_run and (auto_retry or (auto_home and auto_battle)):
+            return out(None, "unknown", "run_in_progress", "Decided when this run ends")
         if not auto_home:
-            if next_hold:
+            if next_hold and not in_run:
                 return out(False, "none", "next_hold", f"No new battle after this run: next run holds ({next_hold})")
             if auto_retry and tier_hold:
                 return out(False, "none", "tier_hold", f"No new battle after this run: {tier_hold}")
@@ -126,6 +122,8 @@ def run_outlook(
         return out(False, "none", "auto_battle_off", "No new battle after this run: Auto Re-Battle is off")
     if next_hold:
         return out(False, "none", "next_hold", f"No new battle after this run: next run holds ({next_hold})")
+    if hold_reason:  # a hold nav re-derives every scan (preset missing, no path, ...): not decided here
+        return out(None, "unknown", "holding", f"Holding ({hold_reason})")
     return out(True, "home_battle", "home_battle", "BATTLE from Home after this run")
 
 
