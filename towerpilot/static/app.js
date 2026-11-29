@@ -2330,8 +2330,8 @@ function render(data) {
   const hBase = hCount > 0 ? `${hCount} runs` : "No runs yet";
   if (routinesCfg.auto_sync_history) {
     $("historySyncMeta").textContent = (hNext !== null && hNext !== undefined)
-      ? `${hBase} \u00b7 next in ${fmtDuration(hNext)} (every ${routinesCfg.history_interval_min || 60}m)`
-      : `${hBase} \u00b7 waits for battle (every ${routinesCfg.history_interval_min || 60}m)`;
+      ? `${hBase} \u00b7 next ${fmtDuration(hNext)}`
+      : `${hBase} \u00b7 waiting`;
   } else {
     $("historySyncMeta").textContent = hBase;
   }
@@ -2339,28 +2339,28 @@ function render(data) {
   const dNext = nextAuto.daily_quests;
   if (routinesCfg.auto_claim_daily) {
     $("dailyRoutineMeta").textContent = (dNext !== null && dNext !== undefined)
-      ? `Next in ${fmtDuration(dNext)} (every ${routinesCfg.daily_interval_min || 30}m)`
-      : `Waits for battle (every ${routinesCfg.daily_interval_min || 30}m)`;
+      ? `next ${fmtDuration(dNext)}`
+      : `waiting \u00b7 ${routinesCfg.daily_interval_min || 30}m`;
   } else {
-    $("dailyRoutineMeta").textContent = `Every ${routinesCfg.daily_interval_min || 30}m when ON`;
+    $("dailyRoutineMeta").textContent = `off \u00b7 ${routinesCfg.daily_interval_min || 30}m`;
   }
 
   const gNext = nextAuto.guild_rewards;
   if (routinesCfg.auto_claim_guild) {
     $("guildRoutineMeta").textContent = (gNext !== null && gNext !== undefined)
-      ? `Next in ${fmtDuration(gNext)} (every ${routinesCfg.guild_interval_min || 60}m)`
-      : `Waits for battle (every ${routinesCfg.guild_interval_min || 60}m)`;
+      ? `next ${fmtDuration(gNext)}`
+      : `waiting \u00b7 ${routinesCfg.guild_interval_min || 60}m`;
   } else {
-    $("guildRoutineMeta").textContent = `Every ${routinesCfg.guild_interval_min || 60}m when ON`;
+    $("guildRoutineMeta").textContent = `off \u00b7 ${routinesCfg.guild_interval_min || 60}m`;
   }
 
   const eNext = nextAuto.event_missions;
   if (routinesCfg.auto_claim_event) {
     $("eventRoutineMeta").textContent = (eNext !== null && eNext !== undefined)
-      ? `Next in ${fmtDuration(eNext)} (every ${routinesCfg.event_interval_min || 30}m)`
-      : `Waits for battle (every ${routinesCfg.event_interval_min || 30}m)`;
+      ? `next ${fmtDuration(eNext)}`
+      : `waiting \u00b7 ${routinesCfg.event_interval_min || 30}m`;
   } else {
-    $("eventRoutineMeta").textContent = `Every ${routinesCfg.event_interval_min || 30}m when ON`;
+    $("eventRoutineMeta").textContent = `off \u00b7 ${routinesCfg.event_interval_min || 30}m`;
   }
 
   // Run buttons follow the server's per-context availability (battle-only routines grey out off-battle)
@@ -2385,8 +2385,8 @@ function render(data) {
   for (const [metaId, task] of [["cardsSyncMeta", "cards"], ["modulesSyncMeta", "modules"]]) {
     const avail = availability[task] || {};
     $(metaId).textContent = scanBusy
-      ? (lastScanState.running ? "Home scan running" : "Home scan queued")
-      : avail.via === "scan" ? "Scans from Home" : avail.via === "battle_menu" ? "Reads from the battle menu" : "Battle menu read or Home scan";
+      ? (lastScanState.running ? "scanning" : "scan queued")
+      : avail.via === "scan" ? "Home scan" : avail.via === "battle_menu" ? "battle menu" : "menu or Home";
   }
   updateLoadoutPrimaryBtn();
   if (lastBattleMenuActive && !bmActive) {

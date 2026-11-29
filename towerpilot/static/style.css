@@ -969,6 +969,10 @@
       padding: 8px 14px;
     }
 
+    .routine-row .gem-top {
+      min-height: 33px;
+    }
+
     .routine-group-heading {
       padding: 8px 14px 2px;
     }
