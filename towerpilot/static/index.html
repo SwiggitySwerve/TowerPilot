@@ -72,7 +72,7 @@
 
       <!-- Column 2: Three Balanced Control Cards (Automation, Profiles, Run Flow) -->
       <div class="controls controls-col">
-        <!-- Card 1: Master Harvesting & Uniform 5-Row Automation -->
+        <!-- Card 1: Gem Harvesting -->
         <section class="card master-card" aria-label="Automation Controls">
           <button id="harvestBtn" class="harvest-btn" type="button" aria-pressed="false">
             <span class="harvest-left">
@@ -134,25 +134,16 @@
                 <span id="floatingTimerHuman" class="timer-human"></span>
               </div>
             </div>
+          </div>
+        </section>
 
-            <!-- 3. Sync History -->
-            <div class="gem-row routine-row">
-              <div class="gem-top">
-                <div class="gem-info">
-                  <div class="gem-name-line">
-                    <span class="gem-dot flow" aria-hidden="true"></span>
-                    <span class="gem-name">Sync History</span>
-                  </div>
-                  <div id="historySyncMeta" class="gem-status">Exact timings &amp; Coins/hr</div>
-                </div>
-                <div class="routine-controls">
-                  <button id="runHistoryBtn" class="mini-btn cyan" type="button" title="Open Battle History now">Run</button>
-                  <button id="autoSyncHistoryBtn" class="toggle-btn flow" type="button" aria-pressed="false">OFF</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 4. Daily Quests -->
+        <!-- Card 2: Rewards (free claims) -->
+        <section class="card" aria-label="Rewards">
+          <div class="card-header">
+            <span class="title">Rewards</span>
+          </div>
+          <div class="gem-list automation-list" aria-label="Reward Routines">
+            <!-- Daily Quests -->
             <div class="gem-row routine-row">
               <div class="gem-top">
                 <div class="gem-info">
@@ -169,7 +160,7 @@
               </div>
             </div>
 
-            <!-- 5. Guild Rewards -->
+            <!-- Guild Rewards -->
             <div class="gem-row routine-row">
               <div class="gem-top">
                 <div class="gem-info">
@@ -186,7 +177,7 @@
               </div>
             </div>
 
-            <!-- 6. Event Missions -->
+            <!-- Event Missions -->
             <div class="gem-row routine-row">
               <div class="gem-top">
                 <div class="gem-info">
@@ -205,7 +196,66 @@
           </div>
         </section>
 
-        <!-- Card 2: Profiles -->
+        <!-- Card 3: Data Sync (history & inventory reads) -->
+        <section class="card" aria-label="Data Sync">
+          <div class="card-header">
+            <span class="title">Data Sync</span>
+          </div>
+          <div class="gem-list automation-list" aria-label="Sync Routines">
+            <!-- Battle History -->
+            <div class="gem-row routine-row">
+              <div class="gem-top">
+                <div class="gem-info">
+                  <div class="gem-name-line">
+                    <span class="gem-dot flow" aria-hidden="true"></span>
+                    <span class="gem-name">Battle History</span>
+                  </div>
+                  <div id="historySyncMeta" class="gem-status">Exact timings &amp; Coins/hr</div>
+                </div>
+                <div class="routine-controls">
+                  <button id="runHistoryBtn" class="mini-btn cyan" type="button" title="Open Battle History now">Run</button>
+                  <button id="autoSyncHistoryBtn" class="toggle-btn flow" type="button" aria-pressed="false">OFF</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card Inventory -->
+            <div class="gem-row routine-row">
+              <div class="gem-top">
+                <div class="gem-info">
+                  <div class="gem-name-line">
+                    <span class="gem-dot flow" aria-hidden="true"></span>
+                    <span class="gem-name">Card Inventory</span>
+                    <span id="syncCardsCount" class="gem-count" title="Unlocked">0/32</span>
+                  </div>
+                  <div id="cardsSyncMeta" class="gem-status">Battle menu read or Home scan</div>
+                </div>
+                <div class="routine-controls">
+                  <button id="runCardsBtn" class="mini-btn cyan" type="button" title="Sync card inventory now">Run</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Module Inventory -->
+            <div class="gem-row routine-row">
+              <div class="gem-top">
+                <div class="gem-info">
+                  <div class="gem-name-line">
+                    <span class="gem-dot flow" aria-hidden="true"></span>
+                    <span class="gem-name">Module Inventory</span>
+                    <span id="syncModulesCount" class="gem-count" title="Unlocked">0/28</span>
+                  </div>
+                  <div id="modulesSyncMeta" class="gem-status">Battle menu read or Home scan</div>
+                </div>
+                <div class="routine-controls">
+                  <button id="runModulesBtn" class="mini-btn cyan" type="button" title="Sync module inventory now">Run</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Card 4: Profiles -->
         <section class="card" aria-label="Profiles">
           <div class="card-header">
             <span class="title">Profiles</span>
@@ -231,7 +281,7 @@
           </div>
         </section>
 
-        <!-- Card 3: Run Flow (4 Core Toggles Always Visible + Collapsible Guards) -->
+        <!-- Card 5: Run Flow (4 Core Toggles Always Visible + Collapsible Guards) -->
         <section class="card" aria-label="Run Flow and Guards">
           <div class="card-header">
             <span class="title">Run Flow</span>
