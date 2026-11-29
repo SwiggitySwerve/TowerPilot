@@ -163,6 +163,7 @@ def test_status_availability_matches_the_context(ctx, monkeypatch):
     }
 
     frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name="home"))
     avail = client.get("/api/status").get_json()["routines"]["availability"]
     for task in ("event_missions", "guild_rewards"):
         assert avail[task] == {"context": "off_battle", "via": "home_menu", "available": True, "reason": None, "message": None}
@@ -183,6 +184,20 @@ def test_off_battle_event_and_guild_start_from_a_confirmed_home(ctx, monkeypatch
     assert body["routine"]["context"] == "off_battle" and body["routine"]["via"] == "home_menu"
     assert body["battle_menu"]["active"] is True and body["battle_menu"]["task"] == task
     assert collector.battle_menu.entry == "home"
+
+
+@pytest.mark.parametrize("screen_name", ["game_stats", "unknown"])
+def test_s7_status_and_dispatch_share_the_home_decision(ctx, monkeypatch, screen_name):
+    """Sol S7: on GAME STATS the status used to enable Event / Guild Run while the endpoint refused it."""
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=screen_name))
+    avail = client.get("/api/status").get_json()["routines"]["availability"]
+    for task in ("event_missions", "guild_rewards"):
+        assert avail[task]["available"] is False and avail[task]["reason"] == "not_home"
+        res = client.post("/api/routines", json={"action": "run", "task": task})
+        assert res.status_code == 409 and res.get_json()["routine"]["reason"] == avail[task]["reason"]
+    assert avail["cards"]["available"] is True  # the scan path still queues off Home
 
 
 @pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])

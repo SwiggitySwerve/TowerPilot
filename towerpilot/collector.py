@@ -26,7 +26,7 @@ from towerpilot.battle_menu import (
     BattleMenuRoutine,
 )
 from towerpilot.capture import CaptureError, FrameSource
-from towerpilot.input import TapRefused, Tapper
+from towerpilot.input import TAP_JITTER_PX, TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
 from towerpilot.nav import MenuNavigator, VerifiedTapContext
 from towerpilot.profiles import ProfileStore
@@ -35,7 +35,7 @@ from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import DEFAULT_EVENT_LOG_PATH, Telemetry, recover_open_run
 
 # Built-in humanization & geometry defaults (kept out of config bloat)
-_TAP_JITTER_PX = 5
+_TAP_JITTER_PX = TAP_JITTER_PX
 _TAP_PRESS_MS = (65, 130)
 _TAP_MAX_PER_SEC = 3.0
 
@@ -301,6 +301,8 @@ class GemCollector:
             "event_missions": now_mono + 150.0,
         }
         self._home_auto_check_at: float = 0.0
+        self._avail_home: bool = False
+        self._avail_home_at: float = -math.inf
 
         self._reset_timers(now_mono)
 
@@ -390,8 +392,13 @@ class GemCollector:
             return None
         return frame
 
-    def _routine_decision(self, task: str, on_battle_hud: bool) -> dict[str, Any]:
-        """Which path `task` takes given whether the battle HUD is on screen (no side effects)."""
+    def _routine_decision(
+        self, task: str, on_battle_hud: bool, on_home: Callable[[], bool] | None = None
+    ) -> dict[str, Any]:
+        """Which path `task` takes given whether the battle HUD is on screen (no input).
+
+        `on_home` decides Home eligibility for a `home_menu` path; it runs only when that is the last question.
+        """
         paths = ROUTINE_PATHS.get(task)
         if paths is None:
             raise ValueError(f"task must be one of {tuple(ROUTINE_PATHS)}")
@@ -408,24 +415,43 @@ class GemCollector:
             reason = "scan_running"
         elif via is None:
             reason = "battle_only"
+        elif via == "home_menu" and on_home is not None and not on_home():
+            reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
         message = None
         if reason is not None:
             message = _ROUTINE_REFUSALS[reason].format(label=task.replace("_", " ").title())
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
+
+    @staticmethod
+    def _home_confirmed(frame: np.ndarray) -> bool:
+        """Home eligibility for the Home rail routines, shared by status, manual runs and auto runs."""
+        try:
+            return screens.identify(frame).name == "home"
+        except Exception:
+            return False
 
     def routine_availability(self) -> dict[str, dict[str, Any]]:
         """Advisory per-task availability from the latest preview (a run request re-decides on a fresh frame)."""
         with self._lock:
             preview = getattr(self._frames, "last_frame", None)
             on_hud = preview is not None and detectors.menu_toggle_visible(preview)
-            return {task: self._routine_decision(task, on_hud) for task in ROUTINE_PATHS}
+
+            def on_home() -> bool:  # identify() is OCR and status is polled every second: reuse a recent answer
+                now = time.monotonic()
+                if now - self._avail_home_at >= _HOME_AUTO_CHECK_SEC:
+                    self._avail_home = preview is not None and self._home_confirmed(preview)
+                    self._avail_home_at = now
+                return self._avail_home
+
+            return {task: self._routine_decision(task, on_hud, on_home) for task in ROUTINE_PATHS}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
         """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
         with self._lock:
             frame = self._fresh_frame()
             on_hud = frame is not None and detectors.menu_toggle_visible(frame)
-            dec = {"task": task, **self._routine_decision(task, on_hud)}
+            # The same Home decision as status, made fresh on this frame before any input
+            dec = {"task": task, **self._routine_decision(task, on_hud, lambda: frame is not None and self._home_confirmed(frame))}
             label = task.replace("_", " ").title()
             if dec["reason"] is not None:
                 return {**dec, "outcome": "refused"}
@@ -433,10 +459,6 @@ class GemCollector:
                 self._battle_menu.start(task, battle_live=True, trigger=trigger)
                 return {**dec, "outcome": "started", "message": f"Started {label} (battle side menu)"}
             if dec["via"] == "home_menu":
-                # Off-battle is not proof of Home: only a confirmed Home may open the rail entry
-                if frame is None or screens.identify(frame).name != "home":
-                    message = _ROUTINE_REFUSALS["not_home"].format(label=label)
-                    return {**dec, "available": False, "reason": "not_home", "message": message, "outcome": "refused"}
                 self._battle_menu.start(task, battle_live=False, trigger=trigger, entry="home")
                 return {**dec, "outcome": "started", "message": f"Started {label} (Home)"}
             scan = self._queue_scan_until_home(task, frame)
@@ -1355,35 +1377,18 @@ class GemCollector:
             or self._setup_tester.active
             or self._scanner.running
             or self._scanner.queued
-            or self._nav.pending_action is not None
+            or self._nav.owns_screen()
             or self._home_ad_due_at is not None
             or self._home_ad_verify_at is not None
             or now < self._home_auto_check_at
         ):
             return
-        due = next(
-            (
-                (task, interval_sec)
-                for task, enabled, interval_sec in self._auto_schedule()
-                if enabled and task in HOME_ENTRY_TASKS and now >= self._auto_routine_next_at.get(task, 0.0)
-            ),
-            None,
-        )
-        if due is None:
-            return
-        self._home_auto_check_at = now + _HOME_AUTO_CHECK_SEC  # identify() is OCR: not every tick off Home
-        try:
-            on_home = screens.identify(frame).name == "home"
-        except Exception:
-            on_home = False
-        if not on_home:
-            return
-        task, interval_sec = due
-        try:
-            self._battle_menu.start(task, battle_live=False, trigger="auto", entry="home")
-            self._auto_routine_next_at[task] = now + interval_sec
-        except Exception:
-            self._auto_routine_next_at[task] = now + 30.0
+
+        def on_home() -> bool:
+            self._home_auto_check_at = now + _HOME_AUTO_CHECK_SEC  # identify() is OCR: not every tick off Home
+            return self._home_confirmed(frame)
+
+        self._start_due_auto_routine(now, entry="home", admit=on_home)
 
     def _step_auto_routines(self, now: float) -> None:
         """Periodically trigger auto-enabled Battle Menu routines when battle is live and calm."""
@@ -1397,18 +1402,24 @@ class GemCollector:
             or self._scanner.running
         ):
             return
+        self._start_due_auto_routine(now, entry="battle")
+
+    def _start_due_auto_routine(self, now: float, *, entry: str, admit: Callable[[], bool] | None = None) -> None:
+        """Start the first due auto routine this context can run; `admit` is checked only once one is due."""
         for task, enabled, interval_sec in self._auto_schedule():
-            if not enabled:
+            if not enabled or (entry == "home" and task not in HOME_ENTRY_TASKS):
                 continue
-            due_at = self._auto_routine_next_at.get(task, 0.0)
-            if now >= due_at:
-                try:
-                    self._battle_menu.start(task, battle_live=True, trigger="auto")
-                    self._auto_routine_next_at[task] = now + interval_sec
-                except Exception:
-                    # Back off briefly instead of consuming the full 30-60 min schedule
-                    self._auto_routine_next_at[task] = now + 30.0
-                return
+            if now < self._auto_routine_next_at.get(task, 0.0):
+                continue
+            if admit is not None and not admit():
+                return  # stays due
+            try:
+                self._battle_menu.start(task, battle_live=(entry == "battle"), trigger="auto", entry=entry)
+                self._auto_routine_next_at[task] = now + interval_sec
+            except Exception:
+                # Back off briefly instead of consuming the full 30-60 min schedule
+                self._auto_routine_next_at[task] = now + 30.0
+            return
 
     def _step_wave_watch(self, frame: np.ndarray, now: float) -> None:
         """Passively read current wave every ~5s and alert if the emulator freezes."""

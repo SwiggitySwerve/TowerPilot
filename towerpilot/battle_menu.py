@@ -49,6 +49,7 @@ import numpy as np
 
 from towerpilot import detectors, loadouts, ocr, run_rules, screens
 from towerpilot.config import ROOT
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
 
@@ -80,6 +81,8 @@ _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = {
     "guild_rewards": ("guild", "GUILD"),
 }
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
+# Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
+_HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
 
 _STEP_DELAY_SEC = 1.0
 _MOD_STEP_DELAY_SEC = 0.55
@@ -129,8 +132,7 @@ _REF_EVT_BUY_GUARD_PX = 200         # never tap within this many px (vertically)
 _REF_EVT_SWIPE_X = 540              # scroll lane (same as other menus), left of the $ Event Boost button (x >= 790)
 _MAX_EVT_PAGES = 6
 _MAX_EVT_TOP_SWIPES = 4
-# "CLAIM 10" + medal icon, which OCR reads as nothing, a symbol, an extra 0 ("CLAIM 100"), or a letter ("CLAIM 20 a")
-_EVT_CLAIM_RE = re.compile(r"^\s*CLAIM(?:\s*\d{1,4}(?:\s+[A-Z]{1,2}|\s*\W{1,2})?)?\s*$", re.IGNORECASE)
+_EVT_CLAIM_RE = screens.EVENT_CLAIM_LABEL_RE  # one definition: the Home-entry tap gate validates the same label
 _EVT_VERIFY_CHECKS = 4   # extra 0.8s re-reads for the animated medal counter to rise after a claim
 _EVT_SETTLE_CHECKS = 5   # max 0.6s waits for the counter to stop moving before the next claim
 _EVT_PURCHASE_RE = re.compile(r"(\$\s*\d|\bEVENT\s+BOOST\b|\bPURCHASE)", re.IGNORECASE)
@@ -494,7 +496,7 @@ def detect_event_mission_claims(
 
     medals: int | None = None
     purchase_ys: list[int] = []
-    raw_claims: list[tuple[int, int]] = []
+    raw_claims: list[tuple[int, int, str]] = []
     stage_seen = completed_seen = end_seen = at_top = False
     for ly, lx, text in lines:
         up = " ".join((text or "").upper().split())
@@ -523,16 +525,18 @@ def detect_event_mission_claims(
             and "GEM" not in up
             and not _has_dangerous_overlay_text(up)
         ):
-            raw_claims.append((ly, lx))
+            raw_claims.append((ly, lx, up))
 
     claims: list[tuple[int, int, int, int]] = []
+    claim_texts: list[str] = []  # the OCR label each claim rect was found by (re-validated by Home-entry taps)
     rw, rh = int(round(360 * sx)), int(round(60 * sy))
     cx = int(round(540 * sx))
-    for ly, _lx in sorted(raw_claims):
+    for ly, _lx, up in sorted(raw_claims):
         if any(abs(ly - py) < guard for py in purchase_ys):
             continue
         cy = ly + int(round(25 * sy))
         claims.append((cx - rw // 2, cy - rh // 2, rw, rh))
+        claim_texts.append(up)
 
     # Mission description lines: safe places to start a scroll drag (a drag that starts on a
     # progress bar does not scroll the list), and a page signature for stall detection.
@@ -550,6 +554,7 @@ def detect_event_mission_claims(
 
     return {
         "claims": claims,
+        "claim_texts": claim_texts,
         "desc": desc,
         "medals": medals,
         "on_missions": stage_seen or completed_seen or bool(raw_claims),
@@ -997,8 +1002,12 @@ class BattleMenuRoutine:
         allow_close_toggle: bool = False,
         guild_guard: bool = False,
         allow_guild_750_chest: bool = False,
+        target: screens.Target | None = None,
     ) -> dict[str, Any] | None:
-        """Single point-level safety fence enforced on EVERY Battle Menu routine tap."""
+        """Single point-level safety fence enforced on EVERY Battle Menu routine tap.
+
+        Home-entry taps are menu taps (CLAUDE.md rule 3): they also need `target`, validated on this frame.
+        """
         menu_state = detectors.side_menu_state(frame)
         forbidden: list[tuple[int, int, int, int]] = []
         # Keep EXIT BATTLE & STORE fences unconditional; exempt only header-verified Guild 750 chest
@@ -1015,7 +1024,43 @@ class BattleMenuRoutine:
                 else:
                     self._abort(f"refused tap inside forbidden zone ({reason})")
                 return None
+        if self.entry == "home":
+            why = self._home_tap_refusal(pt, frame, target)
+            if why is not None:
+                msg = f"refused Home tap ({reason}): {why}"
+                if reason.startswith(("battle_menu:return_", "battle_menu:home_open_")):
+                    self._abort(msg)  # nothing to leave, or leaving is the refused tap
+                else:
+                    self._abort_via_return(msg)
+                return None
         return self._tap(pt, frame, reason=reason, input_display=input_display)
+
+    def _home_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
+        """Rule 3 menu-tap gate for a Home-entry tap: why it is refused on this frame, or None."""
+        if target is None:
+            return "no validated target"
+        overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
+        screen_name = "home" if target.name.startswith("rail_") else overlay
+        if not screens.validate_target(screen_name, target, frame.shape):
+            return f"target {target.name} not allowed on {screen_name}"
+        x, y, w, h = target.rect
+        m = _HOME_TAP_MARGIN_PX
+        if not (x + m <= pt[0] <= x + w - 1 - m and y + m <= pt[1] <= y + h - 1 - m):
+            return "tap point inside the inset margin"
+        if screen_name == "home":
+            return None  # Home identified and the rail label re-read on this frame by the open step
+        bar = self._read_return_bar(frame)
+        if target.name == "return":
+            return None if screens.is_return_bar_label(bar) else f"return bar reads '{bar[:32]}'"
+        if screens.identify_rail_overlay(self._read_header(frame), bar) != overlay:
+            return f"screen not identified as the {overlay.title()} overlay"
+        return None
+
+    def _tap_point(self, rect: tuple[int, int, int, int], battle_inset: int) -> tuple[int, int] | None:
+        """Battle taps sample as before; Home-entry taps keep the full margin or get no point."""
+        if self.entry == "home":
+            return detectors.sample_strict_interior_point(rect, margin_px=_HOME_TAP_MARGIN_PX)
+        return detectors.sample_interior_point(rect, inset_px=battle_inset)
 
     def _frame_has_forbidden_overlay(self, frame: np.ndarray) -> str | None:
         """Check header & return bar for promo/purchase/game-stats/forbidden text (Rule 2)."""
@@ -1040,8 +1085,12 @@ class BattleMenuRoutine:
             self._abort(f"return bar not verified (saw '{bar_text[:40]}') — refusing blind tap")
             return False
         scaled = detectors.scale_rect(REF_RETURN_BAR, frame.shape)
-        pt = detectors.sample_interior_point(scaled, inset_px=16)
-        return self._safe_tap(pt, frame, reason=reason, input_display=disp) is not None
+        pt = self._tap_point(scaled, 16)
+        if pt is None:
+            self._abort("return bar too small for an inset tap")
+            return False
+        target = screens.Target("return", scaled, bar_text, ("home",))
+        return self._safe_tap(pt, frame, reason=reason, input_display=disp, target=target) is not None
 
     def _tap_verified_reward_dismiss(self, frame: np.ndarray, disp: int | None, *, reason: str) -> bool:
         """Dismiss a reward modal ONLY when battle HUD is obscured and zero promo/spend/stats text is shown."""
@@ -1153,10 +1202,12 @@ class BattleMenuRoutine:
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
                 if self.entry == "home":
-                    # Done once the return lands on Home (a battle HUD means the player resumed: nothing left open)
-                    if mstate in ("closed", "open") or screens.identify(fresh).name == "home":
+                    # Success only on a confirmed Home; a battle HUD here was not this routine's doing
+                    if mstate in ("closed", "open"):
+                        return self._abort("battle HUD on screen before Home was confirmed")
+                    if screens.identify(fresh).name == "home":
                         return self._complete_current_task()
-                    if "RETURN" not in self._read_return_bar(fresh):
+                    if not screens.is_return_bar_label(self._read_return_bar(fresh)):
                         # Mid-transition or an unexpected screen: wait, never tap blind
                         self._return_attempts += 1
                         if self._return_attempts > _MAX_RETURN_ATTEMPTS:
@@ -1218,24 +1269,34 @@ class BattleMenuRoutine:
         fresh, disp = grabbed
         task = self.task or ""
         rail_entry, _token = _HOME_RAIL_ENTRY[task]
-        screen_name = screens.identify(fresh).name
-        target = None
-        if screen_name == "home":
-            target = screens.home_rail_target(self._read_rail_lines(fresh), rail_entry, fresh.shape)
-        if target is None or not screens.validate_target("home", target, fresh.shape):
-            self._failures += 1
-            if self._failures >= _MAX_FAILURES:
-                why = f"screen is {screen_name}" if screen_name != "home" else f"{rail_entry.title()} label not found on the rail"
-                return self._abort(f"{_TASK_LABELS[task]} not opened from Home ({why})")
-            self._next_step_at = now + self._step_delay_sec
-            return True
-        pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
-        if self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp) is not None:
-            self.phase = "verify_home_target"
-            self.detail = f"Opening {_TASK_LABELS[task]} from Home"
-            self._failures = 0
-            self._next_step_at = now + self._step_delay_sec
-        return self.active
+        scr = screens.identify(fresh)
+        target = pt = None
+        why = f"screen is {scr.name}"
+        if scr.name == "home":
+            target = screens.home_rail_target(
+                self._read_rail_lines(fresh), rail_entry, fresh.shape, scr.facts.get("trophy_rect")
+            )
+            why = f"{rail_entry.title()} label not found unambiguously below the Tournament entry"
+        if target is not None and screens.validate_target("home", target, fresh.shape):
+            pt = self._tap_point(target.rect, target.inset_px)
+            why = "rail label too small for an inset tap"
+        if pt is not None:
+            res = self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp, target=target)
+            if not self.active:
+                return False
+            if res is not None:
+                self.phase = "verify_home_target"
+                self.detail = f"Opening {_TASK_LABELS[task]} from Home"
+                self._failures = 0
+                self._next_step_at = now + self._step_delay_sec
+                return True
+            why = "tap refused"
+        # No tap made: count it against the retry limit and wait before trying again
+        self._failures += 1
+        if self._failures >= _MAX_FAILURES:
+            return self._abort(f"{_TASK_LABELS[task]} not opened from Home ({why})")
+        self._next_step_at = now + self._step_delay_sec
+        return True
 
     def _step_verify_home_target(self, now: float) -> bool:
         """Post-condition of the rail tap: the opened screen's header names the expected screen."""
@@ -1244,14 +1305,15 @@ class BattleMenuRoutine:
             return self.active
         fresh, _disp = grabbed
         task = self.task or ""
-        _rail_entry, token = _HOME_RAIL_ENTRY[task]
+        rail_entry, token = _HOME_RAIL_ENTRY[task]
         hdr = self._read_header(fresh)
-        if token in hdr:
+        bar = self._read_return_bar(fresh)
+        if screens.identify_rail_overlay(hdr, bar) == rail_entry:
             self.phase = "work"
             self.detail = f"Reading {_TASK_LABELS[task]}"
             self._failures = 0
             return True
-        if "RETURN" in self._read_return_bar(fresh):
+        if screens.is_return_bar_label(bar):
             # A finished overlay with the wrong header: leave it by the verified bar, claim nothing
             return self._abort_via_return(f"expected {token} from the Home rail, saw '{hdr[:32]}'")
         # Still on Home or mid-transition: wait, and give up without a second blind tap
@@ -1499,6 +1561,16 @@ class BattleMenuRoutine:
             return True
 
         if task == "guild_rewards":
+            if self._waiting_dismiss and self.entry == "home":
+                # From Home there is no fixed-point dismiss: wait until the Guild screen is identified again
+                if screens.identify_rail_overlay(self._read_header(fresh), self._read_return_bar(fresh)) != "guild":
+                    self._failures += 1
+                    if self._failures >= _MAX_FAILURES:
+                        return self._abort("Guild reward popup did not clear; not tapping an unidentified popup")
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
+                self._waiting_dismiss = False
+                self._failures = 0
             if self._waiting_dismiss:
                 self._waiting_dismiss = False
                 self._tap_verified_reward_dismiss(fresh, disp, reason="battle_menu:dismiss_guild_reward")
@@ -1520,7 +1592,9 @@ class BattleMenuRoutine:
 
             if self._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
                 thr, rect = found["chest_claims"][0]
-                pt = detectors.sample_interior_point(rect, inset_px=12)
+                pt = self._tap_point(rect, 12)
+                if pt is None:
+                    return self._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
                 res = self._safe_tap(
                     pt,
                     fresh,
@@ -1528,6 +1602,7 @@ class BattleMenuRoutine:
                     input_display=disp,
                     guild_guard=True,
                     allow_guild_750_chest=(thr == 750),
+                    target=screens.Target("guild_chest", rect, str(thr), ("guild",)),
                 )
                 if res is not None:
                     self._claim_attempts += 1
@@ -1941,7 +2016,13 @@ class BattleMenuRoutine:
             if tab is not None and self._evt_tab_taps < 1:
                 self._evt_tab_taps += 1
                 pt = (int(round(170 * sx)), int(tab + round(20 * sy)))
-                if self._safe_tap(pt, fresh, reason="battle_menu:event_missions_tab", input_display=disp) is None:
+                tab_rect = (int(round(90 * sx)), int(tab - round(15 * sy)), int(round(160 * sx)), int(round(70 * sy)))
+                if self.entry == "home":
+                    pt = self._tap_point(tab_rect, 16)
+                    if pt is None:
+                        return self._abort_via_return("Missions tab too small for an inset tap")
+                tab_target = screens.Target("missions_tab", tab_rect, "MISSIONS", ("event",))
+                if self._safe_tap(pt, fresh, reason="battle_menu:event_missions_tab", input_display=disp, target=tab_target) is None:
                     return self.active
                 self.detail = "Opening Event Missions tab"
                 self._next_step_at = now + self._step_delay_sec
@@ -1983,8 +2064,11 @@ class BattleMenuRoutine:
                 self._next_step_at = now + 0.6
                 return True
             self._evt_settle_waits = 0
-            pt = detectors.sample_interior_point(found["claims"][0], inset_px=16)
-            res = self._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp)
+            pt = self._tap_point(found["claims"][0], 16)
+            if pt is None:
+                return self._abort_via_return("Event claim button too small for an inset tap")
+            claim_target = screens.Target("event_claim", found["claims"][0], found["claim_texts"][0], ("event",))
+            res = self._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
             if res is not None:
                 self._claim_attempts += 1
                 self._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}

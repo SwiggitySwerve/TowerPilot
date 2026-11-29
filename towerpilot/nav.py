@@ -170,6 +170,10 @@ class MenuNavigator:
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
 
+    def owns_screen(self) -> bool:
+        """A tap is scheduled, or one was dispatched and its post-condition has not been verified yet."""
+        return self.pending_action is not None or self._expected_next is not None
+
     def reset_verification(self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False) -> None:
         """Clear in-flight expectations and optionally preset/tier/hold verification state."""
         if clear_presets:
