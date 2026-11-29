@@ -1,0 +1,141 @@
+"""Shared offline fakes for new tests (synthetic frames only, never a real ADB socket).
+
+Import with ``from tests.support.fakes import ...`` (same convention as ``from tests.test_nav import ...``).
+"""
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+
+from app import create_app
+from tests.test_nav import (
+    _make_cards_screen,
+    _make_game_stats_screen,
+    _make_home_screen,
+    _make_modules_screen,
+)
+from towerpilot import adb, detectors, screens
+from towerpilot.collector import GemCollector
+from towerpilot.config import DEFAULT_CONFIG, deep_merge, save_config
+
+_SHAPE = (2560, 1080, 3)
+
+
+def blank_frame() -> np.ndarray:
+    """All-black frame: battle HUD not visible."""
+    return np.zeros(_SHAPE, dtype=np.uint8)
+
+
+def battle_frame() -> np.ndarray:
+    """Frame with the side-menu toggle drawn, so detectors.menu_toggle_visible is true."""
+    frame = blank_frame()
+    x, y, w, h = detectors.REF_SIDE_MENU_TOGGLE
+    cv2.rectangle(frame, (x + 2, y + 2), (x + w - 3, y + h - 3), (250, 250, 250), 2)
+    for by in (22, 43, 64):
+        cv2.rectangle(frame, (x + 20, y + by), (x + w - 20, y + by + 7), (250, 250, 250), -1)
+    return frame
+
+
+class FakeFrames:
+    """FrameSource stand-in: serves one frame (swap with set_frame) and counts ADB grabs."""
+
+    def __init__(self, frame: np.ndarray | None = None, *, backend: str = "adb") -> None:
+        self.active_backend = backend
+        self.last_error = None
+        self.input_display = None
+        self.adb_grabs = 0
+        self.set_frame(frame if frame is not None else blank_frame())
+
+    def set_frame(self, frame: np.ndarray) -> None:
+        self.frame = frame
+        self.last_frame = frame
+        self.last_frame_size = (frame.shape[1], frame.shape[0])
+
+    def latest_or_grab(self, max_age_sec: float = 1.2):
+        return self.frame.copy(), self.active_backend
+
+    def grab_adb(self):
+        self.adb_grabs += 1
+        return self.frame.copy()
+
+    def read_frame(self, *, prefer_preview: bool = True):
+        return self.frame.copy(), self.active_backend
+
+    def close(self) -> None:
+        pass
+
+
+class SpyTapper:
+    """Records every tap call; on_tap(rec) can drive simulated screen transitions."""
+
+    def __init__(self, on_tap=None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self._on_tap = on_tap
+
+    def tap(self, serial, x, y, *, cfg, input_display=None, reason="", frame_size=None, stop_event=None):
+        rec = {"serial": serial, "x": int(x), "y": int(y), "reason": reason, "input_display": input_display}
+        self.calls.append(rec)
+        if self._on_tap is not None:
+            self._on_tap(rec)
+        return rec
+
+
+def record_adb_taps(monkeypatch) -> list[str]:
+    """Patch adb.shell / adb.visible_windows so no socket opens; returns the shell commands sent."""
+    sent: list[str] = []
+    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: sent.append(cmd) or b"")
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    return sent
+
+
+def _cfg(cfg_overrides: dict[str, Any] | None) -> dict[str, Any]:
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    return deep_merge(cfg, cfg_overrides) if cfg_overrides else cfg
+
+
+def make_collector(
+    cfg_overrides: dict[str, Any] | None = None, frame: np.ndarray | None = None
+) -> tuple[GemCollector, FakeFrames]:
+    """Collector over FakeFrames. Patch adb first (see record_adb_taps) in any test that steps it."""
+    frames = FakeFrames(frame if frame is not None else battle_frame())
+    return GemCollector(frames, _cfg(cfg_overrides), max_taps_per_sec=100.0), frames
+
+
+def make_app(tmp_path: Path, frame_source: Any = None, cfg_overrides: dict[str, Any] | None = None):
+    """Flask app over tmp_path/config.yaml; config overrides are saved there before the app loads."""
+    config_path = tmp_path / "config.yaml"
+    if cfg_overrides:
+        save_config(_cfg(cfg_overrides), config_path)
+    return create_app(config_path=config_path, frame_source=frame_source or FakeFrames(battle_frame()))
+
+
+def tick_now(collector: GemCollector) -> None:
+    collector.flow_cooldown_until = 0.0
+    collector.flow_last_scan = 0.0
+    collector.step_once()
+
+
+def fake_identify(monkeypatch, sim: dict[str, Any]) -> None:
+    """Patch screens.identify to render sim['screen'] (game_stats/home/cards/modules; anything else is battle).
+
+    sim keys: screen, and optionally tier, cards_preset, modules_preset.
+    """
+
+    def identify(_frame: np.ndarray) -> screens.Screen:
+        cur = sim["screen"]
+        tier = sim.get("tier", 9)
+        if cur == "game_stats":
+            return _make_game_stats_screen(tier=tier)
+        if cur == "home":
+            return _make_home_screen(tier=tier)
+        if cur == "cards":
+            return _make_cards_screen(active_preset=sim.get("cards_preset", "Preset 1"))
+        if cur == "modules":
+            return _make_modules_screen(active_preset=sim.get("modules_preset", "Preset 1"))
+        return screens.Screen("battle", {"menu_state": "closed"}, {})
+
+    monkeypatch.setattr(screens, "identify", identify)

@@ -1,0 +1,95 @@
+{
+  "active_id": "farm-default",
+  "auto_continue": true,
+  "profiles": [
+    {
+      "enabled": true,
+      "id": "farm-default",
+      "kind": "farm",
+      "max_runs": 0,
+      "name": "Farming",
+      "presets": {
+        "cards": null,
+        "modules": null
+      },
+      "priority": 10,
+      "quiet_window": {
+        "enabled": false,
+        "from": "23:00",
+        "until": "07:00"
+      },
+      "runtime": {
+        "baseline_highest_wave": null,
+        "last_completed_at": null,
+        "last_tourney_cycle": null,
+        "runs_completed": 0
+      },
+      "then": null,
+      "tier": {
+        "mode": "current",
+        "value": 0
+      },
+      "window": null
+    },
+    {
+      "enabled": false,
+      "id": "tier-push",
+      "kind": "push",
+      "max_runs": 1,
+      "name": "Tier Push",
+      "presets": {
+        "cards": null,
+        "modules": null
+      },
+      "priority": 20,
+      "quiet_window": {
+        "enabled": false,
+        "from": "23:00",
+        "until": "07:00"
+      },
+      "runtime": {
+        "baseline_highest_wave": null,
+        "last_completed_at": null,
+        "last_tourney_cycle": null,
+        "runs_completed": 0
+      },
+      "then": "farm-default",
+      "tier": {
+        "mode": "highest_unlocked",
+        "value": 0
+      },
+      "window": null
+    },
+    {
+      "enabled": false,
+      "id": "tournament",
+      "kind": "tournament",
+      "max_runs": 1,
+      "name": "Tournament",
+      "presets": {
+        "cards": null,
+        "modules": null
+      },
+      "priority": 30,
+      "quiet_window": {
+        "enabled": false,
+        "from": "23:00",
+        "until": "07:00"
+      },
+      "runtime": {
+        "baseline_highest_wave": null,
+        "last_completed_at": null,
+        "last_tourney_cycle": null,
+        "runs_completed": 0
+      },
+      "then": "farm-default",
+      "tier": {
+        "mode": "ignore",
+        "value": 0
+      },
+      "window": null
+    }
+  ],
+  "queued_id": null,
+  "schema_version": 1
+}
