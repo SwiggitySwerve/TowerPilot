@@ -17,6 +17,7 @@ from typing import Any, Callable
 import numpy as np
 
 from towerpilot import detectors, profiles, run_rules, screens
+from towerpilot.input import TapRefused
 from towerpilot.profiles import ProfileStore
 
 _ORIG_DETECT_END_STATS_HOME = detectors.detect_end_stats_home
@@ -158,6 +159,11 @@ class MenuNavigator:
         self.pending_action: tuple[str, Any, float] | None = None
         self.runs_restarted: int = 0
         self.current_tier: int | None = None
+        self._save_fail_notified: bool = False
+        # (profile_id, previous_id) of a BATTLE tap whose ADB dispatch failed: it may or may not have reached the
+        # game, so it is settled from the next verified frame (settle_pending_start) before nav does anything else.
+        self._pending_start: tuple[str, str | None] | None = None
+        self.settled_run_credited = False
 
         self._expected_next: tuple[str, ...] | None = None
         self._expected_from: str | None = None
@@ -221,6 +227,10 @@ class MenuNavigator:
         profile: dict[str, Any] | None = None,
         detected_tier: int | None = None,
     ) -> str:
+        if reason == "auto_continue_off":
+            return "holding (auto-continue off)"
+        if reason == "goal_completed":
+            return "holding (goal reached)"
         prof = profile if profile is not None else self._last_hold_profile
         if prof is not None:
             if reason == "max_runs":
@@ -397,6 +407,8 @@ class MenuNavigator:
             return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", action=reason, error=str(exc))
 
         self.current_screen = screen.name
+        if screen.name == "home":  # a verified Home: the run credited at settlement is over
+            self.settled_run_credited = False
         if screen.name in ("battle", "unknown") or screen.name != expected_screen:
             return self._fail_tap(
                 "target gone", "auto_restart_gone",
@@ -421,12 +433,15 @@ class MenuNavigator:
             return False, None, screen
 
         pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px, rng=self._ctx.rng)
-        res = self._ctx.tap(pt, fresh, reason=reason, input_display=input_display)
+        try:
+            res, unknown = self._ctx.tap(pt, fresh, reason=reason, input_display=input_display), False
+        except TapRefused:  # sent over ADB, then the transport failed or timed out: it may have reached the game
+            res, unknown = None, True
         if res is None:
             self.pending_action = None
             self.cooldown_until = max(self.cooldown_until, time.monotonic() + self._ctx.failure_backoff_sec)
             self.nav_state = "tap refused"
-            return False, None, screen
+            return False, ({"outcome_unknown": True} if unknown else None), screen
 
         self.pending_action = None
         self.cooldown_until = time.monotonic() + (self._ctx.cooldown_sec if cooldown_sec is None else cooldown_sec)
@@ -453,6 +468,8 @@ class MenuNavigator:
         return execute_fn() if delay <= 0.05 else False
 
     def _sync_active_profile(self, profile_store: ProfileStore, next_profile: dict[str, Any] | None) -> None:
+        """Track the profile being set up for the next run. The store's `active_id` changes only when
+        that run's BATTLE tap lands, so cancelling mid-setup leaves the previous profile active."""
         if next_profile is None:
             return
         next_id = next_profile["id"]
@@ -460,14 +477,26 @@ class MenuNavigator:
             self._active_profile_id = next_id
             return
         if next_id != self._active_profile_id:
-            old_id = self._active_profile_id
             self._active_profile_id = next_id
-            profile_store.activate(next_id)
             self.reset_verification(clear_presets=True, clear_tier=True)
-            self._ctx.log(
-                f"Active profile switched: {old_id} -> {next_profile['name']}",
-                event="profile_switched", profile_id=next_id, profile_name=next_profile["name"], previous_profile_id=old_id,
-            )
+
+    def _slot_still_starts(self, key: str, rules: dict[str, Any], profile_store: ProfileStore) -> bool:
+        """Re-pick right before a start tap: the slot may have changed since it was planned (Auto-Continue,
+        queue, or a stats scrape that finished the profile). False means do not tap; replan from a fresh frame."""
+        snap = profile_store.snapshot()
+        nxt, slot_hold = profiles.pick_active(
+            self._ctx.now_local_fn(), snap,
+            tournament_open=self._last_tournament_open, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
+        )
+        if slot_hold is not None:
+            self._set_hold(slot_hold, rules, profile=nxt)
+            return False
+        planned = (self._active_profile_id or snap.get("active_id")) if key == "home_battle" else snap.get("active_id")
+        queued = snap.get("queued_id")
+        if nxt is None or nxt["id"] != planned or (key == "end_stats_retry" and queued and queued != nxt["id"]):
+            self.nav_state = "watching"
+            return False
+        return True
 
     def _legacy_guard(
         self, rules: dict[str, Any], *, profile: dict[str, Any] | None,
@@ -526,7 +555,7 @@ class MenuNavigator:
                 if why is not None:
                     self._set_hold(why, rules, detected_tier=self.current_tier)
                     return False
-                return True
+                return self._slot_still_starts("end_stats_retry", rules, profile_store)
 
             ok, res, _ = self._execute_verified_tap(
                 expected_screen="game_stats", target_name="retry", reason="run_flow:end_stats_retry",
@@ -563,11 +592,14 @@ class MenuNavigator:
             )
             return True
 
+        run_pid = self._active_profile_id or eff_pid
+        saved_new_active = False
+
         def _before_battle(_f: np.ndarray, scr: screens.Screen, _t: screens.Target) -> bool:
             tval = scr.facts.get("tier")
             if tval is not None:
                 self.current_tier = tval
-            prof = profile_store.get(eff_pid)
+            prof = profile_store.get(run_pid)
             if prof is not None and not profiles.tier_matches(prof, tval, ceiling_reached=self.ceiling_tier_reached):
                 self._set_hold("tier_mismatch", rules, profile=prof, detected_tier=tval)
                 return False
@@ -578,26 +610,130 @@ class MenuNavigator:
             if why is not None:
                 self._set_hold(why, rules, profile=prof, detected_tier=tval)
                 return False
+            if run_pid and run_pid != eff_pid:
+                # Last step before the tap (same tick, after the final slot pick): save the run's profile as
+                # active, so the store always names the running profile (credit, RETRY, restarts). No save, no tap.
+                try:
+                    profile_store.activate(run_pid)
+                except OSError as exc:
+                    name = prof["name"] if prof else run_pid
+                    msg = None if self._save_fail_notified else f"Could not save {name} as the active profile; run not started. Retrying."
+                    self._save_fail_notified = True
+                    self._set_hold("profile_save_failed", rules, label_override="holding (profile save failed)", notify_msg=msg)
+                    self._ctx.log(f"Saving active profile failed: {exc}", event="profile_save_failed", error=str(exc))
+                    return False
+                nonlocal saved_new_active
+                saved_new_active = True
+                self._save_fail_notified = False
             return True
 
         ok, res, scr = self._execute_verified_tap(
             expected_screen="home", target_name="battle", reason="run_flow:home_battle",
-            profile_id=eff_pid, dst_screen="battle", legacy_kind="home_battle", before_tap_fn=_before_battle,
+            profile_id=run_pid, dst_screen="battle", legacy_kind="home_battle", before_tap_fn=_before_battle,
         )
         if not ok or res is None:
+            if res is not None and run_pid:
+                # The ADB dispatch failed (connect or timeout): it may or may not have reached the game. Settle it
+                # from the next verified frame instead of guessing.
+                self._pending_start = (run_pid, eff_pid)
+            elif saved_new_active:
+                # Confirmed refusal (the tap never went out): put the previous active profile back.
+                self._restore_previous(profile_store, eff_pid, run_pid)
             return False
         if scr is not None and scr.facts.get("tier") is not None:
             self.current_tier = scr.facts["tier"]
+        if run_pid and run_pid != eff_pid:
+            prof = profile_store.get(run_pid)
+            name = prof["name"] if prof else run_pid
+            self._ctx.log(
+                f"Active profile switched: {eff_pid} -> {name}",
+                event="profile_switched", profile_id=run_pid, profile_name=name, previous_profile_id=eff_pid,
+            )
         self.runs_restarted += 1
         self.hold_reason = self._last_hold_reason = None
         self.nav_state = "tapped BATTLE"
-        self._clear_queued_after_battle(profile_store, eff_pid)
         on_battle_started_fn(exact=True, tier=self.current_tier, kind="home_battle")
         self._ctx.log(
             f"Home -> BATTLE tapped at {res['x']},{res['y']}",
             event="home_battle_tapped", x=res["x"], y=res["y"], tier=self.current_tier, runs_restarted=self.runs_restarted,
         )
+        self._clear_queued_after_battle(profile_store, run_pid)
         return True
+
+    def _restore_previous(self, profile_store: ProfileStore, prev_pid: str | None, run_pid: str) -> None:
+        """Undo the pre-tap save of a start that did not happen, so it changes nothing (a cancel made now applies)."""
+        if not prev_pid or prev_pid == run_pid:
+            return
+        try:
+            profile_store.activate(prev_pid)
+        except (OSError, KeyError) as exc:
+            name = (profile_store.get(run_pid) or {}).get("name", run_pid)
+            self._ctx.notify(
+                f"Could not restore the previous profile; {name} stays active, so a queue cancel made now will not apply.",
+                "Tower Pilot",
+            )
+            self._ctx.log(f"Restoring the previous active profile failed: {exc}", event="profile_save_failed", error=str(exc))
+
+    @property
+    def pending_start_ids(self) -> tuple[str | None, ...]:
+        return self._pending_start or ()
+
+    def _fresh_verified_screen(self) -> tuple[np.ndarray | None, screens.Screen | None]:
+        """The tap gates' grab: a fresh ADB frame, identified only if the game is unobstructed in front."""
+        try:
+            fresh, input_display = self._ctx.grab_verified_frame()
+            if not self._ctx.check_foreground(input_display)[0]:
+                return fresh, None
+            return fresh, self._identify_screen(fresh, allow_resume=True)
+        except Exception:
+            return None, None
+
+    def recheck_settled_run(self, now: float) -> None:
+        """A preview HUD after a run was credited at settlement: clear the guard only if a fresh verified frame is
+        in battle (a real new run). A stale preview HUD alone never clears it."""
+        if not self.settled_run_credited or now - self.last_scan < self._ctx.scan_interval_sec:
+            return
+        self.last_scan = now
+        scr = self._fresh_verified_screen()[1]
+        if scr is not None and scr.name == "battle":
+            self.settled_run_credited = False
+
+    def settle_pending_start(
+        self, profile_store: ProfileStore, on_battle_started_fn: Callable[..., None],
+        on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], now: float,
+    ) -> None:
+        """Settle a BATTLE tap whose ADB dispatch failed, only from a fresh foreground-verified ADB frame (a preview
+        frame can trigger this, never decide it): battle, GAME STATS (Home only reaches it through a run) or Home
+        with RESUME (the run started, then paused) mean it started; Home with BATTLE and no RESUME means it did not."""
+        if self._pending_start is None or now - self.last_scan < self._ctx.scan_interval_sec:
+            return
+        fresh, scr = self._fresh_verified_screen()
+        resume = scr is not None and scr.name == "home" and bool(scr.facts.get("has_resume") or "resume" in scr.targets)
+        if scr is None or not (scr.name in ("battle", "game_stats") or resume or (scr.name == "home" and "battle" in scr.targets)):
+            self.last_scan = now
+            return
+        started = scr.name != "home" or resume
+        run_pid, prev_pid = self._pending_start
+        self._pending_start = None
+        self.settled_run_credited = False
+        if not started:
+            self._restore_previous(profile_store, prev_pid, run_pid)
+            return
+        # It started: finish the bookkeeping a successful BATTLE tap does (credit already follows the saved profile).
+        if run_pid != prev_pid:
+            name = (profile_store.get(run_pid) or {}).get("name", run_pid)
+            self._ctx.log(
+                f"Active profile switched: {prev_pid} -> {name}",
+                event="profile_switched", profile_id=run_pid, profile_name=name, previous_profile_id=prev_pid,
+            )
+        self.runs_restarted += 1
+        on_battle_started_fn(exact=False, tier=self.current_tier, kind="home_battle")  # a new run: its stats are unlogged
+        self._clear_queued_after_battle(profile_store, run_pid)
+        if scr.name == "game_stats":  # credit the run from this verified frame now; a tap cooldown may delay the scan
+            rec = on_run_ended_fn(fresh)
+            if rec is not None:
+                self._record_profile_run(profile_store, run_pid, rec)
+                self.settled_run_credited = True  # until a new start or Home: a preview HUD now is the stale old run
 
     @staticmethod
     def _clear_queued_after_battle(profile_store: ProfileStore, profile_id: str | None) -> None:
@@ -627,6 +763,12 @@ class MenuNavigator:
         auto_retry, auto_resume = bool(flow_cfg.get("auto_retry")), bool(flow_cfg.get("auto_resume"))
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         must_go_home = bool(force_home or scan_queued)
+
+        if self._pending_start is not None:
+            self.settle_pending_start(profile_store, on_battle_started_fn, on_run_ended_fn, now)
+            if self._pending_start is not None:
+                self.nav_state = "waiting (confirming BATTLE start)"
+                return False
 
         if not (_flow_any_enabled(flow_cfg) or must_go_home):
             self.pending_action = self.hold_reason = self._last_hold_reason = None
@@ -666,6 +808,9 @@ class MenuNavigator:
                 if why is not None:
                     self.pending_action = None
                     self._set_hold(why, rules)
+                    return False
+                if not self._slot_still_starts(key, rules, profile_store):
+                    self.pending_action = None
                     return False
             if now < due:
                 self.nav_state = f"tapping {tgt.label} in {due - now:.1f}s"
@@ -750,10 +895,15 @@ class MenuNavigator:
             eff_hold = pick_hold or self._legacy_guard(
                 rules, profile=next_prof or current_prof, detected_tier=ended_tier, check_tier=True, has_tier_arrows=False
             )
+            queued_id = store_snap.get("queued_id")
+            queue_pending = bool(queued_id) and (next_prof is None or queued_id != next_prof["id"])
             if auto_retry and not must_go_home and "retry" in screen.targets:
                 p_ok = next_prof is not None and profiles.presets_match(next_prof, self.verified_cards_preset, self.verified_modules_preset)
                 t_ok = next_prof is not None and profiles.tier_matches(next_prof, ended_tier, ceiling_reached=self.ceiling_tier_reached)
-                if profiles.should_direct_retry(current_prof, next_prof, hold_reason=eff_hold, presets_verified=p_ok, tier_verified=t_ok):
+                if profiles.should_direct_retry(
+                    current_prof, next_prof, hold_reason=eff_hold, presets_verified=p_ok, tier_verified=t_ok,
+                    queue_pending=queue_pending,
+                ):
                     self.hold_reason = self._last_hold_reason = None
                     return self._schedule_or_execute(
                         action_key="end_stats_retry", target=screen.targets["retry"], now=now,
@@ -772,6 +922,9 @@ class MenuNavigator:
                     detect_msg="GAME STATS detected -> HOME",
                     execute_fn=lambda: self._dispatch_boundary("end_stats_home", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
                 )
+            switching = next_prof is not None and (current_prof is None or next_prof["id"] != current_prof["id"])
+            if eff_hold is None and (switching or queue_pending):
+                self.nav_state = "waiting (Up next needs End Stats -> Home)"
             return False
 
         # Priority 3: Menu navigation & battle start on home / cards / modules.

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from towerpilot.profiles import (
     next_goal,
     pick_active,
     presets_match,
+    preview_next,
     should_direct_retry,
     tier_matches,
     validate_profile,
@@ -186,13 +188,9 @@ def test_store_crud_persistence_queue_and_safe_delete(tmp_path: Path):
     assert updated["name"] == "Renamed Farm"
     assert updated["runtime"]["runs_completed"] == 1
 
-    # Queue next (deferred) vs immediate (keeps queued_id sticky until clear_queued)
+    # Queue next only selects; the active profile changes when nav starts the run (store.activate)
     snap = store.queue_next("tier-push")
     assert snap["active_id"] == "farm-default"
-    assert snap["queued_id"] == "tier-push"
-
-    snap = store.queue_next("tier-push", immediate=True)
-    assert snap["active_id"] == "tier-push"
     assert snap["queued_id"] == "tier-push"
 
     # Activate does NOT auto-clear queued_id; clear_queued clears only when matching or None
@@ -531,8 +529,8 @@ def test_record_run_ended_tournament_stamps_cycle_and_falls_back(tmp_path: Path)
     assert reason is None
 
 
-def test_immediate_run_sticks_for_disabled_profile_until_clear_queued(tmp_path: Path):
-    """Fable #3 regression: Run Now on disabled `tier-push` must stick across multi-step nav until clear_queued."""
+def test_queued_run_sticks_for_disabled_profile_until_clear_queued(tmp_path: Path):
+    """Fable #3 regression: a queued disabled `tier-push` must stick across multi-step nav until clear_queued."""
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config(DEFAULT_CONFIG)
     noon = datetime(2026, 11, 27, 12, 0)
@@ -541,9 +539,9 @@ def test_immediate_run_sticks_for_disabled_profile_until_clear_queued(tmp_path: 
     assert store.get("tier-push")["enabled"] is False
     assert store.get("farm-default")["enabled"] is True
 
-    # Clicking "Run" (mode="now") sets both active_id and queued_id
-    snap = store.queue_next("tier-push", immediate=True)
-    assert snap["active_id"] == "tier-push"
+    # Clicking "Run next" only queues; the active profile is unchanged until the run starts
+    snap = store.queue_next("tier-push")
+    assert snap["active_id"] == "farm-default"
     assert snap["queued_id"] == "tier-push"
 
     # Multi-step navigation scans (cards -> modules -> home) keep picking tier-push even after activate()
@@ -559,11 +557,11 @@ def test_immediate_run_sticks_for_disabled_profile_until_clear_queued(tmp_path: 
     store.clear_queued("farm-default")
     assert store.snapshot()["queued_id"] == "tier-push"
 
-    # Clearing after BATTLE/RETRY tap releases the sticky override
+    # Clearing after BATTLE/RETRY tap consumes the queue; the selected profile stays active and keeps looping
     store.clear_queued("tier-push")
     assert store.snapshot()["queued_id"] is None
     chosen3, reason3 = pick_active(noon, store.snapshot())
-    assert chosen3["id"] == "farm-default" and reason3 is None
+    assert chosen3["id"] == "tier-push" and reason3 is None
 
     # Unconditional clear_queued() clears any queued_id
     store.queue_next("tier-push")
@@ -602,3 +600,197 @@ def test_store_upsert_auto_generates_unique_slug_when_id_omitted_or_none(tmp_pat
         store.upsert({"id": "Bad ID!", "name": "Explicit Bad"})
     with pytest.raises(ValueError):
         validate_profile({"name": "No Id Directly"})
+
+
+# ---------------------------------------------------------------------------
+# Labs-style slot: sticky active, auto-continue, blocked queue, last result
+# ---------------------------------------------------------------------------
+
+
+def test_pick_active_loops_selected_profile_even_when_disabled_or_lower_priority():
+    noon = datetime(2026, 11, 27, 12, 0)
+    selected = _make_profile("selected", kind="push", enabled=False, priority=5)
+    lower = _make_profile("lower", kind="farm", enabled=True, priority=3)
+    higher_off = _make_profile("higher-off", kind="farm", enabled=False, priority=50)
+    state = {"active_id": "selected", "queued_id": None, "profiles": [lower, selected, higher_off]}
+
+    chosen, reason = pick_active(noon, state)
+    assert chosen["id"] == "selected" and reason is None
+    assert preview_next(noon, state) == {"id": "selected", "source": "loop", "wait_reason": None, "hold": None}
+
+
+def test_pick_active_auto_continue_off_holds_without_queue():
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10)
+    push = _make_profile("push", kind="push", priority=20)
+    state = {"auto_continue": False, "active_id": "farm", "queued_id": None, "profiles": [farm, push]}
+
+    chosen, reason = pick_active(noon, state)
+    assert chosen["id"] == "farm" and reason == "auto_continue_off"
+    nxt = preview_next(noon, state)
+    assert nxt["hold"] == "auto_continue_off" and nxt["source"] is None
+
+    # Queuing anything (including the active profile itself) releases the hold for one run
+    chosen, reason = pick_active(noon, {**state, "queued_id": "push"})
+    assert chosen["id"] == "push" and reason is None
+    chosen, reason = pick_active(noon, {**state, "queued_id": "farm"})
+    assert chosen["id"] == "farm" and reason is None
+    assert preview_next(noon, {**state, "queued_id": "farm"})["source"] == "queued"
+
+
+def test_blocked_queue_does_not_stall_active_loop():
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10)
+    tourney = _make_profile("tourney", kind="tournament", enabled=False, priority=30)
+    state = {"active_id": "farm", "queued_id": "tourney", "profiles": [farm, tourney]}
+
+    chosen, reason = pick_active(noon, state, tournament_open=False)
+    assert chosen["id"] == "farm" and reason is None
+    assert preview_next(noon, state, tournament_open=False) == {
+        "id": "farm", "source": "loop", "wait_reason": "tournament_closed", "hold": None,
+    }
+
+    # Once the tournament opens, the pending queue takes the slot
+    chosen, reason = pick_active(noon, state, tournament_open=True)
+    assert chosen["id"] == "tourney" and reason is None
+
+    # Auto-continue off: the slot holds, and the hold names what the queue is waiting for
+    chosen, reason = pick_active(noon, {**state, "auto_continue": False}, tournament_open=False)
+    assert reason == "tournament_closed"
+
+
+def test_should_direct_retry_false_while_queue_pending():
+    farm = _make_profile("farm-a", kind="farm")
+    assert should_direct_retry(farm, farm, hold_reason=None, presets_verified=True, tier_verified=True, queue_pending=False) is True
+    assert should_direct_retry(farm, farm, hold_reason=None, presets_verified=True, tier_verified=True, queue_pending=True) is False
+
+
+def test_scheduled_cut_in_requires_strictly_higher_priority_and_auto_continue_on():
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10)
+    same = _make_profile("same", priority=10)
+    state = {"active_id": "farm", "queued_id": None, "profiles": [same, farm]}
+
+    # Equal priority never cuts in
+    chosen, reason = pick_active(noon, state)
+    assert chosen["id"] == "farm" and reason is None
+
+    # Strictly higher and enabled cuts in, shown as scheduled
+    higher = _make_profile("higher", priority=11)
+    state_hi = {**state, "profiles": [same, farm, higher]}
+    chosen, reason = pick_active(noon, state_hi)
+    assert chosen["id"] == "higher" and reason is None
+    assert preview_next(noon, state_hi)["source"] == "scheduled"
+
+    # Disabled never cuts in
+    higher_off = _make_profile("higher", priority=50, enabled=False)
+    chosen, _ = pick_active(noon, {**state, "profiles": [same, farm, higher_off]})
+    assert chosen["id"] == "farm"
+
+    # Auto-continue off: no cut-in, the slot holds
+    chosen, reason = pick_active(noon, {**state_hi, "auto_continue": False})
+    assert chosen["id"] == "farm" and reason == "auto_continue_off"
+
+
+def test_record_run_ended_writes_last_result_and_goal_done_blocks_loop(tmp_path: Path):
+    path = tmp_path / "profiles.json"
+    store = ProfileStore(path)
+    store.seed_from_config(DEFAULT_CONFIG)
+    push = store.get("tier-push")
+    push.update({"enabled": True, "max_runs": 0, "then": None})
+    store.upsert(push)
+    store.activate("tier-push")
+    store.set_baseline_wave("tier-push", 4000)
+
+    record = {
+        "tier": 12, "wave": 4510, "highest_wave": 4510, "duration_sec": 11520.0,
+        "total_coins_raw": "17.75T", "killed_by": "Scatter", "ended_at": "2026-11-27T12:00:00",
+    }
+    res = store.record_run_ended("tier-push", record)
+    assert res["goal_completed"] is True and res["transition_to"] is None
+
+    rt = ProfileStore(path).get("tier-push")["runtime"]
+    assert rt["goal_done"] is True
+    assert rt["last_result"] == {
+        "tier": 12, "wave": 4510, "duration_sec": 11520.0,
+        "total_coins_raw": "17.75T", "killed_by": "Scatter", "ended_at": "2026-11-27T12:00:00",
+    }
+
+    # A sticky active profile whose goal is done no longer loops; with nothing enabled to fall back to, it holds
+    farm = store.get("farm-default")
+    farm["enabled"] = False
+    store.upsert(farm)
+    chosen, reason = pick_active(datetime(2026, 11, 27, 12, 5), store.snapshot())
+    assert chosen["id"] == "tier-push" and reason == "goal_completed"
+
+    # Reset clears both new runtime fields
+    cleared = store.reset_runtime("tier-push")
+    assert "goal_done" not in cleared["runtime"] and "last_result" not in cleared["runtime"]
+    chosen, reason = pick_active(datetime(2026, 11, 27, 12, 5), store.snapshot())
+    assert chosen["id"] == "tier-push" and reason is None
+
+
+def test_auto_continue_persists_and_defaults_true_for_legacy_file(tmp_path: Path):
+    path = tmp_path / "profiles.json"
+    legacy = {
+        "schema_version": 1, "active_id": "farm", "queued_id": None,
+        "profiles": [{"id": "farm", "name": "Farm", "kind": "farm"}, {"id": "push", "name": "Push", "kind": "push"}],
+    }
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    store = ProfileStore(path)
+    assert store.snapshot()["auto_continue"] is True
+
+    assert store.set_auto_continue(False)["auto_continue"] is False
+    assert ProfileStore(path).snapshot()["auto_continue"] is False
+    with pytest.raises(ValueError):
+        store.set_auto_continue("no")
+
+    # Queuing the active profile with auto-continue off asks for one more run
+    assert store.queue_next("farm")["queued_id"] == "farm"
+    # With auto-continue on it is already looping, so the pending queue is cleared
+    store.set_auto_continue(True)
+    store.queue_next("push")
+    assert store.queue_next("farm")["queued_id"] is None
+
+    # A fresh seed writes the key explicitly
+    seeded = ProfileStore(tmp_path / "seeded.json").seed_from_config(DEFAULT_CONFIG)
+    assert seeded["auto_continue"] is True
+
+
+def test_legacy_disabled_active_push_does_not_loop_until_selected_again(tmp_path: Path):
+    """S7: the old code disabled a push at its PB without a goal_done marker; upgrading must not re-run it."""
+    path = tmp_path / "profiles.json"
+    legacy = {
+        "schema_version": 1, "active_id": "push", "queued_id": None,
+        "profiles": [
+            {"id": "farm", "name": "Farm", "kind": "farm", "enabled": True, "priority": 10},
+            {"id": "push", "name": "Push", "kind": "push", "enabled": False, "priority": 20,
+             "runtime": {"runs_completed": 3, "baseline_highest_wave": 4510}},
+        ],
+    }
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    store = ProfileStore(path)
+    noon = datetime(2026, 11, 27, 12, 0)
+
+    chosen, reason = pick_active(noon, store.snapshot())
+    assert chosen["id"] == "farm" and reason is None
+
+    # Explicitly selecting it again lets it run
+    store.queue_next("push")
+    chosen, reason = pick_active(noon, store.snapshot())
+    assert chosen["id"] == "push" and reason is None
+
+
+def test_legacy_migration_keeps_an_explicitly_queued_disabled_push(tmp_path: Path):
+    """N2: a legacy file that already queues the disabled active push keeps that selection."""
+    path = tmp_path / "profiles.json"
+    legacy = {
+        "schema_version": 1, "active_id": "push", "queued_id": "push",
+        "profiles": [
+            {"id": "farm", "name": "Farm", "kind": "farm", "enabled": True, "priority": 10},
+            {"id": "push", "name": "Push", "kind": "push", "enabled": False, "priority": 20},
+        ],
+    }
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    chosen, reason = pick_active(datetime(2026, 11, 27, 12, 0), ProfileStore(path).snapshot())
+    assert chosen["id"] == "push" and reason is None

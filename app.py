@@ -362,34 +362,27 @@ def create_app(
         if mode not in ("next", "now", "cancel"):
             return jsonify({"error": "mode must be 'next', 'now', or 'cancel'"}), 400
         try:
-            if mode == "cancel":
-                store_snap = profile_store.queue_next(None)
-                telemetry.log(
-                    "Cancelled queued profile switch",
-                    event="profile_switched",
-                    mode="cancel",
-                )
-            elif mode == "now" and not gem_collector.battle_live:
-                store_snap = profile_store.queue_next(profile_id, immediate=True)
-                prof = profile_store.get(profile_id)
-                gem_collector.on_profile_activated(profile_id, immediate=True)
-                telemetry.log(
-                    f"Switched active profile to {prof['name'] if prof else profile_id}",
-                    event="profile_switched",
-                    mode="now",
-                    profile_id=profile_id,
-                    profile_name=prof["name"] if prof else profile_id,
-                )
-            else:
-                store_snap = profile_store.queue_next(profile_id, immediate=False)
-                prof = profile_store.get(profile_id)
-                telemetry.log(
-                    f"Queued profile for next run: {prof['name'] if prof else profile_id}",
-                    event="profile_switched",
-                    mode="next",
-                    queued_profile_id=profile_id,
-                    queued_profile_name=prof["name"] if prof else profile_id,
-                )
+            # Serialized with collector ticks, like the Auto-Continue toggle: a tick's final slot pick and
+            # its start tap see one queue. "now" is accepted for compatibility and queues like "next":
+            # the active profile only changes when nav starts the next run.
+            with gem_collector.nav_lock:
+                if mode == "cancel":
+                    store_snap = profile_store.queue_next(None)
+                    telemetry.log(
+                        "Cancelled queued profile switch",
+                        event="profile_switched",
+                        mode="cancel",
+                    )
+                else:
+                    store_snap = profile_store.queue_next(profile_id)
+                    prof = profile_store.get(profile_id)
+                    telemetry.log(
+                        f"Queued profile for next run: {prof['name'] if prof else profile_id}",
+                        event="profile_switched",
+                        mode="next",
+                        queued_profile_id=profile_id,
+                        queued_profile_name=prof["name"] if prof else profile_id,
+                    )
             return jsonify({"store": store_snap, "status": status_payload()})
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
@@ -404,10 +397,35 @@ def create_app(
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
 
+    @app.route("/api/profile-slot", methods=["POST"])
+    def api_profile_slot() -> tuple[Response, int] | Response:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or set(payload) != {"auto_continue"}:
+            return jsonify({"error": "JSON object with only 'auto_continue' expected"}), 400
+        try:
+            # Serialized with collector ticks: a tick's final slot pick and its start tap see one value.
+            with gem_collector.nav_lock:
+                store_snap = profile_store.set_auto_continue(payload["auto_continue"])
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        telemetry.log(
+            f"Auto-Continue {'ON' if store_snap['auto_continue'] else 'OFF'}",
+            event="profile_slot_changed",
+            auto_continue=store_snap["auto_continue"],
+        )
+        return jsonify({"store": store_snap, "status": status_payload()})
+
     @app.route("/api/profiles/<profile_id>", methods=["DELETE"])
     def api_profile_delete(profile_id: str) -> tuple[Response, int] | Response:
         try:
-            store_snap = profile_store.delete(profile_id)
+            # Under the tick lock: nav saves a run's profile as active just before its start tap, so the
+            # check and the delete must not straddle a tick.
+            with gem_collector.nav_lock:
+                if profile_id == profile_store.snapshot().get("active_id"):
+                    return jsonify({"error": "Cannot delete the active profile: switch to another profile first"}), 409
+                if profile_id in gem_collector.navigator.pending_start_ids:
+                    return jsonify({"error": "Cannot delete this profile while its run start is being confirmed"}), 409
+                store_snap = profile_store.delete(profile_id)
             return jsonify({"store": store_snap})
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
