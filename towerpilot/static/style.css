@@ -146,7 +146,7 @@
     .flow-core-grid,
     .flow-details-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: minmax(0, 1fr);
       gap: 10px 16px;
     }
 
@@ -172,6 +172,15 @@
       overflow-y: auto;
       flex: 1 1 auto;
       min-height: 0;
+    }
+
+    .workspace-col.workspace-auto {
+      position: static;
+      height: auto;
+    }
+
+    .workspace-col.workspace-auto .workspace-scroll {
+      overflow-y: visible;
     }
 
     @media (max-width: 1440px) {
@@ -209,10 +218,6 @@
       .controls-col,
       .workspace-col {
         grid-column: 1;
-      }
-      .flow-core-grid,
-      .flow-details-grid {
-        grid-template-columns: 1fr;
       }
     }
 
@@ -328,6 +333,20 @@
 
     /* Right column: minimal controls */
     .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-width: 0;
+    }
+
+    /* Bento: the controls column splits into two tracks when it is wide enough, one track otherwise */
+    .controls-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+      align-items: start;
+    }
+
+    .controls-track {
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -511,7 +530,7 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      flex-wrap: wrap;
+      min-width: 0;
     }
 
     .gem-dot {
@@ -1005,6 +1024,19 @@
     .rule-name {
       font-size: 13px;
       font-weight: 600;
+      min-width: 0;
+    }
+
+    /* Run Flow / Guards helper text explains the toggle: wrap it instead of clipping */
+    .rule-info .gem-status {
+      white-space: normal;
+    }
+
+    .rule-sub-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
     }
 
     .rule-field-row {
@@ -1179,9 +1211,17 @@
       align-items: center;
       justify-content: space-between;
       gap: 6px;
+      flex-wrap: wrap;
       color: var(--muted);
       font-size: 11px;
     }
+
+    .ledger-more-btn {
+      margin-top: 8px;
+      width: 100%;
+    }
+
+    .ledger-more-btn[hidden] { display: none; }
 
     .ledger-empty {
       color: var(--muted);
