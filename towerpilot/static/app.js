@@ -61,9 +61,9 @@ function fmtDuration(sec) {
   return `${r}s`;
 }
 
-// Routine chips: whole minutes once a countdown passes a minute ("12m", "1h 02m").
+// Routine chips: compact countdowns ("45s", "12m", "23h59m").
 function fmtCountdown(sec) {
-  return fmtDuration(sec).replace(/^(\d+m) \d+s$/, "$1");
+  return fmtDuration(sec).replace(/^(\d+m) \d+s$/, "$1").replace(/^(\d+h) /, "$1");
 }
 
 function fmtTime(ts) {
