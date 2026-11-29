@@ -190,6 +190,9 @@ def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
     return x <= pt[0] <= x + w and y <= pt[1] <= y + h
 
 
+_CHEST_CLAIMED_GREEN_MIN = 0.035  # live claimed Weekly Challenge chests read ~0.15
+
+
 def _green_checkmark_ratio(crop: np.ndarray) -> float:
     """Fraction of bright green pixels (the claimed checkmark icon) inside a chest box."""
     if crop is None or crop.size == 0:
@@ -472,7 +475,7 @@ def detect_daily_missions_claimables(
             cy = max(chest_h // 2, ly - int(round(78 * sy)))
             rect = (cx - chest_w // 2, cy - chest_h // 2, chest_w, chest_h)
             crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
-            if _green_checkmark_ratio(crop) >= 0.035:
+            if _green_checkmark_ratio(crop) >= _CHEST_CLAIMED_GREEN_MIN:
                 continue
             if _white_lock_ratio(crop) >= 0.14:
                 continue
@@ -1624,9 +1627,9 @@ class BattleMenuRoutine:
                     still = claim_count >= prev_cnt
                     self._confirm_pending_claim(kind="daily_quest", still_present=still)
                 elif pk == "daily_chest":
-                    ms = self._pending_claim.get("key")
-                    # Without the completed count the chest row was not read: not proof of a claim
-                    still = found["completed"] is None or any(m == ms for m, _ in found["chest_claims"])
+                    # Positive evidence only: the tapped chest box now shows the claimed checkmark
+                    x, y, w, h = self._pending_claim.get("rect") or (0, 0, 0, 0)
+                    still = _green_checkmark_ratio(fresh[y : y + h, x : x + w]) < _CHEST_CLAIMED_GREEN_MIN
                     self._confirm_pending_claim(kind="daily_chest", still_present=still)
 
             if self._claim_attempts < _MAX_CLAIMS_PER_RUN:
@@ -1645,7 +1648,9 @@ class BattleMenuRoutine:
                     return self.active
                 if found["chest_claims"]:
                     ms, rect = found["chest_claims"][0]
-                    if self.entry == "home" and not screens.daily_chest_row_clean(lines, fresh.shape):
+                    if self.entry == "home" and (
+                        not screens.daily_chest_row_clean(lines, fresh.shape) or screens.text_in_rect(lines, rect, fresh.shape)
+                    ):
                         return self._abort_via_return("unexpected text in the Weekly Challenge row; not tapping a chest")
                     pt = self._tap_point(rect, 14)
                     if pt is None:
@@ -1659,7 +1664,7 @@ class BattleMenuRoutine:
                     )
                     if res is not None:
                         self._claim_attempts += 1
-                        self._pending_claim = {"kind": "daily_chest", "key": ms}
+                        self._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
                         self._waiting_dismiss = True
                         self._failures = 0
                         self.detail = f"Claiming weekly chest ({ms})"

@@ -234,7 +234,6 @@ def home_missions_target(lines: Sequence[tuple[int, int, str]], frame_shape: tup
 RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD", "daily": r"DAILY\s+MISSIONS"}
 _DAILY_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
 _DAILY_CHEST_LABELS = frozenset({"5", "10", "15", "20", "25", "30", "35"})
-_DAILY_CHEST_ROW_RE = re.compile(r"^\s*(?:(?:5|10|15|20|25|30|35)\s*)+$")
 _REF_DAILY_CHEST_ROW_Y = (390, 500)  # milestone number band (battle_menu.detect_daily_missions_claimables)
 
 
@@ -243,7 +242,21 @@ def daily_chest_row_clean(lines: Sequence[tuple[int, int, str]], frame_shape: tu
     text there (BUY, a price, a gem count) refuses a Home chest claim."""
     sy = frame_shape[0] / REF_H
     lo, hi = int(round(_REF_DAILY_CHEST_ROW_Y[0] * sy)), int(round(_REF_DAILY_CHEST_ROW_Y[1] * sy))
-    return all(_DAILY_CHEST_ROW_RE.match(str(t)) for y, _x, t in lines if lo <= int(y) <= hi and str(t).strip())
+    return all(
+        set(str(t).split()) <= _DAILY_CHEST_LABELS for y, _x, t in lines if lo <= int(y) <= hi and str(t).strip()
+    )
+
+
+def text_in_rect(lines: Sequence[tuple[int, int, str]], rect: tuple[int, int, int, int], frame_shape: tuple[int, ...]) -> bool:
+    """True when any OCR line's estimated box overlaps `rect` (a chest box carries no text of its own)."""
+    rx, ry, rw, rh = rect
+    for y, x, t in lines:
+        if not str(t).strip():
+            continue
+        bx, by, bw, bh = ocr_label_box(int(y), int(x), str(t), frame_shape)
+        if bx < rx + rw and rx < bx + bw and by < ry + rh and ry < by + bh:
+            return True
+    return False
 _RETURN_BAR_LABEL_RE = re.compile(r"^\s*TAP\s+TO\s+RETURN\s+TO\s+GAME\s*$", re.IGNORECASE)
 # "CLAIM 10" + medal icon, which OCR reads as nothing, a symbol, an extra 0 ("CLAIM 100"), or a letter ("CLAIM 20 a")
 EVENT_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM(?:\s*\d{1,4}(?:\s+[A-Z]{1,2}|\s*\W{1,2})?)?\s*$", re.IGNORECASE)

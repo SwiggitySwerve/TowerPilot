@@ -180,6 +180,7 @@ def _home_routine(
     event_pages=None,
     daily_pages=None,
     missions_lines=None,
+    chest_checkmark: bool = True,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
@@ -252,6 +253,8 @@ def _home_routine(
             state["guild_page"] += 1
         elif reason == "battle_menu:claim_daily_quest" or reason.startswith("battle_menu:claim_weekly_"):
             state["daily_page"] += 1
+            if chest_checkmark and reason.startswith("battle_menu:claim_weekly_"):
+                f[max(0, pt[1] - 30) : pt[1] + 30, max(0, pt[0] - 30) : pt[0] + 30] = (0, 255, 0)  # claimed checkmark
         elif reason.startswith("battle_menu:return_"):
             state["screen"] = "home"
         return {"x": pt[0], "y": pt[1]}
@@ -431,7 +434,9 @@ def test_r1_s2_only_the_full_daily_missions_title_identifies_the_overlay():
 
 def test_r1_s3_an_unread_chest_row_after_a_chest_tap_is_not_counted(tmp_path, monkeypatch):
     unread = [(523, 30, "0/8 Missions")]  # the completed line was not read
-    ctrl, _state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, unread])
+    ctrl, _state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, unread], chest_checkmark=False
+    )
     ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
     _run(ctrl, frame)
 
@@ -439,6 +444,35 @@ def test_r1_s3_an_unread_chest_row_after_a_chest_tap_is_not_counted(tmp_path, mo
     assert ctrl.last_result["claimed"] == 0
     assert not any(e.get("event") == "daily_reward_claimed" for e in logs)
     assert any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+
+
+def test_r2_s3_a_chest_counts_only_when_its_box_shows_the_claimed_checkmark(tmp_path, monkeypatch):
+    """Sol r2 S3: the milestone number dropping out of OCR, pixels unchanged, used to count as a claim."""
+    ctrl, _state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, _DAILY_CHEST_DONE], chest_checkmark=False
+    )
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert "battle_menu:claim_weekly_5" in [r for _pt, r in taps]
+    assert ctrl.last_result["claimed"] == 0
+    assert not any(e.get("event") == "daily_reward_claimed" for e in logs)
+
+
+def test_r2_s1_text_inside_the_chest_box_refuses_a_home_chest_tap(tmp_path, monkeypatch):
+    page = _DAILY_CHEST_PAGE + [(340, 100, "BUY 5 GEMS")]  # inside the estimated box of chest 5
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, daily_pages=[page])
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted" and state["screen"] == "home"
+
+
+def test_r2_s5_the_chest_row_accepts_only_whole_milestone_tokens():
+    assert screens.daily_chest_row_clean([(447, 130, "5"), (447, 324, "15 20 25")], _SHAPE)
+    for bad in ("55", "510", "5 GEMS", "BUY 5"):
+        assert not screens.daily_chest_row_clean([(447, 130, bad)], _SHAPE), bad
 
 
 def test_r1_s4_a_non_exact_claim_label_does_not_block_a_home_chest_claim(tmp_path, monkeypatch):
