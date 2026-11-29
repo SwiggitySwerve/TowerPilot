@@ -153,6 +153,39 @@ def validate_home_ad_gem(text: str, rect: tuple[int, int, int, int], frame_shape
     return w > 0 and h > 0 and bx < x and by < y and x + w < bx + bw and y + h < by + bh
 
 
+# Home left rail, top to bottom: Tournament, Event, Guild. Each sits above a timer pill; Event and Guild
+# both read "Ends in", the Tournament reads "Next in" (or "Ends in" / "Join" while one is open).
+_HOME_RAIL_ORDER = ("tournament", "event", "guild")
+_RAIL_TIMER_RE = re.compile(r"^\s*(NEXT\s*IN|ENDS\s*IN|JOIN)\b", re.IGNORECASE)
+_RAIL_ENDS_IN_RE = re.compile(r"^\s*ENDS\s*IN\b", re.IGNORECASE)
+
+
+def home_rail_target(
+    lines: Sequence[tuple[int, int, str]], entry: str, frame_shape: tuple[int, ...]
+) -> Target | None:
+    """The Home rail Event / Guild entry from OCR lines `(y_top, x_left, text)` in frame coordinates.
+
+    Picked by rail order (the first timer label is the Tournament's), never by fixed y: the Home Ad Gem
+    pushes the rail down when present. The rect covers the label's pill; callers still `validate_target`.
+    """
+    idx = _HOME_RAIL_ORDER.index(entry)
+    if idx == 0:
+        raise ValueError("the Tournament entry is not a rail claim target")
+    rx, ry, rw, rh = detectors.scale_rect(REF_HOME_LEFT_RAIL, frame_shape)
+    labels = sorted(
+        (int(y), int(x), str(t).strip())
+        for y, x, t in lines
+        if rx <= x <= rx + rw and ry <= y <= ry + rh and _RAIL_TIMER_RE.match(str(t))
+    )
+    if len(labels) <= idx or not _RAIL_ENDS_IN_RE.match(labels[idx][2]):
+        return None
+    ly, lx, text = labels[idx]
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    x = max(rx, lx - int(round(24 * sx)))
+    rect = (x, ly - int(round(8 * sy)), int(round(140 * sx)), int(round(66 * sy)))
+    return Target(f"rail_{entry}", rect, text, (entry,))
+
+
 def validate_target(
     screen_name: str,
     target: Target,
@@ -174,7 +207,7 @@ def validate_target(
             return y + h <= int(round(2145 * sy))
         if target.name in ("tier_prev", "tier_next"):
             return int(round(1240 * sy)) <= y and y + h <= int(round(1540 * sy))
-        if target.name == "tournament":
+        if target.name in ("tournament", "rail_event", "rail_guild"):
             return x + w <= int(round(260 * sx)) and int(round(200 * sy)) <= y and y + h <= int(round(1520 * sy))
         return target.name in ("nav_cards", "nav_modules") and y >= int(round(2400 * sy))
     if screen_name == "modules":

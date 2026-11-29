@@ -17,6 +17,10 @@ or disrupting a live battle:
                    stopping at the first COMPLETED card. Never touches the Event Boost
                    price button, Event Shop, or Bots.
 
+`guild_rewards` and `event_missions` also have a Home entry (`entry="home"`): off-battle,
+on a confirmed Home, tap the rail's Event / Guild "Ends in" label, verify the opened
+screen's header, run the same claim work, and return via the verified bar to Home.
+
 Safety invariants (CLAUDE.md Rules 2 & 3):
 - Runs 1 step per collector tick (0 extra threads) with fresh ADB + foreground
   checks before every tap/swipe.
@@ -69,6 +73,13 @@ REF_FORBIDDEN_GUILD_LEAVE = (840, 440, 240, 100)
 REF_FORBIDDEN_GUILD_STORE = (620, 235, 330, 105)
 
 VALID_TASKS = ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions")
+
+# Off-battle the same overlays open from the Home left rail: task -> (rail entry, header token on the opened screen)
+_HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = {
+    "event_missions": ("event", "EVENT"),
+    "guild_rewards": ("guild", "GUILD"),
+}
+HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 
 _STEP_DELAY_SEC = 1.0
 _MOD_STEP_DELAY_SEC = 0.55
@@ -737,6 +748,7 @@ class BattleMenuRoutine:
         self._lock = threading.RLock()
         self.active: bool = False
         self.task: str | None = None
+        self.entry: str = "battle"
         self.phase: str = "idle"
         self.detail: str = ""
         self.error: str | None = None
@@ -794,18 +806,29 @@ class BattleMenuRoutine:
                 "last_completed_at": dict(self.last_completed_at),
             }
 
-    def start(self, task: str, *, battle_live: bool, trigger: str = "manual") -> dict[str, Any]:
+    def start(self, task: str, *, battle_live: bool, trigger: str = "manual", entry: str = "battle") -> dict[str, Any]:
+        """`entry="battle"`: open via the live battle side menu. `entry="home"`: open via the Home rail."""
         if task not in VALID_TASKS:
             raise ValueError(f"task must be one of {VALID_TASKS}")
-        if not battle_live:
+        if entry == "home":
+            if task not in HOME_ENTRY_TASKS:
+                raise ValueError(f"{_TASK_LABELS[task]} has no Home entry")
+        elif entry != "battle":
+            raise ValueError("entry must be 'battle' or 'home'")
+        elif not battle_live:
             raise RuntimeError("Battle Menu routines require a live battle on screen")
         with self._lock:
             if self.active:
                 raise RuntimeError(f"Battle Menu routine already running ({self.task})")
             self.active = True
             self.task = task
-            self.phase = "open_menu"
-            self.detail = f"Opening Battle Menu for {_TASK_LABELS[task]}"
+            self.entry = entry
+            if entry == "home":
+                self.phase = "open_home_target"
+                self.detail = f"Opening {_TASK_LABELS[task]} from Home"
+            else:
+                self.phase = "open_menu"
+                self.detail = f"Opening Battle Menu for {_TASK_LABELS[task]}"
             self.error = None
             self._next_step_at = 0.0
             self._failures = 0
@@ -822,11 +845,13 @@ class BattleMenuRoutine:
             self._abort_reason_after_return = None
             self._reset_module_cursor()
             self._reset_event_cursor()
+            where = ", from Home" if entry == "home" else ""
             self._log(
-                f"Battle Menu routine started: {_TASK_LABELS[task]} ({trigger})",
+                f"Battle Menu routine started: {_TASK_LABELS[task]} ({trigger}{where})",
                 event="battle_menu_started",
                 task=task,
                 trigger=trigger,
+                entry=entry,
             )
             return self.status()
 
@@ -837,7 +862,11 @@ class BattleMenuRoutine:
             task = self.task
             if not was:
                 return self.status()
-            if not hard and self.phase in ("work", "return_to_game", "close_menu") and not self._stop_event.is_set():
+            if (
+                not hard
+                and self.phase in ("work", "return_to_game", "close_menu", "verify_home_target")
+                and not self._stop_event.is_set()
+            ):
                 self._cancelling = True
                 self._waiting_dismiss = False
                 self._pending_claim = None
@@ -953,6 +982,7 @@ class BattleMenuRoutine:
             f"Battle Menu routine complete: {summary}",
             event="battle_menu_completed",
             task=task,
+            entry=self.entry,
             **result,
         )
         return False
@@ -1107,6 +1137,12 @@ class BattleMenuRoutine:
                     self._next_step_at = now + self._step_delay_sec
                 return self.active
 
+            if self.phase == "open_home_target":
+                return self._step_open_home_target(now)
+
+            if self.phase == "verify_home_target":
+                return self._step_verify_home_target(now)
+
             if self.phase == "work":
                 return self._step_work(now)
 
@@ -1116,6 +1152,17 @@ class BattleMenuRoutine:
                     return self.active
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
+                if self.entry == "home":
+                    # Done once the return lands on Home (a battle HUD means the player resumed: nothing left open)
+                    if mstate in ("closed", "open") or screens.identify(fresh).name == "home":
+                        return self._complete_current_task()
+                    if "RETURN" not in self._read_return_bar(fresh):
+                        # Mid-transition or an unexpected screen: wait, never tap blind
+                        self._return_attempts += 1
+                        if self._return_attempts > _MAX_RETURN_ATTEMPTS:
+                            return self._abort("Home not confirmed after leaving the overlay")
+                        self._next_step_at = now + self._step_delay_sec
+                        return True
                 if mstate == "closed":
                     return self._complete_current_task()
                 if mstate == "open":
@@ -1156,6 +1203,63 @@ class BattleMenuRoutine:
                 return True
 
             return False
+
+    def _read_rail_lines(self, frame: np.ndarray) -> list[tuple[int, int, str]]:
+        """OCR the Home left rail; lines come back in frame coordinates."""
+        rx, ry, rw, rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, frame.shape)
+        lines = self._read_lines(frame[ry : ry + rh, rx : rx + rw], scale=2.0)
+        return [(y + ry, x + rx, t) for y, x, t in lines]
+
+    def _step_open_home_target(self, now: float) -> bool:
+        """Menu tap: fresh ADB frame, game in front, identified Home, rail label re-read on that frame, 16px inset."""
+        grabbed = self._verified_grab_and_fg()
+        if grabbed is None:
+            return self.active
+        fresh, disp = grabbed
+        task = self.task or ""
+        rail_entry, _token = _HOME_RAIL_ENTRY[task]
+        screen_name = screens.identify(fresh).name
+        target = None
+        if screen_name == "home":
+            target = screens.home_rail_target(self._read_rail_lines(fresh), rail_entry, fresh.shape)
+        if target is None or not screens.validate_target("home", target, fresh.shape):
+            self._failures += 1
+            if self._failures >= _MAX_FAILURES:
+                why = f"screen is {screen_name}" if screen_name != "home" else f"{rail_entry.title()} label not found on the rail"
+                return self._abort(f"{_TASK_LABELS[task]} not opened from Home ({why})")
+            self._next_step_at = now + self._step_delay_sec
+            return True
+        pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
+        if self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp) is not None:
+            self.phase = "verify_home_target"
+            self.detail = f"Opening {_TASK_LABELS[task]} from Home"
+            self._failures = 0
+            self._next_step_at = now + self._step_delay_sec
+        return self.active
+
+    def _step_verify_home_target(self, now: float) -> bool:
+        """Post-condition of the rail tap: the opened screen's header names the expected screen."""
+        grabbed = self._verified_grab_and_fg()
+        if grabbed is None:
+            return self.active
+        fresh, _disp = grabbed
+        task = self.task or ""
+        _rail_entry, token = _HOME_RAIL_ENTRY[task]
+        hdr = self._read_header(fresh)
+        if token in hdr:
+            self.phase = "work"
+            self.detail = f"Reading {_TASK_LABELS[task]}"
+            self._failures = 0
+            return True
+        if "RETURN" in self._read_return_bar(fresh):
+            # A finished overlay with the wrong header: leave it by the verified bar, claim nothing
+            return self._abort_via_return(f"expected {token} from the Home rail, saw '{hdr[:32]}'")
+        # Still on Home or mid-transition: wait, and give up without a second blind tap
+        self._failures += 1
+        if self._failures >= _MAX_FAILURES:
+            return self._abort(f"{_TASK_LABELS[task]} did not open from the Home rail (saw '{hdr[:32]}')")
+        self._next_step_at = now + self._step_delay_sec
+        return True
 
     def _complete_current_task(self) -> bool:
         if self._cancelling or self._abort_reason_after_return:

@@ -67,11 +67,12 @@ def ctx(tmp_path: Path):
         app.extensions["towerpilot"]["shutdown"]()
 
 
-def test_every_battle_menu_task_has_a_path_and_only_cards_modules_have_a_home_path():
+def test_every_battle_menu_task_has_a_path_and_home_paths_are_mapped_per_goal():
     assert set(ROUTINE_PATHS) == set(battle_menu.VALID_TASKS)
+    home = {"cards": "scan", "modules": "scan", "event_missions": "home_menu", "guild_rewards": "home_menu"}
     for task, paths in ROUTINE_PATHS.items():
         assert paths.get("battle") == "battle_menu"
-        assert ("home" in paths) == (task in ("cards", "modules"))
+        assert paths.get("home") == home.get(task), task  # Daily Quests / History stay battle-only
 
 
 @pytest.mark.parametrize("task", battle_menu.VALID_TASKS)
@@ -86,7 +87,7 @@ def test_in_battle_every_task_starts_through_the_side_menu(ctx, task):
     assert body["battle_menu"]["active"] is True and body["battle_menu"]["task"] == task
 
 
-@pytest.mark.parametrize("task", ["daily_quests", "guild_rewards", "event_missions", "history"])
+@pytest.mark.parametrize("task", ["daily_quests", "history"])
 def test_off_battle_battle_only_tasks_are_refused_with_a_reason(ctx, task):
     client, collector, frames = ctx
     frames.set_frame(_obscured_frame())
@@ -163,9 +164,38 @@ def test_status_availability_matches_the_context(ctx, monkeypatch):
 
     frames.set_frame(_obscured_frame())
     avail = client.get("/api/status").get_json()["routines"]["availability"]
-    assert avail["event_missions"]["available"] is False
-    assert avail["event_missions"]["reason"] == "battle_only"
+    for task in ("event_missions", "guild_rewards"):
+        assert avail[task] == {"context": "off_battle", "via": "home_menu", "available": True, "reason": None, "message": None}
+    assert avail["daily_quests"]["available"] is False
+    assert avail["daily_quests"]["reason"] == "battle_only"
     assert avail["cards"] == {"context": "off_battle", "via": "scan", "available": True, "reason": None, "message": None}
+
+
+@pytest.mark.parametrize("task", ["event_missions", "guild_rewards"])
+def test_off_battle_event_and_guild_start_from_a_confirmed_home(ctx, monkeypatch, task):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name="home"))
+    res = client.post("/api/routines", json={"action": "run", "task": task})
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["routine"]["outcome"] == "started"
+    assert body["routine"]["context"] == "off_battle" and body["routine"]["via"] == "home_menu"
+    assert body["battle_menu"]["active"] is True and body["battle_menu"]["task"] == task
+    assert collector.battle_menu.entry == "home"
+
+
+@pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])
+def test_off_battle_event_is_refused_off_home(ctx, monkeypatch, screen_name):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=screen_name))
+    res = client.post("/api/routines", json={"action": "run", "task": "event_missions"})
+    assert res.status_code == 409
+    body = res.get_json()
+    assert body["routine"]["outcome"] == "refused" and body["routine"]["reason"] == "not_home"
+    assert "home" in body["error"].lower()
+    assert collector.battle_menu.active is False
 
 
 def _home_marker_frame() -> np.ndarray:
