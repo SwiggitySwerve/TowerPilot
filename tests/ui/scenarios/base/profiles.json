@@ -21,8 +21,15 @@
       "runtime": {
         "baseline_highest_wave": null,
         "last_completed_at": null,
+        "last_result": {
+          "duration_sec": 5400.0,
+          "killed_by": "Fast",
+          "tier": 9,
+          "total_coins_raw": "5.8T",
+          "wave": 4210
+        },
         "last_tourney_cycle": null,
-        "runs_completed": 0
+        "runs_completed": 3
       },
       "then": null,
       "tier": {
@@ -43,9 +50,9 @@
       },
       "priority": 20,
       "quiet_window": {
-        "enabled": false,
-        "from": "23:00",
-        "until": "07:00"
+        "enabled": true,
+        "from": "22:00",
+        "until": "06:30"
       },
       "runtime": {
         "baseline_highest_wave": null,
@@ -87,7 +94,11 @@
         "mode": "ignore",
         "value": 0
       },
-      "window": null
+      "window": {
+        "enabled": true,
+        "from": "18:00",
+        "until": "20:00"
+      }
     }
   ],
   "queued_id": null,

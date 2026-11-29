@@ -1,0 +1,190 @@
+{
+  "attrs": {
+    "aria-label": "Emulator Stream"
+  },
+  "children": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {
+            "alt": "Emulator live stream",
+            "src": "/api/stream.mjpg"
+          },
+          "children": [],
+          "classes": [],
+          "id": "streamImg",
+          "tag": "img"
+        },
+        {
+          "attrs": {
+            "hidden": ""
+          },
+          "children": [],
+          "classes": [
+            "stream-error"
+          ],
+          "id": "streamError",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "stream-stage"
+      ],
+      "id": "streamStage",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "aria-label": "Current Run"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Tier"
+              ],
+              "classes": [
+                "stat-label"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {
+                "disabled": "",
+                "type": "button"
+              },
+              "children": [
+                "—"
+              ],
+              "classes": [
+                "stat-link",
+                "stat-value"
+              ],
+              "id": "liveTierBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "stat-cell"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Wave"
+              ],
+              "classes": [
+                "stat-label"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "—"
+              ],
+              "classes": [
+                "stat-value"
+              ],
+              "id": "liveWave",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "stat-cell"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Elapsed"
+              ],
+              "classes": [
+                "stat-label"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "—"
+              ],
+              "classes": [
+                "stat-value"
+              ],
+              "id": "liveElapsed",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "stat-cell"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Live Coins/hr"
+              ],
+              "classes": [
+                "stat-label"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "—"
+              ],
+              "classes": [
+                "stat-value"
+              ],
+              "id": "liveCoinsPerHour",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "stat-cell"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "docked-telemetry",
+        "run-telemetry"
+      ],
+      "id": "",
+      "tag": "div"
+    }
+  ],
+  "classes": [
+    "card",
+    "stream-card",
+    "viewport-col"
+  ],
+  "id": "",
+  "tag": "section"
+}

@@ -1,0 +1,16 @@
+{
+  "status": {
+    "profile": {
+      "auto_continue": false,
+      "done": {
+        "tournament": "tournament_done"
+      },
+      "next_id": "tournament",
+      "next_name": "Tournament",
+      "next_source": "scheduled",
+      "next_wait": "no_start_window",
+      "queued_id": "tier-push",
+      "queued_name": "Tier Push"
+    }
+  }
+}

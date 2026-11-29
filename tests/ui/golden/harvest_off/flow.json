@@ -1,0 +1,882 @@
+{
+  "attrs": {
+    "aria-label": "Run Flow and Guards"
+  },
+  "children": [
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Run Flow"
+          ],
+          "classes": [
+            "title"
+          ],
+          "id": "",
+          "tag": "span"
+        },
+        {
+          "attrs": {},
+          "children": [
+            "battle"
+          ],
+          "classes": [
+            "gem-status"
+          ],
+          "id": "flowStatus",
+          "tag": "span"
+        }
+      ],
+      "classes": [
+        "card-header"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "End Stats → Home"
+                          ],
+                          "classes": [
+                            "rule-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Exit modal to Home"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "autoHomeBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Direct Retry"
+                          ],
+                          "classes": [
+                            "rule-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Tap RETRY on Game Stats"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "autoRetryBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Auto Re-Battle"
+                          ],
+                          "classes": [
+                            "rule-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Tap BATTLE on main menu"
+                          ],
+                          "classes": [
+                            "gem-status"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Runs restarted this session"
+                          },
+                          "children": [
+                            "3"
+                          ],
+                          "classes": [
+                            "gem-count"
+                          ],
+                          "id": "runsRestarted",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "title": "Reset session run counter",
+                            "type": "button"
+                          },
+                          "children": [
+                            "Reset"
+                          ],
+                          "classes": [
+                            "mini-btn"
+                          ],
+                          "id": "resetRunsBtn",
+                          "tag": "button"
+                        }
+                      ],
+                      "classes": [
+                        "rule-sub-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "autoBattleBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true"
+                          },
+                          "children": [],
+                          "classes": [
+                            "flow",
+                            "gem-dot"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Crash Auto-Resume"
+                          ],
+                          "classes": [
+                            "rule-name"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "gem-name-line"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Tap RESUME if interrupted"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "autoResumeBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "flow-core-grid"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "sidebar-section"
+      ],
+      "id": "",
+      "tag": "div"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "aria-hidden": "true"
+                  },
+                  "children": [
+                    "▸"
+                  ],
+                  "classes": [
+                    "flow-caret"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Guards & Limits"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "flow-summary-left"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "default"
+              ],
+              "classes": [
+                "flow-summary-badge"
+              ],
+              "id": "advancedFlowSummaryBadge",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "flow-summary",
+            "section-heading"
+          ],
+          "id": "",
+          "tag": "summary"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Finish Run & Hold"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Park at Home after this run"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "false",
+                    "type": "button"
+                  },
+                  "children": [
+                    "OFF"
+                  ],
+                  "classes": [
+                    "amber",
+                    "toggle-btn"
+                  ],
+                  "id": "finishStopBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Death Toast"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Tray alert with run summary"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "notifyDeathBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "expectedTierInput"
+                  },
+                  "children": [
+                    "Expected tier",
+                    {
+                      "attrs": {},
+                      "children": [
+                        "(0 = any)"
+                      ],
+                      "classes": [
+                        "hint"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "24",
+                    "min": "0",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "num"
+                  ],
+                  "id": "expectedTierInput",
+                  "tag": "input",
+                  "value": "0"
+                }
+              ],
+              "classes": [
+                "rule-field-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "maxRunsInput"
+                  },
+                  "children": [
+                    "Max runs",
+                    {
+                      "attrs": {},
+                      "children": [
+                        "(0 = unlimited)"
+                      ],
+                      "classes": [
+                        "hint"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "9999",
+                    "min": "0",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "num"
+                  ],
+                  "id": "maxRunsInput",
+                  "tag": "input",
+                  "value": "0"
+                }
+              ],
+              "classes": [
+                "rule-field-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "freezeMinInput"
+                  },
+                  "children": [
+                    "Freeze alert",
+                    {
+                      "attrs": {},
+                      "children": [
+                        "(min, 0 = off)"
+                      ],
+                      "classes": [
+                        "hint"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "180",
+                    "min": "0",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "num"
+                  ],
+                  "id": "freezeMinInput",
+                  "tag": "input",
+                  "value": "0"
+                }
+              ],
+              "classes": [
+                "rule-field-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Quiet Window"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Don’t start new runs during hours"
+                      ],
+                      "classes": [
+                        "gem-status"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
+                  ],
+                  "classes": [
+                    "rule-info"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "false",
+                    "type": "button"
+                  },
+                  "children": [
+                    "OFF"
+                  ],
+                  "classes": [
+                    "amber",
+                    "toggle-btn"
+                  ],
+                  "id": "noStartBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "hidden": ""
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "for": "noStartFrom"
+                  },
+                  "children": [
+                    "From"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "type": "time"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "time"
+                  ],
+                  "id": "noStartFrom",
+                  "tag": "input",
+                  "value": "23:00"
+                },
+                {
+                  "attrs": {
+                    "for": "noStartUntil"
+                  },
+                  "children": [
+                    "Until"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "type": "time"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "compact-input",
+                    "time"
+                  ],
+                  "id": "noStartUntil",
+                  "tag": "input",
+                  "value": "07:00"
+                }
+              ],
+              "classes": [
+                "flow-span-all",
+                "time-window-row"
+              ],
+              "id": "noStartTimesRow",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "flow-details-body",
+            "flow-details-grid"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "flow-details",
+        "sidebar-section"
+      ],
+      "id": "advancedFlowDetails",
+      "tag": "details"
+    }
+  ],
+  "classes": [
+    "card"
+  ],
+  "id": "",
+  "tag": "section"
+}

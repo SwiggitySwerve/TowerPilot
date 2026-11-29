@@ -1,0 +1,22 @@
+{
+  "status": {
+    "battle": {
+      "elapsed_sec": null,
+      "live": false,
+      "tier": null,
+      "wave": null
+    },
+    "profile": {
+      "screen": "home"
+    },
+    "run_outlook": {
+      "code": "max_runs",
+      "route": "stop",
+      "text": "NO NEW RUN (max runs reached)",
+      "will_start": false
+    },
+    "run_rules": {
+      "max_runs": 3
+    }
+  }
+}

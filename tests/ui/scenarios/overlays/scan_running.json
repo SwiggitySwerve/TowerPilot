@@ -1,0 +1,13 @@
+{
+  "status": {
+    "battle": {
+      "live_coins_per_hour_fmt": null
+    },
+    "scan": {
+      "detail": "Scanning cards",
+      "phase": "cards",
+      "progress": "12/40",
+      "running": true
+    }
+  }
+}
