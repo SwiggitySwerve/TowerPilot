@@ -29,6 +29,7 @@ REF_HOME_DIFFICULTY_PANEL = (240, 1240, 600, 300)
 REF_HOME_TIER_PREV = (365, 1367, 51, 66)
 REF_HOME_TIER_NEXT = (664, 1367, 51, 66)
 REF_HOME_LEFT_RAIL = (10, 215, 230, 1285)
+REF_HOME_MISSIONS_ROI = (860, 140, 220, 190)  # top-right "MISSIONS n/8" button (opens Daily Missions)
 REF_HOME_DEFAULT_TROPHY = (48, 344, 149, 149)
 
 REF_NAV_HOME = (15, 2420, 140, 100)
@@ -204,9 +205,35 @@ def home_rail_target(
     return Target(f"rail_{entry}", rect, text, (entry,))
 
 
-# Event / Guild overlays (opened from the Home rail): the header names the screen, the bottom bar reads
-# exactly "Tap To Return To Game".
-RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD"}
+# OCR reads the button's I / O as 1 / 0 at some scales ("Miss10Ns")
+_MISSIONS_LABEL_RE = re.compile(r"^\s*M[I1L]SS[I1L][O0]NS\b", re.IGNORECASE)
+
+
+def home_missions_target(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> Target | None:
+    """The Home top-right MISSIONS button from OCR lines `(y_top, x_left, text)` in frame coordinates.
+
+    Exactly one "MISSIONS" label inside the button's region, else None. The rect is the button around the
+    label (live: label top-left (930, 210), button (913, 195)-(1060, 269)); callers still `validate_target`.
+    """
+    rx, ry, rw, rh = detectors.scale_rect(REF_HOME_MISSIONS_ROI, frame_shape)
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    hits = [
+        (int(y), int(x), str(t).strip())
+        for y, x, t in lines
+        if rx <= int(x) <= rx + rw and ry <= int(y) <= ry + rh and _MISSIONS_LABEL_RE.match(str(t))
+    ]
+    if len(hits) != 1:
+        return None
+    ly, lx, text = hits[0]
+    rect = (lx - int(round(17 * sx)), ly - int(round(15 * sy)), int(round(147 * sx)), int(round(74 * sy)))
+    return Target("home_missions", rect, text, ("daily",))
+
+
+# Overlays opened from Home (Event / Guild from the left rail, Daily Missions from the MISSIONS button): the
+# header names the screen, the bottom bar reads exactly "Tap To Return To Game".
+RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD", "daily": "DAILY"}
+_DAILY_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
+_DAILY_CHEST_LABELS = frozenset({"5", "10", "15", "20", "25", "30", "35"})
 _RETURN_BAR_LABEL_RE = re.compile(r"^\s*TAP\s+TO\s+RETURN\s+TO\s+GAME\s*$", re.IGNORECASE)
 # "CLAIM 10" + medal icon, which OCR reads as nothing, a symbol, an extra 0 ("CLAIM 100"), or a letter ("CLAIM 20 a")
 EVENT_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM(?:\s*\d{1,4}(?:\s+[A-Z]{1,2}|\s*\W{1,2})?)?\s*$", re.IGNORECASE)
@@ -292,8 +319,21 @@ def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tup
             and int(round(150 * sx)) <= x
             and x + w <= int(round(790 * sx))
         )
+    if overlay == "daily" and name == "daily_claim":
+        # Rule 2 carve-out: an OCR-verified Daily Mission CLAIM on its mission card, left of the reroll icons
+        return (
+            bool(_DAILY_CLAIM_LABEL_RE.match(label))
+            and box_inside(target.label_box, target.rect)
+            and int(round(120 * sx)) <= x
+            and x + w <= int(round(860 * sx))
+            and int(round(560 * sy)) <= y
+            and y + h <= int(round(2280 * sy))
+        )
     if is_forbidden_label(label) or is_forbidden_label(name):
         return False
+    if overlay == "daily" and name == "daily_chest":
+        # Weekly Challenge milestone chest row, below the header and above the mission cards
+        return label in _DAILY_CHEST_LABELS and int(round(280 * sy)) <= y and y + h <= int(round(520 * sy))
     if overlay == "event" and name == "missions_tab":
         return label.upper() == "MISSIONS" and x + w <= int(round(330 * sx)) and int(round(230 * sy)) <= y and y + h <= int(round(400 * sy))
     if overlay == "guild" and name == "guild_chest":
@@ -329,6 +369,13 @@ def validate_target(
             return int(round(1240 * sy)) <= y and y + h <= int(round(1540 * sy))
         if target.name in ("tournament", "rail_event", "rail_guild"):
             return x + w <= int(round(260 * sx)) and int(round(200 * sy)) <= y and y + h <= int(round(1520 * sy))
+        if target.name == "home_missions":
+            return (
+                bool(_MISSIONS_LABEL_RE.match(target.label or ""))
+                and x >= int(round(860 * sx))
+                and int(round(140 * sy)) <= y
+                and y + h <= int(round(330 * sy))
+            )
         return target.name in ("nav_cards", "nav_modules") and y >= int(round(2400 * sy))
     if screen_name == "modules":
         if target.name.startswith("preset_"):

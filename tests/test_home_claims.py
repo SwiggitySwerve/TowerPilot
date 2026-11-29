@@ -132,6 +132,19 @@ _GUILD_PAGE = [
 ]
 _GUILD_DONE = [line for line in _GUILD_PAGE if line[2] != "100"]
 
+# Live Daily Missions page opened from the Home MISSIONS button (d1_missions capture, 2026-11-30)
+_MISSIONS_LINES = [(210, 930, "MISSIONS")]
+_DAILY_PAGE = [
+    (196, 782, "completed 35/35"),
+    (523, 30, "4/8 Missions"),
+    (1185, 43, "Buy 1 workshop upgrades"),
+    (1210, 807, "@ 107 3"),
+    (1286, 456, "CLAIM"),
+]
+_DAILY_DONE = [line for line in _DAILY_PAGE if line[2] != "CLAIM"]
+_DAILY_CHEST_PAGE = [(196, 782, "completed 5/35"), (447, 130, "5"), (523, 30, "0/8 Missions")]
+_DAILY_CHEST_DONE = [(196, 782, "completed 5/35"), (523, 30, "0/8 Missions")]
+
 
 # Event CLAIM button, measured on the live h1_event capture (1080x2560; label "CLAIM 20 A" OCR top-left (395,1944)):
 # dark fill (19,6,6) with dark-magenta stripe rows (~(35,7,25)) spanning (166,1955,728,42), i.e. 11px below the label
@@ -165,6 +178,8 @@ def _home_routine(
     shape: tuple[int, int, int] = _SHAPE,
     header: str | None = None,
     event_pages=None,
+    daily_pages=None,
+    missions_lines=None,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
@@ -181,6 +196,9 @@ def _home_routine(
 
     evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
     guild_pages = [_scaled(_GUILD_PAGE), _scaled(_GUILD_DONE)]
+    daily = [_scaled(p) for p in (daily_pages or [_DAILY_PAGE, _DAILY_DONE])]
+    missions = list(_MISSIONS_LINES if missions_lines is None else missions_lines)
+    mx, my, mw, _mh = detectors.scale_rect(screens.REF_HOME_MISSIONS_ROI, shape)
     rx, ry, rw, _rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, shape)
     bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, shape)[2]
     hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, shape)[2]
@@ -188,7 +206,10 @@ def _home_routine(
     for y, x, t in evt_pages[0]:
         if screens.EVENT_CLAIM_LABEL_RE.match(t):
             _draw_event_claim_button(frame, y, k)
-    state = {"screen": "home", "event_page": 0, "guild_page": 0, "tap_kw": []}
+    for y, x, t in daily[0]:
+        if t == "CLAIM":
+            _draw_event_claim_button(frame, y, k)  # the Daily CLAIM is the same dark, magenta-bordered button
+    state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
 
@@ -197,10 +218,12 @@ def _home_routine(
         scr = state["screen"]
         if w == rw:  # left rail crop
             return [[(y - ry, x - rx, t) for y, x, t in rail]] if scr == "home" else [[]]
+        if w == mw:  # top-right MISSIONS button crop
+            return [[(round(y * k) - my, round(x * k) - mx, t) for y, x, t in missions]] if scr == "home" else [[]]
         if w == bar_w:  # return bar crop
             return [[(10, 10, bar)]] if scr != "home" else [[]]
         if w == hdr_w:  # header crop
-            hdr = {"home": "BATTLE", "event": "EVENT - HOWLING WOLF", "guild": "GUILD"}[scr]
+            hdr = {"home": "BATTLE", "event": "EVENT - HOWLING WOLF", "guild": "GUILD", "daily": "DAILY MISSIONS"}[scr]
             if scr != "home" and header is not None:
                 hdr = header
             return [[(30, 33, hdr)]] if hdr else [[]]
@@ -208,6 +231,8 @@ def _home_routine(
             return [evt_pages[min(state["event_page"], len(evt_pages) - 1)]]
         if scr == "guild":
             return [guild_pages[min(state["guild_page"], 1)]]
+        if scr == "daily":
+            return [daily[min(state["daily_page"], len(daily) - 1)]]
         return [[]]
 
     def tap(pt, f, **kw):
@@ -217,12 +242,16 @@ def _home_routine(
         if reason.startswith("battle_menu:home_open_"):
             if refuse_open:
                 return None  # TapRefused inside the collector's dispatcher
-            entry = "event" if reason.endswith("event_missions") else "guild"
+            entry = {"event_missions": "event", "guild_rewards": "guild", "daily_quests": "daily"}[
+                reason.removeprefix("battle_menu:home_open_")
+            ]
             state["screen"] = opens.get(entry, entry)
         elif reason == "battle_menu:claim_event_mission":
             state["event_page"] += 1
         elif reason.startswith("battle_menu:claim_guild_"):
             state["guild_page"] += 1
+        elif reason == "battle_menu:claim_daily_quest" or reason.startswith("battle_menu:claim_weekly_"):
+            state["daily_page"] += 1
         elif reason.startswith("battle_menu:return_"):
             state["screen"] = "home"
         return {"x": pt[0], "y": pt[1]}
@@ -298,6 +327,87 @@ def test_home_guild_opens_via_rail_label_claims_chest_and_returns_home(tmp_path,
     assert any(e.get("event") == "guild_reward_claimed" for e in logs)
 
 
+def test_home_daily_opens_via_missions_button_claims_and_returns_home(tmp_path, monkeypatch):
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch)
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None
+    assert ctrl.last_result == {"task": "daily_quests", "summary": "Daily Quests checked (1 claimed)", "claimed": 1}
+    reasons = [r for _pt, r in taps]
+    assert reasons == [
+        "battle_menu:home_open_daily_quests",
+        "battle_menu:claim_daily_quest",
+        "battle_menu:return_daily_quests",
+    ]
+    (ox, oy), _r = taps[0]
+    assert 913 + _MARGIN <= ox <= 913 + 147 - 1 - _MARGIN and 195 + _MARGIN <= oy <= 195 + 74 - 1 - _MARGIN, "inside MISSIONS"
+    (cx, cy), _r = taps[1]
+    assert 166 <= cx <= 860 - _MARGIN and 1286 <= cy <= 1350, "on the CLAIM button, left of the reroll icons"
+    assert state["screen"] == "home"
+    assert any(e.get("event") == "daily_quest_claimed" for e in logs)
+
+
+def test_home_daily_claims_a_weekly_chest_without_a_blind_dismiss_tap(tmp_path, monkeypatch):
+    ctrl, _state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, _DAILY_CHEST_DONE]
+    )
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons == [
+        "battle_menu:home_open_daily_quests",
+        "battle_menu:claim_weekly_5",
+        "battle_menu:return_daily_quests",
+    ]
+    assert ctrl.last_result["claimed"] == 1
+    assert any(e.get("event") == "daily_reward_claimed" for e in logs)
+
+
+def test_home_daily_does_not_tap_without_an_unambiguous_missions_label(tmp_path, monkeypatch):
+    for lines in ([], [(210, 930, "MISSIONS"), (300, 930, "MISSIONS")], [(210, 400, "MISSIONS")]):
+        ctrl, _state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, missions_lines=lines)
+        ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+        _run(ctrl, frame)
+        assert taps == [], lines
+        assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_home_daily_wrong_screen_after_the_missions_tap_returns_with_no_claim(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, opens={"daily": "guild"})
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert [r for _pt, r in taps] == ["battle_menu:home_open_daily_quests", "battle_menu:return_daily_quests"]
+    assert ctrl.phase == "aborted" and "DAILY" in (ctrl.error or "")
+    assert state["screen"] == "home"
+
+
+def test_home_daily_target_fences():
+    ok = screens.Target("home_missions", (913, 195, 147, 74), "MISSIONS", ("daily",))
+    assert screens.validate_target("home", ok, _SHAPE)
+    misread = screens.Target("home_missions", (913, 195, 147, 74), "Miss10Ns", ("daily",))
+    assert screens.validate_target("home", misread, _SHAPE)
+    for rect, label in (((400, 195, 147, 74), "MISSIONS"), ((913, 600, 147, 74), "MISSIONS"), ((913, 195, 147, 74), "CLAIM")):
+        assert not screens.validate_target("home", screens.Target("home_missions", rect, label, ("daily",)), _SHAPE)
+    box = (456, 1286, 130, 40)
+    claim = screens.Target("daily_claim", (143, 1264, 717, 91), "CLAIM", ("daily",), label_box=box)
+    assert screens.validate_target("daily", claim, _SHAPE)
+    # Past the reroll column, above the cards, a priced label, or a label off the tapped button: refused
+    for rect, label, lb in (
+        ((143, 1264, 900, 91), "CLAIM", box),
+        ((143, 300, 717, 91), "CLAIM", (456, 320, 130, 40)),
+        ((143, 1264, 717, 91), "CLAIM 5", box),
+        ((143, 1264, 717, 91), "CLAIM", (456, 1500, 130, 40)),
+    ):
+        tgt = screens.Target("daily_claim", rect, label, ("daily",), label_box=lb)
+        assert not screens.validate_target("daily", tgt, _SHAPE), (rect, label, lb)
+    assert screens.validate_target("daily", screens.Target("daily_chest", (110, 309, 120, 120), "5", ("daily",)), _SHAPE)
+    assert not screens.validate_target("daily", screens.Target("daily_chest", (110, 600, 120, 120), "5", ("daily",)), _SHAPE)
+    assert screens.identify_rail_overlay("DAILY MISSIONS RESET IN 4H 3M", "Tap To Return To Game") == "daily"
+
+
 def test_wrong_header_after_the_rail_tap_returns_and_aborts_with_no_claim(tmp_path, monkeypatch):
     ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, opens={"event": "guild"})
     ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
@@ -341,7 +451,7 @@ def test_no_tap_when_the_rail_label_is_missing(tmp_path, monkeypatch):
     assert ctrl.active is False and ctrl.phase == "aborted"
 
 
-def test_home_entry_is_only_for_event_and_guild():
+def test_home_entry_is_only_for_event_guild_and_daily():
     import pytest
 
     ctrl = battle_menu.BattleMenuRoutine(
@@ -353,12 +463,12 @@ def test_home_entry_is_only_for_event_and_guild():
         account_store=loadouts.AccountStore(Path("__unused_a.json")),
         history_store=battle_menu.BattleHistoryStore(Path("__unused_h.json")),
     )
-    for task in ("daily_quests", "history", "cards", "modules"):
+    for task in ("history", "cards", "modules"):
         with pytest.raises(ValueError):
             ctrl.start(task, battle_live=False, entry="home")
     with pytest.raises(RuntimeError):
         ctrl.start("event_missions", battle_live=False)  # the battle entry still needs a live battle
-    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards"}
+    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards", "daily_quests"}
 
 
 # --- Sol round 1 regressions ------------------------------------------------
@@ -759,15 +869,26 @@ def test_auto_waits_while_the_home_ad_gem_is_mid_tap(monkeypatch, tmp_path):
     assert started == []
 
 
-def test_daily_and_history_never_fire_from_home(monkeypatch, tmp_path):
+def test_history_never_fires_from_home(monkeypatch, tmp_path):
     collector, _state = _home_collector(monkeypatch, tmp_path)
-    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False, auto_claim_daily=True, auto_sync_history=True)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False, auto_sync_history=True)
     started: list = []
     monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
 
     collector.step_once()
 
     assert started == []
+
+
+def test_auto_daily_fires_from_an_idle_confirmed_home(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False, auto_claim_daily=True)
+    started: list[tuple] = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append((task, kw)))
+
+    collector.step_once()
+
+    assert [(t, kw["entry"], kw["trigger"]) for t, kw in started] == [("daily_quests", "home", "auto")]
 
 
 def test_battle_auto_routines_still_use_the_side_menu(monkeypatch, tmp_path):

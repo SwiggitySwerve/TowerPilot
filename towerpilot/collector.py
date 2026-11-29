@@ -70,7 +70,7 @@ _LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_windo
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
 # run (end round / pause / surrender) to reach another context. Event and Guild open from the Home
-# rail ("home_menu"); Daily Quests' Home path (MISSIONS n/8) and History are not mapped yet.
+# rail and Daily Quests from the Home MISSIONS n/8 button ("home_menu"); History is not mapped yet.
 _HOME_PATHS: dict[str, str] = {"cards": "scan", "modules": "scan", **{t: "home_menu" for t in HOME_ENTRY_TASKS}}
 ROUTINE_PATHS: dict[str, dict[str, str]] = {
     task: {"battle": "battle_menu", **({"home": _HOME_PATHS[task]} if task in _HOME_PATHS else {})}
