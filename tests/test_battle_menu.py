@@ -1173,9 +1173,11 @@ def test_auto_event_missions_toggle_persists_and_runs_on_schedule(tmp_path: Path
         assert collector._auto_routine_next_at["event_missions"] == pytest.approx(1000.0 + 45 * 60)
         assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] is not None
 
-        # Countdown is hidden off-battle (it only ever runs from the battle side menu)
+        # Off-battle the countdown stays visible: Event Missions also runs from the Home rail
         collector.battle_live = False
-        assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] is None
+        assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] is not None
+        collector._cfg["routines"]["auto_claim_daily"] = True
+        assert collector.battle_menu_status()["next_auto_sec"]["daily_quests"] is None  # battle-only
     finally:
         collector.running = False
         app.extensions["towerpilot"]["shutdown"]()

@@ -246,6 +246,20 @@ def sample_interior_point(
     )
 
 
+def sample_strict_interior_point(
+    rect: tuple[int, int, int, int],
+    *,
+    margin_px: int,
+    rng: random.Random | None = None,
+) -> tuple[int, int] | None:
+    """A point at least `margin_px` inside every edge of `rect`, or None when the rect is too small (no clamping)."""
+    x, y, w, h = rect
+    if w < 2 * margin_px + 1 or h < 2 * margin_px + 1:
+        return None
+    gen = rng or random
+    return (gen.randint(x + margin_px, x + w - 1 - margin_px), gen.randint(y + margin_px, y + h - 1 - margin_px))
+
+
 # --- Floating / Orbit Gem detector (zero-template HUD glyph match) -------
 
 def _hud_diamond_glyph(frame: np.ndarray) -> np.ndarray | None:

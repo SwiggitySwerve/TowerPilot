@@ -9,6 +9,7 @@ from typing import Any
 from towerpilot import adb
 
 TAP_DRIFT_PX = 2
+TAP_JITTER_PX = 5  # the collector's jitter_px; with drift, the furthest a dispatched tap moves from its point
 
 
 class TapRefused(RuntimeError):

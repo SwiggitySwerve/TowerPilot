@@ -83,6 +83,7 @@ class Target:
     label: str
     expects: tuple[str, ...]
     inset_px: int = 16
+    label_box: tuple[int, int, int, int] | None = None  # where `label` was read, when it must sit on the target
 
     @property
     def center(self) -> tuple[int, int]:
@@ -153,6 +154,154 @@ def validate_home_ad_gem(text: str, rect: tuple[int, int, int, int], frame_shape
     return w > 0 and h > 0 and bx < x and by < y and x + w < bx + bw and y + h < by + bh
 
 
+# Home left rail, top to bottom: Tournament, Event, Guild. Each sits above a timer pill; Event and Guild
+# both read "Ends in", the Tournament reads "Next in" (or "Ends in" / "Join" while one is open).
+_HOME_RAIL_ORDER = ("tournament", "event", "guild")
+_RAIL_TIMER_RE = re.compile(r"^\s*(NEXT\s*IN|ENDS\s*IN|JOIN)\b", re.IGNORECASE)
+_RAIL_ENDS_IN_RE = re.compile(r"^\s*ENDS\s*IN\b", re.IGNORECASE)
+
+
+def home_rail_target(
+    lines: Sequence[tuple[int, int, str]],
+    entry: str,
+    frame_shape: tuple[int, ...],
+    trophy_rect: tuple[int, int, int, int] | None,
+) -> Target | None:
+    """The Home rail Event / Guild entry from OCR lines `(y_top, x_left, text)` in frame coordinates.
+
+    Anchored to the detected Tournament trophy: exactly one timer label under it (the Tournament's), then
+    exactly two "Ends in" labels below (Event, then Guild). Anything else (a missed Tournament label, no
+    Event running, an extra timer) is ambiguous and returns None. Never by fixed y: the Home Ad Gem pushes
+    the rail down when present. The rect covers the label's pill; callers still `validate_target`.
+    """
+    idx = _HOME_RAIL_ORDER.index(entry)
+    if idx == 0:
+        raise ValueError("the Tournament entry is not a rail claim target")
+    if trophy_rect is None:
+        return None
+    rx, ry, rw, rh = detectors.scale_rect(REF_HOME_LEFT_RAIL, frame_shape)
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    labels: list[tuple[int, int, str]] = []
+    for y, x, t in sorted((int(y), int(x), str(t).strip()) for y, x, t in lines):
+        if rx <= x <= rx + rw and ry <= y <= ry + rh and _RAIL_TIMER_RE.match(t):
+            if labels and y - labels[-1][0] < int(round(30 * sy)):
+                continue  # one pill read as two lines
+            labels.append((y, x, t))
+    tx, ty, tw, th = trophy_rect
+    anchor = [
+        lab for lab in labels
+        if ty + th - int(round(20 * sy)) <= lab[0] <= ty + th + int(round(140 * sy))
+        and tx - int(round(40 * sx)) <= lab[1] <= tx + tw + int(round(40 * sx))
+    ]
+    if len(anchor) != 1:
+        return None
+    below = [lab for lab in labels if lab[0] > anchor[0][0]]
+    if len(below) != 2 or not all(_RAIL_ENDS_IN_RE.match(t) for _y, _x, t in below):
+        return None
+    ly, lx, text = below[idx - 1]
+    x = max(rx, lx - int(round(30 * sx)))
+    rect = (x, ly - int(round(12 * sy)), int(round(152 * sx)), int(round(74 * sy)))
+    return Target(f"rail_{entry}", rect, text, (entry,))
+
+
+# Event / Guild overlays (opened from the Home rail): the header names the screen, the bottom bar reads
+# exactly "Tap To Return To Game".
+RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD"}
+_RETURN_BAR_LABEL_RE = re.compile(r"^\s*TAP\s+TO\s+RETURN\s+TO\s+GAME\s*$", re.IGNORECASE)
+# "CLAIM 10" + medal icon, which OCR reads as nothing, a symbol, an extra 0 ("CLAIM 100"), or a letter ("CLAIM 20 a")
+EVENT_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM(?:\s*\d{1,4}(?:\s+[A-Z]{1,2}|\s*\W{1,2})?)?\s*$", re.IGNORECASE)
+_GUILD_CHEST_LABELS = frozenset({"100", "250", "500", "750"})
+
+
+def ocr_label_box(ly: int, lx: int, text: str, frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
+    """Box of a positioned OCR line: OCR gives its top-left; width and height are estimated from the text.
+
+    ~26px per glyph and ~40px cap height at 1080x2560 (live "CLAIM 20" + medal icon spans ~250px).
+    """
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    return (int(lx), int(ly), int(round(len((text or "").strip()) * 26 * sx)), int(round(40 * sy)))
+
+
+def box_inside(box: tuple[int, int, int, int] | None, rect: tuple[int, int, int, int]) -> bool:
+    if box is None:
+        return False
+    bx, by, bw, bh = box
+    x, y, w, h = rect
+    return x <= bx and y <= by and bx + bw <= x + w and by + bh <= y + h
+
+
+def event_claim_tap_rect(
+    button: tuple[int, int, int, int], lane: tuple[int, int, int, int]
+) -> tuple[int, int, int, int] | None:
+    """Home-entry Event claim tap area: the detected CLAIM button (with its border) within the lane's columns,
+    so the tap stays on the button and left of the Event Boost price column. None when they do not meet."""
+    x0, x1 = max(button[0], lane[0]), min(button[0] + button[2], lane[0] + lane[2])
+    return (x0, button[1], x1 - x0, button[3]) if x1 > x0 else None
+
+
+def only_label_on(
+    lines: Sequence[tuple[int, int, str]],
+    label_line: tuple[int, int, str],
+    rect: tuple[int, int, int, int],
+    frame_shape: tuple[int, ...],
+) -> bool:
+    """True when no OCR line but the CLAIM label itself overlaps `rect` (the detected button): any other text
+    there (BUY, a price, an amount, a split-off piece) refuses the claim."""
+    ly, lx, _text = label_line
+    rx, ry, rw, rh = rect
+    for y, x, t in lines:
+        t = str(t).strip()
+        if not t or (int(y), int(x)) == (int(ly), int(lx)):
+            continue
+        bx, by, bw, bh = ocr_label_box(int(y), int(x), t, frame_shape)
+        if bx < rx + rw and rx < bx + bw and by < ry + rh and ry < by + bh:
+            return False
+    return True
+
+
+def is_return_bar_label(text: str) -> bool:
+    return bool(_RETURN_BAR_LABEL_RE.match(text or ""))
+
+
+def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
+    """'event' / 'guild' when the header names exactly one of them and the bar reads the full return label."""
+    if not is_return_bar_label(bar_text) or is_forbidden_label(header_text) or _has_promo_text(header_text):
+        return None
+    hits = [name for name, tok in RAIL_OVERLAY_HEADERS.items() if re.search(rf"\b{tok}\b", header_text or "", re.IGNORECASE)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tuple[int, ...]) -> bool:
+    fh, fw = int(frame_shape[0]), int(frame_shape[1])
+    sx, sy = fw / REF_W, fh / REF_H
+    x, y, w, h = target.rect
+    name, label = target.name, (target.label or "").strip()
+    if name == "return":
+        bx, by, bw, bh = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+        return is_return_bar_label(label) and bx <= x and by <= y and x + w <= bx + bw and y + h <= by + bh
+    if overlay == "event" and name == "event_claim":
+        # Rule 2 carve-out: an OCR-verified mission CLAIM inside the list, left of the Event Boost price button,
+        # whose own label box sits on the button being tapped
+        return (
+            bool(EVENT_CLAIM_LABEL_RE.match(label))
+            and box_inside(target.label_box, target.rect)
+            and "$" not in label
+            and "GEM" not in label.upper()
+            and int(round(380 * sy)) <= y
+            and y + h <= int(round(2360 * sy))
+            and int(round(150 * sx)) <= x
+            and x + w <= int(round(790 * sx))
+        )
+    if is_forbidden_label(label) or is_forbidden_label(name):
+        return False
+    if overlay == "event" and name == "missions_tab":
+        return label.upper() == "MISSIONS" and x + w <= int(round(330 * sx)) and int(round(230 * sy)) <= y and y + h <= int(round(400 * sy))
+    if overlay == "guild" and name == "guild_chest":
+        # Milestone chest row: below the Leave button and the Members / Guardian / Store tabs
+        return label in _GUILD_CHEST_LABELS and int(round(600 * sy)) <= y and y + h <= int(round(880 * sy))
+    return False
+
+
 def validate_target(
     screen_name: str,
     target: Target,
@@ -165,7 +314,11 @@ def validate_target(
     x, y, w, h = target.rect
     if fh <= 0 or fw <= 0 or w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > fw or y + h > fh:
         return False
-    if target.inset_px < 0 or is_forbidden_label(target.label) or is_forbidden_label(target.name):
+    if target.inset_px < 0:
+        return False
+    if screen_name in RAIL_OVERLAY_HEADERS:
+        return _validate_rail_overlay_target(screen_name, target, frame_shape)
+    if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
 
     sx, sy = fw / REF_W, fh / REF_H
@@ -174,7 +327,7 @@ def validate_target(
             return y + h <= int(round(2145 * sy))
         if target.name in ("tier_prev", "tier_next"):
             return int(round(1240 * sy)) <= y and y + h <= int(round(1540 * sy))
-        if target.name == "tournament":
+        if target.name in ("tournament", "rail_event", "rail_guild"):
             return x + w <= int(round(260 * sx)) and int(round(200 * sy)) <= y and y + h <= int(round(1520 * sy))
         return target.name in ("nav_cards", "nav_modules") and y >= int(round(2400 * sy))
     if screen_name == "modules":
@@ -237,6 +390,7 @@ def _build_home_screen(
         "has_resume": btn_label == "RESUME",
         "tournament_open": tournament_open,
         "tournament_timer": tournament_timer,
+        "trophy_rect": trophy_rect,  # rail anchor for the Event / Guild entries below it
     }
     return Screen("home", facts, _filter_targets("home", raw, frame_shape))
 

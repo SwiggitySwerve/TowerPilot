@@ -176,6 +176,23 @@ class MenuNavigator:
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
 
+    def owns_screen(self) -> bool:
+        """A tap is scheduled, or one was dispatched and its post-condition has not been verified yet."""
+        return self.pending_action is not None or self._expected_next is not None
+
+    def verify_on(self, screen: screens.Screen, *, cfg: dict[str, Any]) -> None:
+        """Settle an outstanding tap's post-condition on a screen another routine just identified (no second read)."""
+        if self._expected_next is None:
+            return
+        self.current_screen = screen.name
+        rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
+        self._verify_post_condition(screen, rules)
+
+    def _clear_expectation(self) -> None:
+        self._expected_next = self._expected_from = self._expected_target = None
+        self._expected_tier_step = None
+        self._expected_preset = None
+
     def reset_verification(self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False) -> None:
         """Clear in-flight expectations and optionally preset/tier/hold verification state."""
         if clear_presets:
@@ -755,6 +772,7 @@ class MenuNavigator:
 
         if not (_flow_any_enabled(flow_cfg) or must_go_home):
             self.pending_action = self.hold_reason = self._last_hold_reason = None
+            self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self.nav_state = "off"
             if now - self.last_scan >= self._ctx.scan_interval_sec:
                 self.last_scan = now

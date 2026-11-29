@@ -67,11 +67,12 @@ def ctx(tmp_path: Path):
         app.extensions["towerpilot"]["shutdown"]()
 
 
-def test_every_battle_menu_task_has_a_path_and_only_cards_modules_have_a_home_path():
+def test_every_battle_menu_task_has_a_path_and_home_paths_are_mapped_per_goal():
     assert set(ROUTINE_PATHS) == set(battle_menu.VALID_TASKS)
+    home = {"cards": "scan", "modules": "scan", "event_missions": "home_menu", "guild_rewards": "home_menu"}
     for task, paths in ROUTINE_PATHS.items():
         assert paths.get("battle") == "battle_menu"
-        assert ("home" in paths) == (task in ("cards", "modules"))
+        assert paths.get("home") == home.get(task), task  # Daily Quests / History stay battle-only
 
 
 @pytest.mark.parametrize("task", battle_menu.VALID_TASKS)
@@ -86,7 +87,7 @@ def test_in_battle_every_task_starts_through_the_side_menu(ctx, task):
     assert body["battle_menu"]["active"] is True and body["battle_menu"]["task"] == task
 
 
-@pytest.mark.parametrize("task", ["daily_quests", "guild_rewards", "event_missions", "history"])
+@pytest.mark.parametrize("task", ["daily_quests", "history"])
 def test_off_battle_battle_only_tasks_are_refused_with_a_reason(ctx, task):
     client, collector, frames = ctx
     frames.set_frame(_obscured_frame())
@@ -162,10 +163,138 @@ def test_status_availability_matches_the_context(ctx, monkeypatch):
     }
 
     frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name="home"))
     avail = client.get("/api/status").get_json()["routines"]["availability"]
-    assert avail["event_missions"]["available"] is False
-    assert avail["event_missions"]["reason"] == "battle_only"
+    for task in ("event_missions", "guild_rewards"):
+        assert avail[task] == {"context": "off_battle", "via": "home_menu", "available": True, "reason": None, "message": None}
+    assert avail["daily_quests"]["available"] is False
+    assert avail["daily_quests"]["reason"] == "battle_only"
     assert avail["cards"] == {"context": "off_battle", "via": "scan", "available": True, "reason": None, "message": None}
+
+
+@pytest.mark.parametrize("task", ["event_missions", "guild_rewards"])
+def test_off_battle_event_and_guild_start_from_a_confirmed_home(ctx, monkeypatch, task):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name="home"))
+    res = client.post("/api/routines", json={"action": "run", "task": task})
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["routine"]["outcome"] == "started"
+    assert body["routine"]["context"] == "off_battle" and body["routine"]["via"] == "home_menu"
+    assert body["battle_menu"]["active"] is True and body["battle_menu"]["task"] == task
+    assert collector.battle_menu.entry == "home"
+
+
+@pytest.mark.parametrize("screen_name", ["game_stats", "unknown"])
+def test_s7_status_and_dispatch_share_the_home_decision(ctx, monkeypatch, screen_name):
+    """Sol S7: on GAME STATS the status used to enable Event / Guild Run while the endpoint refused it."""
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=screen_name))
+    avail = client.get("/api/status").get_json()["routines"]["availability"]
+    for task in ("event_missions", "guild_rewards"):
+        assert avail[task]["available"] is False and avail[task]["reason"] == "not_home"
+        res = client.post("/api/routines", json={"action": "run", "task": task})
+        assert res.status_code == 409 and res.get_json()["routine"]["reason"] == avail[task]["reason"]
+    assert avail["cards"]["available"] is True  # the scan path still queues off Home
+
+
+def test_r2_s7_home_cache_drops_when_the_preview_changes(ctx, monkeypatch):
+    """Sol round 2: Home -> GAME STATS inside the cache window kept Run enabled while dispatch refused it."""
+    client, collector, frames = ctx
+    shown = {"name": "home"}
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=shown["name"]))
+    frames.set_frame(_obscured_frame())
+    assert client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]["available"] is True
+
+    stats = _obscured_frame()
+    stats[900:1700, 100:980] = (90, 60, 40)  # the GAME STATS panel covers the middle of the screen
+    frames.set_frame(stats)
+    shown["name"] = "game_stats"
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+    assert avail["available"] is False and avail["reason"] == "not_home"
+
+
+def test_r3_s7_home_cache_is_keyed_to_the_exact_preview_frame(ctx, monkeypatch):
+    """Sol: two real previews (OCR `home` / `unknown`) shared a coarse signature, so status kept Run enabled."""
+    client, collector, frames = ctx
+    shown = {"name": "home"}
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=shown["name"]))
+    frames.set_frame(_obscured_frame())
+    assert client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]["available"] is True
+
+    frames.set_frame(_obscured_frame())  # a new preview that looks the same at coarse resolution
+    shown["name"] = "unknown"
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+    assert avail["available"] is False and avail["reason"] == "not_home"
+
+
+def test_r4_s9_status_identify_runs_outside_the_collector_lock(ctx, monkeypatch):
+    """Sol: the advisory status OCR held the collector lock, so a slow read stalled the next collector tick."""
+    import threading
+
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    lock_free: list[bool] = []
+
+    def try_lock(out: list[bool]) -> None:  # an RLock is released by the thread that took it
+        got = collector._lock.acquire(timeout=0.3)
+        if got:
+            collector._lock.release()
+        out.append(got)
+
+    def slow_identify(f, *a, **kw):
+        probe: list[bool] = []
+        t = threading.Thread(target=try_lock, args=(probe,))
+        t.start()
+        t.join()
+        lock_free.append(probe[0])
+        return screens.Screen(name="home")
+
+    monkeypatch.setattr(screens, "identify", slow_identify)
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+
+    assert lock_free == [True], "another thread (the collector loop) could take the lock during the status identify"
+    assert avail["available"] is True
+
+
+def test_r5_s3_a_failed_status_read_never_overwrites_a_good_answer(ctx, monkeypatch):
+    """Sol: two status requests read the same preview; the timed-out one overwrote the other's Home answer."""
+    import subprocess
+
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    calls = {"n": 0}
+
+    def racing_identify(f, *a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            collector.routine_availability()  # a concurrent request reads the same frame and succeeds first
+            raise subprocess.TimeoutExpired("winocr-warm", 2.5)
+        return screens.Screen(name="home")
+
+    monkeypatch.setattr(screens, "identify", racing_identify)
+    # This request's read times out; it answers with the Home result the other request stored for this frame
+    timed_out = collector.routine_availability()
+    assert timed_out["event_missions"]["available"] is True
+
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+    assert avail["available"] is True
+    assert calls["n"] == 2, "the good answer for this frame is reused, not re-read"
+
+
+@pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])
+def test_off_battle_event_is_refused_off_home(ctx, monkeypatch, screen_name):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=screen_name))
+    res = client.post("/api/routines", json={"action": "run", "task": "event_missions"})
+    assert res.status_code == 409
+    body = res.get_json()
+    assert body["routine"]["outcome"] == "refused" and body["routine"]["reason"] == "not_home"
+    assert "home" in body["error"].lower()
+    assert collector.battle_menu.active is False
 
 
 def _home_marker_frame() -> np.ndarray:

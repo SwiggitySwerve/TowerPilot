@@ -1,0 +1,784 @@
+"""Event Missions and Guild Rewards opened from the Home rail (off-battle), not only the battle side menu.
+
+Same goal, different entry: on a confirmed Home the routine taps the rail's Event / Guild "Ends in" label
+(re-read on a fresh frame, chosen by rail order below the Tournament label), verifies the opened screen's
+header, reuses the battle side-menu claim logic unchanged, then returns via the verified bar to Home.
+"""
+from __future__ import annotations
+
+import copy
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from towerpilot import adb, battle_menu, detectors, loadouts, screens
+from towerpilot.collector import GemCollector
+from towerpilot.config import DEFAULT_CONFIG
+
+from tests.test_battle_menu import _EVENT_TOP_LINES
+from tests.test_collector import FakeFrames, _battle_frame
+
+_SHAPE = (2560, 1080, 3)
+
+# Live Home rail OCR (frame coords, y = line top), captured 2026-11-29 on the real game
+_RAIL_LINES = [
+    (366, 70, "Next in"),
+    (398, 66, "2d 13h"),
+    (606, 66, "Ends in"),
+    (639, 66, "8d 13h"),
+    (834, 66, "Ends in"),
+    (867, 62, "35d 13h"),
+    (1050, 50, "STONES"),
+    (1078, 46, "REFRESHED"),
+    (1165, 70, "Black"),
+    (1195, 66, "Friday"),
+]
+_AD_GEM_SHIFT = 156
+_TROPHY = (51, 211, 124, 122)  # detected rail trophy; its "Next in" pill starts just below
+_TROPHY_SHIFTED = (51, 211 + _AD_GEM_SHIFT, 124, 122)
+_MARGIN = battle_menu._HOME_TAP_MARGIN_PX  # 16px inset + tapper jitter + press drift
+
+
+def _rail_with_ad_gem() -> list[tuple[int, int, str]]:
+    """The Home Ad Gem CLAIM sits above the trophy and pushes the whole rail down ~156px."""
+    return [(265, 80, "CLAIM")] + [(y + _AD_GEM_SHIFT, x, t) for y, x, t in _RAIL_LINES]
+
+
+def _label_y(lines, nth_ends_in: int) -> int:
+    return [y for y, _x, t in lines if t == "Ends in"][nth_ends_in]
+
+
+# --- Rail target selection (pure) -----------------------------------------
+
+
+def test_rail_order_picks_event_then_guild_below_the_tournament_label():
+    event = screens.home_rail_target(_RAIL_LINES, "event", _SHAPE, _TROPHY)
+    guild = screens.home_rail_target(_RAIL_LINES, "guild", _SHAPE, _TROPHY)
+    assert event is not None and guild is not None
+    for tgt, y in ((event, 606), (guild, 834)):
+        x0, y0, w, h = tgt.rect
+        assert y0 <= y <= y0 + h and x0 <= 66 <= x0 + w
+        assert tgt.label.upper().startswith("ENDS IN")
+        assert screens.validate_target("home", tgt, _SHAPE)
+    assert event.name == "rail_event" and guild.name == "rail_guild"
+
+
+def test_ad_gem_shifted_rail_still_picks_the_right_labels():
+    lines = _rail_with_ad_gem()
+    event = screens.home_rail_target(lines, "event", _SHAPE, _TROPHY_SHIFTED)
+    guild = screens.home_rail_target(lines, "guild", _SHAPE, _TROPHY_SHIFTED)
+    assert event is not None and guild is not None
+    assert event.rect[1] <= _label_y(lines, 0) <= event.rect[1] + event.rect[3]
+    assert guild.rect[1] <= _label_y(lines, 1) <= guild.rect[1] + guild.rect[3]
+    assert screens.validate_target("home", guild, _SHAPE)
+
+
+def test_an_open_tournament_reading_ends_in_is_still_skipped_by_rail_order():
+    lines = [(366, 70, "Ends in 1d 2h")] + _RAIL_LINES[2:]
+    event = screens.home_rail_target(lines, "event", _SHAPE, _TROPHY)
+    assert event is not None and event.rect[1] <= 606 <= event.rect[1] + event.rect[3]
+
+
+def test_missing_labels_give_no_target():
+    assert screens.home_rail_target(_RAIL_LINES[:4], "guild", _SHAPE, _TROPHY) is None
+    assert screens.home_rail_target([], "event", _SHAPE, _TROPHY) is None
+    # Labels outside the left rail never count
+    far = [(y, x + 600, t) for y, x, t in _RAIL_LINES]
+    assert screens.home_rail_target(far, "event", _SHAPE, _TROPHY) is None
+    # No trophy detected: no anchor, no target
+    assert screens.home_rail_target(_RAIL_LINES, "event", _SHAPE, None) is None
+
+
+def test_s3_a_missed_tournament_label_never_shifts_event_onto_guild():
+    """Sol S3: without the Tournament timer read, the old rail order handed back the Guild label as Event."""
+    no_tournament = [line for line in _RAIL_LINES if line[2] != "Next in"]
+    assert screens.home_rail_target(no_tournament, "event", _SHAPE, _TROPHY) is None
+    assert screens.home_rail_target(no_tournament, "guild", _SHAPE, _TROPHY) is None
+
+
+def test_s3_no_event_running_or_an_extra_timer_is_ambiguous_and_refused():
+    no_event = [line for line in _RAIL_LINES if line[0] not in (606, 639)]  # Tournament + Guild only
+    assert screens.home_rail_target(no_event, "event", _SHAPE, _TROPHY) is None
+    assert screens.home_rail_target(no_event, "guild", _SHAPE, _TROPHY) is None
+    extra = _RAIL_LINES + [(1230, 66, "Ends in 2d 1h")]  # a third timer below Guild
+    assert screens.home_rail_target(extra, "guild", _SHAPE, _TROPHY) is None
+
+
+def test_rail_targets_are_fenced_to_the_left_rail():
+    ok = screens.Target("rail_event", (42, 598, 140, 66), "Ends in", ("event",))
+    assert screens.validate_target("home", ok, _SHAPE)
+    for rect in ((700, 598, 140, 66), (42, 1600, 140, 66), (42, 100, 140, 66)):
+        assert not screens.validate_target("home", screens.Target("rail_event", rect, "Ends in", ("event",)), _SHAPE)
+    assert not screens.validate_target("home", screens.Target("rail_guild", (42, 598, 140, 66), "CLAIM", ("guild",)), _SHAPE)
+
+
+# --- Home-entry routine (BattleMenuRoutine, fakes) -------------------------
+
+_EVENT_PAGE = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM 20 a")]
+_EVENT_DONE = [
+    (y, x, ("a 2015" if t == "a 1995" else t)) for y, x, t in _EVENT_TOP_LINES
+] + [(1500, 987, "3/3"), (2243, 268, "New missions in 15h")]
+
+_GUILD_PAGE = [
+    (114, 33, "GUILD"),
+    (290, 57, "Members"),
+    (755, 113, "100"),
+    (755, 306, "250"),
+    (755, 625, "500"),
+    (755, 947, "750"),
+    (834, 727, "Total Contribution: 180"),
+]
+_GUILD_DONE = [line for line in _GUILD_PAGE if line[2] != "100"]
+
+
+# Event CLAIM button, measured on the live h1_event capture (1080x2560; label "CLAIM 20 A" OCR top-left (395,1944)):
+# dark fill (19,6,6) with dark-magenta stripe rows (~(35,7,25)) spanning (166,1955,728,42), i.e. 11px below the label
+# top; a magenta glow border (~(169,39,113)) with a white core ~22px outside the fill; mission card behind (83,32,33).
+_CARD_BGR = (83, 32, 33)
+
+
+def _draw_event_claim_button(frame: np.ndarray, label_y: int, k: float = 1.0) -> None:
+    s = lambda v: int(round(v * k))  # noqa: E731
+    x0, x1 = s(166), s(166 + 728)
+    y0 = label_y + s(11)
+    y1 = y0 + s(42)
+    frame[y0 - s(22) : y1 + s(22), x0 - s(22) : x1 + s(22)] = (255, 255, 255)  # white core
+    frame[y0 - s(18) : y1 + s(18), x0 - s(18) : x1 + s(18)] = (169, 39, 113)  # magenta glow
+    frame[y0:y1, x0:x1] = (19, 6, 6)
+    for yy in range(y0 + 3, y1, 8):
+        frame[yy : min(yy + 4, y1), x0:x1] = (35, 7, 25)
+    for gx in range(s(400), s(650), s(28)):  # label glyphs cut the fill into pieces
+        frame[label_y : label_y + s(36), gx : gx + s(20)] = (255, 255, 255)
+
+
+def _home_routine(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    rail_lines=None,
+    opens: dict[str, str] | None = None,
+    trophy=_TROPHY,
+    bar: str = "Tap To Return To Game",
+    refuse_open: bool = False,
+    shape: tuple[int, int, int] = _SHAPE,
+    header: str | None = None,
+    event_pages=None,
+):
+    """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
+
+    `opens` maps the task's rail entry to the screen the tap really opens (to fake a wrong pick); `bar` is what
+    the overlay's bottom bar reads; `header` overrides the overlay header; `refuse_open` makes the tapper refuse
+    the rail tap. Event / Guild page lines are given at 1080x2560 and scaled to `shape`. Each tap's keyword
+    arguments are kept in `state["tap_kw"]`.
+    """
+    rail = list(_RAIL_LINES if rail_lines is None else rail_lines)
+    k = shape[1] / 1080
+
+    def _scaled(lines):
+        return [(round(y * k), round(x * k), t) for y, x, t in lines]
+
+    evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
+    guild_pages = [_scaled(_GUILD_PAGE), _scaled(_GUILD_DONE)]
+    rx, ry, rw, _rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, shape)
+    bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, shape)[2]
+    hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, shape)[2]
+    frame = np.full(shape, _CARD_BGR, dtype=np.uint8)
+    for y, x, t in evt_pages[0]:
+        if screens.EVENT_CLAIM_LABEL_RE.match(t):
+            _draw_event_claim_button(frame, y, k)
+    state = {"screen": "home", "event_page": 0, "guild_page": 0, "tap_kw": []}
+    taps: list[tuple[tuple[int, int], str]] = []
+    opens = opens or {}
+
+    def fake_lines(imgs):
+        w = imgs[0].shape[1]
+        scr = state["screen"]
+        if w == rw:  # left rail crop
+            return [[(y - ry, x - rx, t) for y, x, t in rail]] if scr == "home" else [[]]
+        if w == bar_w:  # return bar crop
+            return [[(10, 10, bar)]] if scr != "home" else [[]]
+        if w == hdr_w:  # header crop
+            hdr = {"home": "BATTLE", "event": "EVENT - HOWLING WOLF", "guild": "GUILD"}[scr]
+            if scr != "home" and header is not None:
+                hdr = header
+            return [[(30, 33, hdr)]] if hdr else [[]]
+        if scr == "event":
+            return [evt_pages[min(state["event_page"], len(evt_pages) - 1)]]
+        if scr == "guild":
+            return [guild_pages[min(state["guild_page"], 1)]]
+        return [[]]
+
+    def tap(pt, f, **kw):
+        reason = kw.get("reason", "")
+        taps.append((pt, reason))
+        state["tap_kw"].append((reason, kw))
+        if reason.startswith("battle_menu:home_open_"):
+            if refuse_open:
+                return None  # TapRefused inside the collector's dispatcher
+            entry = "event" if reason.endswith("event_missions") else "guild"
+            state["screen"] = opens.get(entry, entry)
+        elif reason == "battle_menu:claim_event_mission":
+            state["event_page"] += 1
+        elif reason.startswith("battle_menu:claim_guild_"):
+            state["guild_page"] += 1
+        elif reason.startswith("battle_menu:return_"):
+            state["screen"] = "home"
+        return {"x": pt[0], "y": pt[1]}
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    def fake_identify(f, *a, **kw):
+        if state["screen"] == "home":
+            return screens.Screen("home", {"trophy_rect": trophy})
+        return screens.Screen("unknown")
+
+    monkeypatch.setattr(screens, "identify", fake_identify)
+    logs: list[dict] = []
+    ctrl = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (frame, None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=tap,
+        swipe=lambda *a, **kw: {"ok": True},
+        log=lambda msg, **kw: logs.append({"msg": msg, **kw}),
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "a.json"),
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        step_delay_sec=0.0,
+        lines_fn=fake_lines,
+    )
+    return ctrl, state, taps, logs, frame
+
+
+def _run(ctrl, frame, steps: int = 40) -> None:
+    now = 100.0
+    for _ in range(steps):
+        now += 2.0
+        if not ctrl.step(frame, now):
+            break
+
+
+def test_home_event_opens_via_rail_label_claims_and_returns_home(tmp_path, monkeypatch):
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch)
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None
+    assert ctrl.last_result["task"] == "event_missions"
+    assert ctrl.last_result["claimed"] == 1
+    reasons = [r for _pt, r in taps]
+    assert reasons[0] == "battle_menu:home_open_event_missions"
+    assert reasons.count("battle_menu:claim_event_mission") == 1
+    assert reasons[-1] == "battle_menu:return_event_missions"
+    (ox, oy), _r = taps[0]
+    assert 606 - 12 + _MARGIN <= oy <= 606 - 12 + 74 - 1 - _MARGIN and ox <= 200, "inset inside the Event label"
+    assert state["screen"] == "home"
+    started = [e for e in logs if e.get("event") == "battle_menu_started"]
+    assert started and started[0]["entry"] == "home"
+    assert any(e.get("event") == "event_mission_claimed" for e in logs)
+
+
+def test_home_guild_opens_via_rail_label_claims_chest_and_returns_home(tmp_path, monkeypatch):
+    ctrl, state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, rail_lines=_rail_with_ad_gem(), trophy=_TROPHY_SHIFTED
+    )
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None
+    assert ctrl.last_result["claimed"] == 1
+    (ox, oy), reason = taps[0]
+    assert reason == "battle_menu:home_open_guild_rewards"
+    gy = 834 + _AD_GEM_SHIFT
+    assert gy - 12 + _MARGIN <= oy <= gy - 12 + 74 - 1 - _MARGIN, "the Ad Gem-shifted Guild label, not the Event one"
+    reasons = [r for _pt, r in taps]
+    assert "battle_menu:claim_guild_100" in reasons
+    assert reasons[-1] == "battle_menu:return_guild_rewards"
+    assert state["screen"] == "home"
+    assert any(e.get("event") == "guild_reward_claimed" for e in logs)
+
+
+def test_wrong_header_after_the_rail_tap_returns_and_aborts_with_no_claim(tmp_path, monkeypatch):
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, opens={"event": "guild"})
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False
+    assert ctrl.phase == "aborted"
+    assert "EVENT" in (ctrl.error or "")
+    reasons = [r for _pt, r in taps]
+    assert not any("claim" in r for r in reasons)
+    assert reasons == ["battle_menu:home_open_event_missions", "battle_menu:return_event_missions"]
+    assert state["screen"] == "home"
+
+
+def test_a_rail_tap_that_opens_nothing_is_not_repeated(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, opens={"guild": "home"})
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert [r for _pt, r in taps] == ["battle_menu:home_open_guild_rewards"]
+    assert ctrl.active is False and ctrl.phase == "aborted"
+    assert state["screen"] == "home"
+
+
+def test_no_tap_unless_home_is_confirmed(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch)
+    state["screen"] = "game_stats"
+    ctrl.start("event_missions", battle_live=False, trigger="auto", entry="home")
+    _run(ctrl, frame)
+
+    assert taps == []
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_no_tap_when_the_rail_label_is_missing(tmp_path, monkeypatch):
+    ctrl, _state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, rail_lines=_RAIL_LINES[:4])
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert taps == []
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_home_entry_is_only_for_event_and_guild():
+    import pytest
+
+    ctrl = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (np.zeros(_SHAPE, dtype=np.uint8), None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=lambda *a, **k: None,
+        swipe=lambda *a, **k: None,
+        log=lambda *a, **k: None,
+        account_store=loadouts.AccountStore(Path("__unused_a.json")),
+        history_store=battle_menu.BattleHistoryStore(Path("__unused_h.json")),
+    )
+    for task in ("daily_quests", "history", "cards", "modules"):
+        with pytest.raises(ValueError):
+            ctrl.start(task, battle_live=False, entry="home")
+    with pytest.raises(RuntimeError):
+        ctrl.start("event_missions", battle_live=False)  # the battle entry still needs a live battle
+    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards"}
+
+
+# --- Sol round 1 regressions ------------------------------------------------
+
+
+def test_s1_home_claim_needs_an_identified_overlay_on_the_tap_frame(tmp_path, monkeypatch):
+    """Sol S1: with the return bar unreadable the screen is not identified, so no CLAIM may be tapped."""
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, bar="")
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"  # already on the Event screen, claim visible
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_s1_home_guild_never_taps_the_fixed_dismiss_point(tmp_path, monkeypatch):
+    ctrl, _state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch)
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert "battle_menu:claim_guild_100" in reasons
+    assert not any("dismiss" in r for r in reasons)
+    assert ctrl.last_result["claimed"] == 1
+
+
+def test_s2_home_return_needs_the_full_return_label(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, bar="NO RETURN")
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "return_to_game"
+    _run(ctrl, frame)
+
+    assert taps == []
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_s2_a_battle_hud_is_not_a_successful_return_home(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch)
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "return_to_game"
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed")
+    _run(ctrl, frame)
+
+    assert ctrl.phase == "aborted" and ctrl.last_result is None
+    assert taps == []
+
+
+def test_s4_rail_tap_keeps_the_inset_after_jitter_on_a_small_frame(tmp_path, monkeypatch):
+    """Sol S4: at 720px wide the old sampler clamped the inset to a quarter of the pill height (~12px)."""
+    shape = (1707, 720, 3)
+    k = 720 / 1080
+    rail = [(round(y * k), round(x * k), t) for y, x, t in _RAIL_LINES]
+    trophy = tuple(round(v * k) for v in _TROPHY)
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, rail_lines=rail, trophy=trophy, shape=shape)
+    target = screens.home_rail_target(rail, "event", shape, trophy)
+    assert target is not None
+    x, y, w, h = target.rect
+    for i in range(40):
+        ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+        ctrl.step(frame, 100.0 + i)
+        ctrl.cancel(hard=True)
+        state["screen"] = "home"
+    assert len(taps) == 40
+    for (px, py), _r in taps:
+        assert x + _MARGIN <= px <= x + w - 1 - _MARGIN and y + _MARGIN <= py <= y + h - 1 - _MARGIN
+    assert detectors.sample_strict_interior_point((0, 0, 40, 40), margin_px=_MARGIN) is None
+
+
+def test_s6_refused_rail_taps_count_against_the_retry_limit_with_a_delay(tmp_path, monkeypatch):
+    ctrl, _state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, refuse_open=True)
+    ctrl._step_delay_sec = 1.0
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    ctrl.step(frame, 100.0)
+    ctrl.step(frame, 100.5)  # inside the retry delay: no second tap
+    assert len(taps) == 1
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.phase == "aborted"
+    assert len(taps) == battle_menu._MAX_FAILURES
+
+
+# --- Sol round 2 regressions ------------------------------------------------
+
+
+def test_r2_s1a_return_tap_needs_the_overlay_identified_not_just_the_bar(tmp_path, monkeypatch):
+    """An unread header plus a full return label is not an identified Event / Guild screen: no return tap."""
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, header="")
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "return_to_game"
+    _run(ctrl, frame)
+
+    assert taps == []
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_r2_s1b_claim_label_must_sit_inside_the_tapped_button(tmp_path, monkeypatch):
+    """A CLAIM line read at x=160 does not authorize a tap in the x=360..720 button rect."""
+    stray = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 160, "CLAIM 20 a")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[stray])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r2_small_frame_claims_with_jitter_capped_to_the_button(tmp_path, monkeypatch):
+    """At 720x1707 a small Event CLAIM still claims: 16px + drift always, jitter capped to the room left."""
+    shape = (1707, 720, 3)
+    k = 720 / 1080
+    rail = [(round(y * k), round(x * k), t) for y, x, t in _RAIL_LINES]
+    trophy = tuple(round(v * k) for v in _TROPHY)
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, rail_lines=rail, trophy=trophy, shape=shape)
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    claim_kw = [kw for reason, kw in state["tap_kw"] if reason == "battle_menu:claim_event_mission"]
+    assert len(claim_kw) == 1
+    jitter = claim_kw[0]["jitter_px"]
+    (px, py), _r = next(t for t in taps if t[1] == "battle_menu:claim_event_mission")
+    found = battle_menu.detect_event_mission_claims([(round(y * k), round(x * k), t) for y, x, t in _EVENT_PAGE], shape)
+    ly, lx, text = found["claim_labels"][0]
+    outer, _fill = battle_menu.detect_event_claim_button(frame, screens.ocr_label_box(ly, lx, text, shape), found["claims"][0])
+    x, y, w, h = screens.event_claim_tap_rect(outer, found["claims"][0])
+    assert battle_menu._home_tap_fit((x, y, w, h)) == (16 + battle_menu.TAP_DRIFT_PX + jitter, jitter)
+    edge = 16 + battle_menu.TAP_DRIFT_PX + jitter
+    assert x + edge <= px <= x + w - 1 - edge and y + edge <= py <= y + h - 1 - edge
+    # The cap itself: a 40px-tall target keeps 16px + 2px drift and allows 1px of jitter; 35px allows none
+    assert battle_menu._home_tap_fit((0, 0, 200, 40)) == (19, 1)
+    assert battle_menu._home_tap_fit((0, 0, 200, 35)) is None
+
+
+# --- Sol round 3 regressions ------------------------------------------------
+
+
+def test_r3_s1b_other_text_on_the_claim_row_refuses_the_claim(tmp_path, monkeypatch):
+    """Sol: OCR read BUY at x=404 and CLAIM at x=583 on one row; the old lane-wide sample landed on BUY."""
+    row = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1617, 404, "BUY"), (1617, 583, "CLAIM")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[row])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+# --- Sol round 4 regressions ------------------------------------------------
+
+
+def test_r4_s1b_price_text_on_the_claim_button_refuses(tmp_path, monkeypatch):
+    """Sol: "$" and "100" beside CLAIM were accepted as split reward text and the tap landed on "100"."""
+    row = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM"), (1604, 540, "$"), (1604, 562, "100")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[row])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r4_s1b_live_h1_button_is_detected_and_validated():
+    """Built from the h1_event measurements: lane (360,1939,360,60), label (395,1944,260,40), fill (166,1955,728,42)."""
+    frame = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)
+    _draw_event_claim_button(frame, 1944)
+    lane = (360, 1939, 360, 60)
+    label = (1944, 395, "CLAIM 20 A")
+    box = screens.ocr_label_box(*label, _SHAPE)
+    assert box == (395, 1944, 260, 40)
+
+    found = battle_menu.detect_event_claim_button(frame, box, lane)
+    assert found is not None
+    outer, inner = found
+    assert inner == (166, 1955, 728, 42)
+    neighbours = [
+        (1843, 41, "Have a total lab research time of 89d 19h"),
+        (1890, 41, "(rushed labs count)"),
+        (1827, 985, "3/3"),
+        label,
+    ]
+    assert screens.only_label_on(neighbours, label, inner, _SHAPE)
+    tap_rect = screens.event_claim_tap_rect(outer, lane)
+    target = screens.Target("event_claim", tap_rect, label[2], ("event",), label_box=box)
+    assert screens.validate_target("event", target, _SHAPE)
+    assert battle_menu._home_tap_fit(tap_rect) == (23, 5)  # full inset + drift + jitter fit
+
+
+def test_r4_s1b_no_button_or_two_candidates_means_no_target():
+    lane, box = (360, 1939, 360, 60), (395, 1944, 260, 40)
+    plain = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)
+    assert battle_menu.detect_event_claim_button(plain, box, lane) is None
+    split = plain.copy()
+    _draw_event_claim_button(split, 1944)
+    split[1955:1997, 500:560] = _CARD_BGR  # a 60px gap under the label: two fill regions, too wide to bridge
+    assert battle_menu.detect_event_claim_button(split, box, lane) is None
+    stacked = plain.copy()  # two button-sized fills both under the label: ambiguous
+    stacked[1900:1950, 166:894] = (19, 6, 6)
+    stacked[1962:2004, 166:894] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(stacked, box, lane) is None
+    bar = plain.copy()  # one fill region, but progress-bar sized (under 600px wide)
+    bar[1955:1997, 300:800] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(bar, box, lane) is None
+
+
+# --- Sol round 5 regressions ------------------------------------------------
+
+
+def test_r5_s1a_text_on_the_button_border_refuses(tmp_path, monkeypatch):
+    """Sol: BUY read just below the fill, inside the button's border, still let the claim through."""
+    row = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM 20 a"), (1660, 450, "BUY")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[row])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r5_s1b_a_button_must_be_a_solid_fill_with_the_magenta_border():
+    lane, box = (360, 1939, 360, 60), (395, 1944, 260, 40)
+    glow = (169, 39, 113)
+    l_shape = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)  # bordered, but an L, not a filled button
+    l_shape[1931:1955, 142:918] = glow
+    l_shape[1997:2021, 142:918] = glow
+    l_shape[1955:1970, 166:894] = (19, 6, 6)
+    l_shape[1970:2000, 166:400] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(l_shape, box, lane) is None
+    bare = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)  # a solid button-sized fill with no border
+    bare[1955:1997, 166:894] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(bare, box, lane) is None
+    real = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)  # the calibrated button still detects
+    _draw_event_claim_button(real, 1944)
+    assert battle_menu.detect_event_claim_button(real, box, lane) == ((142, 1931, 776, 90), (166, 1955, 728, 42))
+
+
+def test_r5_s2_a_claim_near_the_list_bottom_taps_inside_the_list(tmp_path, monkeypatch):
+    """Sol: a claim at y=2300 grew a tap area past the list cutoff (y 2360) and the routine aborted."""
+    low = _EVENT_TOP_LINES + [(2250, 987, "3/3"), (2300, 399, "CLAIM 20 a")]
+    done = [(y, x, ("a 2015" if t == "a 1995" else t)) for y, x, t in _EVENT_TOP_LINES] + [(2243, 268, "New missions in 15h")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[low, done])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    (_px, py), _r = next(t for t in taps if t[1] == "battle_menu:claim_event_mission")
+    assert py <= 2360 - 16
+
+
+def test_r5_s2_a_claim_too_low_to_tap_safely_scrolls_instead_of_aborting(tmp_path, monkeypatch):
+    low = _EVENT_TOP_LINES + [(2290, 987, "3/3"), (2340, 399, "CLAIM 20 a")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[low])
+    swipes: list = []
+    ctrl._swipe = lambda *a, **kw: swipes.append(kw.get("reason")) or {"ok": True}
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.error is None and ctrl.phase == "done"
+    assert any(r and r.startswith("battle_menu:scroll_event_") for r in swipes)
+
+
+# --- Auto routines on an idle Home (collector) -----------------------------
+
+
+def _home_collector(monkeypatch, tmp_path, *, screen_name="home"):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["mode"] = "ocr"
+    cfg["floating_gems"]["enabled"] = False
+    cfg["routines"]["auto_claim_event"] = True
+    cfg["routines"]["auto_claim_guild"] = True
+    state = {"screen": screen_name}
+    monkeypatch.setattr(detectors, "detect_ad_gem", lambda *a, **kw: None)
+    monkeypatch.setattr(screens, "identify", lambda frame, *a, **kw: screens.Screen(state["screen"]))
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    monkeypatch.setattr(adb, "shell", lambda *a, **kw: b"")
+    collector = GemCollector(
+        FakeFrames(np.zeros(_SHAPE, dtype=np.uint8)), cfg, max_taps_per_sec=100.0, event_log_path=tmp_path / "e.jsonl"
+    )
+    collector.running = True
+    for task in collector._auto_routine_next_at:
+        collector._auto_routine_next_at[task] = 0.0
+    return collector, state
+
+
+def test_auto_event_fires_on_an_idle_confirmed_home(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    started: list[tuple] = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append((task, kw)))
+
+    collector.step_once()
+
+    assert len(started) == 1
+    task, kw = started[0]
+    assert task == "guild_rewards"  # schedule order: guild before event, one start per tick
+    assert kw["entry"] == "home" and kw["trigger"] == "auto" and kw["battle_live"] is False
+    assert collector._auto_routine_next_at[task] >= time.monotonic() + 59 * 60, "same interval as in battle"
+    assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] == 0.0
+
+
+def test_auto_does_not_fire_while_a_scan_is_queued(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path, screen_name="home")
+    started: list = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+    monkeypatch.setattr(screens, "identify", lambda frame, *a, **kw: screens.Screen("home", {"has_resume": True}))
+    collector._scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)  # waits: paused run
+    assert collector._scanner.queued
+
+    collector.step_once()
+
+    assert started == []
+
+
+def test_auto_does_not_fire_on_game_stats_or_unknown(monkeypatch, tmp_path):
+    for name in ("game_stats", "unknown", "cards", "modules"):
+        collector, _state = _home_collector(monkeypatch, tmp_path, screen_name=name)
+        started: list = []
+        monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+        collector.step_once()
+        assert started == [], name
+        assert collector._auto_routine_next_at["event_missions"] == 0.0, "an off-Home tick keeps the routine due"
+
+
+def test_s5_auto_waits_while_nav_verifies_its_last_tap(monkeypatch, tmp_path):
+    """Sol S5: nav clears pending_action when it taps, then verifies the post-condition later."""
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    started: list = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+    collector._cfg["run_flow"]["auto_home"] = True  # nav is on
+    collector._nav._expected_next = ("home",)  # it just tapped GAME STATS -> HOME ...
+    collector._nav.cooldown_until = time.monotonic() + 60.0  # ... and verifies once its cooldown ends
+    assert collector._nav.pending_action is None
+
+    collector.step_once()
+
+    assert started == []
+
+
+def test_r2_s5_nav_expectation_never_sticks_with_run_flow_off(monkeypatch, tmp_path):
+    """A GAME STATS -> HOME expectation left behind (the scan took Home, then released it) must not block Home auto."""
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    started: list = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+    collector._nav._expected_next, collector._nav._expected_from = ("home",), "game_stats"
+    assert collector._nav.owns_screen()
+
+    collector.step_once()  # run flow off, nothing queued
+    collector._home_auto_check_at = 0.0
+    collector.step_once()
+
+    assert not collector._nav.owns_screen()
+    assert started, "Home auto runs once nav has nothing outstanding"
+
+
+def test_r2_s5_nav_verifies_the_home_frame_before_a_scan_takes_it(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False)
+    collector._nav._expected_next, collector._nav._expected_from = ("home",), "game_stats"
+    collector._scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+    assert collector._scanner.queued
+
+    collector.step_once()  # Home confirmed: the scan starts on this frame
+
+    assert collector._scanner.running or not collector._scanner.queued
+    assert collector._nav._expected_next is None, "nav settled its GAME STATS -> HOME tap on the Home frame"
+    assert collector._nav.step_failures == 0
+
+
+def test_r3_s5_scan_handoff_verifies_nav_on_the_scanners_screen_not_a_second_read(monkeypatch, tmp_path):
+    """Sol: the scanner read `home`, a second OCR read said `unknown`, and nav counted a verify failure."""
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False)
+    reads = iter(["home"])
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(next(reads, "unknown")))
+    collector._nav._expected_next, collector._nav._expected_from = ("home",), "game_stats"
+    collector._scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+
+    collector.step_once()
+
+    assert collector._nav._expected_next is None
+    assert collector._nav.step_failures == 0
+
+
+def test_auto_waits_while_the_home_ad_gem_is_mid_tap(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    started: list = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+    collector._home_ad_verify_at = 10**9
+
+    collector.step_once()
+
+    assert started == []
+
+
+def test_daily_and_history_never_fire_from_home(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False, auto_claim_daily=True, auto_sync_history=True)
+    started: list = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+
+    collector.step_once()
+
+    assert started == []
+
+
+def test_battle_auto_routines_still_use_the_side_menu(monkeypatch, tmp_path):
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._frames.frame = _battle_frame()
+    started: list[tuple] = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append((task, kw)))
+    collector.battle_live = True
+
+    collector._step_auto_routines(1000.0)
+
+    assert len(started) == 1
+    task, kw = started[0]
+    assert kw.get("battle_live") is True and kw.get("entry", "battle") == "battle"

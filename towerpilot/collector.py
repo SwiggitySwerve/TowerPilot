@@ -20,9 +20,14 @@ from typing import Any, Callable
 import numpy as np
 
 from towerpilot import adb, detectors, run_rules, screens
-from towerpilot.battle_menu import VALID_TASKS as BATTLE_MENU_TASKS, BattleHistoryStore, BattleMenuRoutine
+from towerpilot.battle_menu import (
+    HOME_ENTRY_TASKS,
+    VALID_TASKS as BATTLE_MENU_TASKS,
+    BattleHistoryStore,
+    BattleMenuRoutine,
+)
 from towerpilot.capture import CaptureError, FrameSource
-from towerpilot.input import TapRefused, Tapper
+from towerpilot.input import TAP_JITTER_PX, TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
 from towerpilot.nav import MenuNavigator, VerifiedTapContext
 from towerpilot.profiles import ProfileStore, done_reason, preview_next
@@ -31,7 +36,7 @@ from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import DEFAULT_EVENT_LOG_PATH, Telemetry, recover_open_run
 
 # Built-in humanization & geometry defaults (kept out of config bloat)
-_TAP_JITTER_PX = 5
+_TAP_JITTER_PX = TAP_JITTER_PX
 _TAP_PRESS_MS = (65, 130)
 _TAP_MAX_PER_SEC = 3.0
 
@@ -40,6 +45,7 @@ _AD_DELAY_SEC = (2.0, 6.0)
 _AD_COOLDOWN_SEC = 60.0
 _AD_DEFAULT_TAP_POINT = (120, 680)
 _HOME_AD_VERIFY_SEC = 2.0
+_HOME_AUTO_CHECK_SEC = 5.0
 _MENU_TAP_INSET_PX = 16
 
 _FG_SCAN_INTERVAL_SEC = 1.5
@@ -63,9 +69,9 @@ _LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_windo
 
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
-# run (end round / pause / surrender) to reach another context. Home paths for the side-menu claims
-# are not mapped yet.
-_HOME_PATHS: dict[str, str] = {"cards": "scan", "modules": "scan"}
+# run (end round / pause / surrender) to reach another context. Event and Guild open from the Home
+# rail ("home_menu"); Daily Quests' Home path (MISSIONS n/8) and History are not mapped yet.
+_HOME_PATHS: dict[str, str] = {"cards": "scan", "modules": "scan", **{t: "home_menu" for t in HOME_ENTRY_TASKS}}
 ROUTINE_PATHS: dict[str, dict[str, str]] = {
     task: {"battle": "battle_menu", **({"home": _HOME_PATHS[task]} if task in _HOME_PATHS else {})}
     for task in BATTLE_MENU_TASKS
@@ -77,6 +83,7 @@ _ROUTINE_REFUSALS: dict[str, str] = {
     "routine_active": "Another Battle Menu routine is already running",
     "scan_running": "An inventory scan is already running",
     "battle_only": "{label} runs only from the battle side menu; start it during a live battle",
+    "not_home": "{label} runs off-battle only from the Home screen; open Home and try again",
 }
 
 
@@ -294,6 +301,9 @@ class GemCollector:
             "guild_rewards": now_mono + 120.0,
             "event_missions": now_mono + 150.0,
         }
+        self._home_auto_check_at: float = 0.0
+        self._avail_home: bool = False
+        self._avail_home_frame: np.ndarray | None = None
 
         self._reset_timers(now_mono)
 
@@ -337,7 +347,8 @@ class GemCollector:
                 ("auto_claim_guild", "guild_rewards"),
                 ("auto_claim_event", "event_missions"),
             ):
-                if self.running and self.battle_live and bool(rcfg.get(key, False)):
+                runs_here = self.battle_live or task in HOME_ENTRY_TASKS  # Event / Guild also run from Home
+                if self.running and runs_here and bool(rcfg.get(key, False)):
                     due = self._auto_routine_next_at.get(task, now_mono)
                     next_auto[task] = max(0.0, round(due - now_mono, 1))
                 else:
@@ -387,8 +398,13 @@ class GemCollector:
             return None
         return frame
 
-    def _routine_decision(self, task: str, on_battle_hud: bool) -> dict[str, Any]:
-        """Which path `task` takes given whether the battle HUD is on screen (no side effects)."""
+    def _routine_decision(
+        self, task: str, on_battle_hud: bool, on_home: Callable[[], bool] | None = None
+    ) -> dict[str, Any]:
+        """Which path `task` takes given whether the battle HUD is on screen (no input).
+
+        `on_home` decides Home eligibility for a `home_menu` path; it runs only when that is the last question.
+        """
         paths = ROUTINE_PATHS.get(task)
         if paths is None:
             raise ValueError(f"task must be one of {tuple(ROUTINE_PATHS)}")
@@ -405,30 +421,63 @@ class GemCollector:
             reason = "scan_running"
         elif via is None:
             reason = "battle_only"
+        elif via == "home_menu" and on_home is not None and not on_home():
+            reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
         message = None
         if reason is not None:
             message = _ROUTINE_REFUSALS[reason].format(label=task.replace("_", " ").title())
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
+
+    @staticmethod
+    def _home_read(frame: np.ndarray) -> bool | None:
+        """Home eligibility for the Home rail routines, shared by status, manual runs and auto runs.
+        None when the read itself failed (OCR timeout or error): no answer, not a "no"."""
+        try:
+            return screens.identify(frame).name == "home"
+        except Exception:
+            return None
+
+    @classmethod
+    def _home_confirmed(cls, frame: np.ndarray) -> bool:
+        return bool(cls._home_read(frame))
 
     def routine_availability(self) -> dict[str, dict[str, Any]]:
         """Advisory per-task availability from the latest preview (a run request re-decides on a fresh frame)."""
         with self._lock:
             preview = getattr(self._frames, "last_frame", None)
             on_hud = preview is not None and detectors.menu_toggle_visible(preview)
-            return {task: self._routine_decision(task, on_hud) for task in ROUTINE_PATHS}
+            # Answered once per preview frame (the frame object is held, so `is` cannot alias)
+            home = self._avail_home if preview is not None and preview is self._avail_home_frame else None
+            needed: list[bool] = []
+            decisions = {task: self._routine_decision(task, on_hud, lambda: needed.append(True) or bool(home)) for task in ROUTINE_PATHS}
+            if not needed or home is not None or preview is None:
+                return decisions
+        # identify() is OCR: run it without the collector lock so a slow read never stalls the collector loop
+        home = self._home_read(preview)
+        with self._lock:
+            # Never cache a failed read, and keep the first good answer another request stored for this frame
+            if home is not None and preview is not self._avail_home_frame:
+                self._avail_home, self._avail_home_frame = home, preview
+            elif home is None and preview is self._avail_home_frame:
+                home = self._avail_home  # this read failed, but another request answered this same frame
+            return {task: self._routine_decision(task, on_hud, lambda: bool(home)) for task in ROUTINE_PATHS}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
         """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
         with self._lock:
             frame = self._fresh_frame()
             on_hud = frame is not None and detectors.menu_toggle_visible(frame)
-            dec = {"task": task, **self._routine_decision(task, on_hud)}
+            # The same Home decision as status, made fresh on this frame before any input
+            dec = {"task": task, **self._routine_decision(task, on_hud, lambda: frame is not None and self._home_confirmed(frame))}
             label = task.replace("_", " ").title()
             if dec["reason"] is not None:
                 return {**dec, "outcome": "refused"}
             if dec["via"] == "battle_menu":
                 self._battle_menu.start(task, battle_live=True, trigger=trigger)
                 return {**dec, "outcome": "started", "message": f"Started {label} (battle side menu)"}
+            if dec["via"] == "home_menu":
+                self._battle_menu.start(task, battle_live=False, trigger=trigger, entry="home")
+                return {**dec, "outcome": "started", "message": f"Started {label} (Home)"}
             scan = self._queue_scan_until_home(task, frame)
             if scan["running"]:
                 return {**dec, "outcome": "started", "message": f"Started {label} scan from Home"}
@@ -931,19 +980,26 @@ class GemCollector:
         *,
         reason: str,
         input_display: int | None = None,
+        jitter_px: int | None = None,
         raise_if_sent: bool = False,
     ) -> dict[str, Any] | None:
         """Dispatch a MenuNavigator-validated off-battle tap through Tapper. None means the tap was refused;
         with `raise_if_sent`, a refusal after the ADB command went out (its `__cause__` is the transport
-        error, so the tap may have reached the game) is re-raised instead."""
+        error, so the tap may have reached the game) is re-raised instead.
+
+        `jitter_px` caps this tap's jitter (a small verified target); it never raises the configured jitter.
+        """
         if self._stop_event.is_set():
             return None
+        tap_cfg = self._tap_cfg()
+        if jitter_px is not None:
+            tap_cfg["safety"]["jitter_px"] = max(0, min(int(tap_cfg["safety"]["jitter_px"]), int(jitter_px)))
         try:
             return self._tapper.tap(
                 self._cfg["adb"]["serial"],
                 pt[0],
                 pt[1],
-                cfg=self._tap_cfg(),
+                cfg=tap_cfg,
                 input_display=input_display,
                 reason=reason,
                 frame_size=(int(frame.shape[1]), int(frame.shape[0])),
@@ -1275,6 +1331,8 @@ class GemCollector:
                 self._scanner.step(frame, now)
                 return
             if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
+                # nav's GAME STATS -> HOME tap landed on the Home the scan just confirmed (no second read)
+                self._nav.verify_on(self._scanner.started_on, cfg=self._cfg)
                 self._scanner.step(frame, now)
                 return
             self._nav.current_tier = self.current_tier
@@ -1314,6 +1372,7 @@ class GemCollector:
             self.fg_status = f"waiting ({off_why})" if self._cfg["floating_gems"]["enabled"] else "off"
             self.ad_pending_due_at = None
             self._step_home_ad_gem(frame, now, waiting_why=off_why)
+            self._step_home_auto_routines(frame, now)
             return
 
         self._settle_home_ad_gem_for_battle()
@@ -1324,6 +1383,37 @@ class GemCollector:
     def _routines_cfg(self) -> dict[str, Any]:
         raw = self._cfg.get("routines")
         return raw if isinstance(raw, dict) else {}
+
+    def _auto_schedule(self) -> tuple[tuple[str, bool, float], ...]:
+        """(task, auto enabled, interval sec) in priority order; shared by the battle and Home auto steps."""
+        rcfg = self._routines_cfg()
+        return (
+            ("history", bool(rcfg.get("auto_sync_history", False)), max(5, int(rcfg.get("history_interval_min", 60) or 60)) * 60.0),
+            ("daily_quests", bool(rcfg.get("auto_claim_daily", False)), max(5, int(rcfg.get("daily_interval_min", 30) or 30)) * 60.0),
+            ("guild_rewards", bool(rcfg.get("auto_claim_guild", False)), max(5, int(rcfg.get("guild_interval_min", 60) or 60)) * 60.0),
+            ("event_missions", bool(rcfg.get("auto_claim_event", False)), max(5, int(rcfg.get("event_interval_min", 30) or 30)) * 60.0),
+        )
+
+    def _step_home_auto_routines(self, frame: np.ndarray, now: float) -> None:
+        """Auto Event / Guild claims while the player sits idle on a confirmed Home and nothing else owns the screen."""
+        if (
+            not self.running
+            or self._battle_menu.active
+            or self._setup_tester.active
+            or self._scanner.running
+            or self._scanner.queued
+            or self._nav.owns_screen()
+            or self._home_ad_due_at is not None
+            or self._home_ad_verify_at is not None
+            or now < self._home_auto_check_at
+        ):
+            return
+
+        def on_home() -> bool:
+            self._home_auto_check_at = now + _HOME_AUTO_CHECK_SEC  # identify() is OCR: not every tick off Home
+            return self._home_confirmed(frame)
+
+        self._start_due_auto_routine(now, entry="home", admit=on_home)
 
     def _step_auto_routines(self, now: float) -> None:
         """Periodically trigger auto-enabled Battle Menu routines when battle is live and calm."""
@@ -1337,25 +1427,24 @@ class GemCollector:
             or self._scanner.running
         ):
             return
-        rcfg = self._routines_cfg()
-        schedule = (
-            ("history", bool(rcfg.get("auto_sync_history", False)), max(5, int(rcfg.get("history_interval_min", 60) or 60)) * 60.0),
-            ("daily_quests", bool(rcfg.get("auto_claim_daily", False)), max(5, int(rcfg.get("daily_interval_min", 30) or 30)) * 60.0),
-            ("guild_rewards", bool(rcfg.get("auto_claim_guild", False)), max(5, int(rcfg.get("guild_interval_min", 60) or 60)) * 60.0),
-            ("event_missions", bool(rcfg.get("auto_claim_event", False)), max(5, int(rcfg.get("event_interval_min", 30) or 30)) * 60.0),
-        )
-        for task, enabled, interval_sec in schedule:
-            if not enabled:
+        self._start_due_auto_routine(now, entry="battle")
+
+    def _start_due_auto_routine(self, now: float, *, entry: str, admit: Callable[[], bool] | None = None) -> None:
+        """Start the first due auto routine this context can run; `admit` is checked only once one is due."""
+        for task, enabled, interval_sec in self._auto_schedule():
+            if not enabled or (entry == "home" and task not in HOME_ENTRY_TASKS):
                 continue
-            due_at = self._auto_routine_next_at.get(task, 0.0)
-            if now >= due_at:
-                try:
-                    self._battle_menu.start(task, battle_live=True, trigger="auto")
-                    self._auto_routine_next_at[task] = now + interval_sec
-                except Exception:
-                    # Back off briefly instead of consuming the full 30-60 min schedule
-                    self._auto_routine_next_at[task] = now + 30.0
-                return
+            if now < self._auto_routine_next_at.get(task, 0.0):
+                continue
+            if admit is not None and not admit():
+                return  # stays due
+            try:
+                self._battle_menu.start(task, battle_live=(entry == "battle"), trigger="auto", entry=entry)
+                self._auto_routine_next_at[task] = now + interval_sec
+            except Exception:
+                # Back off briefly instead of consuming the full 30-60 min schedule
+                self._auto_routine_next_at[task] = now + 30.0
+            return
 
     def _step_wave_watch(self, frame: np.ndarray, now: float) -> None:
         """Passively read current wave every ~5s and alert if the emulator freezes."""
@@ -1833,6 +1922,7 @@ class GemCollector:
 
     def status(self) -> dict[str, Any]:
         """Minimal status payload matching the shared /api/status contract."""
+        availability = self.routine_availability()  # may OCR the preview: outside the collector lock
         with self._lock:
             now = time.monotonic()
             mode = self._cfg["mode"]
@@ -1990,7 +2080,7 @@ class GemCollector:
                     "daily_interval_min": int(self._routines_cfg().get("daily_interval_min", 30) or 30),
                     "guild_interval_min": int(self._routines_cfg().get("guild_interval_min", 60) or 60),
                     "event_interval_min": int(self._routines_cfg().get("event_interval_min", 30) or 30),
-                    "availability": self.routine_availability(),
+                    "availability": availability,
                 },
                 "battle_menu": self.battle_menu_status(),
                 "recent": self._telemetry.recent(limit=20),
