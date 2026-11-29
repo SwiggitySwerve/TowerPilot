@@ -943,6 +943,9 @@ function renderLedger(payload) {
     }
   }
 
+  // Background refreshes rebuild the list: remember which run had keyboard focus and give it back after
+  const focusedLi = document.activeElement && document.activeElement.closest ? document.activeElement.closest("#runLedgerList > li") : null;
+  const focusKey = focusedLi ? focusedLi.dataset.runKey : null;
   ledgerList.textContent = "";
   if (runs.length === 0) {
     const li = document.createElement("li");
@@ -955,6 +958,7 @@ function renderLedger(payload) {
   for (const run of runs.slice(0, shown)) {
     const li = document.createElement("li");
     li.className = "ledger-item";
+    li.dataset.runKey = `${run.ts ?? run.ended_at ?? run.date ?? ""}|T${run.tier ?? "?"}|W${run.wave ?? "?"}`;
 
     const top = document.createElement("div");
     top.className = "ledger-top";
@@ -1043,6 +1047,13 @@ function renderLedger(payload) {
     li.appendChild(top);
     li.appendChild(meta);
     ledgerList.appendChild(li);
+  }
+  if (focusKey) {
+    const again = [...ledgerList.children].find((el) => el.dataset.runKey === focusKey);
+    if (again) {
+      again.tabIndex = -1;
+      again.focus({ preventScroll: true });
+    }
   }
 }
 
