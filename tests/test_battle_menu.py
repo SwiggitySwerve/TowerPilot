@@ -1148,3 +1148,34 @@ def test_event_missions_waits_for_animated_medal_counter_before_verifying(tmp_pa
 
     assert ctrl.active is False
     assert ctrl.last_result["claimed"] == 1
+
+
+def test_auto_event_missions_toggle_persists_and_runs_on_schedule(tmp_path: Path, monkeypatch):
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=DummyFrames(_battle_frame(menu_open=False)))
+    client = app.test_client()
+    collector = app.extensions["towerpilot"]["collector"]
+    try:
+        assert client.get("/api/routines").get_json()["routines"]["auto_claim_event"] is False
+
+        st = client.post("/api/routines", json={"auto_claim_event": True, "event_interval_min": 45}).get_json()
+        assert st["routines"]["auto_claim_event"] is True
+        assert st["routines"]["event_interval_min"] == 45
+        assert "auto_claim_event: true" in (tmp_path / "config.yaml").read_text(encoding="utf-8")
+
+        # Due in a calm live battle -> starts the Event Missions routine as an auto run, then waits the interval
+        collector.running = True
+        collector.battle_live = True
+        started: list[tuple[str, str]] = []
+        monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append((task, kw.get("trigger"))))
+        collector._auto_routine_next_at["event_missions"] = 0.0
+        collector._step_auto_routines(1000.0)
+        assert started == [("event_missions", "auto")]
+        assert collector._auto_routine_next_at["event_missions"] == pytest.approx(1000.0 + 45 * 60)
+        assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] is not None
+
+        # Countdown is hidden off-battle (it only ever runs from the battle side menu)
+        collector.battle_live = False
+        assert collector.battle_menu_status()["next_auto_sec"]["event_missions"] is None
+    finally:
+        collector.running = False
+        app.extensions["towerpilot"]["shutdown"]()

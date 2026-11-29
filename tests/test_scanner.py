@@ -850,3 +850,177 @@ def test_full_scope_all_sweeps_cards_then_modules_and_returns_home(tmp_path: Pat
     assert snap["counts"]["cards_owned"] == 1
     assert snap["counts"]["modules_owned"] == 4
 
+
+
+def test_paused_run_scan_reads_only_the_active_preset(tmp_path: Path):
+    """Live: with a run left via Go Home, the game refuses preset switches ("MODULES LOCKED")."""
+    emu = {"screen": "home", "preset": "Preset 1"}
+    taps: list[str] = []
+
+    def identify(frame):
+        if emu["screen"] == "home":
+            home = _make_home_screen()
+            return screens.Screen("home", {**home.facts, "has_resume": True}, home.targets)
+        if emu["screen"] == "cards":
+            return _make_cards_screen(emu["preset"], ["Preset 1", "Preset 2"])
+        return screens.Screen("unknown", {}, {})
+
+    def do_tap(pt, frame, *, reason="", input_display=None):
+        taps.append(reason)
+        if emu["screen"] == "home" and _in_rect(pt, screens.REF_NAV_CARDS):
+            emu["screen"] = "cards"
+        elif emu["screen"] == "cards" and _in_rect(pt, screens.REF_NAV_HOME):
+            emu["screen"] = "home"
+        elif emu["screen"] == "cards" and _in_rect(pt, screens.REF_CARDS_DEFAULT_PILLS[1]):
+            emu["preset"] = "Preset 2"
+        return {"x": pt[0], "y": pt[1], "dispatched": True}
+
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_inv_page_frame(0) if emu["screen"] == "cards" else _blank_frame(), None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=do_tap,
+        swipe=lambda *a, **k: {"dispatched": True},
+        log=lambda msg, **kw: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(7),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=identify,
+        parse_cards_fn=lambda f: {"active_slots": "20/20", "active_preset": emu["preset"], "cards": []},
+    )
+    scanner.request_scan(scope="cards", battle_live=False, allow_paused_run=True)
+    now = 100.0
+    for _ in range(40):
+        if not scanner.running:
+            break
+        scanner.step(_blank_frame(), now)
+        now += 1.0
+
+    assert scanner.phase == "done" and scanner.error is None
+    assert emu["preset"] == "Preset 1"
+    assert not any("preset" in r for r in taps), taps
+
+
+def test_paused_run_scan_never_switches_presets_when_the_active_one_is_unreadable(tmp_path: Path):
+    """Sol S2: an unread active marker must not make the paused scan pick (and tap) the first listed preset."""
+    emu = {"screen": "home"}
+    taps: list[str] = []
+
+    def identify(frame):
+        if emu["screen"] == "home":
+            home = _make_home_screen()
+            return screens.Screen("home", {**home.facts, "has_resume": True}, home.targets)
+        if emu["screen"] == "cards":
+            scr = _make_cards_screen("Preset 2", ["Preset 1", "Preset 2"])
+            return screens.Screen("cards", {**scr.facts, "active_preset": None}, scr.targets)
+        return screens.Screen("unknown", {}, {})
+
+    def do_tap(pt, frame, *, reason="", input_display=None):
+        taps.append(reason)
+        if emu["screen"] == "home" and _in_rect(pt, screens.REF_NAV_CARDS):
+            emu["screen"] = "cards"
+        elif emu["screen"] == "cards" and _in_rect(pt, screens.REF_NAV_HOME):
+            emu["screen"] = "home"
+        return {"x": pt[0], "y": pt[1], "dispatched": True}
+
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_inv_page_frame(0) if emu["screen"] == "cards" else _blank_frame(), None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=do_tap,
+        swipe=lambda *a, **k: {"dispatched": True},
+        log=lambda msg, **kw: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(7),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=identify,
+        parse_cards_fn=lambda f: {"active_slots": "20/20", "active_preset": None, "cards": []},
+    )
+    scanner.request_scan(scope="cards", battle_live=False, allow_paused_run=True)
+    now = 100.0
+    for _ in range(40):
+        if not scanner.running:
+            break
+        scanner.step(_blank_frame(), now)
+        now += 1.0
+
+    assert scanner.phase == "done" and scanner.error is None
+    assert not any("preset" in r for r in taps), taps
+
+
+def test_a_refused_scan_request_does_not_change_the_queued_scans_paused_run_opt_in(tmp_path: Path):
+    """Sol S6: only an accepted request may set allow_paused_run."""
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_blank_frame(), None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=lambda *a, **k: {"dispatched": True},
+        swipe=lambda *a, **k: {"dispatched": True},
+        log=lambda msg, **kw: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(7),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=lambda frame: screens.Screen("unknown", {}, {}),
+    )
+    scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+    assert scanner.queued and scanner.allow_paused_run is False
+
+    try:
+        scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=False, allow_paused_run=True)
+    except RuntimeError:
+        pass
+
+    assert scanner.allow_paused_run is False
+
+
+def test_paused_run_scan_never_taps_a_preset_even_if_the_marker_changes_mid_scan(tmp_path: Path):
+    """Sol r2 S2: active read as Preset 2 at the start, unreadable at restore -> still no preset tap."""
+    emu = {"screen": "home", "reads": 0}
+    taps: list[str] = []
+
+    def identify(frame):
+        if emu["screen"] == "home":
+            home = _make_home_screen()
+            return screens.Screen("home", {**home.facts, "has_resume": True}, home.targets)
+        if emu["screen"] == "cards":
+            emu["reads"] += 1
+            scr = _make_cards_screen("Preset 2", ["Preset 1", "Preset 2"])
+            active = "Preset 2" if emu["reads"] <= 1 else None
+            return screens.Screen("cards", {**scr.facts, "active_preset": active}, scr.targets)
+        return screens.Screen("unknown", {}, {})
+
+    def do_tap(pt, frame, *, reason="", input_display=None):
+        taps.append(reason)
+        if emu["screen"] == "home" and _in_rect(pt, screens.REF_NAV_CARDS):
+            emu["screen"] = "cards"
+        elif emu["screen"] == "cards" and _in_rect(pt, screens.REF_NAV_HOME):
+            emu["screen"] = "home"
+        return {"x": pt[0], "y": pt[1], "dispatched": True}
+
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_inv_page_frame(0) if emu["screen"] == "cards" else _blank_frame(), None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=do_tap,
+        swipe=lambda *a, **k: {"dispatched": True},
+        log=lambda msg, **kw: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(7),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=identify,
+        parse_cards_fn=lambda f: {"active_slots": "20/20", "active_preset": None, "cards": []},
+    )
+    scanner.request_scan(scope="cards", battle_live=False, allow_paused_run=True)
+    now = 100.0
+    for _ in range(40):
+        if not scanner.running:
+            break
+        scanner.step(_blank_frame(), now)
+        now += 1.0
+
+    assert scanner.phase == "done" and scanner.error is None
+    assert not any("preset" in r for r in taps), taps

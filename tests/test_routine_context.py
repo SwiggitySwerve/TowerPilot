@@ -300,3 +300,17 @@ def test_invalid_scope_is_a_400_even_with_a_scan_queued(ctx, monkeypatch):
     client.post("/api/routines", json={"action": "run", "task": "cards"})
     res = client.post("/api/account", json={"action": "scan", "scope": "relics", "queue_if_battle": False})
     assert res.status_code == 400
+
+
+def test_paused_run_home_scans_only_with_explicit_opt_in(ctx, monkeypatch):
+    """Home with RESUME (a run left via Exit Battle > Go Home) blocks scans unless the request opts in."""
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen(name="home", facts={"has_resume": True}))
+    default = client.post("/api/account", json={"action": "scan", "scope": "all"}).get_json()["scan"]
+    assert default["running"] is False and default["queued"] is True
+    collector.cancel_scan()
+
+    res = client.post("/api/account", json={"action": "scan", "scope": "all", "allow_paused_run": True})
+    assert res.status_code == 200
+    assert res.get_json()["scan"]["running"] is True

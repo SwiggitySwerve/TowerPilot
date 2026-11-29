@@ -140,6 +140,19 @@ def parse_highest_wave(text: str) -> int | None:
     return int(digits) if digits.isdigit() else None
 
 
+# Rule 2 carve-out: the Home rail Ad Gem reads "CLAIM", optionally after its gem count. Any other glyph refuses.
+_HOME_AD_GEM_LABEL_RE = re.compile(r"^\s*(?:\d{1,3}\s*)?CLAIM\s*$", re.IGNORECASE)
+
+
+def validate_home_ad_gem(text: str, rect: tuple[int, int, int, int], frame_shape: tuple[int, ...]) -> bool:
+    """The only CLAIM a Home menu tap may hit: an exact label inside the rail's Ad Gem band."""
+    if not _HOME_AD_GEM_LABEL_RE.match(text or "") or len(frame_shape) < 2:
+        return False
+    bx, by, bw, bh = detectors.scale_rect(detectors.REF_HOME_AD_GEM_ROI, frame_shape)
+    x, y, w, h = rect
+    return w > 0 and h > 0 and bx < x and by < y and x + w < bx + bw and y + h < by + bh
+
+
 def validate_target(
     screen_name: str,
     target: Target,

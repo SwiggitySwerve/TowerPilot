@@ -49,9 +49,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "auto_sync_history": False,
         "auto_claim_daily": False,
         "auto_claim_guild": False,
+        "auto_claim_event": False,
         "history_interval_min": 60,
         "daily_interval_min": 30,
         "guild_interval_min": 60,
+        "event_interval_min": 30,
     },
     "safety": {
         "battle_only": True,
@@ -291,6 +293,10 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
                 routines_raw.get("auto_claim_guild", DEFAULT_CONFIG["routines"]["auto_claim_guild"]),
                 "routines.auto_claim_guild",
             ),
+            "auto_claim_event": _require_bool(
+                routines_raw.get("auto_claim_event", DEFAULT_CONFIG["routines"]["auto_claim_event"]),
+                "routines.auto_claim_event",
+            ),
             "history_interval_min": _require_int(
                 routines_raw.get("history_interval_min", DEFAULT_CONFIG["routines"]["history_interval_min"]),
                 "routines.history_interval_min",
@@ -306,6 +312,12 @@ def validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "guild_interval_min": _require_int(
                 routines_raw.get("guild_interval_min", DEFAULT_CONFIG["routines"]["guild_interval_min"]),
                 "routines.guild_interval_min",
+                5,
+                1440,
+            ),
+            "event_interval_min": _require_int(
+                routines_raw.get("event_interval_min", DEFAULT_CONFIG["routines"]["event_interval_min"]),
+                "routines.event_interval_min",
                 5,
                 1440,
             ),
