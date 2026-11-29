@@ -1333,15 +1333,23 @@ function triggerLoadoutPrimaryAction() {
   if (activeLoadoutSubtab === "workshop" || activeLoadoutSubtab === "uws") {
     observeScreen();
   } else {
-    // The server decides the path from where the game is now (battle side menu, or a Home scan)
-    const task = activeLoadoutSubtab === "modules" ? "modules" : "cards";
-    scanRequestBusy = true;
-    updateLoadoutPrimaryBtn();
-    runBattleMenuRoutine(task, task === "modules" ? "Modules scan" : "Cards scan").finally(() => {
-      scanRequestBusy = false;
-      updateLoadoutPrimaryBtn();
-    });
+    requestInventorySync(activeLoadoutSubtab === "modules" ? "modules" : "cards");
   }
+}
+
+// One in-flight inventory request at a time, from the Loadout tab or the Data Sync rows.
+// The server decides the path from where the game is now (battle side menu, or a Home scan).
+function requestInventorySync(task) {
+  if (scanRequestBusy) return;
+  scanRequestBusy = true;
+  $("runCardsBtn").disabled = true;
+  $("runModulesBtn").disabled = true;
+  updateLoadoutPrimaryBtn();
+  runBattleMenuRoutine(task, task === "modules" ? "Modules scan" : "Cards scan").finally(() => {
+    scanRequestBusy = false;
+    updateLoadoutPrimaryBtn();
+    pollStatus();
+  });
 }
 
 function renderScanState(scan) {
@@ -2335,7 +2343,7 @@ function render(data) {
     const blocked = Boolean(avail && !avail.available);
     const btn = $(id);
     if (btn.dataset.baseTitle === undefined) btn.dataset.baseTitle = btn.title;
-    btn.disabled = bmActive || blocked || ((task === "cards" || task === "modules") && scanBusy);
+    btn.disabled = bmActive || blocked || ((task === "cards" || task === "modules") && (scanBusy || scanRequestBusy));
     btn.title = blocked ? String(avail.message || "") : btn.dataset.baseTitle;
   }
   // Inventory rows name the path the server will take from where the game is now
@@ -2602,8 +2610,8 @@ $("runHistoryBtn").addEventListener("click", () => runBattleMenuRoutine("history
 $("runDailyBtn").addEventListener("click", () => runBattleMenuRoutine("daily_quests", "Daily Quests check"));
 $("runGuildBtn").addEventListener("click", () => runBattleMenuRoutine("guild_rewards", "Guild Rewards check"));
 $("runEventBtn").addEventListener("click", () => runBattleMenuRoutine("event_missions", "Event Missions check"));
-$("runCardsBtn").addEventListener("click", () => runBattleMenuRoutine("cards", "Card inventory sync"));
-$("runModulesBtn").addEventListener("click", () => runBattleMenuRoutine("modules", "Module inventory sync"));
+$("runCardsBtn").addEventListener("click", () => requestInventorySync("cards"));
+$("runModulesBtn").addEventListener("click", () => requestInventorySync("modules"));
 $("cancelBattleMenuBtn").addEventListener("click", () => {
   postJson("/api/routines", { action: "cancel" }, "Battle Menu routine cancelled");
 });
