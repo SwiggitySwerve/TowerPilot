@@ -515,3 +515,33 @@ def test_failed_ocr_attempt_backs_off_and_capture_errors_dedup(tmp_path, monkeyp
     cap_errs = [r for r in rows if r["event"] == "capture_error"]
     assert len(cap_errs) == 1
 
+
+def test_status_blanks_last_run_wave_on_a_known_off_battle_screen(tmp_path):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    collector = GemCollector(FakeFrames(_battle_frame()), cfg, event_log_path=tmp_path / "events.jsonl")
+    collector.current_wave = 8996
+
+    for screen, shown in (
+        ("home", None), ("cards", None), ("modules", None), ("game_stats", 8996), ("battle", 8996), ("unknown", 8996),
+    ):
+        collector.navigator.current_screen = screen
+        assert collector.status()["battle"]["wave"] == shown, screen
+    assert collector.current_wave == 8996  # the run ledger fallback and Setup Test still read the real wave
+
+
+def test_gem_status_says_off_battle_only_on_a_known_off_battle_screen(tmp_path):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["mode"] = "timer"
+    blank = np.zeros((2560, 1080, 3), dtype=np.uint8)  # no battle HUD: the guard reads hud_obscured
+    collector = GemCollector(FakeFrames(blank), cfg, event_log_path=tmp_path / "events.jsonl")
+
+    collector.navigator.current_screen = "home"
+    collector.step_once()
+    assert collector.fg_status == "waiting (off_battle)"
+    assert collector.ad_status == "waiting (off_battle)"
+
+    collector.navigator.current_screen = "unknown"
+    collector.step_once()
+    assert collector.fg_status == "waiting (hud_obscured)"
+    assert collector.ad_status == "waiting (hud_obscured)"
+

@@ -68,6 +68,7 @@ _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
 _HUD_META_SCAN_INTERVAL_SEC = 15.0
 _LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_window", "tier_mismatch", "auto_continue_off"})
+_OFF_BATTLE_SCREENS = frozenset({"home", "cards", "modules"})  # nav screens that are known to be outside a run
 
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
@@ -1370,7 +1371,8 @@ class GemCollector:
 
         # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.
         if not in_battle_hud:
-            off_why = why if not ok else "off_battle"
+            # No battle HUD on a screen nav knows is outside a run: say so instead of "hud_obscured".
+            off_why = "off_battle" if ok or self._nav.current_screen in _OFF_BATTLE_SCREENS else why
             self.fg_status = f"waiting ({off_why})" if self._cfg["floating_gems"]["enabled"] else "off"
             self.ad_pending_due_at = None
             self._step_home_ad_gem(frame, now, waiting_why=off_why)
@@ -2078,7 +2080,8 @@ class GemCollector:
                     "live": bool(battle_live),
                     "menu_state": menu_state,
                     "blocker": blocker,
-                    "wave": self.current_wave,
+                    # The last run's wave only; current_wave itself stays for the run ledger and Setup Test.
+                    "wave": None if screen_name in _OFF_BATTLE_SCREENS else self.current_wave,
                     "tier": self.current_tier,
                     "elapsed_sec": elapsed_sec,
                     "frozen": self.frozen,
