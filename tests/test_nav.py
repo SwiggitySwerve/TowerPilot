@@ -538,23 +538,17 @@ def test_app_profiles_crud_activate_and_metrics_endpoints(tmp_path: Path):
         # Invalid profile returns 400
         assert client.post("/api/profiles", json={"id": "BAD ID!", "name": "x"}).status_code == 400
 
-        # POST /api/profiles/<id>/activate (mode="now" when off-battle switches immediately & clears verified presets)
-        collector = ext["collector"]
-        collector.battle_live = False
-        collector.navigator.verified_cards_preset = "Preset 1"
+        # POST /api/profiles/<id>/activate: "now" is accepted but only queues, like "next"
         r_now = client.post("/api/profiles/night-t10/activate", json={"mode": "now"})
         assert r_now.status_code == 200
         body_now = r_now.get_json()
-        assert body_now["store"]["active_id"] == "night-t10"
-        assert body_now["status"]["profile"]["active_id"] == "night-t10"
-        assert body_now["status"]["profile"]["active_name"] == "Night T10"
-        assert collector.navigator.verified_cards_preset is None
+        assert body_now["store"]["active_id"] == "farm-default"
+        assert body_now["store"]["queued_id"] == "night-t10"
+        assert body_now["status"]["profile"]["queued_name"] == "Night T10"
 
-        # mode="now" while battle_live queues for next instead of disrupting live run
-        collector.battle_live = True
-        r_queue = client.post("/api/profiles/tier-push/activate", json={"mode": "now"})
+        r_queue = client.post("/api/profiles/tier-push/activate", json={"mode": "next"})
         assert r_queue.status_code == 200
-        assert r_queue.get_json()["store"]["active_id"] == "night-t10"
+        assert r_queue.get_json()["store"]["active_id"] == "farm-default"
         assert r_queue.get_json()["store"]["queued_id"] == "tier-push"
 
         # mode="cancel" clears queued_id
@@ -580,10 +574,10 @@ def test_app_profiles_crud_activate_and_metrics_endpoints(tmp_path: Path):
         assert all(p["id"] != "night-t10" for p in r_del.get_json()["store"]["profiles"])
         assert client.delete("/api/profiles/night-t10").status_code == 404
 
-        # Cannot delete last remaining profile -> 400
+        # The active profile (here also the last one) is never deleted -> 409
         assert client.delete("/api/profiles/tier-push").status_code == 200
         assert client.delete("/api/profiles/tournament").status_code == 200
-        assert client.delete("/api/profiles/farm-default").status_code == 400
+        assert client.delete("/api/profiles/farm-default").status_code == 409
 
         # Loopback guard rejects foreign Origin on /api/profiles
         assert (
@@ -716,7 +710,7 @@ def test_fable_safety_and_contract_regressions(tmp_path: Path, monkeypatch):
     assert tapper1.calls == []
     assert c1.flow_status == "watching (resume pending)"
 
-    # --- Fable #3: Disabled profile activated via immediate=True sticks across multi-step nav and clears ONLY after BATTLE ---
+    # --- Fable #3: Queued disabled profile sticks across multi-step nav and clears ONLY after BATTLE ---
     cfg3 = copy.deepcopy(DEFAULT_CONFIG)
     cfg3["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
     store3 = ProfileStore(tmp_path / "p3.json")
@@ -726,7 +720,7 @@ def test_fable_safety_and_contract_regressions(tmp_path: Path, monkeypatch):
     push3["presets"]["cards"] = "Preset 3"
     push3["tier"] = {"mode": "fixed", "value": 11}
     store3.upsert(push3)
-    store3.queue_next("tier-push", immediate=True)
+    store3.queue_next("tier-push")
     assert store3.snapshot()["queued_id"] == "tier-push"
 
     sim3 = {"screen": "home", "cards": "Preset 1", "tier": 11}

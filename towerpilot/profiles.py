@@ -27,6 +27,15 @@ VALID_CARD_PRESETS: tuple[str, ...] = tuple(f"Preset {i}" for i in range(1, 6))
 VALID_MODULE_PRESETS: tuple[str, ...] = ("Preset 1", "Preset 2")
 
 _ID_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_DONE_REASONS: tuple[str, ...] = ("max_runs", "goal_completed")
+_LAST_RESULT_TYPES: dict[str, tuple[type, ...]] = {
+    "tier": (int,),
+    "wave": (int,),
+    "duration_sec": (int, float),
+    "total_coins_raw": (str,),
+    "killed_by": (str,),
+    "ended_at": (str, int, float),
+}
 
 
 def _require_bool(val: Any, name: str) -> bool:
@@ -62,6 +71,17 @@ def _default_runtime() -> dict[str, Any]:
         "baseline_highest_wave": None,
         "last_tourney_cycle": None,
     }
+
+
+def _clean_last_result(raw: Any) -> dict[str, Any] | None:
+    """Keep only well-typed `runtime.last_result` fields; anything else reads as no result."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, types in _LAST_RESULT_TYPES.items():
+        val = raw.get(key)
+        out[key] = val if isinstance(val, types) and not isinstance(val, bool) else None
+    return out
 
 
 def validate_profile(raw: dict[str, Any]) -> dict[str, Any]:
@@ -149,6 +169,18 @@ def validate_profile(raw: dict[str, Any]) -> dict[str, Any]:
         last_cycle = cycle_raw.strip() or None
     else:
         raise ValueError("runtime.last_tourney_cycle must be None or a string")
+    runtime: dict[str, Any] = {
+        "runs_completed": runs_completed,
+        "last_completed_at": last_completed,
+        "baseline_highest_wave": baseline,
+        "last_tourney_cycle": last_cycle,
+    }
+    # Optional keys: absent means "no result yet" / "goal not done", so older files stay valid.
+    last_result = _clean_last_result(rt_raw.get("last_result"))
+    if last_result is not None:
+        runtime["last_result"] = last_result
+    if rt_raw.get("goal_done") is True:
+        runtime["goal_done"] = True
 
     return {
         "id": pid,
@@ -162,12 +194,7 @@ def validate_profile(raw: dict[str, Any]) -> dict[str, Any]:
         "window": window,
         "quiet_window": quiet_window,
         "then": then_id,
-        "runtime": {
-            "runs_completed": runs_completed,
-            "last_completed_at": last_completed,
-            "baseline_highest_wave": baseline,
-            "last_tourney_cycle": last_cycle,
-        },
+        "runtime": runtime,
     }
 
 
@@ -193,6 +220,16 @@ def tier_matches(profile: dict[str, Any], current_tier: int | None, *, ceiling_r
     return mode == "highest_unlocked" and bool(ceiling_reached)
 
 
+def done_reason(profile: dict[str, Any]) -> str | None:
+    """Why `profile` has finished (`max_runs` / `goal_completed`), or None while it can still run."""
+    max_runs = int(profile.get("max_runs", 0) or 0)
+    if max_runs > 0 and int((profile.get("runtime") or {}).get("runs_completed", 0) or 0) >= max_runs:
+        return "max_runs"
+    if (profile.get("runtime") or {}).get("goal_done") is True:
+        return "goal_completed"
+    return None
+
+
 def _block_reason(
     profile: dict[str, Any],
     now_local: datetime,
@@ -200,9 +237,9 @@ def _block_reason(
     tournament_open: bool,
     tourney_cycle: str,
 ) -> str | None:
-    max_runs = int(profile.get("max_runs", 0) or 0)
-    if max_runs > 0 and int((profile.get("runtime") or {}).get("runs_completed", 0) or 0) >= max_runs:
-        return "max_runs"
+    done = done_reason(profile)
+    if done is not None:
+        return done
     qw = profile.get("quiet_window") or {}
     if qw.get("enabled") and in_time_window(now_local, str(qw.get("from", "")), str(qw.get("until", ""))):
         return "no_start_window"
@@ -218,6 +255,82 @@ def _block_reason(
     return None
 
 
+def _choose(
+    now_local: datetime,
+    store_state: dict[str, Any],
+    *,
+    tournament_open: bool,
+    global_finish_and_stop: bool,
+    tourney_cycle: str | None,
+) -> tuple[dict[str, Any] | None, str | None, str | None, str | None]:
+    """Labs-style slot choice, returning (profile, hold_reason, source, queue_wait_reason).
+
+    Order: finish_and_stop > unblocked queue > auto-continue off (hold) > enabled profile
+    with strictly higher priority than active (scheduled) > active (loop) > active's `then`
+    chain once done > highest-priority enabled fallback > hold. A blocked queue stays
+    pending without holding the slot.
+    """
+    profiles = list(store_state.get("profiles") or [])
+    by_id = {p["id"]: p for p in profiles if isinstance(p, dict) and "id" in p}
+    active = by_id.get(store_state.get("active_id"))
+    cycle = tourney_cycle if tourney_cycle is not None else now_local.strftime("%Y-%m-%d")
+
+    def blocked(prof: dict[str, Any]) -> str | None:
+        return _block_reason(prof, now_local, tournament_open=tournament_open, tourney_cycle=cycle)
+
+    if global_finish_and_stop:
+        return (active, "finish_and_stop", None, None)
+    if not by_id:
+        return (None, "no_profiles", None, None)
+
+    queued = by_id.get(store_state.get("queued_id"))
+    wait = blocked(queued) if queued is not None else None
+    if queued is not None and wait is None:
+        return (queued, None, "queued", None)
+    if not store_state.get("auto_continue", True):
+        if queued is not None:
+            return (queued, wait, None, wait)
+        return (active, "auto_continue_off", None, None)
+
+    active_id = active["id"] if active is not None else None
+    eligible = sorted(
+        (
+            (-int(p.get("priority", 10)), idx, p)
+            for idx, p in enumerate(profiles)
+            if p.get("enabled") and p["id"] != active_id and blocked(p) is None
+        ),
+        key=lambda item: (item[0], item[1]),
+    )
+    a_reason = blocked(active) if active is not None else None
+    if active is not None and a_reason is None:
+        if eligible and -eligible[0][0] > int(active.get("priority", 10)):
+            return (eligible[0][2], None, "scheduled", wait)
+        return (active, None, "loop", wait)
+
+    chain_hold: tuple[dict[str, Any], str] | None = None
+    if active is not None and a_reason in _DONE_REASONS:
+        visited = {active["id"]}
+        nxt_id = active.get("then")
+        while nxt_id and nxt_id not in visited and nxt_id in by_id:
+            visited.add(nxt_id)
+            cand = by_id[nxt_id]
+            c_reason = blocked(cand)
+            if c_reason is None:
+                return (cand, None, "then", wait)
+            if c_reason in _DONE_REASONS and cand.get("then"):
+                nxt_id = cand.get("then")
+                continue
+            chain_hold = (cand, c_reason)
+            break
+    if eligible:
+        return (eligible[0][2], None, "fallback", wait)
+    if chain_hold is not None:
+        return (chain_hold[0], chain_hold[1], None, wait)
+    if active is not None:
+        return (active, a_reason, None, wait)
+    return (None, "no_eligible_profile", None, wait)
+
+
 def pick_active(
     now_local: datetime,
     store_state: dict[str, Any],
@@ -226,56 +339,28 @@ def pick_active(
     global_finish_and_stop: bool = False,
     tourney_cycle: str | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Choose next profile at a run boundary, returning (profile, hold_reason).
+    """Choose next profile at a run boundary, returning (profile, hold_reason). See `_choose`."""
+    prof, hold, _source, _wait = _choose(
+        now_local, store_state, tournament_open=tournament_open,
+        global_finish_and_stop=global_finish_and_stop, tourney_cycle=tourney_cycle,
+    )
+    return (copy.deepcopy(prof), hold)
 
-    Precedence: finish_and_stop > queued_id > highest-priority eligible enabled
-    profile > active profile's `then` fallback (on max_runs) or hold reason.
-    """
-    profiles = list(store_state.get("profiles") or [])
-    by_id = {p["id"]: p for p in profiles if isinstance(p, dict) and "id" in p}
-    active = by_id.get(store_state.get("active_id"))
-    cycle = tourney_cycle if tourney_cycle is not None else now_local.strftime("%Y-%m-%d")
 
-    if global_finish_and_stop:
-        return (copy.deepcopy(active), "finish_and_stop")
-    if not by_id:
-        return (None, "no_profiles")
-
-    queued = by_id.get(store_state.get("queued_id"))
-    if queued is not None:
-        q_reason = _block_reason(queued, now_local, tournament_open=tournament_open, tourney_cycle=cycle)
-        if q_reason in ("no_start_window", "max_runs", "tournament_closed", "tournament_completed"):
-            return (copy.deepcopy(queued), q_reason)
-        return (copy.deepcopy(queued), None)
-
-    active_id = active["id"] if active is not None else None
-    eligible = [
-        (-int(p.get("priority", 10)), 0 if p["id"] == active_id else 1, idx, p)
-        for idx, p in enumerate(profiles)
-        if p.get("enabled") and _block_reason(p, now_local, tournament_open=tournament_open, tourney_cycle=cycle) is None
-    ]
-    if eligible:
-        eligible.sort(key=lambda item: (item[0], item[1], item[2]))
-        return (copy.deepcopy(eligible[0][3]), None)
-
-    if active is not None:
-        a_reason = _block_reason(active, now_local, tournament_open=tournament_open, tourney_cycle=cycle)
-        if a_reason == "max_runs":
-            visited = {active["id"]}
-            nxt_id = active.get("then")
-            while nxt_id and nxt_id not in visited and nxt_id in by_id:
-                visited.add(nxt_id)
-                cand = by_id[nxt_id]
-                c_reason = _block_reason(cand, now_local, tournament_open=tournament_open, tourney_cycle=cycle)
-                if c_reason is None:
-                    return (copy.deepcopy(cand), None)
-                if c_reason == "max_runs" and cand.get("then"):
-                    nxt_id = cand.get("then")
-                    continue
-                return (copy.deepcopy(cand), c_reason)
-        return (copy.deepcopy(active), a_reason or "disabled")
-
-    return (None, "no_eligible_profile")
+def preview_next(
+    now_local: datetime,
+    store_state: dict[str, Any],
+    *,
+    tournament_open: bool = False,
+    global_finish_and_stop: bool = False,
+    tourney_cycle: str | None = None,
+) -> dict[str, Any]:
+    """Pure preview of the next run boundary: {id, source, wait_reason, hold}."""
+    prof, hold, source, wait = _choose(
+        now_local, store_state, tournament_open=tournament_open,
+        global_finish_and_stop=global_finish_and_stop, tourney_cycle=tourney_cycle,
+    )
+    return {"id": prof["id"] if prof is not None else None, "source": source, "wait_reason": wait, "hold": hold}
 
 
 def should_direct_retry(
@@ -285,10 +370,15 @@ def should_direct_retry(
     hold_reason: str | None,
     presets_verified: bool,
     tier_verified: bool,
+    queue_pending: bool = False,
 ) -> bool:
-    """True ONLY when GAME STATS -> RETRY is safe without visiting HOME first."""
+    """True ONLY when GAME STATS -> RETRY is safe without visiting HOME first.
+
+    A pending (blocked) queue forces a HOME visit so tournament/tier facts are re-read there.
+    """
     return (
         hold_reason is None
+        and not queue_pending
         and current_profile is not None
         and next_profile is not None
         and next_profile.get("id") == current_profile.get("id")
@@ -339,7 +429,7 @@ class ProfileStore:
 
     @staticmethod
     def _empty() -> dict[str, Any]:
-        return {"schema_version": SCHEMA_VERSION, "active_id": None, "queued_id": None, "profiles": []}
+        return {"schema_version": SCHEMA_VERSION, "auto_continue": True, "active_id": None, "queued_id": None, "profiles": []}
 
     @staticmethod
     def _find(data: dict[str, Any], profile_id: str) -> tuple[int, dict[str, Any]]:
@@ -368,7 +458,21 @@ class ProfileStore:
                 profiles.append(norm)
         active = raw.get("active_id") if raw.get("active_id") in seen else (profiles[0]["id"] if profiles else None)
         queued = raw.get("queued_id") if raw.get("queued_id") in seen else None
-        return {"schema_version": SCHEMA_VERSION, "active_id": active, "queued_id": queued, "profiles": profiles}
+        if "auto_continue" not in raw and queued != active:
+            # Pre-slot file: the old code disabled a push at its PB without a goal_done marker. Keep a
+            # disabled active push from looping until the user selects it again (queue_next clears it);
+            # a file that already queues it has that selection.
+            for prof in profiles:
+                if prof["id"] == active and prof["kind"] == "push" and not prof["enabled"]:
+                    prof["runtime"]["goal_done"] = True
+        auto_continue = raw.get("auto_continue", True)
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "auto_continue": auto_continue if isinstance(auto_continue, bool) else True,
+            "active_id": active,
+            "queued_id": queued,
+            "profiles": profiles,
+        }
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
@@ -425,7 +529,10 @@ class ProfileStore:
                     "tier": {"mode": "ignore", "value": 0}, "max_runs": 1, "then": "farm-default",
                 }),
             ]
-            data = {"schema_version": SCHEMA_VERSION, "active_id": "farm-default", "queued_id": None, "profiles": starters}
+            data = {
+                "schema_version": SCHEMA_VERSION, "auto_continue": True,
+                "active_id": "farm-default", "queued_id": None, "profiles": starters,
+            }
             self._write_unlocked(data)
             return copy.deepcopy(data)
 
@@ -494,16 +601,28 @@ class ProfileStore:
             self._write_unlocked(data)
             return copy.deepcopy(data)
 
-    def queue_next(self, profile_id: str | None, *, immediate: bool = False) -> dict[str, Any]:
+    def queue_next(self, profile_id: str | None) -> dict[str, Any]:
+        """Select the profile for the next run. `active_id` only changes when nav starts that run."""
         with self._lock:
             data = self._read_unlocked()
             if profile_id is None:
                 data["queued_id"] = None
             else:
-                self._find(data, profile_id)
+                _, prof = self._find(data, profile_id)
+                # Selecting a finished push again is the user asking it to run again.
+                prof["runtime"].pop("goal_done", None)
                 data["queued_id"] = profile_id
-                if immediate:
-                    data["active_id"] = profile_id
+                if profile_id == data["active_id"] and data["auto_continue"]:
+                    # Already looping: picking the active profile just drops any pending switch.
+                    data["queued_id"] = None
+            self._write_unlocked(data)
+            return copy.deepcopy(data)
+
+    def set_auto_continue(self, enabled: bool) -> dict[str, Any]:
+        value = _require_bool(enabled, "auto_continue")
+        with self._lock:
+            data = self._read_unlocked()
+            data["auto_continue"] = value
             self._write_unlocked(data)
             return copy.deepcopy(data)
 
@@ -541,6 +660,7 @@ class ProfileStore:
             rt = prof["runtime"]
             rt["runs_completed"] = int(rt.get("runs_completed", 0)) + 1
             rt["last_completed_at"] = record.get("ended_at") or record.get("ts") or datetime.now().isoformat(timespec="seconds")
+            rt["last_result"] = _clean_last_result({**record, "ended_at": rt["last_completed_at"]})
 
             def _opt_int(val: Any) -> int | None:
                 return val if isinstance(val, int) and not isinstance(val, bool) else None
@@ -559,6 +679,7 @@ class ProfileStore:
             goal_completed = new_pb
             if goal_completed:
                 prof["enabled"] = False
+                rt["goal_done"] = True
 
             transition_to = None
             then_id = prof.get("then")

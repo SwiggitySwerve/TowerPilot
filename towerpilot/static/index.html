@@ -217,10 +217,17 @@
               <span id="activeProfileName" class="active-profile-name">&mdash;</span>
               <span id="navStateText" class="nav-state-text" hidden></span>
             </div>
+            <div class="rule-row">
+              <div class="rule-info">
+                <div class="rule-name">Auto-Continue</div>
+                <div id="autoContinueHint" class="gem-status">Loop the selected profile after each run</div>
+              </div>
+              <button id="autoContinueBtn" class="toggle-btn flow on" type="button" aria-pressed="true">ON</button>
+            </div>
             <div id="queuedChipRow" class="queued-chip-row" hidden>
               <span class="queued-chip">
-                <span id="queuedProfileText">Next: &mdash;</span>
-                <button id="cancelQueuedBtn" class="queued-cancel-btn" type="button" title="Cancel queued profile" aria-label="Cancel queued profile">&times;</button>
+                <span id="queuedProfileText">Up next: &mdash;</span>
+                <button id="cancelQueuedBtn" class="queued-cancel-btn" type="button" title="Cancel queued profile" aria-label="Cancel queued profile" hidden>&times;</button>
               </span>
             </div>
           </div>
@@ -585,7 +592,7 @@
         <div class="rule-row drawer-toggle-row">
           <div class="rule-info">
             <div class="rule-name">Enabled</div>
-            <div class="gem-status">Allow scheduler to run this profile</div>
+            <div class="gem-status">Let the scheduler cut in with this profile</div>
           </div>
           <button id="profEnabledBtn" class="toggle-btn flow on" type="button" aria-pressed="true">ON</button>
         </div>

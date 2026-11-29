@@ -188,54 +188,82 @@ function renderActivity(recent) {
 
 // --- Profiles UI & Slide-over Editor Drawer ----------------------------
 
-function buildProfileSummary(profile, byId) {
-  const parts = [];
-  const tier = profile.tier || {};
-  if (tier.mode === "fixed" && tier.value) {
-    parts.push(`T${tier.value}`);
-  } else if (tier.mode === "highest_unlocked") {
-    parts.push("Max Tier");
-  } else if (tier.mode === "ignore" || profile.kind === "tournament") {
-    parts.push("Tourney");
-  } else {
-    parts.push("Curr T");
-  }
-
-  const presets = profile.presets || {};
-  const cShort = shortPreset(presets.cards, "C");
-  const mShort = shortPreset(presets.modules, "M");
-  if (cShort) parts.push(cShort);
-  if (mShort) parts.push(mShort);
-
-  const runsDone = Number((profile.runtime && profile.runtime.runs_completed) || 0);
-  const maxRuns = Number(profile.max_runs || 0);
-  if (maxRuns > 0) {
-    const runPart = runsDone > 0 ? `${runsDone}/${maxRuns}r` : `${maxRuns}r`;
-    const thenProf = profile.then && byId[profile.then];
-    if (thenProf) {
-      parts.push(`${runPart} -> ${thenProf.name}`);
-    } else if (profile.then) {
-      parts.push(`${runPart} -> ${profile.then}`);
-    } else {
-      parts.push(runPart);
-    }
-  } else if (runsDone > 0) {
-    parts.push(`${runsDone}r`);
-  }
-
-  const qw = profile.quiet_window || {};
-  if (qw.enabled && qw.from && qw.until) {
-    parts.push(`Quiet ${qw.from}-${qw.until}`);
-  }
-
-  if (!profile.enabled) {
-    parts.push("disabled");
-  }
-
-  return parts.join(" \u00b7 ");
+function reasonWords(reason) {
+  if (reason === "auto_continue_off") return "auto-continue off";
+  if (reason === "no_start_window") return "quiet hours";
+  return String(reason || "").replace(/_/g, " ");
 }
 
-function renderActiveProfileStrip(profileInfo) {
+// Runs / Stops / Last lines of a profile card, in words.
+function buildProfileLines(profile, byId) {
+  const tier = profile.tier || {};
+  let tierText = "Current tier";
+  if (profile.kind === "tournament" || tier.mode === "ignore") {
+    tierText = "Tournament bracket";
+  } else if (tier.mode === "fixed" && tier.value) {
+    tierText = `Tier ${tier.value} (fixed)`;
+  } else if (tier.mode === "highest_unlocked") {
+    tierText = "Highest unlocked";
+  }
+  const presets = profile.presets || {};
+  const runs = [
+    tierText,
+    presets.cards ? `Cards ${presets.cards}` : "Cards unchanged",
+    presets.modules ? `Modules ${presets.modules}` : "Modules unchanged",
+  ].join(" \u00b7 ");
+
+  const rt = profile.runtime || {};
+  const runsDone = Number(rt.runs_completed || 0);
+  const maxRuns = Number(profile.max_runs || 0);
+  const ends = [];
+  if (profile.kind === "tournament") ends.push("once per tournament");
+  if (profile.kind === "push") {
+    const base = rt.baseline_highest_wave;
+    ends.push(base !== null && base !== undefined ? `on new PB (baseline W${base})` : "on new PB");
+  }
+  if (maxRuns > 0) ends.push(`after ${maxRuns} run${maxRuns === 1 ? "" : "s"} (${runsDone}/${maxRuns})`);
+  let stops = ends.length ? ends.join(" or ") : "never (loops)";
+  if (profile.then) {
+    const thenProf = byId[profile.then];
+    stops += ` \u2192 then ${thenProf ? thenProf.name : profile.then}`;
+  }
+  const qw = profile.quiet_window || {};
+  if (qw.enabled && qw.from && qw.until) stops += ` \u00b7 quiet ${qw.from}\u2013${qw.until}`;
+  const win = profile.window || {};
+  if (win.enabled && win.from && win.until) stops += ` \u00b7 window ${win.from}\u2013${win.until}`;
+
+  const lr = rt.last_result;
+  let last = "No runs yet";
+  if (lr) {
+    const head = [lr.tier !== null && lr.tier !== undefined ? `T${lr.tier}` : "", lr.wave !== null && lr.wave !== undefined ? `W${lr.wave}` : ""]
+      .filter(Boolean).join(" ");
+    const bits = [head, fmtDuration(lr.duration_sec), lr.total_coins_raw || "", lr.killed_by ? `killed by ${lr.killed_by}` : ""];
+    last = bits.filter(Boolean).join(" \u00b7 ") || "Result unreadable";
+  }
+  return { runs, stops, last };
+}
+
+function buildNextChipText(info, flow) {
+  let text;
+  if (info.next_hold) {
+    text = `After this run: hold (${reasonWords(info.next_hold)})`;
+  } else if (info.next_source === "loop") {
+    text = "Up next: same (looping)";
+  } else if (info.next_id && info.next_id === info.active_id) {
+    text = "Up next: same (one more run)";
+  } else {
+    text = `Up next: ${info.next_name || info.next_id || "\u2014"}`;
+    if (info.next_source === "scheduled") text += " (scheduled)";
+  }
+  if (info.next_wait && info.queued_id && info.queued_id !== info.next_id) {
+    text += ` \u00b7 ${info.queued_name || info.queued_id} waiting (${reasonWords(info.next_wait)})`;
+  }
+  const f = flow || {};
+  if (!f.auto_battle && !f.auto_retry) text += " \u00b7 Run Flow off";
+  return text;
+}
+
+function renderActiveProfileStrip(profileInfo, flowInfo) {
   const info = profileInfo || {};
   const screenEl = $("screenBadge");
   const screen = info.screen ? String(info.screen).toLowerCase() : "unknown";
@@ -276,16 +304,37 @@ function renderActiveProfileStrip(profileInfo) {
     navEl.hidden = true;
   }
 
+  const autoContinue = info.auto_continue !== false;
+  setToggle($("autoContinueBtn"), autoContinue, "flow");
+  $("autoContinueHint").textContent = autoContinue
+    ? "Loop the selected profile after each run"
+    : "Stop after each run unless one is queued";
+
   const queuedRow = $("queuedChipRow");
-  if (info.queued_id && info.queued_id !== info.active_id) {
-    const qLabel = info.queued_name || info.queued_id;
-    $("queuedProfileText").textContent = `Next: ${qLabel}`;
-    $("cancelQueuedBtn").dataset.profileId = String(info.queued_id);
+  const cancelBtn = $("cancelQueuedBtn");
+  if (info.active_id || info.next_id) {
+    const chipText = buildNextChipText(info, flowInfo);
+    $("queuedProfileText").textContent = chipText;
+    $("queuedProfileText").title = chipText;
     queuedRow.hidden = false;
   } else {
     queuedRow.hidden = true;
-    delete $("cancelQueuedBtn").dataset.profileId;
   }
+  if (info.queued_id) {
+    cancelBtn.dataset.profileId = String(info.queued_id);
+    cancelBtn.hidden = false;
+  } else {
+    delete cancelBtn.dataset.profileId;
+    cancelBtn.hidden = true;
+  }
+}
+
+function makeProfileBadge(text, tone) {
+  const badge = document.createElement("span");
+  badge.className = "pill" + (tone ? ` ${tone}` : "");
+  badge.textContent = text;
+  badge.title = text;
+  return badge;
 }
 
 function renderProfiles(store) {
@@ -302,7 +351,9 @@ function renderProfiles(store) {
   const statusProfile = (lastStatus && lastStatus.profile) || {};
   const activeId = statusProfile.active_id || store.active_id || null;
   const queuedId = statusProfile.queued_id !== undefined ? statusProfile.queued_id : (store.queued_id || null);
-  const inBattle = Boolean(lastStatus && lastStatus.battle && lastStatus.battle.live);
+  const autoContinue = statusProfile.auto_continue !== undefined
+    ? statusProfile.auto_continue !== false
+    : store.auto_continue !== false;
 
   const byId = {};
   for (const p of store.profiles) {
@@ -311,12 +362,14 @@ function renderProfiles(store) {
 
   for (const prof of store.profiles) {
     const isActive = prof.id === activeId;
-    const isQueued = Boolean(queuedId && prof.id === queuedId && prof.id !== activeId);
+    const isQueued = Boolean(queuedId && prof.id === queuedId);
+    const doneMap = statusProfile.done || {};
+    const doneWhy = Object.prototype.hasOwnProperty.call(doneMap, prof.id) ? doneMap[prof.id] : null;
 
     const row = document.createElement("div");
     row.className = "profile-row"
       + (isActive ? " is-active" : "")
-      + (isQueued ? " is-queued" : "")
+      + (isQueued && !isActive ? " is-queued" : "")
       + (!prof.enabled ? " is-disabled" : "");
 
     const top = document.createElement("div");
@@ -337,29 +390,53 @@ function renderProfiles(store) {
     titleWrap.appendChild(pill);
     titleWrap.appendChild(nameEl);
 
+    if (isActive) {
+      titleWrap.appendChild(makeProfileBadge("ACTIVE", "green"));
+      if (!autoContinue) {
+        titleWrap.appendChild(makeProfileBadge("LAST RUN", "amber"));
+      } else if (statusProfile.next_source === "loop" && statusProfile.next_id === prof.id) {
+        titleWrap.appendChild(makeProfileBadge("LOOPING", "green"));
+      }
+    }
+    if (isQueued) {
+      const waiting = statusProfile.next_wait && statusProfile.next_id !== prof.id;
+      titleWrap.appendChild(makeProfileBadge(
+        waiting ? `UP NEXT \u00b7 waiting (${reasonWords(statusProfile.next_wait)})` : "UP NEXT",
+        "amber",
+      ));
+    }
+    if (statusProfile.next_source === "scheduled" && statusProfile.next_id === prof.id) {
+      titleWrap.appendChild(makeProfileBadge("SCHEDULED", "cyan"));
+    }
+    if (doneWhy) {
+      const doneBadge = makeProfileBadge("DONE", "");
+      doneBadge.title = `Done: ${reasonWords(doneWhy)}`;
+      titleWrap.appendChild(doneBadge);
+    }
+
     const actions = document.createElement("div");
     actions.className = "profile-row-actions";
 
-    const actBtn = document.createElement("button");
-    actBtn.type = "button";
+    // One action: Cancel the Up next card, Run again on the active card when not looping, else Run next.
+    let actBtn = null;
     if (isQueued) {
+      actBtn = document.createElement("button");
       actBtn.className = "mini-btn amber";
-      actBtn.textContent = "Queued";
-      actBtn.title = "Queued next \u2014 click to cancel";
+      actBtn.textContent = "Cancel";
+      actBtn.title = "Cancel Up next";
       actBtn.addEventListener("click", () => activateProfile(prof.id, "cancel", prof.name));
-    } else if (isActive) {
-      actBtn.className = "mini-btn green";
-      actBtn.textContent = "Active";
-      actBtn.disabled = true;
-      actBtn.title = "Currently active profile";
-    } else {
+    } else if (isActive && !autoContinue) {
+      actBtn = document.createElement("button");
       actBtn.className = "mini-btn cyan";
-      actBtn.textContent = "Run";
-      actBtn.title = inBattle ? "Queue for next run (in battle)" : "Switch to this profile now";
-      actBtn.addEventListener("click", () => {
-        const liveNow = Boolean(lastStatus && lastStatus.battle && lastStatus.battle.live);
-        activateProfile(prof.id, liveNow ? "next" : "now", prof.name);
-      });
+      actBtn.textContent = "Run again";
+      actBtn.title = "Run this profile once more after the current run";
+      actBtn.addEventListener("click", () => activateProfile(prof.id, "next", prof.name));
+    } else if (!isActive) {
+      actBtn = document.createElement("button");
+      actBtn.className = "mini-btn cyan";
+      actBtn.textContent = "Run next";
+      actBtn.title = "Run this profile from the next run boundary";
+      actBtn.addEventListener("click", () => activateProfile(prof.id, "next", prof.name));
     }
 
     const editBtn = document.createElement("button");
@@ -369,20 +446,24 @@ function renderProfiles(store) {
     editBtn.title = `Edit ${prof.name || prof.id}`;
     editBtn.addEventListener("click", () => openProfileDrawer(prof));
 
-    actions.appendChild(actBtn);
+    if (actBtn) {
+      actBtn.type = "button";
+      actions.appendChild(actBtn);
+    }
     actions.appendChild(editBtn);
 
     top.appendChild(titleWrap);
     top.appendChild(actions);
 
-    const summary = document.createElement("div");
-    summary.className = "profile-row-summary";
-    const summaryText = buildProfileSummary(prof, byId);
-    summary.textContent = summaryText;
-    summary.title = summaryText;
-
     row.appendChild(top);
-    row.appendChild(summary);
+    const lines = buildProfileLines(prof, byId);
+    for (const [label, text] of [["Runs\u00a0\u00a0", lines.runs], ["Stops\u00a0", lines.stops], ["Last\u00a0\u00a0", lines.last]]) {
+      const line = document.createElement("div");
+      line.className = "profile-row-summary";
+      line.textContent = `${label}${text}`;
+      line.title = text;
+      row.appendChild(line);
+    }
     container.appendChild(row);
   }
 }
@@ -423,19 +504,43 @@ async function activateProfile(profileId, mode, displayName) {
       renderProfiles(lastProfilesStore);
     }
     const label = displayName || profileId;
+    // Selection only ever applies at the next run; the active profile changes when that run starts.
     if (mode === "cancel") {
       showToast("Queued profile cancelled");
-    } else if (data.store && data.store.active_id === profileId) {
-      showToast(`Switched to ${label}`);
     } else if (data.store && data.store.queued_id === profileId) {
       showToast(`Queued next: ${label}`);
-    } else if (mode === "now") {
-      showToast(`Switched to ${label}`);
     } else {
-      showToast(`Queued next: ${label}`);
+      showToast(`Already looping: ${label}`);
     }
   } catch (err) {
     showToast(err.message || "Profile switch failed", true);
+  } finally {
+    inFlight = Math.max(0, inFlight - 1);
+  }
+}
+
+async function updateProfileSlot(autoContinue) {
+  inFlight += 1;
+  try {
+    const res = await fetch("/api/profile-slot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto_continue: autoContinue }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.store) {
+      lastProfilesStore = data.store;
+    }
+    if (data.status) {
+      render(data.status);
+    }
+    if (lastProfilesStore) {
+      renderProfiles(lastProfilesStore);
+    }
+    showToast(autoContinue ? "Auto-Continue ON: looping the active profile" : "Auto-Continue OFF: holds after this run");
+  } catch (err) {
+    showToast(err.message || "Auto-Continue update failed", true);
   } finally {
     inFlight = Math.max(0, inFlight - 1);
   }
@@ -2113,12 +2218,13 @@ function render(data) {
 
   // Active Profile & Screen Strip
   const profileInfo = data.profile || {};
-  renderActiveProfileStrip(profileInfo);
+  renderActiveProfileStrip(profileInfo, data.run_flow);
 
-  // Keep profile action buttons & store in sync when active/queued/battle state shifts
-  const nextProfileSig = `${profileInfo.active_id || ""}|${profileInfo.queued_id || ""}|${battle.live ? "1" : "0"}`;
+  // Keep profile cards & store in sync when active/queued/logged runs or the Up next preview shift
+  const storeSig = `${profileInfo.active_id || ""}|${profileInfo.queued_id || ""}|${(data.run_flow && data.run_flow.runs_logged) || 0}`;
+  const nextProfileSig = `${storeSig}|${profileInfo.auto_continue !== false ? "1" : "0"}|${profileInfo.next_id || ""}|${profileInfo.next_source || ""}|${profileInfo.next_wait || ""}|${Object.keys(profileInfo.done || {}).join(",")}`;
   if (nextProfileSig !== lastProfileSig) {
-    const changedIds = lastProfileSig.split("|").slice(0, 2).join("|") !== `${profileInfo.active_id || ""}|${profileInfo.queued_id || ""}`;
+    const changedIds = lastProfileSig.split("|").slice(0, 3).join("|") !== storeSig;
     lastProfileSig = nextProfileSig;
     if (changedIds) {
       fetchProfiles();
@@ -2496,6 +2602,10 @@ $("cancelQueuedBtn").addEventListener("click", () => {
   const qid = $("cancelQueuedBtn").dataset.profileId
     || (lastStatus && lastStatus.profile && lastStatus.profile.queued_id);
   if (qid) activateProfile(qid, "cancel", "");
+});
+$("autoContinueBtn").addEventListener("click", () => {
+  const cur = !(lastStatus && lastStatus.profile && lastStatus.profile.auto_continue === false);
+  updateProfileSlot(!cur);
 });
 $("closeProfileDrawerBtn").addEventListener("click", closeProfileDrawer);
 $("profileForm").addEventListener("submit", saveProfileForm);
