@@ -1370,8 +1370,7 @@ class GemCollector:
         # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.
         if not in_battle_hud:
             # No battle HUD on a screen nav knows is outside a run: say so instead of "hud_obscured".
-            known_off = why == "hud_obscured" and self._nav.current_screen in _OFF_BATTLE_SCREENS
-            off_why = "off_battle" if ok or known_off else why
+            off_why = "off_battle" if ok or self._nav.current_screen in _OFF_BATTLE_SCREENS else why
             self.fg_status = f"waiting ({off_why})" if self._cfg["floating_gems"]["enabled"] else "off"
             self.ad_pending_due_at = None
             self._step_home_ad_gem(frame, now, waiting_why=off_why)
