@@ -230,6 +230,42 @@ def _box_inside(box: tuple[int, int, int, int] | None, rect: tuple[int, int, int
     return x <= bx and y <= by and bx + bw <= x + w and by + bh <= y + h
 
 
+def event_claim_tap_rect(
+    label_box: tuple[int, int, int, int], lane: tuple[int, int, int, int]
+) -> tuple[int, int, int, int] | None:
+    """Home-entry Event claim tap area: the CLAIM label's own columns within the button lane (the label sits on
+    the button; the lane's rows keep room for the inset). None when the label is off the lane."""
+    x0, x1 = max(label_box[0], lane[0]), min(label_box[0] + label_box[2], lane[0] + lane[2])
+    return (x0, lane[1], x1 - x0, lane[3]) if x1 > x0 else None
+
+
+_CLAIM_LABEL_PIECE_RE = re.compile(r"^(\d{1,4}|[A-Za-z]{1,2}|\W{1,2})$")  # a split-off reward count or medal glyph
+
+
+def event_claim_row_clear(
+    lines: Sequence[tuple[int, int, str]],
+    label_line: tuple[int, int, str],
+    lane: tuple[int, int, int, int],
+    frame_shape: tuple[int, ...],
+) -> bool:
+    """True when no OCR text but the CLAIM label itself overlaps the claim's button lane (no BUY, price, or
+    other control in the row). Pieces of the label OCR split off on its row count as the label."""
+    ly, lx, _text = label_line
+    sy = frame_shape[0] / REF_H
+    lane_x, lane_y, lane_w, lane_h = lane
+    for y, x, t in lines:
+        t = str(t).strip()
+        if not t or (int(y), int(x)) == (int(ly), int(lx)):
+            continue
+        bx, by, bw, bh = ocr_label_box(int(y), int(x), t, frame_shape)
+        if bx >= lane_x + lane_w or bx + bw <= lane_x or by >= lane_y + lane_h or by + bh <= lane_y:
+            continue
+        if abs(int(y) - int(ly)) <= int(round(20 * sy)) and int(x) > int(lx) and _CLAIM_LABEL_PIECE_RE.match(t):
+            continue
+        return False
+    return True
+
+
 def is_return_bar_label(text: str) -> bool:
     return bool(_RETURN_BAR_LABEL_RE.match(text or ""))
 

@@ -2081,13 +2081,18 @@ class BattleMenuRoutine:
                 self._next_step_at = now + 0.6
                 return True
             self._evt_settle_waits = 0
-            pt = self._tap_point(found["claims"][0], 16)
+            ly, lx, text = found["claim_labels"][0]
+            lane = tap_rect = found["claims"][0]
+            label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
+            if self.entry == "home":
+                # Tap on the CLAIM label itself, and only when nothing else (BUY, a price) shares its row
+                tap_rect = screens.event_claim_tap_rect(label_box, lane)
+                if tap_rect is None or not screens.event_claim_row_clear(lines, (ly, lx, text), lane, fresh.shape):
+                    return self._abort_via_return("other text on the Event claim row; not tapping")
+            pt = self._tap_point(tap_rect, 16)
             if pt is None:
                 return self._abort_via_return("Event claim button too small for an inset tap")
-            ly, lx, text = found["claim_labels"][0]
-            claim_target = screens.Target(
-                "event_claim", found["claims"][0], text, ("event",), label_box=screens.ocr_label_box(ly, lx, text, fresh.shape)
-            )
+            claim_target = screens.Target("event_claim", tap_rect, text, ("event",), label_box=label_box)
             res = self._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
             if res is not None:
                 self._claim_attempts += 1

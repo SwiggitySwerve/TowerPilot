@@ -467,6 +467,43 @@ def test_r2_small_frame_claims_with_jitter_capped_to_the_button(tmp_path, monkey
     assert rect[1] + edge <= py <= rect[1] + rect[3] - 1 - edge
 
 
+# --- Sol round 3 regressions ------------------------------------------------
+
+
+def test_r3_s1b_other_text_on_the_claim_row_refuses_the_claim(tmp_path, monkeypatch):
+    """Sol: OCR read BUY at x=404 and CLAIM at x=583 on one row; the old lane-wide sample landed on BUY."""
+    row = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1617, 404, "BUY"), (1617, 583, "CLAIM")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[row])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r3_s1b_live_h1_claim_taps_on_its_own_label():
+    """Numbers measured on the real h1_event capture (1080x2560): lane (360,1939,360,60), label (395,1944,260,40)."""
+    lane = (360, 1939, 360, 60)
+    label = (1944, 395, "CLAIM 20 A")
+    box = screens.ocr_label_box(*label, _SHAPE)
+    assert box == (395, 1944, 260, 40)
+    neighbours = [
+        (1843, 41, "Have a total lab research time of 89d 19h"),
+        (1890, 41, "(rushed labs count)"),
+        (1827, 985, "3/3"),
+        label,
+    ]
+    assert screens.event_claim_row_clear(neighbours, label, lane, _SHAPE)
+    tap_rect = screens.event_claim_tap_rect(box, lane)
+    assert tap_rect == (395, 1939, 260, 60)
+    target = screens.Target("event_claim", tap_rect, label[2], ("event",), label_box=box)
+    assert screens.validate_target("event", target, _SHAPE)
+    # A medal glyph or reward count split off the label on the same row is still the label
+    split = [(1944, 395, "CLAIM 20"), (1946, 600, "a")]
+    assert screens.event_claim_row_clear(split, split[0], lane, _SHAPE)
+
+
 # --- Auto routines on an idle Home (collector) -----------------------------
 
 
@@ -570,6 +607,21 @@ def test_r2_s5_nav_verifies_the_home_frame_before_a_scan_takes_it(monkeypatch, t
 
     assert collector._scanner.running or not collector._scanner.queued
     assert collector._nav._expected_next is None, "nav settled its GAME STATS -> HOME tap on the Home frame"
+    assert collector._nav.step_failures == 0
+
+
+def test_r3_s5_scan_handoff_verifies_nav_on_the_scanners_screen_not_a_second_read(monkeypatch, tmp_path):
+    """Sol: the scanner read `home`, a second OCR read said `unknown`, and nav counted a verify failure."""
+    collector, _state = _home_collector(monkeypatch, tmp_path)
+    collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False)
+    reads = iter(["home"])
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(next(reads, "unknown")))
+    collector._nav._expected_next, collector._nav._expected_from = ("home",), "game_stats"
+    collector._scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+
+    collector.step_once()
+
+    assert collector._nav._expected_next is None
     assert collector._nav.step_failures == 0
 
 

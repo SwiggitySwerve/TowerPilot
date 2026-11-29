@@ -216,6 +216,20 @@ def test_r2_s7_home_cache_drops_when_the_preview_changes(ctx, monkeypatch):
     assert avail["available"] is False and avail["reason"] == "not_home"
 
 
+def test_r3_s7_home_cache_is_keyed_to_the_exact_preview_frame(ctx, monkeypatch):
+    """Sol: two real previews (OCR `home` / `unknown`) shared a coarse signature, so status kept Run enabled."""
+    client, collector, frames = ctx
+    shown = {"name": "home"}
+    monkeypatch.setattr(screens, "identify", lambda f, *a, **kw: screens.Screen(name=shown["name"]))
+    frames.set_frame(_obscured_frame())
+    assert client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]["available"] is True
+
+    frames.set_frame(_obscured_frame())  # a new preview that looks the same at coarse resolution
+    shown["name"] = "unknown"
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+    assert avail["available"] is False and avail["reason"] == "not_home"
+
+
 @pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])
 def test_off_battle_event_is_refused_off_home(ctx, monkeypatch, screen_name):
     client, collector, frames = ctx

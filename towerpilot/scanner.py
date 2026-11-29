@@ -146,6 +146,7 @@ class InventoryScanner:
         self.running: bool = False
         self.queued: bool = False
         self.allow_paused_run: bool = False
+        self.started_on: screens.Screen | None = None  # the Home screen a queued scan last started on
         self.scope: str = "all"
         self.phase: str = "idle"
         self.detail: str = ""
@@ -335,19 +336,27 @@ class InventoryScanner:
         Only Home has markers no in-battle overlay shares (BATTLE header, difficulty panel, BATTLE
         button); an in-battle side-menu Cards/Modules overlay can read like the Home-side screens.
         """
+        return self._confirmed_home(frame, allow_paused_run=allow_paused_run) is not None
+
+    def _confirmed_home(self, frame: np.ndarray, *, allow_paused_run: bool | None = None) -> screens.Screen | None:
+        """The identified Home `Screen` behind `home_confirmed`, or None."""
         if detectors.menu_toggle_visible(frame):
-            return False
+            return None
         try:
             scr = self._identify(frame)
         except Exception:
-            return False
+            return None
         allow = self.allow_paused_run if allow_paused_run is None else allow_paused_run
-        return scr.name == "home" and (allow or not _home_has_resume(scr))
+        return scr if scr.name == "home" and (allow or not _home_has_resume(scr)) else None
 
     def try_start_from_frame(self, frame: np.ndarray, now: float) -> bool:
-        """Promote a queued scan to running once cleanly on the Home screen."""
-        if self.running or not self.queued or self._stop_event.is_set() or not self.home_confirmed(frame):
+        """Promote a queued scan to running once cleanly on the Home screen (kept as `started_on`)."""
+        if self.running or not self.queued or self._stop_event.is_set():
             return False
+        scr = self._confirmed_home(frame)
+        if scr is None:
+            return False
+        self.started_on = scr
         self._start_now(self.scope, reason_detail="Starting from home")
         self._log(f"Queued inventory scan started on home ({self.scope})", event="inventory_scan_started", scope=self.scope, screen="home")
         return True
