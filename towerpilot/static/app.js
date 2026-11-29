@@ -2323,7 +2323,7 @@ function render(data) {
   const nextAuto = (bm.next_auto_sec && typeof bm.next_auto_sec === "object") ? bm.next_auto_sec : {};
   const hCount = Number(bm.history_count || 0);
   const hNext = nextAuto.history;
-  const hBase = hCount > 0 ? `${hCount} runs` : "Exact timings & Coins/hr";
+  const hBase = hCount > 0 ? `${hCount} runs` : "No runs yet";
   if (routinesCfg.auto_sync_history) {
     $("historySyncMeta").textContent = (hNext !== null && hNext !== undefined)
       ? `${hBase} \u00b7 next in ${fmtDuration(hNext)} (every ${routinesCfg.history_interval_min || 60}m)`

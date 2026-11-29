@@ -966,7 +966,47 @@
     .alert-banner.red { background: var(--red-dim); color: var(--red); }
 
     .routine-row {
-      padding: 10px 14px;
+      padding: 8px 14px;
+    }
+
+    .routine-group-heading {
+      padding: 8px 14px 2px;
+    }
+
+    .gem-list + .routine-group-heading {
+      border-top: 1px solid var(--border);
+    }
+
+    /* One-line routine row: dot, name, count, then the live chip; the chip wraps under the name when space runs out */
+    .routine-main {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px 8px;
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .routine-main .gem-name-line {
+      max-width: 100%;
+    }
+
+    .routine-main .gem-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .routine-chip {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      white-space: normal;
+      overflow-wrap: anywhere;
+      min-width: 0;
     }
 
     .routine-controls {
