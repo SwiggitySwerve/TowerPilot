@@ -30,11 +30,20 @@
     "run_rules": {
       "freeze_timeout_min": 0
     },
+    "run_outlook": {
+      "code": "harvest_off",
+      "route": "none",
+      "text": "Gem Harvesting is off",
+      "will_start": false
+    },
     "running": false,
     "stream": {
       "backend": "none",
       "error": "MuMu frame source unavailable",
-      "frame_size": null
+      "frame_size": [
+        1080,
+        2560
+      ]
     }
   }
 }

@@ -158,10 +158,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "Up next: same (looping)"
+                    "title": "After this run: hold (finish and stop)"
                   },
                   "children": [
-                    "Up next: same (looping)"
+                    "After this run: hold (finish and stop)"
                   ],
                   "classes": [],
                   "id": "queuedProfileText",

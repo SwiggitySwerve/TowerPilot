@@ -7,12 +7,13 @@
       "wave": null
     },
     "profile": {
+      "next_hold": "max_runs",
       "screen": "home"
     },
     "run_outlook": {
-      "code": "max_runs",
-      "route": "stop",
-      "text": "NO NEW RUN (max runs reached)",
+      "code": "next_hold",
+      "route": "none",
+      "text": "No new battle after this run: next run holds (max_runs)",
       "will_start": false
     },
     "run_rules": {

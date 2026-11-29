@@ -26,10 +26,10 @@
       "status": "home"
     },
     "run_outlook": {
-      "code": "start",
-      "route": "home",
-      "text": "START at Home",
-      "will_start": true
+      "code": "confirming_start",
+      "route": "home_battle",
+      "text": "Confirming the BATTLE start",
+      "will_start": null
     },
     "stream": {
       "backend": "adb",

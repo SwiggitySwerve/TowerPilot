@@ -31,7 +31,7 @@
         {
           "attrs": {},
           "children": [
-            "NO NEW RUN (max runs reached)"
+            "No new battle after this run: next run holds (max_runs)"
           ],
           "classes": [],
           "id": "holdBannerText",
