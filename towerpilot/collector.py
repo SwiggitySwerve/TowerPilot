@@ -8,6 +8,7 @@ to `towerpilot.nav.MenuNavigator`. Never surrenders or cancels an active run.
 from __future__ import annotations
 
 import copy
+import functools
 import math
 import random
 import threading
@@ -24,7 +25,7 @@ from towerpilot.capture import CaptureError, FrameSource
 from towerpilot.input import TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
 from towerpilot.nav import MenuNavigator, VerifiedTapContext
-from towerpilot.profiles import ProfileStore
+from towerpilot.profiles import ProfileStore, done_reason, preview_next
 from towerpilot.scanner import InventoryScanner, validate_scope as validate_scan_scope
 from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import DEFAULT_EVENT_LOG_PATH, Telemetry, recover_open_run
@@ -58,7 +59,7 @@ _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
 _HUD_META_SCAN_INTERVAL_SEC = 15.0
-_LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_window", "tier_mismatch"})
+_LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_window", "tier_mismatch", "auto_continue_off"})
 
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
@@ -234,7 +235,7 @@ class GemCollector:
         nav_ctx = VerifiedTapContext(
             grab_verified_frame=self._grab_verified_frame,
             check_foreground=self._check_foreground,
-            tap=self._dispatch_menu_tap,
+            tap=functools.partial(self._dispatch_menu_tap, raise_if_sent=True),
             log=self.log,
             notify=self._notify,
             stop_event=self._stop_event,
@@ -351,6 +352,11 @@ class GemCollector:
     def is_battle_live(self) -> bool:
         with self._lock:
             return self._effective_battle_live()
+
+    @property
+    def nav_lock(self) -> threading.RLock:
+        """Held by every collector tick; hold it to change the profile slot between ticks, never mid-tick."""
+        return self._lock
 
     @property
     def navigator(self) -> MenuNavigator:
@@ -515,8 +521,7 @@ class GemCollector:
                 max_wave=max_wave,
             )
             if profile_id:
-                self._profile_store.queue_next(profile_id, immediate=not battle_live)
-                self.on_profile_activated(profile_id, immediate=not battle_live)
+                self._profile_store.queue_next(profile_id)
             return st
 
     @property
@@ -582,18 +587,6 @@ class GemCollector:
                 fn(message, title)
             except Exception:
                 pass
-
-    def on_profile_activated(self, profile_id: str | None, *, immediate: bool = False) -> None:
-        """React to a profile activation/switch from the API."""
-        with self._lock:
-            if immediate:
-                self._nav.reset_verification(clear_presets=True, clear_tier=True, clear_hold=True)
-                self._nav._active_profile_id = profile_id
-                prof = self._profile_store.get(profile_id)
-                if prof is not None:
-                    self._telemetry.set_profile(prof["id"], prof["name"])
-                if self.running and not self.battle_live:
-                    self._nav.nav_state = "watching"
 
     def reset_runs_restarted(self) -> None:
         with self._lock:
@@ -938,8 +931,11 @@ class GemCollector:
         *,
         reason: str,
         input_display: int | None = None,
+        raise_if_sent: bool = False,
     ) -> dict[str, Any] | None:
-        """Dispatch a MenuNavigator-validated off-battle tap through Tapper."""
+        """Dispatch a MenuNavigator-validated off-battle tap through Tapper. None means the tap was refused;
+        with `raise_if_sent`, a refusal after the ADB command went out (its `__cause__` is the transport
+        error, so the tap may have reached the game) is re-raised instead."""
         if self._stop_event.is_set():
             return None
         try:
@@ -955,6 +951,8 @@ class GemCollector:
             )
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            if raise_if_sent and exc.__cause__ is not None:
+                raise
             return None
 
     def _dispatch_menu_swipe(
@@ -1221,10 +1219,12 @@ class GemCollector:
         self._run_started_at = time.time()
         self._run_start_exact = exact
         self._reset_live_coins()
-        if exact:
+        if exact or kind == "home_battle":  # every new run starts without the previous run's wave
             self.current_wave = None
         if kind in ("home_battle", "home_resume"):
             self._stats_logged_for_run = False
+        if exact or kind == "home_resume":  # an actual BATTLE, RETRY or RESUME dispatch: a new run is live
+            self._nav.settled_run_credited = False
         if tier is not None:
             self.current_tier = tier
 
@@ -1295,8 +1295,13 @@ class GemCollector:
             if self._scanner.running:
                 self._scanner.abort_for_battle()
             flow_cfg = self._cfg.get("run_flow", {})
+            self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
             self._nav.on_enter_battle(flow_enabled=self._flow_any_enabled(flow_cfg))
-            self._stats_logged_for_run = False
+            if self._nav.pending_start_ids:  # the preview HUD alone cannot confirm it
+                self._nav.nav_state = "waiting (confirming BATTLE start)"
+            self._nav.recheck_settled_run(now)  # a fresh verified battle frame means a real new run
+            if not self._nav.settled_run_credited:  # else this HUD is the stale run credited from fresh GAME STATS
+                self._stats_logged_for_run = False
             if self._run_started_at is None:
                 self._run_started_at = time.time()
                 self._run_start_exact = self._saw_non_battle
@@ -1868,6 +1873,19 @@ class GemCollector:
             queued_id = store_snap.get("queued_id")
             active_prof = by_id.get(active_id)
             queued_prof = by_id.get(queued_id)
+            nxt = preview_next(
+                self._now_local_fn(), store_snap,
+                tournament_open=self._nav._last_tournament_open,
+                global_finish_and_stop=bool(rules_cfg.get("finish_and_stop", False)),
+            )
+            next_prof = by_id.get(nxt["id"])
+            if nxt["hold"] is None:
+                # Same global run-start rules navigation applies before BATTLE / RETRY.
+                rule_hold = self._nav._legacy_guard(
+                    rules_cfg, profile=next_prof, detected_tier=self.current_tier, check_tier=False, has_tier_arrows=False,
+                )
+                if rule_hold is not None:
+                    nxt = {**nxt, "source": None, "hold": rule_hold}
 
             metrics_snap = self._telemetry.snapshot()
             all_time = metrics_snap["all_time"]
@@ -1926,6 +1944,13 @@ class GemCollector:
                     "active_kind": active_prof["kind"] if active_prof else None,
                     "queued_id": queued_id,
                     "queued_name": queued_prof["name"] if queued_prof else None,
+                    "auto_continue": bool(store_snap.get("auto_continue", True)),
+                    "next_id": nxt["id"],
+                    "next_name": next_prof["name"] if next_prof else None,
+                    "next_source": nxt["source"],
+                    "next_wait": nxt["wait_reason"],
+                    "next_hold": nxt["hold"],
+                    "done": {pid: why for pid, p in by_id.items() if (why := done_reason(p)) is not None},
                     "screen": screen_name,
                     "nav_state": self._nav.nav_state,
                     "verified_cards": self._nav.verified_cards_preset,

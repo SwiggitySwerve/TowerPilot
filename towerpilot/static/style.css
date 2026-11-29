@@ -1545,6 +1545,7 @@
     .profile-row-title {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 6px;
       min-width: 0;
       flex: 1 1 auto;
