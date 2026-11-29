@@ -958,7 +958,7 @@ function renderLedger(payload) {
   for (const run of runs.slice(0, shown)) {
     const li = document.createElement("li");
     li.className = "ledger-item";
-    li.dataset.runKey = `${run.ts ?? run.ended_at ?? run.date ?? ""}|T${run.tier ?? "?"}|W${run.wave ?? "?"}`;
+    li.dataset.runKey = `${run.ts ?? run.ended_at ?? run.date ?? ""}|T${run.tier ?? "?"}|W${run.wave ?? "?"}|${run.total_coins_raw ?? ""}|${run.duration_sec ?? ""}`;
 
     const top = document.createElement("div");
     top.className = "ledger-top";
