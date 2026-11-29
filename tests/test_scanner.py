@@ -1024,3 +1024,46 @@ def test_paused_run_scan_never_taps_a_preset_even_if_the_marker_changes_mid_scan
 
     assert scanner.phase == "done" and scanner.error is None
     assert not any("preset" in r for r in taps), taps
+
+
+def test_a_second_queued_scan_widens_the_first_instead_of_replacing_it(tmp_path: Path):
+    """PR #56 Sol S1: Cards then Modules before Home is confirmed must scan both, not just the last click."""
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_blank_frame(), None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=lambda *a, **k: {"dispatched": True},
+        swipe=lambda *a, **k: {"dispatched": True},
+        log=lambda msg, **kw: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(7),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=lambda frame: screens.Screen("unknown", {}, {}),
+    )
+    scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+    scanner.request_scan(scope="modules", battle_live=True, queue_if_battle=True)
+    assert scanner.queued and scanner.scope == "all"
+
+    scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True)
+    assert scanner.queued and scanner.scope == "all", "a narrower request never shrinks a queued scan"
+
+
+def test_widening_never_extends_a_paused_run_opt_in_to_another_scope(tmp_path: Path):
+    """PR #56 Sol N1: a request with a different paused-run permission leaves the queued scan as it was."""
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_blank_frame(), None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=lambda *a, **k: {"dispatched": True},
+        swipe=lambda *a, **k: {"dispatched": True},
+        log=lambda msg, **kw: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(7),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=lambda frame: screens.Screen("unknown", {}, {}),
+    )
+    scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True, allow_paused_run=True)
+    scanner.request_scan(scope="modules", battle_live=True, queue_if_battle=True, allow_paused_run=False)
+    assert scanner.queued and scanner.scope == "cards" and scanner.allow_paused_run is True
