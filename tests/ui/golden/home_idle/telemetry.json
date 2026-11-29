@@ -1,0 +1,414 @@
+{
+  "attrs": {
+    "role": "tabpanel"
+  },
+  "children": [
+    {
+      "attrs": {
+        "aria-label": "Telemetry Metrics"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Telemetry"
+              ],
+              "classes": [],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "aria-label": "Metrics scope",
+                    "role": "group"
+                  },
+                  "children": [
+                    {
+                      "attrs": {
+                        "aria-pressed": "true",
+                        "data-scope": "all_time",
+                        "type": "button"
+                      },
+                      "children": [
+                        "All-Time"
+                      ],
+                      "classes": [
+                        "active"
+                      ],
+                      "id": "",
+                      "tag": "button"
+                    },
+                    {
+                      "attrs": {
+                        "aria-pressed": "false",
+                        "data-scope": "session",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Session"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "button"
+                    }
+                  ],
+                  "classes": [
+                    "mini-seg"
+                  ],
+                  "id": "metricsScopeToggle",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "href": "/api/metrics?format=prometheus",
+                    "rel": "noopener noreferrer",
+                    "target": "_blank",
+                    "title": "Prometheus metrics"
+                  },
+                  "children": [
+                    "Prom"
+                  ],
+                  "classes": [
+                    "metric-link",
+                    "mini-btn"
+                  ],
+                  "id": "",
+                  "tag": "a"
+                },
+                {
+                  "attrs": {
+                    "href": "/api/metrics?format=otlp",
+                    "rel": "noopener noreferrer",
+                    "target": "_blank",
+                    "title": "OTLP JSON metrics"
+                  },
+                  "children": [
+                    "OTLP"
+                  ],
+                  "classes": [
+                    "metric-link",
+                    "mini-btn"
+                  ],
+                  "id": "",
+                  "tag": "a"
+                }
+              ],
+              "classes": [
+                "metrics-header-actions"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "section-heading"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {
+            "aria-label": "Telemetry Counters"
+          },
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    "Total Gems"
+                  ],
+                  "classes": [
+                    "stat-label"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "title": "Ad: 3 · Floating: 3"
+                  },
+                  "children": [
+                    "6"
+                  ],
+                  "classes": [
+                    "stat-value"
+                  ],
+                  "id": "metricTotalGems",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "metric-cell"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    "Runs"
+                  ],
+                  "classes": [
+                    "stat-label"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "title": "Restarted: 0"
+                  },
+                  "children": [
+                    "3"
+                  ],
+                  "classes": [
+                    "stat-value"
+                  ],
+                  "id": "metricRuns",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "metric-cell"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    "Nav Taps"
+                  ],
+                  "classes": [
+                    "stat-label"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "title": "Holds: 0 · Freezes: 0"
+                  },
+                  "children": [
+                    "0"
+                  ],
+                  "classes": [
+                    "stat-value"
+                  ],
+                  "id": "metricNavTaps",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "metric-cell"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    "Profile Gems/hr"
+                  ],
+                  "classes": [
+                    "stat-label"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "1.2/hr"
+                  ],
+                  "classes": [
+                    "stat-value"
+                  ],
+                  "id": "metricGemsPerHour",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "metric-cell"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "metrics-strip"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {
+                        "title": "Farming"
+                      },
+                      "children": [
+                        "Farming"
+                      ],
+                      "classes": [
+                        "metric-profile-name"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "style": "color: var(--muted);"
+                      },
+                      "children": [
+                        "3r"
+                      ],
+                      "classes": [],
+                      "id": "",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "metric-profile-left"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "4.41T/hr"
+                      ],
+                      "classes": [
+                        "cph-val"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "title": "6 gems (3 ad, 3 float)"
+                      },
+                      "children": [
+                        "1.2 g/hr"
+                      ],
+                      "classes": [
+                        "metric-gph"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "metric-profile-stats"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "metric-profile-row"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "metrics-profile-list"
+          ],
+          "id": "metricsByProfileList",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "sidebar-section"
+      ],
+      "id": "metricsSection",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "aria-label": "Recent Activity"
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "Recent Activity"
+              ],
+              "classes": [],
+              "id": "",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "section-heading"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                "No recent activity yet."
+              ],
+              "classes": [
+                "activity-empty"
+              ],
+              "id": "",
+              "tag": "li"
+            }
+          ],
+          "classes": [
+            "activity-list"
+          ],
+          "id": "activityList",
+          "tag": "ul"
+        }
+      ],
+      "classes": [
+        "sidebar-section"
+      ],
+      "id": "",
+      "tag": "div"
+    }
+  ],
+  "classes": [
+    "tab-panel"
+  ],
+  "id": "tabTelemetry",
+  "tag": "div"
+}

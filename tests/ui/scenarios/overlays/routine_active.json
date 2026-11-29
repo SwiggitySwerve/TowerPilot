@@ -1,0 +1,37 @@
+{
+  "status": {
+    "battle_menu": {
+      "active": true,
+      "detail": "Claiming Daily Missions (2 of 5)",
+      "last_result": {
+        "summary": "History synced: 3 runs",
+        "task": "history"
+      },
+      "next_auto_sec": {
+        "daily_quests": 3725,
+        "event_missions": null,
+        "guild_rewards": null,
+        "history": 59
+      },
+      "phase": "claiming",
+      "task": "daily_quests"
+    },
+    "routines": {
+      "auto_claim_event": true,
+      "availability": {
+        "cards": {
+          "via": "scan"
+        },
+        "history": {
+          "available": false,
+          "message": "Another routine is running",
+          "reason": "routine_active",
+          "via": null
+        },
+        "modules": {
+          "via": null
+        }
+      }
+    }
+  }
+}

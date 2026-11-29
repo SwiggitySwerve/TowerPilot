@@ -1,0 +1,34 @@
+{
+  "status": {
+    "battle": {
+      "elapsed_sec": null,
+      "live": false,
+      "tier": null,
+      "wave": null
+    },
+    "profile": {
+      "next_hold": "finish_and_stop",
+      "next_id": "tier-push",
+      "next_name": "Tier Push",
+      "next_source": "queue",
+      "queued_id": "tier-push",
+      "queued_name": "Tier Push",
+      "screen": "home"
+    },
+    "run_flow": {
+      "hold_reason": "tier_mismatch",
+      "holding": true,
+      "status": "Holding: tier mismatch (T9, expected T10)"
+    },
+    "run_outlook": {
+      "code": "hold",
+      "route": "hold",
+      "text": "HOLD at Home",
+      "will_start": false
+    },
+    "run_rules": {
+      "expected_tier": 10,
+      "finish_and_stop": true
+    }
+  }
+}

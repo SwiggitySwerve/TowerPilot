@@ -1,0 +1,8 @@
+{
+  "status": {
+    "scan": {
+      "error": "Scan stopped: Home not reached",
+      "phase": "error"
+    }
+  }
+}

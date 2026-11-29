@@ -1,0 +1,138 @@
+{
+  "attrs": {
+    "aria-live": "polite"
+  },
+  "children": [
+    {
+      "attrs": {
+        "hidden": ""
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Battle wave appears frozen"
+          ],
+          "classes": [],
+          "id": "",
+          "tag": "span"
+        }
+      ],
+      "classes": [
+        "alert-banner",
+        "red"
+      ],
+      "id": "freezeBanner",
+      "tag": "div"
+    },
+    {
+      "attrs": {},
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Holding: tier mismatch (T9, expected T10)"
+          ],
+          "classes": [],
+          "id": "holdBannerText",
+          "tag": "span"
+        },
+        {
+          "attrs": {
+            "type": "button"
+          },
+          "children": [
+            "Resume"
+          ],
+          "classes": [
+            "amber",
+            "mini-btn"
+          ],
+          "id": "resumeHoldBtn",
+          "tag": "button"
+        }
+      ],
+      "classes": [
+        "alert-banner",
+        "amber"
+      ],
+      "id": "holdBanner",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "hidden": ""
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Setup test running…"
+          ],
+          "classes": [],
+          "id": "setupTestBannerText",
+          "tag": "span"
+        },
+        {
+          "attrs": {
+            "type": "button"
+          },
+          "children": [
+            "Cancel"
+          ],
+          "classes": [
+            "mini-btn"
+          ],
+          "id": "cancelSetupTestBtn",
+          "tag": "button"
+        }
+      ],
+      "classes": [
+        "alert-banner",
+        "cyan"
+      ],
+      "id": "setupTestBanner",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "hidden": ""
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            "Running routine…"
+          ],
+          "classes": [],
+          "id": "battleMenuBannerText",
+          "tag": "span"
+        },
+        {
+          "attrs": {
+            "type": "button"
+          },
+          "children": [
+            "Cancel"
+          ],
+          "classes": [
+            "mini-btn"
+          ],
+          "id": "cancelBattleMenuBtn",
+          "tag": "button"
+        }
+      ],
+      "classes": [
+        "alert-banner",
+        "cyan"
+      ],
+      "id": "battleMenuBanner",
+      "tag": "div"
+    }
+  ],
+  "classes": [
+    "alert-strip"
+  ],
+  "id": "alertStrip",
+  "tag": "div"
+}

@@ -1,0 +1,43 @@
+{
+  "status": {
+    "ad_gems": {
+      "status": "waiting (hud_obscured)"
+    },
+    "battle": {
+      "coins_raw": null,
+      "elapsed_sec": null,
+      "live": false,
+      "live_coins_per_hour": null,
+      "live_coins_per_hour_fmt": null,
+      "tier": null,
+      "wave": null
+    },
+    "floating_gems": {
+      "status": "waiting (off_battle)"
+    },
+    "profile": {
+      "nav_state": "waiting (confirming BATTLE start)",
+      "screen": "home",
+      "verified_cards": "Preset 2",
+      "verified_modules": "3"
+    },
+    "recent": [],
+    "run_flow": {
+      "status": "home"
+    },
+    "run_outlook": {
+      "code": "start",
+      "route": "home",
+      "text": "START at Home",
+      "will_start": true
+    },
+    "stream": {
+      "backend": "adb",
+      "error": null,
+      "frame_size": [
+        1080,
+        2560
+      ]
+    }
+  }
+}
