@@ -1,0 +1,140 @@
+{
+  "active_profile": {
+    "profile_id": "farm-default",
+    "profile_name": "Farming"
+  },
+  "all_time": {
+    "ad_attempts": 0,
+    "ad_gems": 3,
+    "errors": 0,
+    "floating_attempts": 0,
+    "floating_gems": 3,
+    "freezes": 0,
+    "holds": 0,
+    "nav_taps": 0,
+    "runs_completed": 3,
+    "runs_restarted": 0,
+    "total_coins": 21300000000000.0,
+    "total_duration_sec": 17400.0,
+    "total_gems": 6
+  },
+  "by_profile": {
+    "farm-default": {
+      "ad_gems": 3,
+      "avg_duration_sec": 5800.0,
+      "avg_wave": 4407,
+      "best_wave": 5120,
+      "coins_per_hour": 4406896551724.139,
+      "coins_per_hour_fmt": "4.41T",
+      "floating_gems": 3,
+      "gems_per_hour": 1.24,
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "runs": 3,
+      "total_coins": 21300000000000.0,
+      "total_gems": 6
+    }
+  },
+  "by_tier": [
+    {
+      "avg_duration_sec": 5100.0,
+      "avg_wave": 4050,
+      "best_wave": 4210,
+      "coins_per_hour": 4058823529411.7646,
+      "coins_per_hour_fmt": "4.06T",
+      "profile": "Farming",
+      "runs": 2,
+      "tier": 9,
+      "tournament": false
+    },
+    {
+      "avg_duration_sec": 7200.0,
+      "avg_wave": 5120,
+      "best_wave": 5120,
+      "coins_per_hour": 4900000000000.0,
+      "coins_per_hour_fmt": "4.90T",
+      "profile": "Farming",
+      "runs": 1,
+      "tier": 8,
+      "tournament": false
+    }
+  ],
+  "current_iteration_id": "iter-0004",
+  "iterations": [
+    {
+      "ad_gems": 1,
+      "coins_per_hour": 4900000000000.0,
+      "coins_per_hour_fmt": "4.90T",
+      "duration_exact": true,
+      "duration_sec": 7200.0,
+      "ended_at": "2026-01-15T11:00:00",
+      "floating_gems": 1,
+      "highest_wave": 5120,
+      "iteration_id": "iter-0003",
+      "killed_by": "Fast",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "tier": 8,
+      "total_coins": 9800000000000.0,
+      "total_coins_raw": "9.8T",
+      "wave": 5120
+    },
+    {
+      "ad_gems": 1,
+      "coins_per_hour": 3825000000000.0,
+      "coins_per_hour_fmt": "3.83T",
+      "duration_exact": true,
+      "duration_sec": 4800.0,
+      "ended_at": "2026-01-15T10:00:00",
+      "floating_gems": 1,
+      "highest_wave": 3890,
+      "iteration_id": "iter-0002",
+      "killed_by": "Fast",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "tier": 9,
+      "total_coins": 5100000000000.0,
+      "total_coins_raw": "5.1T",
+      "wave": 3890
+    },
+    {
+      "ad_gems": 1,
+      "coins_per_hour": 4266666666666.6665,
+      "coins_per_hour_fmt": "4.27T",
+      "duration_exact": true,
+      "duration_sec": 5400.0,
+      "ended_at": "2026-01-15T09:00:00",
+      "floating_gems": 1,
+      "highest_wave": 4210,
+      "iteration_id": "iter-0001",
+      "killed_by": "Fast",
+      "profile_id": "farm-default",
+      "profile_name": "Farming",
+      "tier": 9,
+      "total_coins": 6400000000000.0,
+      "total_coins_raw": "6.4T",
+      "wave": 4210
+    }
+  ],
+  "schema_version": 1,
+  "service": "towerpilot",
+  "session": {
+    "ad_attempts": 0,
+    "ad_gems": 3,
+    "errors": 0,
+    "floating_attempts": 0,
+    "floating_gems": 3,
+    "freezes": 0,
+    "holds": 0,
+    "nav_taps": 0,
+    "runs_completed": 3,
+    "runs_restarted": 0,
+    "session_id": "sess0001",
+    "started_at": 1768471200.0,
+    "total_coins": 21300000000000.0,
+    "total_duration_sec": 17400.0,
+    "total_gems": 6,
+    "uptime_sec": 7200.0
+  },
+  "session_id": "sess0001"
+}
