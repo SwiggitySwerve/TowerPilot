@@ -17,5 +17,5 @@ ADB socket / MuMu native frames in, human-like ADB socket taps out. No memory re
 
 - Skills live in `.claude/skills/`; consult `.claude/skills/trigger-map.md`. `verify-never-infer` is mandatory before reporting any factual claim about code, data, or running processes.
 - Verify edits with:
-  - `python -m py_compile app.py towerpilot/*.py`
-  - `python -m pytest`
+  - `python -m py_compile app.py` and every `.py` under `towerpilot/` recursively (PowerShell: `Get-ChildItem towerpilot -Recurse -Filter *.py | ForEach-Object { python -m py_compile $_.FullName }`)
+  - `python -m pytest -m "not ui"`, plus `python -m pytest -m ui` (Playwright, its own bundled Chromium) for dashboard changes
