@@ -1286,7 +1286,6 @@ function updateLoadoutPrimaryBtn() {
   const s = lastScanState || {};
   const isRunning = Boolean(s.running);
   const isQueued = Boolean(s.queued) && !isRunning;
-  const battleLive = Boolean(lastStatus && lastStatus.battle && lastStatus.battle.live);
   const bmActive = Boolean(lastStatus && lastStatus.battle_menu && lastStatus.battle_menu.active);
 
   if (scanRequestBusy) {
@@ -1309,21 +1308,24 @@ function updateLoadoutPrimaryBtn() {
     btn.className = "mini-btn cyan loadout-primary-btn";
     btn.textContent = "Observe";
     btn.title = "Zero-tap read on out-of-battle Home Workshop or UWs (never pulls battle perks)";
-  } else if (battleLive) {
-    btn.disabled = bmActive;
+  } else {
+    // Label follows the server's path for the selected tab: side-menu read in battle, Home scan off-battle
+    const isMods = activeLoadoutSubtab === "modules";
+    const availability = (lastStatus && lastStatus.routines && lastStatus.routines.availability) || {};
+    const avail = availability[isMods ? "modules" : "cards"] || {};
+    btn.disabled = bmActive || avail.available === false;
     btn.className = "mini-btn cyan loadout-primary-btn";
-    if (activeLoadoutSubtab === "modules") {
+    if (avail.via === "scan") {
+      btn.textContent = isMods ? "Scan Mods" : "Scan Cards";
+      btn.title = `Scan ${isMods ? "Modules" : "Cards"} from Home (waits until the Home screen is confirmed)`;
+    } else if (isMods) {
       btn.textContent = "Read Mods";
       btn.title = "Open Modules via Battle Menu and read equipped slots";
     } else {
       btn.textContent = "Read Cards";
       btn.title = "Open Cards via Battle Menu and scan cards";
     }
-  } else {
-    btn.disabled = false;
-    btn.className = "mini-btn cyan loadout-primary-btn";
-    btn.textContent = "Scan";
-    btn.title = "Automated off-battle inventory scan across Cards and Modules";
+    if (avail.available === false && avail.message) btn.title = String(avail.message);
   }
 }
 
@@ -1333,7 +1335,12 @@ function triggerLoadoutPrimaryAction() {
   } else {
     // The server decides the path from where the game is now (battle side menu, or a Home scan)
     const task = activeLoadoutSubtab === "modules" ? "modules" : "cards";
-    runBattleMenuRoutine(task, task === "modules" ? "Modules scan" : "Cards scan");
+    scanRequestBusy = true;
+    updateLoadoutPrimaryBtn();
+    runBattleMenuRoutine(task, task === "modules" ? "Modules scan" : "Cards scan").finally(() => {
+      scanRequestBusy = false;
+      updateLoadoutPrimaryBtn();
+    });
   }
 }
 
@@ -1812,31 +1819,6 @@ async function postJsonRaw(url, payload) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
-}
-
-async function scanInventory() {
-  scanRequestBusy = true;
-  renderScanState(lastScanState);
-  try {
-    const data = await postJsonRaw("/api/account", { action: "scan", scope: "all", queue_if_battle: true });
-    if (data.scan) {
-      lastScanRunning = Boolean(data.scan.running);
-      renderScanState(data.scan);
-    }
-    if (data.account) renderAccount(data.account);
-    if (data.scan && data.scan.queued) {
-      showToast("Scan queued for next boundary");
-    } else if (data.scan && data.scan.running) {
-      showToast("Inventory scan started");
-    } else {
-      showToast("Inventory scan complete");
-    }
-  } catch (err) {
-    showToast(err.message || "Scan failed", true);
-  } finally {
-    scanRequestBusy = false;
-    renderScanState(lastScanState);
-  }
 }
 
 async function cancelInventoryScan() {
@@ -2335,7 +2317,7 @@ function render(data) {
     ["runEventBtn", "event_missions"],
   ]) {
     const avail = availability[task];
-    const blocked = Boolean(avail && !avail.available && avail.reason !== "harvesting_off");
+    const blocked = Boolean(avail && !avail.available);
     const btn = $(id);
     if (btn.dataset.baseTitle === undefined) btn.dataset.baseTitle = btn.title;
     btn.disabled = bmActive || blocked;

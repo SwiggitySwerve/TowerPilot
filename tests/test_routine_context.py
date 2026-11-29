@@ -166,3 +166,137 @@ def test_status_availability_matches_the_context(ctx, monkeypatch):
     assert avail["event_missions"]["available"] is False
     assert avail["event_missions"]["reason"] == "battle_only"
     assert avail["cards"] == {"context": "off_battle", "via": "scan", "available": True, "reason": None, "message": None}
+
+
+def _home_marker_frame() -> np.ndarray:
+    f = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    f[0, 0] = (7, 7, 7)
+    return f
+
+
+def _identify_home_only_on_marker(frame) -> screens.Screen:
+    return screens.Screen(name="home" if int(frame[0, 0, 0]) == 7 else "unknown")
+
+
+def test_routing_uses_the_current_frame_not_the_last_battle_tick(ctx, monkeypatch):
+    """A battle tick followed by a Home frame routes to the Home path, not the side menu."""
+    client, collector, frames = ctx
+    collector.battle_live = True
+    collector._last_battle_state = True  # last collector tick said battle
+    frames.set_frame(_home_marker_frame())
+    monkeypatch.setattr(screens, "identify", _identify_home_only_on_marker)
+    body = client.post("/api/routines", json={"action": "run", "task": "modules"}).get_json()
+    assert body["routine"]["via"] == "scan"
+    assert body["routine"]["outcome"] == "started"
+    assert collector.battle_menu.active is False
+
+
+def test_scan_admission_never_uses_a_stale_preview_frame(ctx, monkeypatch):
+    """An old Home preview must not start a scan when the current capture is unconfirmed."""
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())       # what a fresh capture shows now
+    frames.last_frame = _home_marker_frame()  # stale preview from earlier
+    monkeypatch.setattr(screens, "identify", _identify_home_only_on_marker)
+    body = client.post("/api/routines", json={"action": "run", "task": "cards"}).get_json()
+    assert body["routine"]["outcome"] == "queued"
+    assert collector.scan_status()["running"] is False
+
+    acct = client.post("/api/account", json={"action": "scan", "scope": "all"}).get_json()
+    assert acct["scan"]["running"] is False and acct["scan"]["queued"] is True
+
+
+def test_home_screen_routes_to_the_scan_even_when_battle_only_guard_is_off(ctx, monkeypatch):
+    client, collector, frames = ctx
+    collector._cfg["safety"]["battle_only"] = False
+    frames.set_frame(_home_marker_frame())
+    monkeypatch.setattr(screens, "identify", _identify_home_only_on_marker)
+    body = client.post("/api/routines", json={"action": "run", "task": "modules"}).get_json()
+    assert body["routine"]["via"] == "scan"
+    assert collector.battle_menu.active is False
+
+
+def test_in_battle_cards_overlay_is_not_the_home_cards_screen():
+    """The side-menu Cards overlay shares CARDS / ACTIVE text with Home Cards; its return bar tells them apart."""
+    lines = [
+        (114, 33, "CARDS"),
+        (520, 60, "ACTIVE"),
+        (900, 60, "INVENTORY"),
+        (2440, 235, "Tap To Return To Game"),
+    ]
+    assert screens.identify_from_ocr("CARDS", lines).name != "cards"
+
+    def ocr(crops):
+        if len(crops) == 1 and crops[0].shape[1] == 740 and crops[0].shape[0] == 120:
+            return ["Tap To Return To Game"]  # bottom return bar
+        if len(crops) == 1:
+            return ["CARDS"]
+        if len(crops) == 2:
+            return ["ACTIVE", "INVENTORY"]
+        return [f"Preset {i}" for i in range(1, len(crops) + 1)]
+
+    assert screens.identify(_obscured_frame(), ocr_fn=ocr).name != "cards"
+
+
+def test_scan_starts_only_on_a_confirmed_home_screen_not_a_cards_lookalike(ctx, monkeypatch):
+    """If the return bar OCR comes back empty, an in-battle Cards overlay can still look like Home Cards.
+    Only the Home screen (BATTLE header + difficulty + BATTLE button) admits a scan."""
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    for lookalike in ("cards", "modules"):
+        collector.cancel_scan()
+        monkeypatch.setattr(screens, "identify", lambda f, n=lookalike: screens.Screen(name=n))
+        body = client.post("/api/routines", json={"action": "run", "task": "cards"}).get_json()
+        assert body["routine"]["outcome"] == "queued"
+        assert collector.scan_status()["running"] is False
+
+
+def test_partial_return_bar_read_still_marks_a_battle_overlay():
+    for bar in ("RETURN", "Tap To Return", "To Game"):
+        lines = [(114, 33, "CARDS"), (520, 60, "ACTIVE"), (2440, 235, bar)]
+        assert screens.identify_from_ocr("CARDS", lines).name != "cards", bar
+
+
+def test_account_scan_without_queueing_is_refused_when_home_is_not_confirmed(ctx, monkeypatch):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen(name="unknown"))
+    res = client.post("/api/account", json={"action": "scan", "scope": "all", "queue_if_battle": False})
+    assert res.status_code == 409
+    scan = collector.scan_status()
+    assert scan["running"] is False and scan["queued"] is False
+
+
+def test_refused_no_queue_scan_leaves_an_existing_queued_scan_untouched(ctx, monkeypatch):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen(name="unknown"))
+    assert client.post("/api/routines", json={"action": "run", "task": "cards"}).get_json()["routine"]["outcome"] == "queued"
+    res = client.post("/api/account", json={"action": "scan", "scope": "modules", "queue_if_battle": False})
+    assert res.status_code == 409
+    scan = collector.scan_status()
+    assert scan["queued"] is True and scan["scope"] == "cards"
+
+
+def test_refused_no_queue_scan_does_not_touch_scanner_state(ctx, monkeypatch):
+    """A refused request must not clear the last scan error, swap the scope, or log queue/cancel events."""
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen(name="unknown"))
+    collector.scanner.scope, collector.scanner.error = "cards", "Paused: live battle detected"
+    events: list[str] = []
+    monkeypatch.setattr(collector.scanner, "_log", lambda msg, **kw: events.append(kw.get("event", "")))
+    res = client.post("/api/account", json={"action": "scan", "scope": "modules", "queue_if_battle": False})
+    assert res.status_code == 409
+    scan = collector.scan_status()
+    assert scan["scope"] == "cards" and scan["error"] == "Paused: live battle detected"
+    assert scan["queued"] is False and scan["running"] is False
+    assert events == []
+
+
+def test_invalid_scope_is_a_400_even_with_a_scan_queued(ctx, monkeypatch):
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen(name="unknown"))
+    client.post("/api/routines", json={"action": "run", "task": "cards"})
+    res = client.post("/api/account", json={"action": "scan", "scope": "relics", "queue_if_battle": False})
+    assert res.status_code == 400

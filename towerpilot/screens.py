@@ -22,6 +22,9 @@ REF_H = detectors.REF_H
 
 # Reference 1080x2560 layout regions (x, y, w, h)
 REF_SCREEN_HEADER = (10, 85, 620, 110)
+# Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
+REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
+_RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
 REF_HOME_DIFFICULTY_PANEL = (240, 1240, 600, 300)
 REF_HOME_TIER_PREV = (365, 1367, 51, 66)
 REF_HOME_TIER_NEXT = (664, 1367, 51, 66)
@@ -381,6 +384,10 @@ def identify_from_ocr(
     sr = detectors.scale_rect
     sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
 
+    # In-battle side-menu overlays (Cards, Modules, ...) share base-screen text; their return bar tells them apart.
+    if any(_RETURN_TO_GAME_RE.search(t) for y, _, t in norm if y >= int(round((REF_BATTLE_RETURN_BAR[1] - 20) * sy))):
+        return Screen("unknown", {"battle_overlay": True}, {})
+
     # Overlays first: reject promo/purchase modals before checking base screens.
     mid = [t for y, _, t in norm if int(round(450 * sy)) <= y <= int(round(2050 * sy))]
     if _has_promo_text(header_text) or any(_has_promo_text(t) for t in mid):
@@ -529,6 +536,10 @@ def identify(
         body_txt = " ".join(reader([_crop(frame, sr(r, frame.shape)) for r in body_refs]))
         if _has_promo_text(body_txt) or not re.search(body_re, body_txt, re.IGNORECASE):
             return Screen("unknown", {}, {})
+        # The in-battle side-menu Cards/Modules overlay shares this text; only it has the return bar
+        bar_txt = " ".join(reader([_crop(frame, sr(REF_BATTLE_RETURN_BAR, frame.shape))]))
+        if _RETURN_TO_GAME_RE.search(bar_txt):
+            return Screen("unknown", {"battle_overlay": True}, {})
         detected = _detect_preset_pills(frame, band_ref, min_w_ref=min_w, max_w_ref=max_w)
         if not detected:
             detected = [(sr(r, frame.shape), False) for r in default_pills]

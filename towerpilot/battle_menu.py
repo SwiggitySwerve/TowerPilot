@@ -58,7 +58,7 @@ REF_MENU_EVENT = (864, 439, 92, 92)  # star icon (Event screen, opens on the Mis
 REF_MENU_CLOSE = (969, 19, 92, 92)
 
 # Bottom "Tap To Return To Game" bar shared across in-battle menu overlays
-REF_RETURN_BAR = (170, 2390, 740, 120)
+REF_RETURN_BAR = screens.REF_BATTLE_RETURN_BAR
 REF_OVERLAY_HEADER = (0, 80, 820, 140)
 REF_REWARD_DISMISS_PT = (540, 2220)
 

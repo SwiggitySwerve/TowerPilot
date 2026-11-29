@@ -20,6 +20,11 @@ from towerpilot import detectors, loadouts, screens
 
 VALID_SCOPES: tuple[str, ...] = ("all", "cards", "modules")
 
+
+def validate_scope(scope: str) -> None:
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"scope must be one of {VALID_SCOPES}")
+
 _MAX_FAILURES = 3
 _MAX_CARD_PAGES = 8
 _CARD_STALL_THRESHOLD = 2
@@ -203,8 +208,7 @@ class InventoryScanner:
         ]
 
     def request_scan(self, *, scope: str = "all", battle_live: bool, queue_if_battle: bool = True) -> dict[str, Any]:
-        if scope not in VALID_SCOPES:
-            raise ValueError(f"scope must be one of {VALID_SCOPES}")
+        validate_scope(scope)
         if self.running:
             return self.status()
         if battle_live:
@@ -305,18 +309,26 @@ class InventoryScanner:
     def _detect_mod_inv(self, frame: np.ndarray) -> dict[str, Any]:
         return self._detect_mod_inv_fn(frame) if self._detect_mod_inv_fn is not None else loadouts.detect_module_inventory_tiles(frame)
 
-    def try_start_from_frame(self, frame: np.ndarray, now: float) -> bool:
-        """Promote a queued scan to running once cleanly on home, cards, or modules."""
-        if self.running or not self.queued or self._stop_event.is_set() or detectors.menu_toggle_visible(frame):
+    def home_confirmed(self, frame: np.ndarray) -> bool:
+        """True when `frame` is the Home screen with no pending RESUME (read-only; no scan state changes).
+
+        Only Home has markers no in-battle overlay shares (BATTLE header, difficulty panel, BATTLE
+        button); an in-battle side-menu Cards/Modules overlay can read like the Home-side screens.
+        """
+        if detectors.menu_toggle_visible(frame):
             return False
         try:
             scr = self._identify(frame)
         except Exception:
             return False
-        if scr.name not in ("home", "cards", "modules") or _home_has_resume(scr):
+        return scr.name == "home" and not _home_has_resume(scr)
+
+    def try_start_from_frame(self, frame: np.ndarray, now: float) -> bool:
+        """Promote a queued scan to running once cleanly on the Home screen."""
+        if self.running or not self.queued or self._stop_event.is_set() or not self.home_confirmed(frame):
             return False
-        self._start_now(self.scope, reason_detail=f"Starting from {scr.name}")
-        self._log(f"Queued inventory scan started on {scr.name} ({self.scope})", event="inventory_scan_started", scope=self.scope, screen=scr.name)
+        self._start_now(self.scope, reason_detail="Starting from home")
+        self._log(f"Queued inventory scan started on home ({self.scope})", event="inventory_scan_started", scope=self.scope, screen="home")
         return True
 
     def _grab_and_verify(self) -> tuple[np.ndarray, int | None] | None:

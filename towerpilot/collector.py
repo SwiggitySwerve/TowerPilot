@@ -24,7 +24,7 @@ from towerpilot.input import TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
 from towerpilot.nav import MenuNavigator, VerifiedTapContext
 from towerpilot.profiles import ProfileStore
-from towerpilot.scanner import InventoryScanner
+from towerpilot.scanner import InventoryScanner, validate_scope as validate_scan_scope
 from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import DEFAULT_EVENT_LOG_PATH, Telemetry, recover_open_run
 
@@ -61,13 +61,10 @@ _LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_windo
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
 # run (end round / pause / surrender) to reach another context. Home paths for the side-menu claims
 # are not mapped yet.
+_HOME_PATHS: dict[str, str] = {"cards": "scan", "modules": "scan"}
 ROUTINE_PATHS: dict[str, dict[str, str]] = {
-    "history": {"battle": "battle_menu"},
-    "daily_quests": {"battle": "battle_menu"},
-    "guild_rewards": {"battle": "battle_menu"},
-    "event_missions": {"battle": "battle_menu"},
-    "cards": {"battle": "battle_menu", "home": "scan"},
-    "modules": {"battle": "battle_menu", "home": "scan"},
+    task: {"battle": "battle_menu", **({"home": _HOME_PATHS[task]} if task in _HOME_PATHS else {})}
+    for task in BATTLE_MENU_TASKS
 }
 
 _ROUTINE_REFUSALS: dict[str, str] = {
@@ -339,17 +336,6 @@ class GemCollector:
             st["next_auto_sec"] = next_auto
             return st
 
-    def request_battle_menu(self, task: str, *, trigger: str = "manual", require_running: bool = True) -> dict[str, Any]:
-        if task not in BATTLE_MENU_TASKS:
-            raise ValueError(f"task must be one of {BATTLE_MENU_TASKS}")
-        with self._lock:
-            if require_running and not self.running:
-                raise RuntimeError("Turn Gem Harvesting ON before running a Battle Menu routine")
-            if self._setup_tester.active:
-                raise RuntimeError("Cannot run Battle Menu routine while a Setup Test is active")
-            st = self._battle_menu.start(task, battle_live=self._effective_battle_live(), trigger=trigger)
-            return self._attach_history_meta(st)
-
     def cancel_battle_menu(self) -> dict[str, Any]:
         with self._lock:
             return self._attach_history_meta(self._battle_menu.cancel())
@@ -379,12 +365,20 @@ class GemCollector:
                 battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
         return bool(battle_live)
 
-    def _routine_decision(self, task: str) -> dict[str, Any]:
-        """Where the game is and which path `task` takes from there (no side effects)."""
+    def _fresh_frame(self) -> np.ndarray | None:
+        """One age-checked frame for a routine decision and the scan admission that follows it."""
+        try:
+            frame, _backend = self._frames.latest_or_grab(max_age_sec=1.5)
+        except Exception:
+            return None
+        return frame
+
+    def _routine_decision(self, task: str, on_battle_hud: bool) -> dict[str, Any]:
+        """Which path `task` takes given whether the battle HUD is on screen (no side effects)."""
         paths = ROUTINE_PATHS.get(task)
         if paths is None:
             raise ValueError(f"task must be one of {tuple(ROUTINE_PATHS)}")
-        context = "battle" if self._effective_battle_live() else "off_battle"
+        context = "battle" if on_battle_hud else "off_battle"
         via = paths.get("battle") if context == "battle" else paths.get("home")
         reason: str | None = None
         if not self.running:
@@ -403,20 +397,25 @@ class GemCollector:
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
 
     def routine_availability(self) -> dict[str, dict[str, Any]]:
+        """Advisory per-task availability from the latest preview (a run request re-decides on a fresh frame)."""
         with self._lock:
-            return {task: self._routine_decision(task) for task in ROUTINE_PATHS}
+            preview = getattr(self._frames, "last_frame", None)
+            on_hud = preview is not None and detectors.menu_toggle_visible(preview)
+            return {task: self._routine_decision(task, on_hud) for task in ROUTINE_PATHS}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
         """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
         with self._lock:
-            dec = {"task": task, **self._routine_decision(task)}
+            frame = self._fresh_frame()
+            on_hud = frame is not None and detectors.menu_toggle_visible(frame)
+            dec = {"task": task, **self._routine_decision(task, on_hud)}
             label = task.replace("_", " ").title()
             if dec["reason"] is not None:
                 return {**dec, "outcome": "refused"}
             if dec["via"] == "battle_menu":
                 self._battle_menu.start(task, battle_live=True, trigger=trigger)
                 return {**dec, "outcome": "started", "message": f"Started {label} (battle side menu)"}
-            scan = self._queue_scan_until_home(task)
+            scan = self._queue_scan_until_home(task, frame)
             if scan["running"]:
                 return {**dec, "outcome": "started", "message": f"Started {label} scan from Home"}
             return {
@@ -426,10 +425,9 @@ class GemCollector:
                 "message": f"{label} scan queued; it starts once the Home screen is confirmed",
             }
 
-    def _queue_scan_until_home(self, scope: str) -> dict[str, Any]:
-        """Off-battle is not proof of Home (popups, run-end stats): queue, then start only on a confirmed screen."""
+    def _queue_scan_until_home(self, scope: str, frame: np.ndarray | None) -> dict[str, Any]:
+        """Off-battle is not proof of Home (popups, run-end stats): queue, then start only if `frame` confirms it."""
         self._scanner.request_scan(scope=scope, battle_live=True, queue_if_battle=True)
-        frame = getattr(self._frames, "last_frame", None)
         if frame is not None:
             self._scanner.try_start_from_frame(frame, time.monotonic())
         return self._scanner.status()
@@ -444,9 +442,18 @@ class GemCollector:
         with self._lock:
             if require_running and not self.running:
                 raise RuntimeError("Turn Gem Harvesting ON before starting an inventory scan")
-            if self._effective_battle_live():
+            validate_scan_scope(scope)
+            frame = self._fresh_frame()
+            if frame is not None and detectors.menu_toggle_visible(frame):
                 return self._scanner.request_scan(scope=scope, battle_live=True, queue_if_battle=queue_if_battle)
-            return self._queue_scan_until_home(scope)
+            if queue_if_battle:
+                return self._queue_scan_until_home(scope, frame)
+            # No queueing: start only on a confirmed Home, and refuse without touching scan state otherwise
+            if self._scanner.queued:
+                raise RuntimeError("A scan is already queued for the Home screen")
+            if not self._scanner.running and (frame is None or not self._scanner.home_confirmed(frame)):
+                raise RuntimeError("Home screen not confirmed; open Home or allow the scan to queue")
+            return self._scanner.request_scan(scope=scope, battle_live=False)
 
     def cancel_scan(self) -> dict[str, Any]:
         with self._lock:
