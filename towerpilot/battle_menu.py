@@ -582,13 +582,18 @@ _EVT_BTN_FILL_MAX_BGR = (45, 12, 30)
 _EVT_BTN_W = (600, 820)
 _EVT_BTN_H = (30, 60)
 _EVT_BTN_BORDER_PX = 24
+_EVT_BTN_MIN_SOLIDITY = 0.85  # live: 0.97 of the bounding box is fill
+# Magenta border glow (live ~(169,39,113) / HSV ~(140,195,130+)) in the bands above and below the fill:
+# live, every fill column has glow in both bands; progress bars have none.
+_EVT_BTN_GLOW_HSV = ((125, 120, 90), (160, 255, 255))
+_EVT_BTN_MIN_GLOW_COLS = 0.6
 
 
 def detect_event_claim_button(
     frame: np.ndarray, label_box: tuple[int, int, int, int], lane: tuple[int, int, int, int]
 ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]] | None:
     """The real CLAIM button under a CLAIM label: (button with border, fill), or None when there is no
-    button-sized fill region under the label or more than one region meets the label."""
+    button-sized, solid, magenta-bordered fill region under the label or more than one region meets the label."""
     fh, fw = frame.shape[:2]
     sx, sy = fw / float(detectors.REF_W), fh / float(detectors.REF_H)
     y0 = max(0, lane[1] - int(round(100 * sy)))
@@ -601,16 +606,23 @@ def detect_event_claim_button(
     lx, ly, lw, lh = label_box
     hits = []
     for i in range(1, n):
-        x, y, w, h = (int(v) for v in stats[i][:4])
+        x, y, w, h, area = (int(v) for v in stats[i])
         y += y0
         if x < lx + lw and lx < x + w and y < ly + lh and ly < y + h:
-            hits.append((x, y, w, h))
+            hits.append((x, y, w, h, area))
     if len(hits) != 1:
         return None
-    x, y, w, h = hits[0]
+    x, y, w, h, area = hits[0]
     if not (_EVT_BTN_W[0] * sx <= w <= _EVT_BTN_W[1] * sx and _EVT_BTN_H[0] * sy <= h <= _EVT_BTN_H[1] * sy):
         return None
+    if area < _EVT_BTN_MIN_SOLIDITY * w * h:
+        return None  # not a filled rectangle
     px, py = int(round(_EVT_BTN_BORDER_PX * sx)), int(round(_EVT_BTN_BORDER_PX * sy))
+    glow = cv2.inRange(cv2.cvtColor(frame[max(0, y - py) : y + h + py, x : x + w], cv2.COLOR_BGR2HSV), *_EVT_BTN_GLOW_HSV)
+    top = y - max(0, y - py)
+    for band in (glow[:top], glow[top + h :]):
+        if band.size == 0 or np.count_nonzero(band.any(axis=0)) < _EVT_BTN_MIN_GLOW_COLS * w:
+            return None  # no magenta border above and below
     bx0, by0 = max(0, x - px), max(0, y - py)
     bx1, by1 = min(fw, x + w + px), min(fh, y + h + py)
     return (bx0, by0, bx1 - bx0, by1 - by0), (x, y, w, h)
@@ -2124,32 +2136,37 @@ class BattleMenuRoutine:
                 return True
             self._evt_settle_waits = 0
             ly, lx, text = found["claim_labels"][0]
-            lane = tap_rect = found["claims"][0]
+            claim_lane = tap_rect = found["claims"][0]
             label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
             if self.entry == "home":
                 # Tap the real CLAIM button under this label, only when the label is its only text
-                button = detect_event_claim_button(fresh, label_box, lane)
+                button = detect_event_claim_button(fresh, label_box, claim_lane)
                 if button is None:
                     return self._abort_via_return("Event CLAIM button not found unambiguously; not tapping")
-                outer, fill = button
-                tap_rect = screens.event_claim_tap_rect(outer, lane)
-                if (
-                    tap_rect is None
-                    or not screens.box_inside(label_box, outer)
-                    or not screens.only_label_on(lines, (ly, lx, text), fill, fresh.shape)
-                ):
+                outer, _fill = button
+                if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, (ly, lx, text), outer, fresh.shape):
                     return self._abort_via_return("other text on the Event CLAIM button; not tapping")
-            pt = self._tap_point(tap_rect, 16)
-            if pt is None:
-                return self._abort_via_return("Event claim button too small for an inset tap")
-            claim_target = screens.Target("event_claim", tap_rect, text, ("event",), label_box=label_box)
-            res = self._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
-            if res is not None:
-                self._claim_attempts += 1
-                self._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
-                self.detail = f"Claiming event mission ({self._claim_attempts})"
-                self._next_step_at = now + max(self._step_delay_sec, 1.2)
-            return self.active
+                tap_rect = screens.event_claim_tap_rect(outer, claim_lane)
+                if tap_rect is None or not screens.box_inside(label_box, tap_rect):
+                    return self._abort_via_return("Event CLAIM label is off the claim lane; not tapping")
+                # Never past the mission list's top or bottom edge
+                list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
+                top, bottom = max(tap_rect[1], list_lo), min(tap_rect[1] + tap_rect[3], list_hi)
+                tap_rect = (tap_rect[0], top, tap_rect[2], bottom - top) if bottom > top else None
+                if tap_rect is None or not screens.box_inside(label_box, tap_rect) or _home_tap_fit(tap_rect) is None:
+                    tap_rect = None  # too near the list edge for a safe inset tap: scroll it into view below
+            if tap_rect is not None:
+                pt = self._tap_point(tap_rect, 16)
+                if pt is None:
+                    return self._abort_via_return("Event claim button too small for an inset tap")
+                claim_target = screens.Target("event_claim", tap_rect, text, ("event",), label_box=label_box)
+                res = self._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
+                if res is not None:
+                    self._claim_attempts += 1
+                    self._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
+                    self.detail = f"Claiming event mission ({self._claim_attempts})"
+                    self._next_step_at = now + max(self._step_delay_sec, 1.2)
+                return self.active
 
         sig = tuple(t for _y, t in found["desc"])
         if (

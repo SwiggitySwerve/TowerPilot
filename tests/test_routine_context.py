@@ -259,6 +259,29 @@ def test_r4_s9_status_identify_runs_outside_the_collector_lock(ctx, monkeypatch)
     assert avail["available"] is True
 
 
+def test_r5_s3_a_failed_status_read_never_overwrites_a_good_answer(ctx, monkeypatch):
+    """Sol: two status requests read the same preview; the timed-out one overwrote the other's Home answer."""
+    import subprocess
+
+    client, collector, frames = ctx
+    frames.set_frame(_obscured_frame())
+    calls = {"n": 0}
+
+    def racing_identify(f, *a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            collector.routine_availability()  # a concurrent request reads the same frame and succeeds first
+            raise subprocess.TimeoutExpired("winocr-warm", 2.5)
+        return screens.Screen(name="home")
+
+    monkeypatch.setattr(screens, "identify", racing_identify)
+    collector.routine_availability()  # this request's read times out
+
+    avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
+    assert avail["available"] is True
+    assert calls["n"] == 2, "the good answer for this frame is reused, not re-read"
+
+
 @pytest.mark.parametrize("screen_name", ["unknown", "game_stats", "cards"])
 def test_off_battle_event_is_refused_off_home(ctx, monkeypatch, screen_name):
     client, collector, frames = ctx

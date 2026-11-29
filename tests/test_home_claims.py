@@ -567,6 +567,66 @@ def test_r4_s1b_no_button_or_two_candidates_means_no_target():
     assert battle_menu.detect_event_claim_button(bar, box, lane) is None
 
 
+# --- Sol round 5 regressions ------------------------------------------------
+
+
+def test_r5_s1a_text_on_the_button_border_refuses(tmp_path, monkeypatch):
+    """Sol: BUY read just below the fill, inside the button's border, still let the claim through."""
+    row = _EVENT_TOP_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM 20 a"), (1660, 450, "BUY")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[row])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted"
+
+
+def test_r5_s1b_a_button_must_be_a_solid_fill_with_the_magenta_border():
+    lane, box = (360, 1939, 360, 60), (395, 1944, 260, 40)
+    glow = (169, 39, 113)
+    l_shape = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)  # bordered, but an L, not a filled button
+    l_shape[1931:1955, 142:918] = glow
+    l_shape[1997:2021, 142:918] = glow
+    l_shape[1955:1970, 166:894] = (19, 6, 6)
+    l_shape[1970:2000, 166:400] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(l_shape, box, lane) is None
+    bare = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)  # a solid button-sized fill with no border
+    bare[1955:1997, 166:894] = (19, 6, 6)
+    assert battle_menu.detect_event_claim_button(bare, box, lane) is None
+    real = np.full(_SHAPE, _CARD_BGR, dtype=np.uint8)  # the calibrated button still detects
+    _draw_event_claim_button(real, 1944)
+    assert battle_menu.detect_event_claim_button(real, box, lane) == ((142, 1931, 776, 90), (166, 1955, 728, 42))
+
+
+def test_r5_s2_a_claim_near_the_list_bottom_taps_inside_the_list(tmp_path, monkeypatch):
+    """Sol: a claim at y=2300 grew a tap area past the list cutoff (y 2360) and the routine aborted."""
+    low = _EVENT_TOP_LINES + [(2250, 987, "3/3"), (2300, 399, "CLAIM 20 a")]
+    done = [(y, x, ("a 2015" if t == "a 1995" else t)) for y, x, t in _EVENT_TOP_LINES] + [(2243, 268, "New missions in 15h")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[low, done])
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    (_px, py), _r = next(t for t in taps if t[1] == "battle_menu:claim_event_mission")
+    assert py <= 2360 - 16
+
+
+def test_r5_s2_a_claim_too_low_to_tap_safely_scrolls_instead_of_aborting(tmp_path, monkeypatch):
+    low = _EVENT_TOP_LINES + [(2290, 987, "3/3"), (2340, 399, "CLAIM 20 a")]
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, event_pages=[low])
+    swipes: list = []
+    ctrl._swipe = lambda *a, **kw: swipes.append(kw.get("reason")) or {"ok": True}
+    ctrl.start("event_missions", battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = "event", "work"
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.error is None and ctrl.phase == "done"
+    assert any(r and r.startswith("battle_menu:scroll_event_") for r in swipes)
+
+
 # --- Auto routines on an idle Home (collector) -----------------------------
 
 

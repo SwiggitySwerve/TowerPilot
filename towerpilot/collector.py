@@ -423,12 +423,17 @@ class GemCollector:
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
 
     @staticmethod
-    def _home_confirmed(frame: np.ndarray) -> bool:
-        """Home eligibility for the Home rail routines, shared by status, manual runs and auto runs."""
+    def _home_read(frame: np.ndarray) -> bool | None:
+        """Home eligibility for the Home rail routines, shared by status, manual runs and auto runs.
+        None when the read itself failed (OCR timeout or error): no answer, not a "no"."""
         try:
             return screens.identify(frame).name == "home"
         except Exception:
-            return False
+            return None
+
+    @classmethod
+    def _home_confirmed(cls, frame: np.ndarray) -> bool:
+        return bool(cls._home_read(frame))
 
     def routine_availability(self) -> dict[str, dict[str, Any]]:
         """Advisory per-task availability from the latest preview (a run request re-decides on a fresh frame)."""
@@ -442,10 +447,12 @@ class GemCollector:
             if not needed or home is not None or preview is None:
                 return decisions
         # identify() is OCR: run it without the collector lock so a slow read never stalls the collector loop
-        home = self._home_confirmed(preview)
+        home = self._home_read(preview)
         with self._lock:
-            self._avail_home, self._avail_home_frame = home, preview
-            return {task: self._routine_decision(task, on_hud, lambda: home) for task in ROUTINE_PATHS}
+            # Never cache a failed read, and keep the first good answer another request stored for this frame
+            if home is not None and preview is not self._avail_home_frame:
+                self._avail_home, self._avail_home_frame = home, preview
+            return {task: self._routine_decision(task, on_hud, lambda: bool(home)) for task in ROUTINE_PATHS}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
         """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
