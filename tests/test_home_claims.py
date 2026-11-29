@@ -486,8 +486,9 @@ def test_r3_s1_a_home_chest_tap_needs_chest_artwork_in_the_box(tmp_path, monkeyp
     assert ctrl.phase == "aborted" and "artwork" in (ctrl.error or "") and state["screen"] == "home"
 
 
-def test_r3_s1_live_chest_boxes_pass_the_artwork_check_and_gaps_do_not():
-    """Ratios measured on the live d1_missions capture (claimed chests): ~0.29 in the boxes, ~0.18 between them."""
+def test_r3_s1_artwork_threshold_sits_between_live_box_and_gap_ratios_and_a_blank_box_reads_zero():
+    """The threshold sits between ratios measured on the live d1_missions capture (claimed chests): ~0.29 in the
+    chest boxes, ~0.18 between them. Game images stay out of git, so the bounds are hard-coded."""
     assert 0.18 < battle_menu._CHEST_ART_GREY_MIN < 0.29
     blank = np.full((120, 120, 3), _CARD_BGR, dtype=np.uint8)
     assert battle_menu._chest_artwork_ratio(blank) == 0.0
