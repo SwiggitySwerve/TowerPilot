@@ -191,6 +191,18 @@ def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
 
 
 _CHEST_CLAIMED_GREEN_MIN = 0.035  # live claimed Weekly Challenge chests read ~0.15
+# Grey cube outline of a Weekly Challenge chest: live chest boxes read ~0.29, the banner between chests ~0.18,
+# a blank box 0. Calibrated on claimed chests only, so a Home chest claim fails safe (no tap) if unclaimed
+# chests look different; the battle entry still claims them.
+_CHEST_ART_GREY_MIN = 0.22
+
+
+def _chest_artwork_ratio(crop: np.ndarray) -> float:
+    """Fraction of light-grey pixels (the chest's cube outline) inside a chest box."""
+    if crop is None or crop.size == 0:
+        return 0.0
+    grey = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV), (0, 0, 100), (180, 50, 200))
+    return float(np.count_nonzero(grey)) / float(crop.shape[0] * crop.shape[1])
 
 
 def _green_checkmark_ratio(crop: np.ndarray) -> float:
@@ -1652,6 +1664,9 @@ class BattleMenuRoutine:
                         not screens.daily_chest_row_clean(lines, fresh.shape) or screens.text_in_rect(lines, rect, fresh.shape)
                     ):
                         return self._abort_via_return("unexpected text in the Weekly Challenge row; not tapping a chest")
+                    x, y, w, h = rect
+                    if self.entry == "home" and _chest_artwork_ratio(fresh[y : y + h, x : x + w]) < _CHEST_ART_GREY_MIN:
+                        return self._abort_via_return(f"no chest artwork at Weekly chest ({ms}); not tapping")
                     pt = self._tap_point(rect, 14)
                     if pt is None:
                         return self._abort_via_return(f"Weekly chest ({ms}) too small for an inset tap")

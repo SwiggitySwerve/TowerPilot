@@ -253,7 +253,7 @@ def text_in_rect(lines: Sequence[tuple[int, int, str]], rect: tuple[int, int, in
     for y, x, t in lines:
         if not str(t).strip():
             continue
-        bx, by, bw, bh = ocr_label_box(int(y), int(x), str(t), frame_shape)
+        bx, by, bw, bh = ocr_label_box(int(y), int(x), str(t).strip(), frame_shape)
         if bx < rx + rw and rx < bx + bw and by < ry + rh and ry < by + bh:
             return True
     return False
@@ -298,15 +298,7 @@ def only_label_on(
     """True when no OCR line but the CLAIM label itself overlaps `rect` (the detected button): any other text
     there (BUY, a price, an amount, a split-off piece) refuses the claim."""
     ly, lx, _text = label_line
-    rx, ry, rw, rh = rect
-    for y, x, t in lines:
-        t = str(t).strip()
-        if not t or (int(y), int(x)) == (int(ly), int(lx)):
-            continue
-        bx, by, bw, bh = ocr_label_box(int(y), int(x), t, frame_shape)
-        if bx < rx + rw and rx < bx + bw and by < ry + rh and ry < by + bh:
-            return False
-    return True
+    return not text_in_rect([ln for ln in lines if (int(ln[0]), int(ln[1])) != (int(ly), int(lx))], rect, frame_shape)
 
 
 def is_return_bar_label(text: str) -> bool:

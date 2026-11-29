@@ -181,6 +181,7 @@ def _home_routine(
     daily_pages=None,
     missions_lines=None,
     chest_checkmark: bool = True,
+    chest_art: bool = True,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
@@ -210,6 +211,10 @@ def _home_routine(
     for y, x, t in daily[0]:
         if t == "CLAIM":
             _draw_event_claim_button(frame, y, k)  # the Daily CLAIM is the same dark, magenta-bordered button
+        if chest_art and t in screens._DAILY_CHEST_LABELS:
+            cx, cy = x + round(22 * k), y - round(78 * k)  # the detector's chest box centre
+            frame[cy - round(50 * k) : cy + round(50 * k), cx - round(50 * k) : cx + round(50 * k)] = (150, 150, 150)
+            frame[cy - round(35 * k) : cy + round(35 * k), cx - round(35 * k) : cx + round(35 * k)] = _CARD_BGR
     state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
@@ -467,6 +472,25 @@ def test_r2_s1_text_inside_the_chest_box_refuses_a_home_chest_tap(tmp_path, monk
 
     assert not any("claim" in r for _pt, r in taps)
     assert ctrl.phase == "aborted" and state["screen"] == "home"
+
+
+def test_r3_s1_a_home_chest_tap_needs_chest_artwork_in_the_box(tmp_path, monkeypatch):
+    """Sol r3 S1: a clean milestone row over a blank box used to give a chest tap."""
+    ctrl, state, taps, _logs, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, _DAILY_CHEST_DONE], chest_art=False
+    )
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert not any("claim" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted" and "artwork" in (ctrl.error or "") and state["screen"] == "home"
+
+
+def test_r3_s1_live_chest_boxes_pass_the_artwork_check_and_gaps_do_not():
+    """Ratios measured on the live d1_missions capture (claimed chests): ~0.29 in the boxes, ~0.18 between them."""
+    assert 0.18 < battle_menu._CHEST_ART_GREY_MIN < 0.29
+    blank = np.full((120, 120, 3), _CARD_BGR, dtype=np.uint8)
+    assert battle_menu._chest_artwork_ratio(blank) == 0.0
 
 
 def test_r2_s5_the_chest_row_accepts_only_whole_milestone_tokens():
