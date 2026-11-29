@@ -29,8 +29,10 @@ from towerpilot.battle_menu import (
 from towerpilot.capture import CaptureError, FrameSource
 from towerpilot.input import TAP_JITTER_PX, TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
-from towerpilot.nav import MenuNavigator, VerifiedTapContext
-from towerpilot.profiles import ProfileStore, done_reason, preview_next
+from towerpilot.nav import MenuNavigator, VerifiedTapContext, run_outlook
+from towerpilot.profiles import (
+    ProfileStore, done_reason, presets_match, preview_next, should_direct_retry, tier_matches,
+)
 from towerpilot.scanner import InventoryScanner, validate_scope as validate_scan_scope
 from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import DEFAULT_EVENT_LOG_PATH, Telemetry, recover_open_run
@@ -1976,6 +1978,21 @@ class GemCollector:
                 )
                 if rule_hold is not None:
                     nxt = {**nxt, "source": None, "hold": rule_hold}
+            # nav's GAME STATS guard and RETRY decision, from the same functions and arguments nav.step uses.
+            tier_hold = self._nav._legacy_guard(
+                rules_cfg, profile=next_prof or active_prof, detected_tier=self.current_tier,
+                check_tier=True, has_tier_arrows=False,
+            )
+            retry_ok = should_direct_retry(
+                active_prof, next_prof, hold_reason=nxt["hold"] or tier_hold,
+                presets_verified=next_prof is not None and presets_match(
+                    next_prof, self._nav.verified_cards_preset, self._nav.verified_modules_preset,
+                ),
+                tier_verified=next_prof is not None and tier_matches(
+                    next_prof, self.current_tier, ceiling_reached=self._nav.ceiling_tier_reached,
+                ),
+                queue_pending=bool(queued_id) and (next_prof is None or queued_id != next_prof["id"]),
+            )
 
             metrics_snap = self._telemetry.snapshot()
             all_time = metrics_snap["all_time"]
@@ -2083,5 +2100,12 @@ class GemCollector:
                     "availability": availability,
                 },
                 "battle_menu": self.battle_menu_status(),
+                "run_outlook": run_outlook(
+                    running=self.running, flow=flow_cfg, screen=screen_name, resume_pending=self._nav.resume_pending,
+                    hold_reason=self._nav.hold_reason, pending_start=bool(self._nav.pending_start_ids),
+                    next_hold=nxt["hold"], tier_hold=tier_hold, retry_ok=retry_ok,
+                    run_settled=self._stats_logged_for_run and self.current_tier is not None,
+                    foreground_blocker=blocker, scan_queued=self._scanner.queued,
+                ),
                 "recent": self._telemetry.recent(limit=20),
             }

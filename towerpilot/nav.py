@@ -70,6 +70,63 @@ def _preset_target_name(screen_name: str, preset_label: str | None) -> str | Non
     return None
 
 
+def run_outlook(
+    *, running: bool, flow: dict[str, Any], screen: str, resume_pending: bool, hold_reason: str | None,
+    pending_start: bool, next_hold: str | None, tier_hold: str | None,
+    retry_ok: bool, run_settled: bool, foreground_blocker: str | None, scan_queued: bool,
+) -> dict[str, Any]:
+    """Pure status-time answer to "will a battle start after this run, and if not, why".
+
+    `will_start` is False only where `step` refuses for the same toggle, stored fact or hold function result;
+    anything nav would decide from a frame it has not seen yet is None (unknown), never False. Until the run is
+    settled (credited from GAME STATS with its tier read) that means toggles only: nav re-judges holds, tier and
+    RETRY on every GAME STATS scan, and crediting can queue a `then` profile.
+    """
+    auto_home, auto_battle = bool(flow.get("auto_home")), bool(flow.get("auto_battle"))
+    auto_retry, auto_resume = bool(flow.get("auto_retry")), bool(flow.get("auto_resume"))
+
+    def out(will_start: bool | None, route: str, code: str, text: str) -> dict[str, Any]:
+        return {"will_start": will_start, "route": route, "code": code, "text": text}
+
+    if not running:
+        return out(False, "none", "harvest_off", "Gem Harvesting is off")
+    if not (_flow_any_enabled(flow) or scan_queued):
+        return out(False, "none", "flow_off", "Run Flow is off")
+    if pending_start:
+        return out(None, "home_battle", "confirming_start", "Confirming the BATTLE start")
+    if foreground_blocker:
+        return out(None, "unknown", "foreground_blocked", f"Game window covered ({foreground_blocker})")
+    if screen == "home" and resume_pending:
+        if auto_resume:
+            return out(True, "resume", "resume", "RESUME next")
+        return out(False, "none", "auto_resume_off", "RESUME is showing and Crash Auto-Resume is off")
+    if hold_reason in _HARD_NAV_HOLDS:
+        return out(False, "none", "nav_hold", f"Holding ({hold_reason})")
+    if scan_queued:
+        return out(None, "unknown", "scan_queued", "Inventory scan first")
+    in_run = screen == "battle" or not run_settled
+    if screen in ("battle", "game_stats"):
+        if auto_retry and retry_ok:
+            return out(True, "retry_likely", "retry", "RETRY after this run")
+        if in_run and (auto_retry or (auto_home and auto_battle)):
+            return out(None, "unknown", "run_in_progress", "Decided when this run ends")
+        if not auto_home:
+            if next_hold and not in_run:
+                return out(False, "none", "next_hold", f"No new battle after this run: next run holds ({next_hold})")
+            if auto_retry and tier_hold:
+                return out(False, "none", "tier_hold", f"No new battle after this run: {tier_hold}")
+            return out(False, "none", "auto_home_off", "No new battle after this run: stays on GAME STATS")
+    elif screen not in ("home", "cards", "modules"):
+        return out(None, "unknown", "screen_unknown", "Screen not recognized yet")
+    if not auto_battle:
+        return out(False, "none", "auto_battle_off", "No new battle after this run: Auto Re-Battle is off")
+    if next_hold:
+        return out(False, "none", "next_hold", f"No new battle after this run: next run holds ({next_hold})")
+    if hold_reason:  # a hold nav re-derives every scan (preset missing, no path, ...): not decided here
+        return out(None, "unknown", "holding", f"Holding ({hold_reason})")
+    return out(True, "home_battle", "home_battle", "BATTLE from Home after this run")
+
+
 def _legacy_detectors_patched() -> bool:
     return screens.identify is _ORIG_SCREENS_IDENTIFY and (
         detectors.detect_end_stats_home is not _ORIG_DETECT_END_STATS_HOME
@@ -144,6 +201,7 @@ class MenuNavigator:
         self._identify_fn = identify_fn
 
         self.current_screen: str = "unknown"
+        self.resume_pending: bool = False  # the last identified Home showed RESUME (a paused run)
         self.nav_state: str = "off"
         self.hold_reason: str | None = None
         self._last_hold_reason: str | None = None
@@ -184,9 +242,13 @@ class MenuNavigator:
         """Settle an outstanding tap's post-condition on a screen another routine just identified (no second read)."""
         if self._expected_next is None:
             return
-        self.current_screen = screen.name
+        self._note_screen(screen)
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         self._verify_post_condition(screen, rules)
+
+    def _note_screen(self, screen: screens.Screen) -> None:
+        self.current_screen = screen.name
+        self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
         self._expected_next = self._expected_from = self._expected_target = None
@@ -406,7 +468,7 @@ class MenuNavigator:
         except Exception as exc:
             return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", action=reason, error=str(exc))
 
-        self.current_screen = screen.name
+        self._note_screen(screen)
         if screen.name == "home":  # a verified Home: the run credited at settlement is over
             self.settled_run_credited = False
         if screen.name in ("battle", "unknown") or screen.name != expected_screen:
@@ -830,7 +892,7 @@ class MenuNavigator:
             self._ctx.log(f"Screen identify OCR failed: {exc}", event="auto_restart_error", error=str(exc))
             return False
 
-        self.current_screen = screen.name
+        self._note_screen(screen)
         if screen.name == "battle":
             self.on_enter_battle(flow_enabled=True)
             return False
@@ -857,7 +919,7 @@ class MenuNavigator:
                 detect_msg="Crashed run detected -> RESUME", tier=screen.facts.get("tier"),
                 execute_fn=lambda: self._dispatch_boundary("home_resume", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
             )
-        if screen.name == "home" and (screen.facts.get("has_resume") or "resume" in screen.targets):
+        if self.resume_pending:
             self.nav_state = "watching (resume pending)"
             return False
 
