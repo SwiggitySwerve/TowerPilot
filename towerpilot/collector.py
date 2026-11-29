@@ -452,6 +452,8 @@ class GemCollector:
             # Never cache a failed read, and keep the first good answer another request stored for this frame
             if home is not None and preview is not self._avail_home_frame:
                 self._avail_home, self._avail_home_frame = home, preview
+            elif home is None and preview is self._avail_home_frame:
+                home = self._avail_home  # this read failed, but another request answered this same frame
             return {task: self._routine_decision(task, on_hud, lambda: bool(home)) for task in ROUTINE_PATHS}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:

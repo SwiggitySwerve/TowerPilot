@@ -275,7 +275,9 @@ def test_r5_s3_a_failed_status_read_never_overwrites_a_good_answer(ctx, monkeypa
         return screens.Screen(name="home")
 
     monkeypatch.setattr(screens, "identify", racing_identify)
-    collector.routine_availability()  # this request's read times out
+    # This request's read times out; it answers with the Home result the other request stored for this frame
+    timed_out = collector.routine_availability()
+    assert timed_out["event_missions"]["available"] is True
 
     avail = client.get("/api/status").get_json()["routines"]["availability"]["event_missions"]
     assert avail["available"] is True
