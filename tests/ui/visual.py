@@ -90,10 +90,8 @@ def _differing_pixels(a: Image.Image, b: Image.Image) -> int:
     if diff.getbbox() is None:
         return 0
     real = _count_changed(diff, _RASTER_NOISE_LEVELS)
-    if real:
-        return real
-    faint = _count_changed(diff, 0)
-    return faint if faint > _RASTER_NOISE_MAX_PIXELS else 0
+    faint = _count_changed(diff, 0) - real
+    return real + (faint if faint > _RASTER_NOISE_MAX_PIXELS else 0)
 
 
 def _wait_ready(page, scenario: str) -> None:
