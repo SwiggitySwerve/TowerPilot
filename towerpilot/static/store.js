@@ -135,6 +135,25 @@ function applyStatus(data) {
   online.value = true;
 }
 
+// Mirrors legacy runBattleMenuRoutine: start a Battle Menu routine and apply the status the server returns.
+export function runRoutine(task, label) {
+  return mutate(() => postJson("/api/routines", { action: "run", task }), {
+    apply: "status",
+    success: (data) => (data && data.routine && data.routine.message) || `Started ${label}`,
+    failure: `Failed to start ${label}`,
+  });
+}
+
+// Shared by the routines and loadout panels: one in-flight inventory request at a time; the server decides the path.
+export function requestInventorySync(task) {
+  if (scanRequestBusy.peek()) return;
+  scanRequestBusy.value = true;
+  return runRoutine(task, task === "modules" ? "Modules scan" : "Cards scan").finally(() => {
+    scanRequestBusy.value = false;
+    pollNow();
+  });
+}
+
 // ---- polling ---------------------------------------------------------------------------------------------------
 
 let pollTimer = null;
