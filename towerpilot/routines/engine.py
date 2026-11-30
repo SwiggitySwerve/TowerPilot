@@ -34,6 +34,7 @@ from towerpilot.routines.geometry import (
     REF_OVERLAY_HEADER,
     REF_RETURN_BAR,
     REF_REWARD_DISMISS_PT,
+    REF_REWARD_SKIP_BUTTON,
     _pt_in_rect,
 )
 from towerpilot.routines.history import BattleHistoryStore
@@ -474,25 +475,45 @@ class BattleMenuRoutine:
         if danger:
             self._abort(danger)
             return False
-        # Require either verified RETURN TO GAME bar or explicit reward-popup text (never blind on unknown modal)
-        bar_text = self._read_return_bar(frame)
-        hdr = self._read_header(frame)
-        safe_context = (
-            "RETURN TO GAME" in bar_text
-            or "CONTINUE" in bar_text
-            or "DAILY" in hdr
-            or "MISSION" in hdr
-            or "GUILD" in hdr
-            or "REWARD" in hdr
-            or "CLAIMED" in hdr
-        )
-        if not safe_context:
-            self._abort("unidentified overlay during reward dismiss — refusing blind tap")
+        try:
+            lines = self._read_lines(frame)
+        except ocr.ERRORS as exc:
+            # An OCR hiccup decides nothing: keep the dismissal pending and look again on the next fresh frame
+            self._failures += 1
+            if self._failures >= _MAX_FAILURES:
+                self._abort(f"reward screen OCR failed: {exc}")
+                return False
+            self._waiting_dismiss = True
             return False
-        pt = detectors.scale_point(REF_REWARD_DISMISS_PT, frame.shape)
+        if self._is_reward_reveal(frame, lines):
+            if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+                self._abort("forbidden or purchase text on a reward reveal — refusing tap")
+                return False
+            pt = self._reward_reveal_skip_point(frame)
+            if pt is None:
+                self._abort("reward reveal SKIP too close to a forbidden zone at this frame size — refusing tap")
+                return False
+        else:
+            # Require either verified RETURN TO GAME bar or explicit reward-popup text (never blind on unknown modal)
+            bar_text = self._read_return_bar(frame)
+            hdr = self._read_header(frame)
+            safe_context = (
+                "RETURN TO GAME" in bar_text
+                or "CONTINUE" in bar_text
+                or "DAILY" in hdr
+                or "MISSION" in hdr
+                or "GUILD" in hdr
+                or "REWARD" in hdr
+                or "CLAIMED" in hdr
+            )
+            if not safe_context:
+                self._abort("unidentified overlay during reward dismiss — refusing blind tap")
+                return False
+            scaled = detectors.scale_point(REF_REWARD_DISMISS_PT, frame.shape)
+            pt = (int(round(scaled[0])), int(round(scaled[1])))
         return (
             self._safe_tap(
-                (int(round(pt[0])), int(round(pt[1]))),
+                pt,
                 frame,
                 reason=reason,
                 input_display=disp,
@@ -500,6 +521,29 @@ class BattleMenuRoutine:
             )
             is not None
         )
+
+    @staticmethod
+    def _is_reward_reveal(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:
+        """A chest's multi-item reward reveal: SKIP read inside its button and NEXT read below it."""
+        rect = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
+        skip = any(t.strip().upper() == "SKIP" and _pt_in_rect((lx, ly), rect) for ly, lx, t in lines)
+        below = any(t.strip().upper() == "NEXT" and ly > rect[1] + rect[3] for ly, _lx, t in lines)
+        return skip and below
+
+    @staticmethod
+    def _reward_reveal_skip_point(frame: np.ndarray) -> tuple[int, int] | None:
+        """The SKIP button's centre, or None unless every press the tapper can make from it stays on SKIP and off
+        every forbidden zone (jitter and drift move a press up to TAP_JITTER_PX + TAP_DRIFT_PX on each axis)."""
+        x, y, w, h = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
+        cx, cy = x + w // 2, y + h // 2
+        reach = TAP_JITTER_PX + TAP_DRIFT_PX
+        if not (x + reach <= cx <= x + w - reach and y + reach <= cy <= y + h - reach):
+            return None
+        for raw in (REF_FORBIDDEN_STORE, REF_FORBIDDEN_EXIT, REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE):
+            fx, fy, fw, fh = detectors.scale_rect(raw, frame.shape)
+            if fx - reach <= cx <= fx + fw + reach and fy - reach <= cy <= fy + fh + reach:
+                return None
+        return cx, cy
 
     def step(self, frame: np.ndarray, now: float) -> bool:
         """Execute at most one verified step. Returns True while owning the loop."""

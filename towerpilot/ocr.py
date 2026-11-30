@@ -126,15 +126,22 @@ class WarmOCR:
 _WARM = WarmOCR()
 
 
+class OCRReplyError(ValueError):
+    """The OCR worker's batch reply was malformed or incomplete."""
+
+
 def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int, str]]]:
     rows: list[list[tuple[int, int, str]]] = [[] for _ in range(count)]
     active: int | None = None
     seen = 0
     for line in lines:
         if line.startswith("TP_OCR_IMAGE\t"):
-            active = int(line.split("\t", 1)[1])
+            try:
+                active = int(line.split("\t", 1)[1])
+            except ValueError:
+                raise OCRReplyError("Invalid OCR image index") from None
             if active != seen or active >= count:
-                raise ValueError("Invalid OCR image index")
+                raise OCRReplyError("Invalid OCR image index")
             seen += 1
             continue
         parts = line.split("\t", 2)
@@ -144,10 +151,15 @@ def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int,
             except ValueError:
                 pass
     if seen != count:
-        raise ValueError("Incomplete OCR batch response")
+        raise OCRReplyError("Incomplete OCR batch response")
     for bucket in rows:
         bucket.sort()
     return rows
+
+
+# What read_lines / read_texts raise when recognition itself fails (timeout, worker exit, temp file, garbled
+# reply); callers that retry on OCR trouble catch these without importing subprocess themselves.
+ERRORS: tuple[type[BaseException], ...] = (subprocess.SubprocessError, OSError, OCRReplyError)
 
 
 def read_lines(

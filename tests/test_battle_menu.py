@@ -1187,3 +1187,172 @@ def test_auto_event_missions_toggle_persists_and_runs_on_schedule(tmp_path: Path
     finally:
         collector.running = False
         app.extensions["towerpilot"]["shutdown"]()
+
+
+def _reward_reveal_routine(tmp_path: Path, full_frame_lines, taps: list, *, header_lines=(), height: int = 2560):
+    def lines_fn(imgs):
+        # Full frame: the reveal's text; the header crop: `header_lines`; the return-bar crop: nothing
+        img_h = imgs[0].shape[0]
+        if img_h == height:
+            return [list(full_frame_lines)]
+        return [list(header_lines) if img_h == round(140 * height / 2560) else []]
+
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (np.zeros((2560, 1080, 3), dtype=np.uint8), None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, f, **kw: taps.append((pt, kw.get("reason", ""))) or {"x": pt[0], "y": pt[1]},
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "a.json"),
+        step_delay_sec=0.0,
+        lines_fn=lines_fn,
+    )
+    routine.start("guild_rewards", battle_live=True)
+    routine.phase = "work"
+    routine._waiting_dismiss = True  # a Guild chest was just tapped
+    return routine
+
+
+_REVEAL_LINES = [(358, 850, "SKIP"), (1439, 289, "150M COINS"), (1945, 451, "NEXT")]
+
+
+def test_guild_chest_reward_reveal_is_skipped_on_its_skip_button(tmp_path: Path, monkeypatch):
+    # Live 2026-11-30: a Guild chest opened a 4-item reveal (SKIP top right, NEXT, 1/4) and the routine aborted on it
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    routine.step(np.zeros((2560, 1080, 3), dtype=np.uint8), 100.0)
+
+    assert routine.active is True
+    assert len(taps) == 1
+    (x, y), reason = taps[0]
+    assert reason == "battle_menu:dismiss_guild_reward"
+    sx, sy, sw, sh = battle_menu.REF_REWARD_SKIP_BUTTON
+    assert sx < x < sx + sw and sy < y < sy + sh
+    gx, gy, gw, gh = battle_menu.REF_FORBIDDEN_GUILD_STORE
+    assert y - 7 > gy + gh  # jitter (5) + drift (2) cannot reach the Guild Store tab fence
+
+
+def test_reward_reveal_with_spend_text_is_not_tapped(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, [*_REVEAL_LINES, (1600, 300, "BUY $4.99")], taps)
+    routine.step(np.zeros((2560, 1080, 3), dtype=np.uint8), 100.0)
+
+    assert taps == []
+    assert routine.active is False
+
+
+def test_reward_reveal_with_spend_text_is_not_tapped_even_with_a_reward_header(tmp_path: Path, monkeypatch):
+    # A matching reveal with spend text must not fall back to the fixed dismiss point
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(
+        tmp_path, [*_REVEAL_LINES, (2200, 400, "BUY $4.99")], taps, header_lines=[(10, 10, "GUILD REWARDS")]
+    )
+    routine.step(np.zeros((2560, 1080, 3), dtype=np.uint8), 100.0)
+
+    assert taps == []
+    assert routine.active is False
+
+
+@pytest.mark.parametrize("size", [(1080, 2560), (720, 1707), (540, 1280)])
+def test_reward_reveal_skip_point_keeps_jitter_and_drift_off_every_fence(size):
+    from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+
+    w, h = size
+    frame = np.zeros((h, w, 3), dtype=np.uint8)
+    pt = battle_menu.BattleMenuRoutine._reward_reveal_skip_point(frame)
+    assert pt is not None
+    reach = TAP_JITTER_PX + TAP_DRIFT_PX
+    sx, sy, sw, sh = detectors.scale_rect(battle_menu.REF_REWARD_SKIP_BUTTON, frame.shape)
+    assert sx + reach <= pt[0] <= sx + sw - reach and sy + reach <= pt[1] <= sy + sh - reach
+    for raw in (
+        battle_menu.REF_FORBIDDEN_STORE,
+        battle_menu.REF_FORBIDDEN_EXIT,
+        battle_menu.REF_FORBIDDEN_GUILD_LEAVE,
+        battle_menu.REF_FORBIDDEN_GUILD_STORE,
+    ):
+        fx, fy, fw, fh = detectors.scale_rect(raw, frame.shape)
+        assert not (fx - reach <= pt[0] <= fx + fw + reach and fy - reach <= pt[1] <= fy + fh + reach)
+
+
+def test_reward_reveal_ocr_timeout_keeps_the_dismiss_pending_then_skips(tmp_path: Path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    real = routine._lines_fn
+    fail = {"left": 1}
+
+    def flaky(imgs):
+        if imgs[0].shape[0] == 2560 and fail["left"]:
+            fail["left"] -= 1
+            raise subprocess.TimeoutExpired("winocr-warm", 0)
+        return real(imgs)
+
+    routine._lines_fn = flaky
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    routine.step(frame, 100.0)
+    assert taps == [] and routine.active is True and routine._waiting_dismiss is True
+    routine.step(frame, 101.0)
+    assert len(taps) == 1 and taps[0][1] == "battle_menu:dismiss_guild_reward"
+
+
+def test_reward_reveal_ocr_that_keeps_failing_aborts_with_the_ocr_error(tmp_path: Path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    real = routine._lines_fn
+
+    def broken(imgs):
+        if imgs[0].shape[0] == 2560:
+            raise subprocess.TimeoutExpired("winocr-warm", 0)
+        return real(imgs)
+
+    routine._lines_fn = broken
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    for i in range(10):
+        if not routine.active:
+            break
+        routine.step(frame, 100.0 + i)
+    assert taps == []
+    assert routine.active is False
+    assert "OCR failed" in (routine.error or "")
+
+
+def test_reward_reveal_garbled_ocr_reply_keeps_the_dismiss_pending_then_skips(tmp_path: Path, monkeypatch):
+    from towerpilot import ocr
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    real = routine._lines_fn
+    fail = {"left": 1}
+
+    def garbled(imgs):
+        if imgs[0].shape[0] == 2560 and fail["left"]:
+            fail["left"] -= 1
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return real(imgs)
+
+    routine._lines_fn = garbled
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    routine.step(frame, 100.0)
+    assert taps == [] and routine.active is True and routine._waiting_dismiss is True
+    routine.step(frame, 101.0)
+    assert len(taps) == 1
+
+
+def test_a_garbled_ocr_batch_reply_is_an_ocr_error():
+    from towerpilot import ocr
+
+    with pytest.raises(ocr.OCRReplyError):
+        ocr._parse_batch_rows(["TP_OCR_IMAGE\t0", "1\t2\tSKIP"], 2)
+    with pytest.raises(ocr.OCRReplyError):
+        ocr._parse_batch_rows(["TP_OCR_IMAGE\tx"], 1)
+    assert issubclass(ocr.OCRReplyError, ValueError)
