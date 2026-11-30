@@ -1,13 +1,14 @@
 {
   "status": {
-    "run_outlook": {
-      "code": "max_runs",
-      "route": "stop",
-      "text": "NO NEW RUN after this one (max runs reached)",
-      "will_start": false
+    "run_flow": {
+      "auto_battle": false,
+      "auto_retry": false
     },
-    "run_rules": {
-      "max_runs": 3
+    "run_outlook": {
+      "code": "auto_battle_off",
+      "route": "none",
+      "text": "No new battle after this run: Auto Re-Battle is off",
+      "will_start": false
     }
   }
 }

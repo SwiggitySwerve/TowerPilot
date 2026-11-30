@@ -12,7 +12,7 @@ import pytest
 
 from tests.support.fakes import FakeFrames, battle_frame, make_app
 from tests.ui import scenarios
-from towerpilot import __version__
+from towerpilot import __version__, nav
 from towerpilot.schema.status import StatusModel
 
 ENDPOINTS = {
@@ -23,14 +23,7 @@ ENDPOINTS = {
 }
 
 # (scenario, payload) -> exact key path and reason; strict xfail so a fix flips the case to a failure that demands removal.
-_KNOWN_DRIFT: dict[tuple[str, str], str] = {
-    ("finishing", "status"): "status.run_outlook is null; StatusModel requires an object",
-    ("harvest_off", "status"): "status.stream.frame_size is null; StatusModel requires a list",
-    ("holding", "status"): "status.run_outlook.route is 'hold'; not in StatusModel's route Literal",
-    ("home_idle", "status"): "status.run_outlook.route is 'home'; not in StatusModel's route Literal",
-    ("outlook_wont_start", "status"): "status.run_outlook.route is 'stop'; not in StatusModel's route Literal",
-    ("outlook_wont_start_home", "status"): "status.run_outlook.route is 'stop'; not in StatusModel's route Literal",
-}
+_KNOWN_DRIFT: dict[tuple[str, str], str] = {}
 
 
 @pytest.fixture(scope="module")
@@ -88,3 +81,28 @@ def test_scenario_matches_real_payload(name, key, request):
     real = request.getfixturevalue("real_payloads")[key]
     problems = _structure_problems(real, scenario[key])
     assert not problems, f"{name}.{key}: " + "; ".join(problems)
+
+
+_FLOW = {"auto_home": True, "auto_battle": True, "auto_resume": True, "auto_retry": True}
+_IDLE: dict[str, Any] = dict(
+    running=True, flow=_FLOW, screen="home", resume_pending=False, hold_reason=None, pending_start=False,
+    next_hold=None, tier_hold=None, retry_ok=False, run_settled=False, foreground_blocker=None, scan_queued=False,
+)
+
+# The run_outlook inputs each scenario's merged status stands for; the scenario must equal what nav.run_outlook returns.
+_OUTLOOK_INPUTS: dict[str, dict[str, Any]] = {
+    "finishing": {**_IDLE, "screen": "battle", "next_hold": "finish_and_stop"},
+    "harvest_off": {**_IDLE, "running": False},
+    "holding": {**_IDLE, "hold_reason": "tier_mismatch", "next_hold": "finish_and_stop"},
+    "home_idle": {**_IDLE, "pending_start": True},
+    "outlook_wont_start": {
+        **_IDLE, "screen": "battle", "flow": {**_FLOW, "auto_retry": False, "auto_battle": False},
+    },
+    "outlook_wont_start_home": {**_IDLE, "next_hold": "max_runs"},
+}
+
+
+@pytest.mark.parametrize("name", sorted(_OUTLOOK_INPUTS))
+def test_scenario_run_outlook_is_what_nav_returns(name):
+    status = scenarios.load(name)["status"]
+    assert nav.run_outlook(**_OUTLOOK_INPUTS[name]) == status["run_outlook"]

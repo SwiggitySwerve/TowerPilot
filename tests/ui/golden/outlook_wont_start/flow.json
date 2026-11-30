@@ -180,15 +180,14 @@
                 },
                 {
                   "attrs": {
-                    "aria-pressed": "true",
+                    "aria-pressed": "false",
                     "type": "button"
                   },
                   "children": [
-                    "ON"
+                    "OFF"
                   ],
                   "classes": [
                     "flow",
-                    "on",
                     "toggle-btn"
                   ],
                   "id": "autoRetryBtn",
@@ -297,15 +296,14 @@
                 },
                 {
                   "attrs": {
-                    "aria-pressed": "true",
+                    "aria-pressed": "false",
                     "type": "button"
                   },
                   "children": [
-                    "ON"
+                    "OFF"
                   ],
                   "classes": [
                     "flow",
-                    "on",
                     "toggle-btn"
                   ],
                   "id": "autoBattleBtn",
@@ -453,7 +451,7 @@
             {
               "attrs": {},
               "children": [
-                "2 set"
+                "1 set"
               ],
               "classes": [
                 "flow-summary-badge",
@@ -679,7 +677,7 @@
                   ],
                   "id": "maxRunsInput",
                   "tag": "input",
-                  "value": "3"
+                  "value": "0"
                 }
               ],
               "classes": [

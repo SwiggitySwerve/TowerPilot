@@ -158,10 +158,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "Up next: same (looping)"
+                    "title": "Up next: same (looping) · Run Flow off"
                   },
                   "children": [
-                    "Up next: same (looping)"
+                    "Up next: same (looping) · Run Flow off"
                   ],
                   "classes": [],
                   "id": "queuedProfileText",

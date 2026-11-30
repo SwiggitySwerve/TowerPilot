@@ -1,6 +1,14 @@
 {
   "status": {
-    "run_outlook": null,
+    "profile": {
+      "next_hold": "finish_and_stop"
+    },
+    "run_outlook": {
+      "code": "run_in_progress",
+      "route": "unknown",
+      "text": "Decided when this run ends",
+      "will_start": null
+    },
     "run_rules": {
       "finish_and_stop": true,
       "no_start_enabled": true
