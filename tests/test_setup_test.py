@@ -15,6 +15,7 @@ from app import create_app
 from towerpilot import adb, detectors, screens, telemetry
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.enums import SetupPhase
 from towerpilot.setup_test import MAX_ALLOWED_WAVE_CAP, SetupTester
 
 
@@ -628,3 +629,152 @@ def test_p3_routine_countdown_is_none_off_battle_and_failed_start_backs_off(tmp_
     assert collector._auto_routine_next_at["daily_quests"] == pytest.approx(1030.0)
 
 
+
+# --- 5. Confirm-surrender guard (P7-T2) -----------------------------------
+
+_CONFIRM_HIT = detectors.ButtonHit(
+    rect=(540, 1240, 260, 90), center=(670, 1285), label="SURRENDER", screen="surrender_confirm"
+)
+_GOOD_META = {"tier": 10, "coins": 100.0, "coins_raw": "100", "tournament": False, "readable": True}
+
+
+def _confirm_rig(
+    monkeypatch,
+    *,
+    hit=_CONFIRM_HIT,
+    meta=_GOOD_META,
+    wave=3,
+    phase=None,
+    mode="iteration",
+):
+    """Tester parked on CONFIRM_SURRENDER with a tap recorder and a notify recorder."""
+    taps: list[str] = []
+    notes: list[str] = []
+    frame = _confirm_dialog_frame()
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: False)
+    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda f: None)
+    monkeypatch.setattr(detectors, "detect_surrender_confirm", lambda f: hit)
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda f: meta)
+    monkeypatch.setattr(detectors, "read_wave_strict", lambda f: wave)
+
+    def fake_tap(pt, fr, *, reason="", input_display=None):
+        taps.append(reason)
+        return {"x": pt[0], "y": pt[1]}
+
+    tester = SetupTester(
+        grab_verified_frame=lambda: (frame, None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=fake_tap,
+        log=lambda *a, **kw: None,
+        notify=notes.append,
+        step_cooldown_sec=0.0,
+    )
+    if mode == "surrender_only":
+        tester.start_surrender(battle_live=True, current_wave=3, max_wave=50)
+    else:
+        tester.start_iteration(battle_live=False, current_wave=None, max_wave=50)
+    if phase is not None:
+        tester.phase = phase
+    return tester, frame, taps, notes
+
+
+def _assert_refused(tester, taps, notes):
+    assert taps == []
+    assert tester.active is False
+    assert tester.phase == SetupPhase.ABORTED
+    assert len(notes) == 1
+    assert "confirm-surrender guard refused" in notes[0]
+
+
+def test_confirm_guard_refuses_tournament_hud(monkeypatch):
+    meta = dict(_GOOD_META, tournament=True)
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, meta=meta, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+def test_confirm_guard_refuses_wave_above_cap(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+@pytest.mark.parametrize(
+    "meta,wave",
+    [
+        (_GOOD_META, None),
+        (dict(_GOOD_META, tier=None), 3),
+        (dict(_GOOD_META, readable=False), 3),
+    ],
+)
+def test_confirm_guard_refuses_unreadable_wave_or_tier(monkeypatch, meta, wave):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, meta=meta, wave=wave, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0, known_wave=3)
+    _assert_refused(tester, taps, notes)
+
+
+def test_confirm_guard_refuses_hit_outside_dialog_rect(monkeypatch):
+    outside = detectors.ButtonHit(rect=(10, 10, 200, 80), center=(110, 50), label="SURRENDER", screen="surrender_confirm")
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=outside, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+def test_confirm_guard_refuses_hit_straddling_dialog_edge(monkeypatch):
+    dx, dy, dw, dh = detectors.scale_rect(detectors.REF_CONFIRM_DIALOG, _confirm_dialog_frame().shape)
+    edge = detectors.ButtonHit(
+        rect=(dx + dw - 100, dy + 100, 200, 80), center=(dx + dw, dy + 140), label="SURRENDER", screen="surrender_confirm"
+    )
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=edge, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+def test_confirm_guard_refuses_unexpected_hit_label(monkeypatch):
+    other = detectors.ButtonHit(rect=(540, 1240, 260, 90), center=(670, 1285), label="GO HOME", screen="surrender_confirm")
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=other, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+def test_confirm_guard_happy_path_taps_once_on_the_fresh_frame(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, phase=SetupPhase.CONFIRM_SURRENDER)
+    fresh = frame.copy()  # distinct object from the frame step() is handed
+    tester._grab = lambda: (fresh, None)
+    seen: list[int] = []
+    real = tester._check_wave_and_tourney_guard
+
+    def spy(f, **kw):
+        seen.append(id(f))
+        return real(f, **kw)
+
+    monkeypatch.setattr(tester, "_check_wave_and_tourney_guard", spy)
+    tester.step(frame, 100.0)
+    assert taps == ["setup_test:confirm_surrender"]
+    assert seen == [id(fresh)]
+    assert id(frame) not in seen
+    assert notes == []
+    assert tester.phase == SetupPhase.TAP_HOME
+
+
+def test_confirm_guard_covers_surrender_only_open_menu_shortcut(monkeypatch):
+    meta = dict(_GOOD_META, tournament=True)
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, meta=meta, mode="surrender_only")
+    assert tester.phase == SetupPhase.OPEN_MENU
+    tester.step(frame, 100.0)  # HUD not visible -> shortcut to CONFIRM_SURRENDER
+    assert tester.phase == SetupPhase.CONFIRM_SURRENDER
+    tester.step(frame, 101.0)
+    _assert_refused(tester, taps, notes)
+
+
+def test_confirm_dialog_with_spend_wording_is_never_tapped(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=None, phase=SetupPhase.CONFIRM_SURRENDER)
+    now = 100.0
+    for _ in range(6):
+        tester.step(frame, now)
+        now += 5.0
+    assert taps == []
+    assert tester.active is False
+    assert tester.phase == SetupPhase.ABORTED
+    assert tester.error == "Surrender confirmation dialog not found"
+    assert len(notes) == 1
