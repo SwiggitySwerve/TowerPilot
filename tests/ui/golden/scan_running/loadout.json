@@ -204,11 +204,12 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "Open Cards via Battle Menu and scan cards",
+                    "disabled": "",
+                    "title": "Automated inventory scan in progress",
                     "type": "button"
                   },
                   "children": [
-                    "Read Cards"
+                    "Scanning…"
                   ],
                   "classes": [
                     "cyan",
@@ -268,9 +269,7 @@
           "tag": "div"
         },
         {
-          "attrs": {
-            "hidden": ""
-          },
+          "attrs": {},
           "children": [
             {
               "attrs": {
@@ -287,7 +286,6 @@
             },
             {
               "attrs": {
-                "hidden": "",
                 "type": "button"
               },
               "children": [
