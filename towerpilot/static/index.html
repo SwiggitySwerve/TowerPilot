@@ -5,11 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tower Pilot</title>
   <link rel="stylesheet" href="/static/style.css" />
+  <script type="importmap">
+  {
+    "imports": {
+      "preact": "/static/vendor/preact.js",
+      "preact/hooks": "/static/vendor/preact-hooks.js",
+      "@preact/signals-core": "/static/vendor/signals-core.js",
+      "@preact/signals": "/static/vendor/signals.js",
+      "htm": "/static/vendor/htm.js"
+    }
+  }
+  </script>
 </head>
 <body>
   <main class="shell">
     <!-- Global slim header bar (consolidated status pills) -->
-    <header class="app-header">
+    <header class="app-header" data-panel="header">
       <div class="brand">
         <h1>Tower Pilot</h1>
         <span id="versionTag" class="version"></span>
@@ -25,7 +36,7 @@
     </header>
 
     <!-- Full-width alert & active-routine strip (never buried under stream) -->
-    <div id="alertStrip" class="alert-strip" aria-live="polite">
+    <div id="alertStrip" class="alert-strip" aria-live="polite" data-panel="alerts">
       <div id="freezeBanner" class="alert-banner red" hidden>
         <span>Battle wave appears frozen</span>
       </div>
@@ -45,7 +56,7 @@
 
     <div id="layoutGrid" class="layout cockpit-layout">
       <!-- Column 1: Sticky Live Emulator Viewport + Live Run Telemetry -->
-      <section class="card stream-card viewport-col" aria-label="Emulator Stream">
+      <section class="card stream-card viewport-col" aria-label="Emulator Stream" data-panel="stream">
         <div id="streamStage" class="stream-stage">
           <img id="streamImg" src="/api/stream.mjpg" alt="Emulator live stream" />
           <div id="streamError" class="stream-error" hidden></div>
@@ -75,7 +86,7 @@
         <!-- Track A: what runs (harvest, routines) -->
         <div class="controls-track">
         <!-- Card 1: Gem Harvesting -->
-        <section class="card master-card" aria-label="Automation Controls">
+        <section class="card master-card" aria-label="Automation Controls" data-panel="master">
           <button id="harvestBtn" class="harvest-btn" type="button" aria-pressed="false">
             <span class="harvest-left">
               <span class="power-dot" aria-hidden="true"></span>
@@ -140,7 +151,7 @@
         </section>
 
         <!-- Card 2: Routines (free claims, then history & inventory reads) -->
-        <section class="card" aria-label="Routines">
+        <section class="card" aria-label="Routines" data-panel="routines">
           <div class="card-header">
             <span class="title">Routines</span>
           </div>
@@ -259,7 +270,7 @@
         <!-- Track B: what it runs as (profiles, run flow) -->
         <div class="controls-track">
         <!-- Card 4: Profiles -->
-        <section class="card" aria-label="Profiles">
+        <section class="card" aria-label="Profiles" data-panel="profiles">
           <div class="card-header">
             <span class="title">Profiles</span>
             <button id="newProfileBtn" class="mini-btn cyan" type="button" title="Create a new profile">+ New</button>
@@ -292,7 +303,7 @@
         </section>
 
         <!-- Card 5: Run Flow (4 Core Toggles Always Visible + Collapsible Guards) -->
-        <section class="card" aria-label="Run Flow and Guards">
+        <section class="card" aria-label="Run Flow and Guards" data-panel="flow">
           <div class="card-header">
             <span class="title">Run Flow</span>
             <span id="flowStatus" class="gem-status">off</span>
@@ -420,7 +431,7 @@
 
         <div id="sidebarBody" class="sidebar-body workspace-scroll">
           <!-- TAB 1: HISTORY (Measured Coins/hr + Run Ledger) -->
-          <div id="tabRuns" class="tab-panel" role="tabpanel">
+          <div id="tabRuns" class="tab-panel" role="tabpanel" data-panel="history">
             <div class="sidebar-section">
               <div class="section-heading">Measured Coins / hr</div>
               <div id="tierSummaryList" class="tier-summary-list">
@@ -441,7 +452,7 @@
           </div>
 
           <!-- TAB 2: LOADOUT (Sticky 2-row toolbar + dedicated sub-tabs) -->
-          <div id="tabLoadout" class="tab-panel" role="tabpanel" hidden>
+          <div id="tabLoadout" class="tab-panel" role="tabpanel" data-panel="loadout" hidden>
             <div class="sidebar-section loadout-toolbar-section">
               <div id="loadoutSubTabs" class="subtab-bar" role="tablist" aria-label="Inventory Sections">
                 <button type="button" role="tab" data-subtab="cards" aria-selected="true" class="active">Cards <span id="cardsTabBadge" class="subtab-count">0/32</span></button>
@@ -520,7 +531,7 @@
           </div>
 
           <!-- TAB 3: TELEMETRY & ACTIVITY -->
-          <div id="tabTelemetry" class="tab-panel" role="tabpanel" hidden>
+          <div id="tabTelemetry" class="tab-panel" role="tabpanel" data-panel="telemetry" hidden>
             <div id="metricsSection" class="sidebar-section" aria-label="Telemetry Metrics">
               <div class="section-heading">
                 <span>Telemetry</span>
@@ -574,7 +585,7 @@
 
   <!-- Contextual On-Demand Wiki Drawer -->
   <div id="wikiBackdrop" class="drawer-backdrop" hidden></div>
-  <aside id="wikiDrawer" class="wiki-drawer" aria-label="Game Wiki Drawer" hidden>
+  <aside id="wikiDrawer" class="wiki-drawer" aria-label="Game Wiki Drawer" data-panel="wiki" hidden>
     <div class="card-header">
       <div class="header-left">
         <span class="title">Wiki</span>
@@ -613,7 +624,7 @@
   </aside>
 
   <!-- Slide-over Profile Editor Drawer -->
-  <aside id="profileDrawer" class="wiki-drawer profile-drawer" aria-label="Profile Editor Drawer" hidden>
+  <aside id="profileDrawer" class="wiki-drawer profile-drawer" aria-label="Profile Editor Drawer" data-panel="profile_drawer" hidden>
     <div class="card-header">
       <div class="header-left">
         <span id="profileDrawerTitle" class="title">Edit Profile</span>
@@ -738,6 +749,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>
