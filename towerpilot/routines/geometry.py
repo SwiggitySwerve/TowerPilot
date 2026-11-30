@@ -44,6 +44,7 @@ _TASK_ICON_RECTS: dict[str, tuple[int, int, int, int]] = {
     "daily_quests": REF_MENU_DAILY,
     "guild_rewards": REF_MENU_GUILD,
     "event_missions": REF_MENU_EVENT,
+    "dry_run_probe": REF_MENU_CARDS,
 }
 
 

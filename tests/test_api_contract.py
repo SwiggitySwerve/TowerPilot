@@ -20,10 +20,12 @@ EXPECTED_ROUTINES_KEYS = frozenset(
         "auto_claim_daily",
         "auto_claim_guild",
         "auto_claim_event",
+        "auto_dry_run_probe",
         "history_interval_min",
         "daily_interval_min",
         "guild_interval_min",
         "event_interval_min",
+        "dry_run_probe_interval_min",
     }
 )
 
@@ -264,7 +266,7 @@ def test_routines_run_unknown_task_is_400_listing_valid_tasks(ctx):
     _err(
         client.post("/api/routines", json={"action": "run", "task": "store"}),
         400,
-        "task must be one of ('history', 'cards', 'modules', 'daily_quests', 'guild_rewards', 'event_missions')",
+        "task must be one of ('history', 'cards', 'modules', 'daily_quests', 'guild_rewards', 'event_missions', 'dry_run_probe')",
     )
 
 

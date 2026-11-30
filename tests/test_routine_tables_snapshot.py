@@ -25,7 +25,7 @@ from towerpilot.config import DEFAULT_CONFIG
 from tests.support.fakes import make_collector
 
 EXPECTED = {
-    "valid_tasks": ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions"),
+    "valid_tasks": ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions", "dry_run_probe"),
     "home_rail_entry": {
         "event_missions": ("event", "EVENT"),
         "guild_rewards": ("guild", "GUILD"),
@@ -39,6 +39,7 @@ EXPECTED = {
         "daily_quests": "Daily Quests",
         "guild_rewards": "Guild Rewards",
         "event_missions": "Event Missions",
+        "dry_run_probe": "Dry Run Probe",
     },
     "task_icon_rects": {
         "history": (864, 544, 92, 92),
@@ -47,6 +48,7 @@ EXPECTED = {
         "daily_quests": (864, 124, 92, 92),
         "guild_rewards": (969, 544, 92, 92),
         "event_missions": (864, 439, 92, 92),
+        "dry_run_probe": (864, 229, 92, 92),
     },
     "routine_paths": {
         "history": {"battle": "battle_menu"},
@@ -55,6 +57,7 @@ EXPECTED = {
         "daily_quests": {"battle": "battle_menu", "home": "home_menu"},
         "guild_rewards": {"battle": "battle_menu", "home": "home_menu"},
         "event_missions": {"battle": "battle_menu", "home": "home_menu"},
+        "dry_run_probe": {"battle": "battle_menu"},
     },
     "routine_refusals": {
         "harvesting_off": "Turn Gem Harvesting ON before running a routine",
@@ -72,6 +75,7 @@ EXPECTED = {
         "daily_quests": "Daily Quests",
         "guild_rewards": "Guild Rewards",
         "event_missions": "Event Missions",
+        "dry_run_probe": "Dry Run Probe",
     },
     "refusal_messages": {
         "history": {
@@ -116,50 +120,58 @@ EXPECTED = {
         },
     },
     # first-run auto offsets in seconds after construction
-    "auto_next_at_offsets": {"history": 60.0, "daily_quests": 90.0, "guild_rewards": 120.0, "event_missions": 150.0},
+    "auto_next_at_offsets": {"history": 60.0, "daily_quests": 90.0, "guild_rewards": 120.0, "event_missions": 150.0, "dry_run_probe": 180.0},
     # (task, enabled, interval sec) in priority order
     "auto_schedule_default": (
         ("history", False, 3600.0),
         ("daily_quests", False, 1800.0),
         ("guild_rewards", False, 3600.0),
         ("event_missions", False, 1800.0),
+        ("dry_run_probe", False, 3600.0),
     ),
     "auto_schedule_min_interval": (
         ("history", True, 300.0),
         ("daily_quests", True, 300.0),
         ("guild_rewards", True, 300.0),
         ("event_missions", True, 300.0),
+        ("dry_run_probe", True, 300.0),
     ),
-    "next_auto_sec_keys": {"history", "daily_quests", "guild_rewards", "event_missions"},
+    "next_auto_sec_keys": {"history", "daily_quests", "guild_rewards", "event_missions", "dry_run_probe"},
     "status_routines_scalars": {
         "auto_sync_history": False,
         "auto_claim_daily": False,
         "auto_claim_guild": False,
         "auto_claim_event": False,
+        "auto_dry_run_probe": False,
         "history_interval_min": 60,
         "daily_interval_min": 30,
         "guild_interval_min": 60,
         "event_interval_min": 30,
+        "dry_run_probe_interval_min": 60,
     },
     "default_config_routines": {
         "auto_sync_history": False,
         "auto_claim_daily": False,
         "auto_claim_guild": False,
         "auto_claim_event": False,
+        "auto_dry_run_probe": False,
         "history_interval_min": 60,
         "daily_interval_min": 30,
         "guild_interval_min": 60,
         "event_interval_min": 30,
+        "dry_run_probe_interval_min": 60,
     },
     "app_routines_keys": {
         "auto_sync_history",
         "auto_claim_daily",
         "auto_claim_guild",
         "auto_claim_event",
+        "auto_dry_run_probe",
         "history_interval_min",
         "daily_interval_min",
         "guild_interval_min",
         "event_interval_min",
+        "dry_run_probe_interval_min",
     },
 }
 
@@ -169,10 +181,12 @@ _MIN_INTERVAL_CFG = {
         "auto_claim_daily": True,
         "auto_claim_guild": True,
         "auto_claim_event": True,
+        "auto_dry_run_probe": True,
         "history_interval_min": 5,
         "daily_interval_min": 5,
         "guild_interval_min": 5,
         "event_interval_min": 5,
+        "dry_run_probe_interval_min": 5,
     }
 }
 
