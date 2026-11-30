@@ -82,7 +82,7 @@ class RoutineSchedulerMixin:
             else "setup_test_active" if refusal == "setup_test_active"
             else "routine_active" if refusal == "routine_active"
             else "scan_running" if refusal == "scan_running"
-            else None
+            else refusal  # a reason without a branch here still refuses
         )
         if reason is None:
             if via is None:
@@ -173,8 +173,14 @@ class RoutineSchedulerMixin:
     ) -> dict[str, Any]:
         """`allow_paused_run`: the user opted in to scanning while Home shows RESUME (run left via Go Home)."""
         with self._lock:
-            if require_running and owners.screen_free(self._owner_snapshot(), "scan") == "harvesting_off":
+            snap = self._owner_snapshot()
+            if not require_running:
+                snap = dataclasses.replace(snap, running=True)
+            refusal = owners.screen_free(snap, "scan")
+            if refusal == "harvesting_off":
                 raise RuntimeError("Turn Gem Harvesting ON before starting an inventory scan")
+            if refusal is not None:
+                raise RuntimeError(f"Cannot start an inventory scan now ({refusal})")
             validate_scan_scope(scope)
             frame = self._fresh_frame()
             if frame is not None and detectors.menu_toggle_visible(frame):
@@ -215,8 +221,7 @@ class RoutineSchedulerMixin:
                 raise ValueError("action must be 'start', 'surrender', or 'cancel'")
             # Validate max_wave & profile_id BEFORE mutating any profile or state
             self._setup_tester.validate_max_wave(max_wave)
-            battle_live = self._effective_battle_live()
-            snap = self._owner_snapshot(battle_live=battle_live)
+            snap = self._owner_snapshot()
             if not require_running:
                 snap = dataclasses.replace(snap, running=True)
             refusal = owners.screen_free(snap, "setup_test")
@@ -225,6 +230,9 @@ class RoutineSchedulerMixin:
             if refusal == "routine_active":
                 raise RuntimeError("Cannot start a setup test while a Battle Menu routine is active")
             # a "tournament" refusal is raised by the Setup Test itself, with its own wave guard
+            if refusal not in (None, "tournament"):
+                raise RuntimeError(f"Cannot start a setup test now ({refusal})")
+            battle_live = self._effective_battle_live()
             if action == "surrender":
                 return self._setup_tester.start_surrender(
                     battle_live=battle_live,

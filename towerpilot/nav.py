@@ -290,9 +290,7 @@ class MenuNavigator:
             self.tier_stall_count = 0
             self._tier_steps_taken = 0
         if clear_hold:
-            self.hold_reason = None
-            self._last_hold_reason = None
-            self._last_hold_profile = None
+            self.clear_hold(profile=True)
         self.step_failures = 0
         self.pending_action = None
         self._expected_next = self._expected_from = self._expected_target = None
@@ -651,7 +649,7 @@ class MenuNavigator:
             if not ok or res is None:
                 return False
             self.runs_restarted += 1
-            self.hold_reason = self._last_hold_reason = None
+            self.clear_hold()
             self.nav_state = "tapped RETRY"
             self._clear_queued_after_battle(profile_store, eff_pid)
             on_battle_started_fn(exact=True, tier=self.current_tier, kind="end_stats_retry")
@@ -670,7 +668,7 @@ class MenuNavigator:
                 return False
             if scr is not None and scr.facts.get("tier") is not None:
                 self.current_tier = scr.facts["tier"]
-            self.hold_reason = self._last_hold_reason = None
+            self.clear_hold()
             self.nav_state = "tapped RESUME"
             on_battle_started_fn(exact=False, tier=self.current_tier, kind="home_resume")
             self._ctx.log(
@@ -737,7 +735,7 @@ class MenuNavigator:
                 event="profile_switched", profile_id=run_pid, profile_name=name, previous_profile_id=eff_pid,
             )
         self.runs_restarted += 1
-        self.hold_reason = self._last_hold_reason = None
+        self.clear_hold()
         self.nav_state = "tapped BATTLE"
         on_battle_started_fn(exact=True, tier=self.current_tier, kind="home_battle")
         self._ctx.log(
@@ -858,7 +856,8 @@ class MenuNavigator:
                 return False
 
         if not (_flow_any_enabled(flow_cfg) or must_go_home):
-            self.pending_action = self.hold_reason = self._last_hold_reason = None
+            self.pending_action = None
+            self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self.nav_state = NAV_STATE_OFF
             if now - self.last_scan >= self._ctx.scan_interval_sec:
@@ -937,7 +936,7 @@ class MenuNavigator:
 
         # Priority 1: Crash RESUME overrides holds; when auto_resume is OFF, never tap Home controls over a crashed run!
         if auto_resume and screen.name == "home" and "resume" in screen.targets:
-            self.hold_reason = self._last_hold_reason = None
+            self.clear_hold()
             return self._schedule_or_execute(
                 action_key="home_resume", target=screen.targets["resume"], now=now,
                 status_prefix="tapping RESUME", detect_event="home_resume_detected",
@@ -991,7 +990,7 @@ class MenuNavigator:
                     current_prof, next_prof, hold_reason=eff_hold, presets_verified=p_ok, tier_verified=t_ok,
                     queue_pending=queue_pending,
                 ):
-                    self.hold_reason = self._last_hold_reason = None
+                    self.clear_hold()
                     return self._schedule_or_execute(
                         action_key="end_stats_retry", target=screen.targets["retry"], now=now,
                         status_prefix="tapping RETRY", detect_event="end_stats_retry_detected",
@@ -1050,7 +1049,7 @@ class MenuNavigator:
         )
         action = goal["action"]
         if action != "enter_tournament" and self.hold_reason == HoldReason.TOURNAMENT_CAPTURE_NEEDED:
-            self.hold_reason = self._last_hold_reason = None
+            self.clear_hold()
             self._tournament_notified = False
         if action == "hold":
             self._set_hold(str(goal.get("reason") or HoldReason.HOLD), rules, detected_tier=self.current_tier)
@@ -1128,7 +1127,7 @@ class MenuNavigator:
                 return False
 
         if action == "start_battle" and "battle" in screen.targets:
-            self.hold_reason = self._last_hold_reason = None
+            self.clear_hold()
             return self._schedule_or_execute(
                 action_key="home_battle", target=screen.targets["battle"], now=now,
                 status_prefix="tapping BATTLE", detect_event="home_battle_detected",

@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, owners, run_rules
+from towerpilot import detectors, run_rules
 from towerpilot.battle_menu import BattleHistoryStore, BattleMenuRoutine
 from towerpilot.capture import FrameSource
 from towerpilot.input import Tapper
@@ -45,9 +45,6 @@ _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
-# step_once offers the screen to its owners in this order; it mirrors owners.OWNER_ORDER (setup_test, routine, scanner, navigator).
-_TICK_METHODS = ("_tick_setup_test", "_tick_routine", "_tick_scanner", "_tick_navigator")
-assert tuple(m.removeprefix("_tick_") for m in _TICK_METHODS) == owners.OWNER_ORDER
 
 
 class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):

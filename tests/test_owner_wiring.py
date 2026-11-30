@@ -44,10 +44,54 @@ def _spy_steps(col, monkeypatch, consumes: str | None):
     return calls
 
 
-def test_tick_methods_are_declared_once_in_owner_order():
-    assert tuple(m.removeprefix("_tick_") for m in collector_mod._TICK_METHODS) == OWNER_ORDER
-    for method in collector_mod._TICK_METHODS:
-        assert callable(getattr(collector_mod.GemCollector, method))
+def test_step_once_offers_the_tick_to_owners_in_owner_order(monkeypatch):
+    record_adb_taps(monkeypatch)
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    seen: list[str] = []
+    for name in OWNER_ORDER:
+        monkeypatch.setattr(col, f"_tick_{name}", lambda frame, now, n=name: seen.append(n) or False)
+    col.step_once()
+    assert tuple(seen) == OWNER_ORDER
+
+
+def test_every_manual_routine_refusal_has_a_message():
+    from towerpilot.runtime import routine_scheduler
+
+    for _fact, _refuses, reason in owners.ADMISSION_CHECKS["manual_routine"]:
+        assert reason in routine_scheduler._ROUTINE_REFUSALS
+
+
+def test_an_owner_refusal_without_a_named_branch_still_refuses_a_manual_routine(monkeypatch):
+    from towerpilot.runtime import routine_scheduler
+
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    monkeypatch.setattr(owners, "screen_free", lambda snap, request: "nav_owns_screen")
+    monkeypatch.setitem(routine_scheduler._ROUTINE_REFUSALS, "nav_owns_screen", "The navigator owns the screen")
+    dec = col._routine_decision("daily_quests", True)
+    assert dec["available"] is False
+    assert dec["reason"] == "nav_owns_screen"
+
+
+def test_any_owner_refusal_refuses_a_scan(monkeypatch):
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    monkeypatch.setattr(owners, "screen_free", lambda snap, request: "scan_queued")
+    with pytest.raises(RuntimeError):
+        col.request_scan()
+
+
+def test_setup_test_refusals_come_before_the_battle_preview_read(monkeypatch):
+    col, _ = make_collector(frame=blank_frame())
+    col.running = False
+
+    def broken_preview():
+        raise RuntimeError("preview read failed")
+
+    monkeypatch.setattr(col, "_effective_battle_live", broken_preview)
+    with pytest.raises(RuntimeError, match="Turn Gem Harvesting ON"):
+        col.request_setup_test()
 
 
 @pytest.mark.parametrize("higher,lower", list(itertools.combinations(OWNER_ORDER, 2)))
