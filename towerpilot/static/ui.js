@@ -1,0 +1,136 @@
+// Shared dashboard primitives. Each emits the markup and class names the legacy app.js helpers produce; text is
+// always rendered as text nodes.
+import { h } from "preact";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import htm from "htm";
+import { toast, showToast } from "./store.js";
+
+export const html = htm.bind(h);
+
+// ---- formatters (verbatim from app.js) -------------------------------------------------------------------------
+
+export function fmtDuration(sec) {
+  if (sec === null || sec === undefined || !Number.isFinite(Number(sec))) return "";
+  const s = Math.max(0, Math.round(Number(sec)));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(r).padStart(2, "0")}s`;
+  return `${r}s`;
+}
+
+// Routine chips: compact countdowns ("45s", "12m", "23h59m").
+export function fmtCountdown(sec) {
+  return fmtDuration(sec).replace(/^(\d+m) \d+s$/, "$1").replace(/^(\d+h) /, "$1");
+}
+
+export function fmtTime(ts) {
+  if (ts === null || ts === undefined) return "--:--:--";
+  if (typeof ts === "string" && ts.includes("T")) {
+    const parsed = Date.parse(ts);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toTimeString().slice(0, 8);
+    }
+  }
+  if (!Number.isFinite(Number(ts))) return "--:--:--";
+  return new Date(Number(ts) * 1000).toTimeString().slice(0, 8);
+}
+
+// Ledger rows carry the day: runs last ~10h, so a bare clock time is ambiguous
+export function fmtRunWhen(ts) {
+  let ms = NaN;
+  if (typeof ts === "string" && ts.includes("T")) ms = Date.parse(ts);
+  else if (Number.isFinite(Number(ts))) ms = Number(ts) * 1000;
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const day = d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `${day} ${d.toTimeString().slice(0, 5)}`;
+}
+
+export function fmtInt(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
+  return Math.round(Number(val)).toLocaleString();
+}
+
+export function fmtRate(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
+  const n = Number(val);
+  if (n <= 0) return "0";
+  return n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(1);
+}
+
+// ---- components ------------------------------------------------------------------------------------------------
+
+// setPill: <span class="pill [tone]"><span class="dot"></span>text</span>
+export function Pill({ text, tone, ...rest }) {
+  return html`<span ...${rest} class=${"pill" + (tone ? " " + tone : "")}><span class="dot"></span>${text}</span>`;
+}
+
+// setToggle: ON/OFF text, "toggle-btn <variant>[ on]", aria-pressed. variant: flow | ad | floating | amber
+export function ToggleBtn({ on, variant, ...rest }) {
+  return html`<button type="button" ...${rest} class=${`toggle-btn ${variant}` + (on ? " on" : "")} aria-pressed=${String(Boolean(on))}>${on ? "ON" : "OFF"}</button>`;
+}
+
+// "mini-btn [tone]" button (tone: amber | cyan | green); className adds extra classes after the tone
+export function MiniBtn({ tone, className, children, ...rest }) {
+  const cls = ["mini-btn", tone, className].filter(Boolean).join(" ");
+  return html`<button type="button" ...${rest} class=${cls}>${children}</button>`;
+}
+
+// makeProfileBadge: <span class="pill [tone]" title=text>text</span>
+export function Chip({ text, tone, ...rest }) {
+  return html`<span ...${rest} class=${"pill" + (tone ? ` ${tone}` : "")} title=${text}>${text}</span>`;
+}
+
+// showToast: #toast, "toast show[ error]", hidden again after 1600 ms (2800 ms for an error). The last message and
+// the error class stay after it hides, like the legacy element.
+export function Toast() {
+  const t = toast.value;
+  const [shown, setShown] = useState(false);
+  const seq = t ? t.seq : 0;
+  useLayoutEffect(() => {
+    if (!seq) return undefined;
+    setShown(true);
+    const timer = setTimeout(() => setShown(false), t.isError ? 2800 : 1600);
+    return () => clearTimeout(timer);
+  }, [seq]);
+  const cls = "toast" + (shown ? " show" : "") + (t && t.isError ? " error" : "");
+  return html`<div id="toast" class=${cls} role="status" aria-live="polite">${t ? t.message : ""}</div>`;
+}
+
+// bindCommitInput / bindTimerInput: commits on change (Enter blurs the field, which fires change). A focused field is
+// not overwritten by new props. With min/max (integers) or valid(), an invalid value toasts invalidMessage, sends
+// nothing and puts the current value back. parse defaults to parseInt(raw, 10); pass parse={Number} for decimals.
+export function CommitInput({ value, onCommit, onInput, parse, valid, min, max, invalidMessage, ...rest }) {
+  const ref = useRef(null);
+  const text = value === null || value === undefined ? "" : String(value);
+  const restore = () => {
+    if (ref.current) ref.current.value = text;
+  };
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && document.activeElement !== el && el.value !== text) el.value = text;
+  });
+  const isValid = (val) => {
+    if (valid) return valid(val);
+    if (min === undefined && max === undefined) return true;
+    return Number.isInteger(val) && (min === undefined || val >= min) && (max === undefined || val <= max);
+  };
+  const commit = (e) => {
+    const val = (parse || ((raw) => parseInt(raw, 10)))(e.currentTarget.value);
+    if (!isValid(val)) {
+      if (invalidMessage) showToast(invalidMessage, true);
+      restore();
+      return;
+    }
+    onCommit(val);
+  };
+  const keydown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.currentTarget.blur();
+    }
+  };
+  return html`<input ...${rest} min=${min} max=${max} ref=${ref} onChange=${commit} onInput=${onInput} onKeyDown=${keydown} />`;
+}
