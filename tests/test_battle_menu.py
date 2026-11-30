@@ -1186,10 +1186,13 @@ def test_auto_event_missions_toggle_persists_and_runs_on_schedule(tmp_path: Path
         app.extensions["towerpilot"]["shutdown"]()
 
 
-def _reward_reveal_routine(tmp_path: Path, full_frame_lines, taps: list):
+def _reward_reveal_routine(tmp_path: Path, full_frame_lines, taps: list, *, header_lines=(), height: int = 2560):
     def lines_fn(imgs):
-        # Full frame: the reveal's text; header and return-bar crops: nothing (the reveal has neither)
-        return [list(full_frame_lines) if imgs[0].shape[0] == 2560 else []]
+        # Full frame: the reveal's text; the header crop: `header_lines`; the return-bar crop: nothing
+        img_h = imgs[0].shape[0]
+        if img_h == height:
+            return [list(full_frame_lines)]
+        return [list(header_lines) if img_h == round(140 * height / 2560) else []]
 
     routine = battle_menu.BattleMenuRoutine(
         grab_verified_frame=lambda: (np.zeros((2560, 1080, 3), dtype=np.uint8), None),
@@ -1236,3 +1239,37 @@ def test_reward_reveal_with_spend_text_is_not_tapped(tmp_path: Path, monkeypatch
 
     assert taps == []
     assert routine.active is False
+
+
+def test_reward_reveal_with_spend_text_is_not_tapped_even_with_a_reward_header(tmp_path: Path, monkeypatch):
+    # A matching reveal with spend text must not fall back to the fixed dismiss point
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(
+        tmp_path, [*_REVEAL_LINES, (2200, 400, "BUY $4.99")], taps, header_lines=[(10, 10, "GUILD REWARDS")]
+    )
+    routine.step(np.zeros((2560, 1080, 3), dtype=np.uint8), 100.0)
+
+    assert taps == []
+    assert routine.active is False
+
+
+@pytest.mark.parametrize("size", [(1080, 2560), (720, 1707), (540, 1280)])
+def test_reward_reveal_skip_point_keeps_jitter_and_drift_off_every_fence(size):
+    from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+
+    w, h = size
+    frame = np.zeros((h, w, 3), dtype=np.uint8)
+    pt = battle_menu.BattleMenuRoutine._reward_reveal_skip_point(frame)
+    assert pt is not None
+    reach = TAP_JITTER_PX + TAP_DRIFT_PX
+    sx, sy, sw, sh = detectors.scale_rect(battle_menu.REF_REWARD_SKIP_BUTTON, frame.shape)
+    assert sx + reach <= pt[0] <= sx + sw - reach and sy + reach <= pt[1] <= sy + sh - reach
+    for raw in (
+        battle_menu.REF_FORBIDDEN_STORE,
+        battle_menu.REF_FORBIDDEN_EXIT,
+        battle_menu.REF_FORBIDDEN_GUILD_LEAVE,
+        battle_menu.REF_FORBIDDEN_GUILD_STORE,
+    ):
+        fx, fy, fw, fh = detectors.scale_rect(raw, frame.shape)
+        assert not (fx - reach <= pt[0] <= fx + fw + reach and fy - reach <= pt[1] <= fy + fh + reach)

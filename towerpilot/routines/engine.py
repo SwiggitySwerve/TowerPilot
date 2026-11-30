@@ -470,8 +470,16 @@ class BattleMenuRoutine:
         if danger:
             self._abort(danger)
             return False
-        pt = self._reward_reveal_skip_point(frame, self._read_lines(frame))
-        if pt is None:
+        lines = self._read_lines(frame)
+        if self._is_reward_reveal(frame, lines):
+            if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+                self._abort("forbidden or purchase text on a reward reveal — refusing tap")
+                return False
+            pt = self._reward_reveal_skip_point(frame)
+            if pt is None:
+                self._abort("reward reveal SKIP too close to a forbidden zone at this frame size — refusing tap")
+                return False
+        else:
             # Require either verified RETURN TO GAME bar or explicit reward-popup text (never blind on unknown modal)
             bar_text = self._read_return_bar(frame)
             hdr = self._read_header(frame)
@@ -500,17 +508,28 @@ class BattleMenuRoutine:
             is not None
         )
 
-    def _reward_reveal_skip_point(self, frame: np.ndarray, lines: list[tuple[int, int, str]]) -> tuple[int, int] | None:
-        """An inset point on SKIP when the frame is a chest's multi-item reward reveal (SKIP read in its button, NEXT below)."""
+    @staticmethod
+    def _is_reward_reveal(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:
+        """A chest's multi-item reward reveal: SKIP read inside its button and NEXT read below it."""
         rect = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
-        x, y, w, h = rect
-        skip = any(t.strip().upper() == "SKIP" and x <= lx <= x + w and y <= ly <= y + h for ly, lx, t in lines)
-        below = any(t.strip().upper() == "NEXT" and ly > y + h for ly, _lx, t in lines)
-        if not (skip and below):
+        skip = any(t.strip().upper() == "SKIP" and _pt_in_rect((lx, ly), rect) for ly, lx, t in lines)
+        below = any(t.strip().upper() == "NEXT" and ly > rect[1] + rect[3] for ly, _lx, t in lines)
+        return skip and below
+
+    @staticmethod
+    def _reward_reveal_skip_point(frame: np.ndarray) -> tuple[int, int] | None:
+        """The SKIP button's centre, or None unless every press the tapper can make from it stays on SKIP and off
+        every forbidden zone (jitter and drift move a press up to TAP_JITTER_PX + TAP_DRIFT_PX on each axis)."""
+        x, y, w, h = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
+        cx, cy = x + w // 2, y + h // 2
+        reach = TAP_JITTER_PX + TAP_DRIFT_PX
+        if not (x + reach <= cx <= x + w - reach and y + reach <= cy <= y + h - reach):
             return None
-        if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
-            return None  # not a plain reveal: the unidentified-overlay refusal below applies
-        return self._tap_point(rect, 24)  # 24 px keeps jitter off the Guild Store fence just above the button
+        for raw in (REF_FORBIDDEN_STORE, REF_FORBIDDEN_EXIT, REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE):
+            fx, fy, fw, fh = detectors.scale_rect(raw, frame.shape)
+            if fx - reach <= cx <= fx + fw + reach and fy - reach <= cy <= fy + fh + reach:
+                return None
+        return cx, cy
 
     def step(self, frame: np.ndarray, now: float) -> bool:
         """Execute at most one verified step. Returns True while owning the loop."""
