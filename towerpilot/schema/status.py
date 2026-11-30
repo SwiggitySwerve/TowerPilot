@@ -131,6 +131,17 @@ class RoutineAvailability(_Closed):  # GemCollector._routine_decision, keys of _
     message: str | None
 
 
+class RoutineCatalogEntry(_Closed):  # routines.registry.catalog()
+    id: str
+    label: str
+    group: Literal["rewards", "data"]
+    name: str
+    hint: str
+    auto_key: str | None
+    interval_key: str | None
+    has_home_path: bool
+
+
 class Routines(_Closed):  # GemCollector.status "routines"
     auto_sync_history: bool
     auto_claim_daily: bool
@@ -141,6 +152,7 @@ class Routines(_Closed):  # GemCollector.status "routines"
     guild_interval_min: int
     event_interval_min: int
     availability: dict[str, RoutineAvailability]  # keyed by routine task id
+    catalog: list[RoutineCatalogEntry]
 
 
 class BattleMenu(_Closed):  # BattleMenuRoutine.status + GemCollector._attach_history_meta + next_auto_sec

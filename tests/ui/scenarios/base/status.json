@@ -214,6 +214,68 @@
         "via": "battle_menu"
       }
     },
+    "catalog": [
+      {
+        "auto_key": "auto_sync_history",
+        "group": "data",
+        "has_home_path": false,
+        "hint": "Exact timings & Coins/hr",
+        "id": "history",
+        "interval_key": "history_interval_min",
+        "label": "Battle History",
+        "name": "Battle History"
+      },
+      {
+        "auto_key": null,
+        "group": "data",
+        "has_home_path": true,
+        "hint": "Unlocked cards: battle menu read or Home scan",
+        "id": "cards",
+        "interval_key": null,
+        "label": "Cards",
+        "name": "Card Inventory"
+      },
+      {
+        "auto_key": null,
+        "group": "data",
+        "has_home_path": true,
+        "hint": "Unlocked modules: battle menu read or Home scan",
+        "id": "modules",
+        "interval_key": null,
+        "label": "Modules",
+        "name": "Module Inventory"
+      },
+      {
+        "auto_key": "auto_claim_daily",
+        "group": "rewards",
+        "has_home_path": true,
+        "hint": "Claim quests & weekly chests",
+        "id": "daily_quests",
+        "interval_key": "daily_interval_min",
+        "label": "Daily Quests",
+        "name": "Daily Quests"
+      },
+      {
+        "auto_key": "auto_claim_guild",
+        "group": "rewards",
+        "has_home_path": true,
+        "hint": "Claim 100/250/500/750 chests",
+        "id": "guild_rewards",
+        "interval_key": "guild_interval_min",
+        "label": "Guild Rewards",
+        "name": "Guild Rewards"
+      },
+      {
+        "auto_key": "auto_claim_event",
+        "group": "rewards",
+        "has_home_path": true,
+        "hint": "Claim completed event missions",
+        "id": "event_missions",
+        "interval_key": "event_interval_min",
+        "label": "Event Missions",
+        "name": "Event Missions"
+      }
+    ],
     "daily_interval_min": 30,
     "event_interval_min": 30,
     "guild_interval_min": 60,

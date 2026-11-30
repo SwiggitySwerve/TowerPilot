@@ -126,3 +126,17 @@ def test_nav_hold_validates():
     collector.navigator._set_hold("max_runs", collector._rules_cfg())
     st = _validate(collector.status())
     assert st.run_flow.holding is True and st.run_flow.hold_reason == "max_runs"
+
+
+def test_routines_catalog_lists_registry_in_order():
+    from towerpilot.routines import registry
+
+    collector, _ = make_collector()
+    st = _validate(collector.status())
+    assert [e.id for e in st.routines.catalog] == list(registry.task_ids())
+    assert len(st.routines.catalog) == 6
+    for entry in st.routines.catalog:
+        spec = registry.by_id(entry.id)
+        assert entry.label == spec.label
+        assert entry.auto_key == (spec.auto.flag_key if spec.auto else None)
+        assert entry.interval_key == (spec.auto.interval_key if spec.auto else None)
