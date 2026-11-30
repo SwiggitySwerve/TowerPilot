@@ -531,6 +531,8 @@ def test_apply_scan_state_updates_the_scan_signal(running):
 
 def test_opening_loadout_keeps_the_live_scan_over_a_cached_idle_account_scan(running):
     page = running.page
+    # the Loadout panel's tab and sub-tab effects are what replayed the cached scan, so mount the real panel
+    page.evaluate("() => import('/static/panels/loadout.js').then((m) => m.mount(document.getElementById('root')))")
     page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'idle' } }; }")
     running.serve(scan__running=True, scan__phase="cards")
     running.tick()
