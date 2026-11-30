@@ -36,44 +36,86 @@ Safety invariants (CLAUDE.md Rules 2 & 3):
 from __future__ import annotations
 
 import copy
-import json
-import os
-import re
-import tempfile
 import threading
 import time
-from pathlib import Path
 from typing import Any, Callable
 
-import cv2
 import numpy as np
 
-from towerpilot import detectors, loadouts, ocr, run_rules, screens
-from towerpilot.config import ROOT
+from towerpilot import detectors, loadouts, ocr, screens
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines import registry
-
-DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
-
-# Pixel-verified 1080x2560 Battle Side Menu icon rects (x, y, w, h)
-REF_MENU_DAILY = (864, 124, 92, 92)
-REF_MENU_CARDS = (864, 229, 92, 92)
-REF_MENU_MODULES = (969, 334, 92, 92)
-REF_MENU_HISTORY = (864, 544, 92, 92)
-REF_MENU_GUILD = (969, 544, 92, 92)
-REF_MENU_EVENT = (864, 439, 92, 92)  # star icon (Event screen, opens on the Missions tab)
-REF_MENU_CLOSE = (969, 19, 92, 92)
-
-# Bottom "Tap To Return To Game" bar shared across in-battle menu overlays
-REF_RETURN_BAR = screens.REF_BATTLE_RETURN_BAR
-REF_OVERLAY_HEADER = (0, 80, 820, 140)
-REF_REWARD_DISMISS_PT = (540, 2220)
-
-# Strictly forbidden rects (Store, Exit Battle, Guild Leave, Guild Store tab)
-REF_FORBIDDEN_STORE = (850, 0, 114, 120)
-REF_FORBIDDEN_EXIT = (850, 640, 230, 110)
-REF_FORBIDDEN_GUILD_LEAVE = (840, 440, 240, 100)
-REF_FORBIDDEN_GUILD_STORE = (620, 235, 330, 105)
+from towerpilot.routines.daily import (
+    _CHEST_ART_GREY_MIN,
+    _CHEST_CLAIMED_GREEN_MIN,
+    _COMPLETED_RE,
+    _chest_artwork_ratio,
+    _white_lock_ratio,
+    detect_daily_missions_claimables,
+)
+from towerpilot.routines.event import (
+    _EVT_BTN_BORDER_PX,
+    _EVT_BTN_FILL_MAX_BGR,
+    _EVT_BTN_GLOW_HSV,
+    _EVT_BTN_H,
+    _EVT_BTN_MIN_GLOW_COLS,
+    _EVT_BTN_MIN_SOLIDITY,
+    _EVT_BTN_W,
+    _EVT_CLAIM_RE,
+    _EVT_PURCHASE_RE,
+    _EVT_SETTLE_CHECKS,
+    _EVT_STAGE_RE,
+    _EVT_VERIFY_CHECKS,
+    _MAX_EVT_PAGES,
+    _MAX_EVT_TOP_SWIPES,
+    _REF_EVT_BUY_GUARD_PX,
+    _REF_EVT_CLAIM_LX,
+    _REF_EVT_LIST_Y,
+    _REF_EVT_MEDALS_BOX,
+    _REF_EVT_SWIPE_X,
+    detect_event_claim_button,
+    detect_event_mission_claims,
+)
+from towerpilot.routines.geometry import (
+    _TASK_ICON_RECTS,
+    REF_FORBIDDEN_EXIT,
+    REF_FORBIDDEN_GUILD_LEAVE,
+    REF_FORBIDDEN_GUILD_STORE,
+    REF_FORBIDDEN_STORE,
+    REF_MENU_CARDS,
+    REF_MENU_CLOSE,
+    REF_MENU_DAILY,
+    REF_MENU_EVENT,
+    REF_MENU_GUILD,
+    REF_MENU_HISTORY,
+    REF_MENU_MODULES,
+    REF_OVERLAY_HEADER,
+    REF_RETURN_BAR,
+    REF_REWARD_DISMISS_PT,
+    _pt_in_rect,
+)
+from towerpilot.routines.guild import _CONTRIB_RE, _GUILD_CHEST_X_BY_THRESHOLD, detect_guild_claimables
+from towerpilot.routines.history import (
+    _CELLS_RE,
+    _COINS_RE,
+    _CPH_RE,
+    _DATE_RE,
+    _TIER_RE,
+    _WAVE_RE,
+    DEFAULT_HISTORY_PATH,
+    BattleHistoryStore,
+    _date_sort_key,
+    history_entry_key,
+    parse_battle_history_page,
+)
+from towerpilot.routines.vision import (
+    _DANGER_OVERLAY_RE,
+    _clean_amount,
+    _estimate_token_center_x,
+    _find_green_claim_buttons,
+    _green_checkmark_ratio,
+    _has_dangerous_overlay_text,
+)
 
 VALID_TASKS = registry.task_ids()
 
@@ -116,677 +158,53 @@ _REF_MOD_BUY_Y = (310, 420)
 _REF_MOD_CLOSE_X_MIN = 680
 _REF_MOD_CLOSE_Y = (130, 900)
 
-_TASK_ICON_RECTS: dict[str, tuple[int, int, int, int]] = {
-    "history": REF_MENU_HISTORY,
-    "cards": REF_MENU_CARDS,
-    "modules": REF_MENU_MODULES,
-    "daily_quests": REF_MENU_DAILY,
-    "guild_rewards": REF_MENU_GUILD,
-    "event_missions": REF_MENU_EVENT,
-}
 if set(_TASK_ICON_RECTS) != set(VALID_TASKS):
     raise RuntimeError(
         "routine registry and _TASK_ICON_RECTS disagree: "
-        f"{sorted(set(VALID_TASKS) ^ set(_TASK_ICON_RECTS))} need an icon rect in battle_menu.py"
+        f"{sorted(set(VALID_TASKS) ^ set(_TASK_ICON_RECTS))} need an icon rect in routines/geometry.py"
     )
 
 _TASK_LABELS: dict[str, str] = registry.labels()
 
-# Event Missions list geometry (1080x2560 reference)
-_REF_EVT_LIST_Y = (380, 2360)       # below the Missions / Event Shop / Bots tab row, above the return bar
-_REF_EVT_CLAIM_LX = (150, 700)      # OCR left edge of a "CLAIM n" button label
-_REF_EVT_MEDALS_BOX = (760, 60, 320, 100)  # top-right medal counter (x, y, w, h)
-_REF_EVT_BUY_GUARD_PX = 200         # never tap within this many px (vertically) of purchase text
-_REF_EVT_SWIPE_X = 540              # scroll lane (same as other menus), left of the $ Event Boost button (x >= 790)
-_MAX_EVT_PAGES = 6
-_MAX_EVT_TOP_SWIPES = 4
-_EVT_CLAIM_RE = screens.EVENT_CLAIM_LABEL_RE  # one definition: the Home-entry tap gate validates the same label
-_EVT_VERIFY_CHECKS = 4   # extra 0.8s re-reads for the animated medal counter to rise after a claim
-_EVT_SETTLE_CHECKS = 5   # max 0.6s waits for the counter to stop moving before the next claim
-_EVT_PURCHASE_RE = re.compile(r"(\$\s*\d|\bEVENT\s+BOOST\b|\bPURCHASE)", re.IGNORECASE)
-_EVT_STAGE_RE = re.compile(r"^\s*\d\s*/\s*\d\s*$")
-
-# Pixel-verified 1080px horizontal chest centers on Guild screen (measured from live_guild.png)
-_GUILD_CHEST_X_BY_THRESHOLD: dict[int, int] = {
-    100: 181,
-    250: 375,
-    500: 695,
-    750: 1015,
-}
-
-_DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
-_TIER_RE = re.compile(r"\bTier\s*[:#-]?\s*([0-9IliOo]{1,2})\s*(\+)?", re.IGNORECASE)
-_WAVE_RE = re.compile(r"\bWave\s*[:#-]?\s*([\d,]{1,7})\b", re.IGNORECASE)
-_COINS_RE = re.compile(r"\bCoins\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
-_CPH_RE = re.compile(r"Coins\s*/\s*Hour\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
-_CELLS_RE = re.compile(r"\bCells\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
-_COMPLETED_RE = re.compile(r"completed\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECASE)
-_CONTRIB_RE = re.compile(r"Total\s+Contribution\s*[:#-]?\s*([\d,]+)", re.IGNORECASE)
-
-_DANGER_OVERLAY_RE = re.compile(
-    r"(\$\s*\d|\bBUY\b|\bSPECIAL\s+OFFER\b|\bLIMITED\s+OFFER\b|\bEVENT\s+BOOST\b|"
-    r"\bGET\s+ANOTHER\s+TICKET\b|\bSHATTER\b|\bMERGE\b|\bSURRENDER\b|\bEXIT\s+BATTLE\b|"
-    r"\bEND\s+ROUND\b|\bREROLL\b|\bLEAVE\s+GUILD\b|\bGAME\s+STATS\b)",
-    re.IGNORECASE,
-)
-
-
-def _clean_amount(raw: str | None) -> str | None:
-    if not raw:
-        return None
-    s = raw.strip().replace(",", "").replace(" ", "")
-    if s in ("O", "o"):
-        return "0"
-    return s
-
-
-def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
-    x, y, w, h = rect
-    return x <= pt[0] <= x + w and y <= pt[1] <= y + h
-
-
-_CHEST_CLAIMED_GREEN_MIN = 0.035  # live claimed Weekly Challenge chests read ~0.15
-# Grey cube outline of a Weekly Challenge chest: live chest boxes read ~0.29, the banner between chests ~0.18,
-# a blank box 0. Calibrated on claimed chests only, so a Home chest claim fails safe (no tap) if unclaimed
-# chests look different; the battle entry still claims them.
-_CHEST_ART_GREY_MIN = 0.22
-
-
-def _chest_artwork_ratio(crop: np.ndarray) -> float:
-    """Fraction of light-grey pixels (the chest's cube outline) inside a chest box."""
-    if crop is None or crop.size == 0:
-        return 0.0
-    grey = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV), (0, 0, 100), (180, 50, 200))
-    return float(np.count_nonzero(grey)) / float(crop.shape[0] * crop.shape[1])
-
-
-def _green_checkmark_ratio(crop: np.ndarray) -> float:
-    """Fraction of bright green pixels (the claimed checkmark icon) inside a chest box."""
-    if crop is None or crop.size == 0:
-        return 0.0
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    green = cv2.inRange(hsv, (40, 100, 120), (88, 255, 255))
-    return float(np.count_nonzero(green)) / float(crop.shape[0] * crop.shape[1])
-
-
-def _white_lock_ratio(crop: np.ndarray) -> float:
-    """Detect the bright white padlock icon centered inside a locked chest box."""
-    if crop is None or crop.size == 0:
-        return 0.0
-    h, w = crop.shape[:2]
-    inner = crop[int(h * 0.28) : int(h * 0.78), int(w * 0.28) : int(w * 0.72)]
-    if inner.size == 0:
-        return 0.0
-    hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
-    white = cv2.inRange(hsv, (0, 0, 215), (180, 45, 255))
-    return float(np.count_nonzero(white)) / float(inner.shape[0] * inner.shape[1])
-
-
-def _date_sort_key(date_str: str | None) -> tuple[int, int, int]:
-    if not date_str:
-        return (0, 0, 0)
-    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})$", date_str.strip())
-    if not m:
-        return (0, 0, 0)
-    mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    if yr < 100:
-        yr += 2000
-    return (yr, mo, dy)
-
 
-def _has_dangerous_overlay_text(text: str) -> bool:
-    if not text:
-        return False
-    return bool(_DANGER_OVERLAY_RE.search(text))
-
-
-def history_entry_key(entry: dict[str, Any]) -> tuple[Any, ...]:
-    """Stable deduplication key for a Battle History row."""
-    return (
-        str(entry.get("date") or ""),
-        entry.get("tier"),
-        bool(entry.get("tournament", False)),
-        entry.get("wave"),
-        str(entry.get("total_coins_raw") or entry.get("coins_raw") or ""),
-    )
-
-
-def parse_battle_history_page(
-    lines: list[tuple[int, int, str]],
-    *,
-    frame_height: int = detectors.REF_H,
-) -> list[dict[str, Any]]:
-    """Parse OCR lines `(y, x, text)` from a BATTLE HISTORY screen into run records.
-
-    Skips partially clipped bottom cards whose metrics row (`Coins:` / `Coins/Hour:`)
-    is missing so incomplete rows never pollute deduplication or ledger reconciliation.
-    """
-    if not lines:
-        return []
-    sy = frame_height / float(detectors.REF_H)
-    row_band = max(45, int(round(135 * sy)))
-    min_y = int(round(230 * sy))
-    max_y = int(round(2390 * sy))
-
-    body = [(y, x, t.strip()) for y, x, t in lines if min_y <= y <= max_y and t and t.strip()]
-    body.sort(key=lambda it: (it[0], it[1]))
-
-    anchors: list[int] = []
-    for y, _x, text in body:
-        if _TIER_RE.search(text) or _WAVE_RE.search(text):
-            if not anchors or (y - anchors[-1]) > int(round(90 * sy)):
-                anchors.append(y)
-
-    entries: list[dict[str, Any]] = []
-    for idx, ay in enumerate(anchors):
-        next_ay = anchors[idx + 1] if idx + 1 < len(anchors) else max_y
-        lo_y = ay - int(round(36 * sy))
-        hi_y = min(ay + row_band, next_ay - int(round(30 * sy)))
-        card_lines = [t for y, _x, t in body if lo_y <= y <= hi_y]
-        joined = " ".join(card_lines)
-
-        m_tier = _TIER_RE.search(joined)
-        m_wave = _WAVE_RE.search(joined)
-        if not m_tier or not m_wave:
-            continue
-
-        m_coins = _COINS_RE.search(joined)
-        m_cph = _CPH_RE.search(joined)
-        # Skip clipped bottom cards that are missing their Coins metrics line
-        if not m_coins and not m_cph:
-            continue
-
-        tier_digits = m_tier.group(1).translate(str.maketrans("IliOo", "11100"))
-        if not tier_digits.isdigit():
-            continue
-        tier = int(tier_digits)
-        tournament = bool(m_tier.group(2))
-        wave = int(m_wave.group(1).replace(",", ""))
-        m_date = _DATE_RE.search(joined)
-        date_str = m_date.group(1) if m_date else None
-
-        m_cells = _CELLS_RE.search(joined)
-
-        coins_raw = _clean_amount(m_coins.group(1)) if m_coins else None
-        cph_raw = _clean_amount(m_cph.group(1)) if m_cph else None
-        cells_raw = _clean_amount(m_cells.group(1)) if m_cells else None
-
-        coins_val = run_rules.parse_coins(coins_raw)
-        cph_val = run_rules.parse_coins(cph_raw)
-        cells_val = run_rules.parse_coins(cells_raw)
-        if coins_val is None and cph_val is None:
-            continue
-
-        duration_sec: float | None = None
-        if coins_val is not None and coins_val > 0 and cph_val is not None and cph_val > 0:
-            dur = (coins_val / cph_val) * 3600.0
-            if 10.0 <= dur <= 72.0 * 3600.0:
-                duration_sec = round(dur, 1)
-
-        entries.append(
-            {
-                "source": "battle_history",
-                "date": date_str,
-                "tier": tier,
-                "tournament": tournament,
-                "wave": wave,
-                "total_coins_raw": coins_raw,
-                "total_coins": coins_val,
-                "coins_verified": coins_val is not None,
-                "coins_per_hour": cph_val,
-                "coins_per_hour_fmt": cph_raw or (run_rules.format_coins(cph_val) if cph_val else None),
-                "cells_raw": cells_raw,
-                "cells": cells_val,
-                "duration_sec": duration_sec,
-                "duration_exact": duration_sec is not None,
-                "profile": "Tournament" if tournament else "",
-            }
-        )
-    return entries
-
-
-def _estimate_token_center_x(
-    lx: int,
-    text: str,
-    match_start: int,
-    match_end: int,
-    *,
-    frame_width: int,
-    sx: float,
-    char_px: float = 20.0,
-) -> int:
-    """Estimate horizontal center of a token inside a potentially merged OCR line."""
-    mid_char = (match_start + match_end) * 0.5
-    est = int(round(lx + mid_char * char_px * sx))
-    return max(int(round(60 * sx)), min(frame_width - int(round(60 * sx)), est))
-
-
-def _find_green_claim_buttons(
-    frame: np.ndarray,
-    *,
-    ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
-) -> list[tuple[int, int, int, int]]:
-    """Locate bright green CLAIM buttons inside Daily Mission cards via HSV contour + tight crop OCR."""
-    h, w = frame.shape[:2]
-    sx, sy = w / float(detectors.REF_W), h / float(detectors.REF_H)
-    bx, by = int(round(40 * sx)), int(round(560 * sy))
-    bw, bh = int(round(820 * sx)), int(round(1720 * sy))
-    band = frame[by : by + bh, bx : bx + bw]
-    if band.size == 0 or int(band.max()) < 40:
-        return []
-
-    hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
-    green = cv2.inRange(hsv, (40, 80, 120), (92, 255, 255))
-    cnts, _ = cv2.findContours(green, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    min_w, max_w = int(round(140 * sx)), int(round(780 * sx))
-    min_h, max_h = int(round(44 * sy)), int(round(140 * sy))
-
-    candidates: list[tuple[int, int, int, int]] = []
-    for c in cnts:
-        x, y, cw, ch = cv2.boundingRect(c)
-        if min_w <= cw <= max_w and min_h <= ch <= max_h:
-            candidates.append((bx + x, by + y, cw, ch))
-    if not candidates:
-        return []
-    candidates.sort(key=lambda r: (r[1], r[0]))
-    crops = [frame[y : y + ch, x : x + cw] for x, y, cw, ch in candidates]
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.0, timeout=2.0))
-    try:
-        texts = reader(crops)
-    except Exception:
-        return []
-    hits: list[tuple[int, int, int, int]] = []
-    for rect, raw in zip(candidates, texts):
-        up = " ".join((raw or "").upper().split())
-        if re.search(r"\bCLAIM\b", up) and not _has_dangerous_overlay_text(up) and "GEM" not in up:
-            hits.append(rect)
-    return hits
-
-
-def detect_daily_missions_claimables(
-    frame: np.ndarray,
-    lines: list[tuple[int, int, str]],
-    *,
-    button_ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
-) -> dict[str, Any]:
-    """Identify safe, zero-spend claim targets on a verified DAILY MISSIONS screen.
-
-    Uses HSV green-button contour + tight crop OCR first (never mis-aims on merged text),
-    with a strict token-offset fallback when a standalone `CLAIM` line is detected
-    inside `x < 860` (far from the x~1030 5-gem reroll button).
-    """
-    h, w = frame.shape[:2]
-    sx, sy = w / float(detectors.REF_W), h / float(detectors.REF_H)
-
-    completed: int | None = None
-    goal: int | None = None
-    for _y, _x, text in lines:
-        m = _COMPLETED_RE.search(text)
-        if m:
-            completed = int(m.group(1))
-            goal = int(m.group(2))
-            break
-
-    # 1. Mission card CLAIM buttons: HSV green contour + tight crop OCR preferred
-    mission_claims = _find_green_claim_buttons(frame, ocr_fn=button_ocr_fn)
-    if not mission_claims:
-        min_card_y = int(round(560 * sy))
-        max_card_y = int(round(2280 * sy))
-        max_safe_x = int(round(860 * sx))
-        for ly, lx, text in lines:
-            if not (min_card_y <= ly <= max_card_y and lx <= max_safe_x):
-                continue
-            up = " ".join(text.upper().split())
-            if _has_dangerous_overlay_text(up) or "GEM" in up:
-                continue
-            m_claim = re.search(r"\bCLAIM\b", up)
-            if not m_claim:
-                continue
-            # Aim at the CLAIM token position (never at a merged description prefix)
-            cx = _estimate_token_center_x(lx, up, m_claim.start(), m_claim.end(), frame_width=w, sx=sx, char_px=18.0)
-            rw = int(round(200 * sx))
-            rh = int(round(70 * sy))
-            cx = min(max_safe_x - rw // 2, max(int(round(120 * sx)), cx))
-            cy = ly + int(round(14 * sy))
-            mission_claims.append((cx - rw // 2, cy - rh // 2, rw, rh))
-
-    # 2. Weekly Challenge milestone chests (numbers 5..35 along y ~ 390..500)
-    chest_claims: list[tuple[int, tuple[int, int, int, int]]] = []
-    if completed is not None and completed >= 5:
-        num_y_lo, num_y_hi = int(round(390 * sy)), int(round(500 * sy))
-        chest_w = int(round(120 * sx))
-        chest_h = int(round(120 * sy))
-        seen_milestones: set[int] = set()
-        # Collect (ms, ly, cx) for every visible milestone token; spread merged lines across 5 fixed slots
-        raw_hits: list[tuple[int, int, int]] = []
-        for ly, lx, text in lines:
-            if not (num_y_lo <= ly <= num_y_hi):
-                continue
-            matches = list(re.finditer(r"\b(5|10|15|20|25|30|35)\b", text))
-            if len(matches) == 1:
-                m = matches[0]
-                cx = max(chest_w // 2, min(w - chest_w // 2, lx + int(round(22 * sx))))
-                raw_hits.append((int(m.group(1)), ly, cx))
-            elif len(matches) > 1:
-                # Merged OCR line (e.g. "15 20 25 30 35"): map each match proportionally across chest pitch (~185px)
-                step_x = int(round(185 * sx))
-                base_x = max(chest_w // 2, lx + int(round(22 * sx)))
-                for idx, m in enumerate(matches):
-                    cx = min(w - chest_w // 2, base_x + idx * step_x)
-                    raw_hits.append((int(m.group(1)), ly, cx))
-
-        for ms, ly, cx in raw_hits:
-            if ms > completed or ms in seen_milestones:
-                continue
-            seen_milestones.add(ms)
-            cy = max(chest_h // 2, ly - int(round(78 * sy)))
-            rect = (cx - chest_w // 2, cy - chest_h // 2, chest_w, chest_h)
-            crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
-            if _green_checkmark_ratio(crop) >= _CHEST_CLAIMED_GREEN_MIN:
-                continue
-            if _white_lock_ratio(crop) >= 0.14:
-                continue
-            chest_claims.append((ms, rect))
-
-    return {
-        "completed": completed,
-        "goal": goal,
-        "mission_claims": mission_claims,
-        "chest_claims": chest_claims,
-    }
-
-
-def detect_event_mission_claims(
-    lines: list[tuple[int, int, str]],
-    frame_shape: tuple[int, ...],
-) -> dict[str, Any]:
-    """Read an Event screen Missions tab from full-frame OCR lines `(y, x, text)`.
-
-    Returns the `CLAIM n` button rects (top to bottom), the medal counter, and where the
-    list is: `at_top` (relic track / Event Boost card visible, so no missions hidden above),
-    `completed_seen` (claimed-out cards sort last, so nothing below needs reading) and
-    `end_seen` ("New missions in ..." footer). Claims within `_REF_EVT_BUY_GUARD_PX` of any
-    price / Event Boost text are dropped; mission descriptions such as "Buy 80 cards" are not
-    purchase controls and do not block a claim.
-    """
-    fh, fw = frame_shape[:2]
-    sx, sy = fw / float(detectors.REF_W), fh / float(detectors.REF_H)
-    list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
-    lx_lo, lx_hi = int(round(_REF_EVT_CLAIM_LX[0] * sx)), int(round(_REF_EVT_CLAIM_LX[1] * sx))
-    guard = int(round(_REF_EVT_BUY_GUARD_PX * sy))
-    mx, my, mw, mh = _REF_EVT_MEDALS_BOX
-    m_x0, m_y0, m_y1 = int(round(mx * sx)), int(round(my * sy)), int(round((my + mh) * sy))
-
-    medals: int | None = None
-    purchase_ys: list[int] = []
-    raw_claims: list[tuple[int, int, str]] = []
-    stage_seen = completed_seen = end_seen = at_top = False
-    for ly, lx, text in lines:
-        up = " ".join((text or "").upper().split())
-        if not up:
-            continue
-        if m_y0 <= ly <= m_y1 and lx >= m_x0:
-            m_med = re.search(r"(\d[\d,]*)\s*$", up)
-            if m_med:
-                medals = int(m_med.group(1).replace(",", ""))
-        if _EVT_PURCHASE_RE.search(up):
-            purchase_ys.append(ly)
-        if "RELICS" in up:
-            at_top = True
-        if not (list_lo <= ly <= list_hi):
-            continue
-        if up == "COMPLETED":
-            completed_seen = True
-        elif up.startswith("NEW MISSIONS IN"):
-            end_seen = True
-        elif _EVT_STAGE_RE.match(up):
-            stage_seen = True
-        elif (
-            _EVT_CLAIM_RE.match(up)
-            and lx_lo <= lx <= lx_hi
-            and "$" not in up
-            and "GEM" not in up
-            and not _has_dangerous_overlay_text(up)
-        ):
-            raw_claims.append((ly, lx, up))
-
-    claims: list[tuple[int, int, int, int]] = []
-    claim_labels: list[tuple[int, int, str]] = []  # the OCR line (y, x, text) each claim rect came from
-    rw, rh = int(round(360 * sx)), int(round(60 * sy))
-    cx = int(round(540 * sx))
-    for ly, lx, up in sorted(raw_claims):
-        if any(abs(ly - py) < guard for py in purchase_ys):
-            continue
-        cy = ly + int(round(25 * sy))
-        claims.append((cx - rw // 2, cy - rh // 2, rw, rh))
-        claim_labels.append((ly, lx, up))
-
-    # Mission description lines: safe places to start a scroll drag (a drag that starts on a
-    # progress bar does not scroll the list), and a page signature for stall detection.
-    desc: list[tuple[int, str]] = []
-    for ly, lx, text in lines:
-        up = " ".join((text or "").upper().split())
-        if not (list_lo <= ly <= list_hi) or lx > 120 * sx or len(up) < 8 or "/" in up:
-            continue
-        if up == "COMPLETED" or up.startswith(("CLAIM", "NEW MISSIONS")) or not re.search(r"[A-Z]{3}", up):
-            continue
-        if any(abs(ly - py) < guard for py in purchase_ys):
-            continue
-        desc.append((ly, up))
-    desc.sort()
-
-    return {
-        "claims": claims,
-        "claim_labels": claim_labels,
-        "desc": desc,
-        "medals": medals,
-        "on_missions": stage_seen or completed_seen or bool(raw_claims),
-        "at_top": at_top,
-        "completed_seen": completed_seen,
-        "end_seen": end_seen,
-    }
-
-
-# Event CLAIM button, calibrated on a live 1080x2560 capture: a dark fill (19,6,6) striped with ~(35,7,25) rows,
-# 728x42 at (166,1955) under a label read at (395,1944), inside a white-cored magenta border ~24px out.
-# Mission cards (83,32,33) and the page (45,21,24) are outside the fill's colour range; progress bars share the
-# fill colour but are under 560px wide.
-_EVT_BTN_FILL_MAX_BGR = (45, 12, 30)
-_EVT_BTN_W = (600, 820)
-_EVT_BTN_H = (30, 60)
-_EVT_BTN_BORDER_PX = 24
-_EVT_BTN_MIN_SOLIDITY = 0.85  # live: 0.97 of the bounding box is fill
-# Magenta border glow (live ~(169,39,113) / HSV ~(140,195,130+)) in the bands above and below the fill:
-# live, every fill column has glow in both bands; progress bars have none.
-_EVT_BTN_GLOW_HSV = ((125, 120, 90), (160, 255, 255))
-_EVT_BTN_MIN_GLOW_COLS = 0.6
-
-
-def detect_event_claim_button(
-    frame: np.ndarray, label_box: tuple[int, int, int, int], lane: tuple[int, int, int, int]
-) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]] | None:
-    """The real CLAIM button under a CLAIM label: (button with border, fill), or None when there is no
-    button-sized, solid, magenta-bordered fill region under the label or more than one region meets the label."""
-    fh, fw = frame.shape[:2]
-    sx, sy = fw / float(detectors.REF_W), fh / float(detectors.REF_H)
-    y0 = max(0, lane[1] - int(round(100 * sy)))
-    y1 = min(fh, lane[1] + lane[3] + int(round(100 * sy)))
-    mask = cv2.inRange(frame[y0:y1], (0, 0, 0), _EVT_BTN_FILL_MAX_BGR)
-    # Bridge the label glyphs that cut the fill into pieces
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(round(31 * sx))), max(3, int(round(9 * sy)))))
-    closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-    n, _labels, stats, _ = cv2.connectedComponentsWithStats(closed, connectivity=4)
-    lx, ly, lw, lh = label_box
-    hits = []
-    for i in range(1, n):
-        x, y, w, h, area = (int(v) for v in stats[i])
-        y += y0
-        if x < lx + lw and lx < x + w and y < ly + lh and ly < y + h:
-            hits.append((x, y, w, h, area))
-    if len(hits) != 1:
-        return None
-    x, y, w, h, area = hits[0]
-    if not (_EVT_BTN_W[0] * sx <= w <= _EVT_BTN_W[1] * sx and _EVT_BTN_H[0] * sy <= h <= _EVT_BTN_H[1] * sy):
-        return None
-    if area < _EVT_BTN_MIN_SOLIDITY * w * h:
-        return None  # not a filled rectangle
-    px, py = int(round(_EVT_BTN_BORDER_PX * sx)), int(round(_EVT_BTN_BORDER_PX * sy))
-    glow = cv2.inRange(cv2.cvtColor(frame[max(0, y - py) : y + h + py, x : x + w], cv2.COLOR_BGR2HSV), *_EVT_BTN_GLOW_HSV)
-    top = y - max(0, y - py)
-    for band in (glow[:top], glow[top + h :]):
-        if band.size == 0 or np.count_nonzero(band.any(axis=0)) < _EVT_BTN_MIN_GLOW_COLS * w:
-            return None  # no magenta border above and below
-    bx0, by0 = max(0, x - px), max(0, y - py)
-    bx1, by1 = min(fw, x + w + px), min(fh, y + h + py)
-    return (bx0, by0, bx1 - bx0, by1 - by0), (x, y, w, h)
-
-
-def detect_guild_claimables(
-    frame: np.ndarray,
-    lines: list[tuple[int, int, str]],
-) -> dict[str, Any]:
-    """Identify unlocked, unclaimed weekly Guild contribution chests (100/250/500/750).
-
-    Maps each threshold to its verified horizontal chest slot (immune to merged OCR lines)
-    and strictly excludes the Guild `Leave` button and `Store` tab.
-    """
-    h, w = frame.shape[:2]
-    sx, sy = w / float(detectors.REF_W), h / float(detectors.REF_H)
-
-    total_contribution: int | None = None
-    for _y, _x, text in lines:
-        m = _CONTRIB_RE.search(text)
-        if m:
-            total_contribution = int(m.group(1).replace(",", ""))
-            break
-
-    forbidden_leave = detectors.scale_rect(REF_FORBIDDEN_GUILD_LEAVE, frame.shape)
-    forbidden_store = detectors.scale_rect(REF_FORBIDDEN_GUILD_STORE, frame.shape)
-    chest_claims: list[tuple[int, tuple[int, int, int, int]]] = []
-    if total_contribution is not None and total_contribution >= 100:
-        num_y_lo, num_y_hi = int(round(710 * sy)), int(round(820 * sy))
-        chest_w = int(round(105 * sx))
-        chest_h = int(round(98 * sy))
-        seen_thresholds: set[int] = set()
-        for ly, lx, text in lines:
-            if not (num_y_lo <= ly <= num_y_hi):
-                continue
-            matches = list(re.finditer(r"\b(100|250|500|750)\b", text))
-            for m in matches:
-                thr = int(m.group(1))
-                if thr > total_contribution or thr in seen_thresholds:
-                    continue
-                seen_thresholds.add(thr)
-                # Every matched threshold (100/250/500/750) has a verified horizontal slot
-                cx = int(round(_GUILD_CHEST_X_BY_THRESHOLD[thr] * sx))
-                cx = max(chest_w // 2, min(w - chest_w // 2, cx))
-                cy = max(int(round(650 * sy)), ly - int(round(49 * sy)))
-                rect = (cx - chest_w // 2, cy - chest_h // 2, chest_w, chest_h)
-                center = (rect[0] + rect[2] // 2, rect[1] + rect[3] // 2)
-                if _pt_in_rect(center, forbidden_leave) or _pt_in_rect(center, forbidden_store):
-                    continue
-                crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
-                if _green_checkmark_ratio(crop) >= 0.035:
-                    continue
-                chest_claims.append((thr, rect))
-
-    return {
-        "total_contribution": total_contribution,
-        "chest_claims": chest_claims,
-    }
-
-
-class BattleHistoryStore:
-    """Thread-safe atomic JSON store for authoritative in-game Battle History runs."""
-
-    def __init__(self, path: Path = DEFAULT_HISTORY_PATH) -> None:
-        self._path = path
-        self._lock = threading.RLock()
-
-    @staticmethod
-    def _empty() -> dict[str, Any]:
-        return {"version": 1, "synced_at": None, "runs": []}
-
-    def _read_unlocked(self) -> dict[str, Any]:
-        if not self._path.is_file():
-            return self._empty()
-        try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except Exception:
-            return self._empty()
-        if not isinstance(raw, dict):
-            return self._empty()
-        runs = raw.get("runs")
-        return {
-            "version": 1,
-            "synced_at": raw.get("synced_at"),
-            "runs": list(runs) if isinstance(runs, list) else [],
-        }
-
-    def _write_unlocked(self, data: dict[str, Any]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(data, indent=2, sort_keys=False)
-        fd, tmp = tempfile.mkstemp(prefix=".history_", suffix=".tmp", dir=str(self._path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(payload)
-            os.replace(tmp, self._path)
-        except BaseException:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            raise
-
-    def snapshot(self) -> dict[str, Any]:
-        with self._lock:
-            return copy.deepcopy(self._read_unlocked())
-
-    def merge_runs(self, new_runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
-        """Merge newly scraped Battle History entries, preserving newest-first order."""
-        with self._lock:
-            data = self._read_unlocked()
-            existing: list[dict[str, Any]] = data["runs"]
-            by_key: dict[tuple[Any, ...], dict[str, Any]] = {
-                history_entry_key(r): dict(r) for r in existing
-            }
-            ordered_keys: list[tuple[Any, ...]] = []
-            added = 0
-            updated = 0
-
-            for item in new_runs:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("total_coins") is None and item.get("coins_per_hour") is None:
-                    continue
-                k = history_entry_key(item)
-                if k not in by_key:
-                    added += 1
-                    by_key[k] = dict(item)
-                else:
-                    merged = dict(by_key[k])
-                    changed = False
-                    for fld, val in item.items():
-                        if val is not None and merged.get(fld) != val:
-                            merged[fld] = val
-                            changed = True
-                    if changed:
-                        updated += 1
-                    by_key[k] = merged
-                if k not in ordered_keys:
-                    ordered_keys.append(k)
-
-            for r in existing:
-                k = history_entry_key(r)
-                if k not in ordered_keys:
-                    ordered_keys.append(k)
-
-            merged_list = [by_key[k] for k in ordered_keys]
-            merged_list.sort(key=lambda r: _date_sort_key(r.get("date")), reverse=True)
-            data["runs"] = merged_list[:100]
-            data["synced_at"] = round(synced_at if synced_at is not None else time.time(), 3)
-            self._write_unlocked(data)
-            return {"added": added, "updated": updated, "total": len(data["runs"])}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 class BattleMenuRoutine:
