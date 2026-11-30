@@ -249,6 +249,7 @@ def test_status_routines_scalar_defaults():
     scalars = {k: v for k, v in routines.items() if k not in ("availability", "catalog", "claim_queue")}
     assert scalars == EXPECTED["status_routines_scalars"]
     assert "availability" in routines
+    assert routines["claim_queue"] == []
 
 
 def test_config_and_app_routine_keys():
