@@ -22,13 +22,13 @@ import numpy as np
 from towerpilot import adb, detectors, run_rules, screens
 from towerpilot.battle_menu import (
     HOME_ENTRY_TASKS,
-    VALID_TASKS as BATTLE_MENU_TASKS,
     BattleHistoryStore,
     BattleMenuRoutine,
 )
 from towerpilot.capture import CaptureError, FrameSource
 from towerpilot.input import TAP_JITTER_PX, TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
+from towerpilot.routines import registry as routine_registry
 from towerpilot.nav import MenuNavigator, VerifiedTapContext, run_outlook
 from towerpilot.profiles import (
     ProfileStore, done_reason, presets_match, preview_next, should_direct_retry, tier_matches,
@@ -74,11 +74,7 @@ _OFF_BATTLE_SCREENS = frozenset({"home", "cards", "modules"})  # nav screens tha
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
 # run (end round / pause / surrender) to reach another context. Event and Guild open from the Home
 # rail and Daily Quests from the Home MISSIONS n/8 button ("home_menu"); History is not mapped yet.
-_HOME_PATHS: dict[str, str] = {"cards": "scan", "modules": "scan", **{t: "home_menu" for t in HOME_ENTRY_TASKS}}
-ROUTINE_PATHS: dict[str, dict[str, str]] = {
-    task: {"battle": "battle_menu", **({"home": _HOME_PATHS[task]} if task in _HOME_PATHS else {})}
-    for task in BATTLE_MENU_TASKS
-}
+ROUTINE_PATHS: dict[str, dict[str, str]] = routine_registry.routine_paths()
 
 _ROUTINE_REFUSALS: dict[str, str] = {
     "harvesting_off": "Turn Gem Harvesting ON before running a routine",
@@ -299,10 +295,7 @@ class GemCollector:
             stop_event=self._stop_event,
         )
         self._auto_routine_next_at: dict[str, float] = {
-            "history": now_mono + 60.0,
-            "daily_quests": now_mono + 90.0,
-            "guild_rewards": now_mono + 120.0,
-            "event_missions": now_mono + 150.0,
+            task: now_mono + delay for task, delay in routine_registry.first_delays().items()
         }
         self._home_auto_check_at: float = 0.0
         self._avail_home: bool = False
@@ -344,15 +337,11 @@ class GemCollector:
             now_mono = time.monotonic()
             rcfg = self._routines_cfg()
             next_auto: dict[str, float | None] = {}
-            for key, task in (
-                ("auto_sync_history", "history"),
-                ("auto_claim_daily", "daily_quests"),
-                ("auto_claim_guild", "guild_rewards"),
-                ("auto_claim_event", "event_missions"),
-            ):
+            for spec in routine_registry.auto_specs():
+                key, task = spec.auto.flag_key, spec.id
                 runs_here = self.battle_live or task in HOME_ENTRY_TASKS  # Event / Guild also run from Home
                 if self.running and runs_here and bool(rcfg.get(key, False)):
-                    due = self._auto_routine_next_at.get(task, now_mono)
+                    due = self._auto_routine_next_at[task]
                     next_auto[task] = max(0.0, round(due - now_mono, 1))
                 else:
                     next_auto[task] = None
@@ -428,7 +417,7 @@ class GemCollector:
             reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
         message = None
         if reason is not None:
-            message = _ROUTINE_REFUSALS[reason].format(label=task.replace("_", " ").title())
+            message = _ROUTINE_REFUSALS[reason].format(label=routine_registry.by_id(task).refusal_label)
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
 
     @staticmethod
@@ -472,7 +461,7 @@ class GemCollector:
             on_hud = frame is not None and detectors.menu_toggle_visible(frame)
             # The same Home decision as status, made fresh on this frame before any input
             dec = {"task": task, **self._routine_decision(task, on_hud, lambda: frame is not None and self._home_confirmed(frame))}
-            label = task.replace("_", " ").title()
+            label = routine_registry.by_id(task).refusal_label
             if dec["reason"] is not None:
                 return {**dec, "outcome": "refused"}
             if dec["via"] == "battle_menu":
@@ -716,12 +705,8 @@ class GemCollector:
             now = time.monotonic()
 
             new_routines = cfg.get("routines") or {}
-            for key, task in (
-                ("auto_sync_history", "history"),
-                ("auto_claim_daily", "daily_quests"),
-                ("auto_claim_guild", "guild_rewards"),
-                ("auto_claim_event", "event_missions"),
-            ):
+            for spec in routine_registry.auto_specs():
+                key, task = spec.auto.flag_key, spec.id
                 if new_routines.get(key) and not old_routines.get(key):
                     self._auto_routine_next_at[task] = now + 2.0
 
@@ -1391,11 +1376,13 @@ class GemCollector:
     def _auto_schedule(self) -> tuple[tuple[str, bool, float], ...]:
         """(task, auto enabled, interval sec) in priority order; shared by the battle and Home auto steps."""
         rcfg = self._routines_cfg()
-        return (
-            ("history", bool(rcfg.get("auto_sync_history", False)), max(5, int(rcfg.get("history_interval_min", 60) or 60)) * 60.0),
-            ("daily_quests", bool(rcfg.get("auto_claim_daily", False)), max(5, int(rcfg.get("daily_interval_min", 30) or 30)) * 60.0),
-            ("guild_rewards", bool(rcfg.get("auto_claim_guild", False)), max(5, int(rcfg.get("guild_interval_min", 60) or 60)) * 60.0),
-            ("event_missions", bool(rcfg.get("auto_claim_event", False)), max(5, int(rcfg.get("event_interval_min", 30) or 30)) * 60.0),
+        return tuple(
+            (
+                spec.id,
+                bool(rcfg.get(spec.auto.flag_key, False)),
+                max(5, int(rcfg.get(spec.auto.interval_key, spec.auto.default_interval_min) or spec.auto.default_interval_min)) * 60.0,
+            )
+            for spec in routine_registry.auto_specs()
         )
 
     def _step_home_auto_routines(self, frame: np.ndarray, now: float) -> None:
@@ -1438,7 +1425,7 @@ class GemCollector:
         for task, enabled, interval_sec in self._auto_schedule():
             if not enabled or (entry == "home" and task not in HOME_ENTRY_TASKS):
                 continue
-            if now < self._auto_routine_next_at.get(task, 0.0):
+            if now < self._auto_routine_next_at[task]:
                 continue
             if admit is not None and not admit():
                 return  # stays due
@@ -2092,15 +2079,13 @@ class GemCollector:
                 "scan": self._scanner.status(),
                 "setup_test": self._setup_tester.status(),
                 "routines": {
-                    "auto_sync_history": bool(self._routines_cfg().get("auto_sync_history", False)),
-                    "auto_claim_daily": bool(self._routines_cfg().get("auto_claim_daily", False)),
-                    "auto_claim_guild": bool(self._routines_cfg().get("auto_claim_guild", False)),
-                    "auto_claim_event": bool(self._routines_cfg().get("auto_claim_event", False)),
-                    "history_interval_min": int(self._routines_cfg().get("history_interval_min", 60) or 60),
-                    "daily_interval_min": int(self._routines_cfg().get("daily_interval_min", 30) or 30),
-                    "guild_interval_min": int(self._routines_cfg().get("guild_interval_min", 60) or 60),
-                    "event_interval_min": int(self._routines_cfg().get("event_interval_min", 30) or 30),
+                    **{spec.auto.flag_key: bool(self._routines_cfg().get(spec.auto.flag_key, False)) for spec in routine_registry.auto_specs()},
+                    **{
+                        spec.auto.interval_key: int(self._routines_cfg().get(spec.auto.interval_key, spec.auto.default_interval_min) or spec.auto.default_interval_min)
+                        for spec in routine_registry.auto_specs()
+                    },
                     "availability": availability,
+                    "catalog": routine_registry.catalog(),
                 },
                 "battle_menu": self.battle_menu_status(),
                 "run_outlook": run_outlook(
