@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8620
 LOG_PATH = ROOT / "logs" / "launcher.log"
+LOCK_DIR = ROOT / "logs"
 TITLE = "Tower Pilot"
 STALL_NOTIFY_SEC = 600.0
 STALL_CHECK_SEC = 15.0
@@ -52,6 +53,29 @@ def redirect_output(force: bool = False, log_path: Path | None = None) -> TextIO
     sys.stderr = stream
     print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} launcher start", flush=True)
     return stream
+
+
+_INSTANCE_LOCK: TextIO | None = None
+
+
+def acquire_instance_lock(port: int) -> TextIO | None:
+    """Lock this port's tray for the life of the process; None if another tray holds it.
+
+    The HTTP probe alone races: a launch that fires while a restarted tray is not
+    answering yet sees no server, and on Windows its bind on the same port succeeds,
+    so two collectors would run. Windows drops the lock when the holder exits.
+    """
+    import msvcrt
+
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    handle = open(LOCK_DIR / f"tray-{port}.lock", "a+")
+    try:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        handle.close()
+        return None
+    return handle
 
 
 def serving(port: int, host: str = DEFAULT_HOST, timeout: float = 1.0) -> bool:
@@ -348,6 +372,15 @@ def main(
     stream = redirect_output(force=args.background)
     if stream is not None or args.background:
         logging.getLogger("werkzeug").setLevel(logging.WARNING)
+
+    global _INSTANCE_LOCK
+    lock = acquire_instance_lock(args.port)
+    if lock is None:
+        print(f"Another Tower Pilot tray holds port {args.port}; not starting a second one.", flush=True)
+        if not args.background and wait_until_ready(args.port, host=args.host):
+            open_dashboard(args.port, args.host)
+        return 0
+    _INSTANCE_LOCK = lock
 
     if serving(args.port, host=args.host, timeout=0.5):
         if args.background:

@@ -7,9 +7,19 @@ import types
 from pathlib import Path
 from typing import Any
 
+import pytest
 from PIL import Image
 
 from towerpilot import tray
+
+
+@pytest.fixture(autouse=True)
+def _isolated_instance_lock(monkeypatch, tmp_path):
+    monkeypatch.setattr(tray, "LOCK_DIR", tmp_path)
+    yield
+    if tray._INSTANCE_LOCK is not None:
+        tray._INSTANCE_LOCK.close()
+        tray._INSTANCE_LOCK = None
 
 
 class FakeCollector:
@@ -246,6 +256,43 @@ def test_main_single_instance_background_is_silent(monkeypatch):
     rc = tray.main(["--port", "8777", "--background"], app_factory=lambda: (_ for _ in ()).throw(AssertionError()))
     assert rc == 0
     assert opened == []
+
+
+def test_second_launch_during_first_startup_starts_no_second_collector(monkeypatch):
+    # The scheduled task can fire while a restarted tray is not answering yet, so the
+    # HTTP probe sees nothing; on Windows the second bind on the port also succeeds.
+    monkeypatch.setattr(tray, "redirect_output", lambda force=False: None)
+    monkeypatch.setattr(tray, "serving", lambda port, host=tray.DEFAULT_HOST, timeout=1.0: False)
+    monkeypatch.setattr(tray, "wait_until_ready", lambda port, **kw: True)
+
+    in_tray = threading.Event()
+    release = threading.Event()
+
+    def first_runner(a: Any, **kw: Any) -> int:
+        in_tray.set()
+        release.wait(5)
+        return 0
+
+    first = threading.Thread(
+        target=tray.main,
+        args=(["--port", "8655", "--background"],),
+        kwargs={"app_factory": FakeApp, "tray_runner": first_runner},
+    )
+    first.start()
+    try:
+        assert in_tray.wait(5)
+        second_apps: list[FakeApp] = []
+
+        def second_factory() -> FakeApp:
+            second_apps.append(FakeApp())
+            return second_apps[-1]
+
+        rc = tray.main(["--port", "8655", "--background"], app_factory=second_factory, tray_runner=lambda a, **kw: 0)
+    finally:
+        release.set()
+        first.join(5)
+    assert rc == 0
+    assert second_apps == []
 
 
 def test_tray_menu_callbacks_and_quit(monkeypatch):
