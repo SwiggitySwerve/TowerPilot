@@ -34,6 +34,7 @@ from towerpilot.routines.geometry import (
     REF_OVERLAY_HEADER,
     REF_RETURN_BAR,
     REF_REWARD_DISMISS_PT,
+    REF_REWARD_SKIP_BUTTON,
     _pt_in_rect,
 )
 from towerpilot.routines.history import BattleHistoryStore
@@ -469,25 +470,28 @@ class BattleMenuRoutine:
         if danger:
             self._abort(danger)
             return False
-        # Require either verified RETURN TO GAME bar or explicit reward-popup text (never blind on unknown modal)
-        bar_text = self._read_return_bar(frame)
-        hdr = self._read_header(frame)
-        safe_context = (
-            "RETURN TO GAME" in bar_text
-            or "CONTINUE" in bar_text
-            or "DAILY" in hdr
-            or "MISSION" in hdr
-            or "GUILD" in hdr
-            or "REWARD" in hdr
-            or "CLAIMED" in hdr
-        )
-        if not safe_context:
-            self._abort("unidentified overlay during reward dismiss — refusing blind tap")
-            return False
-        pt = detectors.scale_point(REF_REWARD_DISMISS_PT, frame.shape)
+        pt = self._reward_reveal_skip_point(frame, self._read_lines(frame))
+        if pt is None:
+            # Require either verified RETURN TO GAME bar or explicit reward-popup text (never blind on unknown modal)
+            bar_text = self._read_return_bar(frame)
+            hdr = self._read_header(frame)
+            safe_context = (
+                "RETURN TO GAME" in bar_text
+                or "CONTINUE" in bar_text
+                or "DAILY" in hdr
+                or "MISSION" in hdr
+                or "GUILD" in hdr
+                or "REWARD" in hdr
+                or "CLAIMED" in hdr
+            )
+            if not safe_context:
+                self._abort("unidentified overlay during reward dismiss — refusing blind tap")
+                return False
+            scaled = detectors.scale_point(REF_REWARD_DISMISS_PT, frame.shape)
+            pt = (int(round(scaled[0])), int(round(scaled[1])))
         return (
             self._safe_tap(
-                (int(round(pt[0])), int(round(pt[1]))),
+                pt,
                 frame,
                 reason=reason,
                 input_display=disp,
@@ -495,6 +499,18 @@ class BattleMenuRoutine:
             )
             is not None
         )
+
+    def _reward_reveal_skip_point(self, frame: np.ndarray, lines: list[tuple[int, int, str]]) -> tuple[int, int] | None:
+        """An inset point on SKIP when the frame is a chest's multi-item reward reveal (SKIP read in its button, NEXT below)."""
+        rect = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
+        x, y, w, h = rect
+        skip = any(t.strip().upper() == "SKIP" and x <= lx <= x + w and y <= ly <= y + h for ly, lx, t in lines)
+        below = any(t.strip().upper() == "NEXT" and ly > y + h for ly, _lx, t in lines)
+        if not (skip and below):
+            return None
+        if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+            return None  # not a plain reveal: the unidentified-overlay refusal below applies
+        return self._tap_point(rect, 24)  # 24 px keeps jitter off the Guild Store fence just above the button
 
     def step(self, frame: np.ndarray, now: float) -> bool:
         """Execute at most one verified step. Returns True while owning the loop."""

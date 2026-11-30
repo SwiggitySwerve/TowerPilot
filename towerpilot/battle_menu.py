@@ -85,6 +85,7 @@ from towerpilot.routines.geometry import (
     REF_OVERLAY_HEADER,
     REF_RETURN_BAR,
     REF_REWARD_DISMISS_PT,
+    REF_REWARD_SKIP_BUTTON,
     _pt_in_rect,
 )
 from towerpilot.routines.guild import _CONTRIB_RE, _GUILD_CHEST_X_BY_THRESHOLD, detect_guild_claimables

@@ -248,6 +248,8 @@ EXPECTED_GATED_INVENTORY = {
     ("_tap_verified_return_to_game", "_tap_point"): 1,
     ("_tap_verified_return_to_game", "_safe_tap"): 1,
     ("_tap_verified_reward_dismiss", "_safe_tap"): 1,
+    # SKIP on a chest's multi-item reward reveal; the point still goes through the one _safe_tap above
+    ("_reward_reveal_skip_point", "_tap_point"): 1,
     ("step", "_safe_tap"): 3,
     ("step", "_tap_verified_return_to_game"): 1,
     ("_step_open_home_target", "_tap_point"): 1,
@@ -267,7 +269,7 @@ def test_gated_tap_call_inventory():
         {"_safe_tap", "_tap_verified_return_to_game", "_tap_verified_reward_dismiss", "_tap_point"}
     )
     assert inventory == EXPECTED_GATED_INVENTORY
-    assert sum(inventory.values()) == 28
+    assert sum(inventory.values()) == 29
 
 
 # A new routine adds its module's entry here.

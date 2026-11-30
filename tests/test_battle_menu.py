@@ -1184,3 +1184,55 @@ def test_auto_event_missions_toggle_persists_and_runs_on_schedule(tmp_path: Path
     finally:
         collector.running = False
         app.extensions["towerpilot"]["shutdown"]()
+
+
+def _reward_reveal_routine(tmp_path: Path, full_frame_lines, taps: list):
+    def lines_fn(imgs):
+        # Full frame: the reveal's text; header and return-bar crops: nothing (the reveal has neither)
+        return [list(full_frame_lines) if imgs[0].shape[0] == 2560 else []]
+
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (np.zeros((2560, 1080, 3), dtype=np.uint8), None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, f, **kw: taps.append((pt, kw.get("reason", ""))) or {"x": pt[0], "y": pt[1]},
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "a.json"),
+        step_delay_sec=0.0,
+        lines_fn=lines_fn,
+    )
+    routine.start("guild_rewards", battle_live=True)
+    routine.phase = "work"
+    routine._waiting_dismiss = True  # a Guild chest was just tapped
+    return routine
+
+
+_REVEAL_LINES = [(358, 850, "SKIP"), (1439, 289, "150M COINS"), (1945, 451, "NEXT")]
+
+
+def test_guild_chest_reward_reveal_is_skipped_on_its_skip_button(tmp_path: Path, monkeypatch):
+    # Live 2026-11-30: a Guild chest opened a 4-item reveal (SKIP top right, NEXT, 1/4) and the routine aborted on it
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    routine.step(np.zeros((2560, 1080, 3), dtype=np.uint8), 100.0)
+
+    assert routine.active is True
+    assert len(taps) == 1
+    (x, y), reason = taps[0]
+    assert reason == "battle_menu:dismiss_guild_reward"
+    sx, sy, sw, sh = battle_menu.REF_REWARD_SKIP_BUTTON
+    assert sx < x < sx + sw and sy < y < sy + sh
+    gx, gy, gw, gh = battle_menu.REF_FORBIDDEN_GUILD_STORE
+    assert y - 7 > gy + gh  # jitter (5) + drift (2) cannot reach the Guild Store tab fence
+
+
+def test_reward_reveal_with_spend_text_is_not_tapped(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, [*_REVEAL_LINES, (1600, 300, "BUY $4.99")], taps)
+    routine.step(np.zeros((2560, 1080, 3), dtype=np.uint8), 100.0)
+
+    assert taps == []
+    assert routine.active is False
