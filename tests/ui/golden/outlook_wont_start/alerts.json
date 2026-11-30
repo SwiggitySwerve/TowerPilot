@@ -26,32 +26,58 @@
       "tag": "div"
     },
     {
-      "attrs": {
-        "hidden": ""
-      },
+      "attrs": {},
       "children": [
+        {
+          "attrs": {
+            "aria-pressed": "false",
+            "title": "Keep running after each run",
+            "type": "button"
+          },
+          "children": [
+            "OFF"
+          ],
+          "classes": [
+            "flow",
+            "toggle-btn"
+          ],
+          "id": "keepRunningBtn",
+          "tag": "button"
+        },
         {
           "attrs": {},
           "children": [
-            "Holding at Home"
+            "No new battle after this run: Auto Re-Battle is off"
           ],
           "classes": [],
-          "id": "holdBannerText",
+          "id": "runVerdictText",
           "tag": "span"
         },
         {
           "attrs": {
-            "hidden": "",
             "type": "button"
           },
           "children": [
-            "Resume"
+            "Turn on Auto Re-Battle"
           ],
           "classes": [
             "amber",
             "mini-btn"
           ],
-          "id": "resumeHoldBtn",
+          "id": "runVerdictFixBtn",
+          "tag": "button"
+        },
+        {
+          "attrs": {
+            "type": "button"
+          },
+          "children": [
+            "Stop after this run"
+          ],
+          "classes": [
+            "mini-btn"
+          ],
+          "id": "stopAfterBtn",
           "tag": "button"
         }
       ],
@@ -59,7 +85,7 @@
         "alert-banner",
         "amber"
       ],
-      "id": "holdBanner",
+      "id": "runVerdict",
       "tag": "div"
     },
     {

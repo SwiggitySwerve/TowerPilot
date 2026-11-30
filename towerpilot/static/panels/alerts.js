@@ -1,51 +1,23 @@
-// Alerts panel: the full-width strip with the freeze, hold, Setup Test and Battle Menu routine banners.
-// Ported from the guarded blocks for 'alerts' in app.js (render and the Cancel / Resume click handlers).
+// Alerts panel: the full-width strip with the freeze banner, the run verdict line and the Setup Test and Battle Menu
+// routine banners. The run verdict line replaces the old amber hold banner: what happens when this run ends, the
+// keep-running switch, the one-press fix when nothing will happen, and Stop after this run.
 import { render } from "preact";
-import { status, post } from "../store.js";
-import { html } from "../ui.js";
+import { status, profiles, post, mutate } from "../store.js";
+import { postJson } from "../api.js";
+import { presentRunState } from "../run_state.js";
+import { html, ToggleBtn, MiniBtn } from "../ui.js";
 
-export const enabled = true;
-
-// The header's state pill and this strip's hold banner come from one decision (app.js render): a nav hold keeps its
-// own label and Resume control, and Frozen (an alarm) outranks the outlook. Returns { text, resumeHidden } or null.
-function holdBannerOf(data) {
-  const battle = data.battle || {};
-  const flow = data.run_flow || {};
-  const outlook = data.run_outlook || {};
-  const running = Boolean(data.running);
-  const anyFlow = [flow.auto_home, flow.auto_retry, flow.auto_battle, flow.auto_resume].some(Boolean);
-  if (Boolean(flow.holding)) {
-    return {
-      text: flow.status ? String(flow.status) : "Holding at Home",
-      resumeHidden: !(
-        flow.hold_reason === "finish_and_stop"
-        || flow.hold_reason === "max_runs"
-        || flow.hold_reason === "tier_mismatch"
-      ),
-    };
+// Sends the request the run-state helper named. The profile-slot call keeps the profiles panel's status-only apply;
+// the rest are plain posts. The panel decides nothing: the helper owns every body and toast.
+function sendRequest(req, toast) {
+  if (req.url === "/api/profile-slot") {
+    return mutate(async () => {
+      const data = await postJson(req.url, req.body);
+      if (data.store) profiles.value = data.store;
+      return data;
+    }, { apply: "status", success: toast });
   }
-  if (battle.frozen) return null;
-  if (running && anyFlow && outlook.will_start === false && !battle.live) {
-    // The server says no battle starts after this run.
-    return { text: String(outlook.text || "") || "Holding at Home", resumeHidden: true };
-  }
-  return null;
-}
-
-function updateRunRules(payload, toastLabel) {
-  return post("/api/run-rules", payload, { success: toastLabel });
-}
-
-function resume() {
-  const current = status.peek();
-  const reason = current && current.run_flow && current.run_flow.hold_reason;
-  if (reason === "finish_and_stop") {
-    updateRunRules({ finish_and_stop: false }, "Resuming auto-restart");
-  } else if (reason === "max_runs") {
-    updateRunRules({ action: "reset_run_count" }, "Counter reset — resuming");
-  } else if (reason === "tier_mismatch") {
-    updateRunRules({ expected_tier: 0 }, "Expected tier cleared");
-  }
+  return post(req.url, req.body, { success: toast });
 }
 
 function cancelRoutine() {
@@ -61,16 +33,18 @@ function Alerts() {
   const battle = data.battle || {};
   const bm = data.battle_menu || {};
   const st = data.setup_test || {};
-  const hold = holdBannerOf(data);
+  const run = presentRunState(status.value);
   const stText = st.active ? (st.detail ? String(st.detail) : `Setup test: ${st.phase || "running"}`) : "Setup test running…";
   const bmText = !bm.active ? "Running routine…" : bm.detail ? String(bm.detail) : "Running Battle Menu routine…";
   return html`
     <div id="freezeBanner" class="alert-banner red" hidden=${!battle.frozen}>
       <span>Battle wave appears frozen</span>
     </div>
-    <div id="holdBanner" class="alert-banner amber" hidden=${!hold}>
-      <span id="holdBannerText">${hold ? hold.text : "Holding at Home"}</span>
-      <button id="resumeHoldBtn" class="mini-btn amber" type="button" hidden=${!hold || hold.resumeHidden} onClick=${resume}>Resume</button>
+    <div id="runVerdict" class=${"alert-banner" + (run.line.tone ? " " + run.line.tone : "")} hidden=${!status.value}>
+      <${ToggleBtn} id="keepRunningBtn" variant="flow" title="Keep running after each run" on=${run.keepRunning.on} onClick=${() => sendRequest(run.keepRunning.request)} />
+      <span id="runVerdictText">${run.line.text}</span>
+      ${run.fix && status.value ? html`<${MiniBtn} id="runVerdictFixBtn" tone="amber" onClick=${() => sendRequest(run.fix.request, run.fix.toast)}>${run.fix.label}<//>` : null}
+      <${MiniBtn} id="stopAfterBtn" onClick=${() => sendRequest(run.stopAfter.request, run.stopAfter.toast)}>${run.stopAfter.label}<//>
     </div>
     <div id="setupTestBanner" class="alert-banner cyan" hidden=${!st.active}>
       <span id="setupTestBannerText">${stText}</span>
