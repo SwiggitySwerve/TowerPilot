@@ -11,7 +11,8 @@ import pytest
 import yaml
 
 import app as app_module
-from tests.support.fakes import make_app
+from tests.support.fakes import FakeFrames, blank_frame, make_app, record_adb_taps
+from towerpilot import screens
 
 # Typed out on purpose: a registry-derived allowlist must not be able to widen this silently.
 EXPECTED_ROUTINES_KEYS = frozenset(
@@ -357,6 +358,78 @@ def test_setup_test_cancel_is_always_200(ctx):
     res = client.post("/api/setup-test", json={"action": "cancel"})
     assert res.status_code == 200
     assert res.get_json()["setup_test"]["active"] is False
+
+
+# --- 4b. one screen owner at a time (P7-T1) ------------------------------------
+
+
+@pytest.fixture
+def owner_ctx(tmp_path: Path, monkeypatch):
+    sent = record_adb_taps(monkeypatch)
+    app = make_app(tmp_path, frame_source=FakeFrames(blank_frame()), cfg_overrides={"mode": "ocr"})
+    collector = app.extensions["towerpilot"]["collector"]
+    collector.running = True
+    try:
+        yield app.test_client(), collector, sent
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_scan_request_is_refused_while_a_routine_is_active(owner_ctx):
+    client, collector, sent = owner_ctx
+    collector._battle_menu.active = True
+    _err(
+        client.post("/api/account", json={"action": "scan"}),
+        409,
+        "Cannot start an inventory scan while a Battle Menu routine is active",
+    )
+    assert not collector._scanner.running and not collector._scanner.queued
+    assert sent == []
+
+
+def test_scan_request_is_refused_while_a_setup_test_is_active(owner_ctx):
+    client, collector, sent = owner_ctx
+    collector._setup_tester.active = True
+    collector._battle_menu.active = True  # the Setup Test is named first
+    _err(
+        client.post("/api/account", json={"action": "scan"}),
+        409,
+        "Cannot start an inventory scan while a Setup Test is active",
+    )
+    assert not collector._scanner.running and not collector._scanner.queued
+    assert sent == []
+
+
+@pytest.mark.parametrize(
+    ("setup", "message"),
+    [
+        ({"_setup_tester.active": True}, "A Setup Test is already active"),
+        ({"_scanner.running": True}, "Cannot start a setup test while an inventory scan is running"),
+        ({"_scanner.queued": True}, "Cannot start a setup test while an inventory scan is queued"),
+    ],
+)
+def test_setup_test_start_is_refused_while_another_owner_holds_the_screen(owner_ctx, setup, message):
+    client, collector, sent = owner_ctx
+    for dotted, value in setup.items():
+        owner, attr = dotted.split(".")
+        setattr(getattr(collector, owner), attr, value)
+    was_active = collector._setup_tester.active
+    _err(client.post("/api/setup-test", json={"action": "start"}), 409, message)
+    assert collector._setup_tester.active is was_active
+    assert sent == []
+
+
+def test_home_routine_is_refused_while_the_navigator_owns_the_screen(owner_ctx, monkeypatch):
+    client, collector, sent = owner_ctx
+    monkeypatch.setattr(screens, "identify", lambda frame: screens.Screen(name="home"))
+    collector._nav.pending_action = object()  # nav.owns_screen()
+    res = client.post("/api/routines", json={"action": "run", "task": "event_missions"})
+    assert res.status_code == 409
+    body = res.get_json()
+    assert body["routine"]["reason"] == "nav_owns_screen"
+    assert body["error"] == "Cannot start Event Missions while Run Flow is navigating; try again in a moment"
+    assert collector._battle_menu.active is False
+    assert sent == []
 
 
 # --- 5. loopback guard -------------------------------------------------------

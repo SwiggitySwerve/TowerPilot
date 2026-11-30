@@ -27,7 +27,6 @@ class RoutineSpec(BaseModel):
 
     id: str
     label: str  # battle_menu._TASK_LABELS
-    refusal_label: str  # task.replace("_", " ").title(), used by refusal and start messages
     group: Literal["rewards", "data"]
     row_name: str
     row_hint: str
@@ -57,7 +56,6 @@ ROUTINES: tuple[RoutineSpec, ...] = (
     RoutineSpec(
         id="history",
         label="Battle History",
-        refusal_label="History",
         group="data",
         row_name="Battle History",
         row_hint="Exact timings & Coins/hr",
@@ -67,7 +65,6 @@ ROUTINES: tuple[RoutineSpec, ...] = (
     RoutineSpec(
         id="cards",
         label="Cards",
-        refusal_label="Cards",
         group="data",
         row_name="Card Inventory",
         row_hint="Unlocked cards: battle menu read or Home scan",
@@ -77,7 +74,6 @@ ROUTINES: tuple[RoutineSpec, ...] = (
     RoutineSpec(
         id="modules",
         label="Modules",
-        refusal_label="Modules",
         group="data",
         row_name="Module Inventory",
         row_hint="Unlocked modules: battle menu read or Home scan",
@@ -87,7 +83,6 @@ ROUTINES: tuple[RoutineSpec, ...] = (
     RoutineSpec(
         id="daily_quests",
         label="Daily Quests",
-        refusal_label="Daily Quests",
         group="rewards",
         row_name="Daily Quests",
         row_hint="Claim quests & weekly chests",
@@ -99,7 +94,6 @@ ROUTINES: tuple[RoutineSpec, ...] = (
     RoutineSpec(
         id="guild_rewards",
         label="Guild Rewards",
-        refusal_label="Guild Rewards",
         group="rewards",
         row_name="Guild Rewards",
         row_hint="Claim 100/250/500/750 chests",
@@ -111,7 +105,6 @@ ROUTINES: tuple[RoutineSpec, ...] = (
     RoutineSpec(
         id="event_missions",
         label="Event Missions",
-        refusal_label="Event Missions",
         group="rewards",
         row_name="Event Missions",
         row_hint="Claim completed event missions",

@@ -30,6 +30,8 @@ _ROUTINE_REFUSALS: dict[str, str] = {
     "scan_running": "An inventory scan is already running",
     "battle_only": "{label} runs only from the battle side menu; start it during a live battle",
     "not_home": "{label} runs off-battle only from the Home screen; open Home and try again",
+    "nav_owns_screen": "Cannot start {label} while Run Flow is navigating; try again in a moment",
+    "home_ad_pending": "Cannot start {label} while the Home Ad Gem is being collected; try again in a moment",
 }
 
 
@@ -75,13 +77,17 @@ class RoutineSchedulerMixin:
             raise ValueError(f"task must be one of {tuple(ROUTINE_PATHS)}")
         context = "battle" if on_battle_hud else "off_battle"
         via = paths.get("battle") if context == "battle" else paths.get("home")
-        refusal = owners.screen_free(self._owner_snapshot(), "manual_routine")
+        # A Home-menu routine off-battle also waits for the navigator and the Home Ad Gem (one owner at a time)
+        request = "manual_routine_home" if via == "home_menu" and context == "off_battle" else "manual_routine"
+        refusal = owners.screen_free(self._owner_snapshot(), request)
         # Spelled out so every owner refusal stays a literal key of _ROUTINE_REFUSALS (tests/test_enums.py reads these)
         reason = (
             "harvesting_off" if refusal == "harvesting_off"
             else "setup_test_active" if refusal == "setup_test_active"
             else "routine_active" if refusal == "routine_active"
             else "scan_running" if refusal == "scan_running"
+            else "nav_owns_screen" if refusal == "nav_owns_screen"
+            else "home_ad_pending" if refusal == "home_ad_pending"
             else refusal  # a reason without a branch here still refuses
         )
         if reason is None:
@@ -91,7 +97,7 @@ class RoutineSchedulerMixin:
                 reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
         message = None
         if reason is not None:
-            message = _ROUTINE_REFUSALS[reason].format(label=routine_registry.by_id(task).refusal_label)
+            message = _ROUTINE_REFUSALS[reason].format(label=routine_registry.by_id(task).label)
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
 
     def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
@@ -101,7 +107,7 @@ class RoutineSchedulerMixin:
             on_hud = frame is not None and detectors.menu_toggle_visible(frame)
             # The same Home decision as status, made fresh on this frame before any input
             dec = {"task": task, **self._routine_decision(task, on_hud, lambda: frame is not None and self._home_confirmed(frame))}
-            label = routine_registry.by_id(task).refusal_label
+            label = routine_registry.by_id(task).label
             if dec["reason"] is not None:
                 return {**dec, "outcome": "refused"}
             if dec["via"] == "battle_menu":
@@ -179,6 +185,10 @@ class RoutineSchedulerMixin:
             refusal = owners.screen_free(snap, "scan")
             if refusal == "harvesting_off":
                 raise RuntimeError("Turn Gem Harvesting ON before starting an inventory scan")
+            if refusal == "setup_test_active":
+                raise RuntimeError("Cannot start an inventory scan while a Setup Test is active")
+            if refusal == "routine_active":
+                raise RuntimeError("Cannot start an inventory scan while a Battle Menu routine is active")
             if refusal is not None:
                 raise RuntimeError(f"Cannot start an inventory scan now ({refusal})")
             validate_scan_scope(scope)
@@ -227,8 +237,14 @@ class RoutineSchedulerMixin:
             refusal = owners.screen_free(snap, "setup_test")
             if refusal == "harvesting_off":
                 raise RuntimeError("Turn Gem Harvesting ON before running a setup test")
+            if refusal == "setup_test_active":
+                raise RuntimeError("A Setup Test is already active")
             if refusal == "routine_active":
                 raise RuntimeError("Cannot start a setup test while a Battle Menu routine is active")
+            if refusal == "scan_running":
+                raise RuntimeError("Cannot start a setup test while an inventory scan is running")
+            if refusal == "scan_queued":
+                raise RuntimeError("Cannot start a setup test while an inventory scan is queued")
             battle_live = self._effective_battle_live()
             # Decide again on the effective battle state the Setup Test itself will use
             refusal = owners.screen_free(dataclasses.replace(snap, battle_live=battle_live), "setup_test")
