@@ -28,7 +28,8 @@ def col(monkeypatch):
     monkeypatch.setattr(collector._battle_menu, "start", fake_start)
     collector._starts = starts
     collector._sent = sent
-    return collector
+    yield collector
+    assert sent == []  # claim-all never taps on its own; every test ends with no ADB tap sent
 
 
 def _finish(col):
@@ -76,6 +77,29 @@ def test_transient_refusal_keeps_the_head_and_retries_slowly(col):
     assert len(col._starts) == 1
     col._step_claim_queue(now + routine_scheduler._HOME_AUTO_CHECK_SEC)
     assert len(col._starts) == 2
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["routine_active", "scan_running", "setup_test_active", "nav_owns_screen", "home_ad_pending", "not_home"],
+)
+def test_every_transient_refusal_keeps_the_head(col, monkeypatch, reason):
+    asked: list[tuple[str, str]] = []
+
+    def refuse(task, *, trigger="manual"):
+        asked.append((task, trigger))
+        return {"outcome": "refused", "task": task, "reason": reason, "message": reason}
+
+    monkeypatch.setattr(col, "request_routine", refuse)
+    col._claim_queue = list(REWARDS)
+    now = 1e9
+    col._step_claim_queue(now)
+    assert col._claim_queue == REWARDS
+    assert col._claim_next_try_at == now + routine_scheduler._HOME_AUTO_CHECK_SEC
+    col._step_claim_queue(now + routine_scheduler._HOME_AUTO_CHECK_SEC - 0.001)  # not yet
+    assert asked == [("daily_quests", "claim_all")]
+    col._step_claim_queue(now + routine_scheduler._HOME_AUTO_CHECK_SEC)
+    assert asked == [("daily_quests", "claim_all")] * 2 and col._claim_queue == REWARDS
 
 
 def test_second_request_is_refused_while_active(col):
@@ -138,7 +162,7 @@ def test_status_validates_with_the_new_keys(col):
 
 
 def test_api_claim_all(tmp_path, monkeypatch):
-    record_adb_taps(monkeypatch)
+    sent = record_adb_taps(monkeypatch)
     app = make_app(tmp_path, FakeFrames(battle_frame()))
     try:
         gem = app.extensions["towerpilot"]["collector"]
@@ -155,5 +179,6 @@ def test_api_claim_all(tmp_path, monkeypatch):
         body = r.get_json()
         assert body["error"] == "Claim all is already running" and body["claim_all"]["reason"] == "claim_all_active"
         assert client.post("/api/routines", json={"action": "bogus"}).status_code == 400
+        assert sent == []
     finally:
         app.extensions["towerpilot"]["shutdown"]()
