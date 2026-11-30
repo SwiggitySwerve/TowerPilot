@@ -270,6 +270,43 @@ def test_gated_tap_call_inventory():
     assert sum(inventory.values()) == 28
 
 
+# A new routine adds its module's entry here.
+EXPECTED_WORKER_INVENTORY = {
+    "cards": {"_swipe": 1},
+    "history": {"_swipe": 1},
+    "daily": {"_safe_tap": 3, "_tap_point": 2, "_tap_verified_reward_dismiss": 1},
+    "guild": {"_safe_tap": 1, "_tap_point": 1, "_tap_verified_reward_dismiss": 1},
+    "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
+    "modules": {"_safe_tap": 6, "_swipe": 2},
+}
+
+
+def test_routine_worker_gated_call_inventory_per_module():
+    from towerpilot.routines import engine
+
+    attrs = {
+        "_tap",
+        "_swipe",
+        "_safe_tap",
+        "_tap_point",
+        "_tap_verified_reward_dismiss",
+        "_tap_verified_return_to_game",
+    }
+    worker_modules = {fn.__module__.rsplit(".", 1)[-1] for fn in engine.WORKERS.values()}
+    assert {fn.__module__.rpartition(".")[0] for fn in engine.WORKERS.values()} == {"towerpilot.routines"}
+    assert worker_modules == set(EXPECTED_WORKER_INVENTORY)
+
+    actual = {}
+    for name in EXPECTED_WORKER_INVENTORY:
+        counts = collections.Counter(
+            node.func.attr
+            for node in ast.walk(_parse(PKG / "routines" / f"{name}.py"))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in attrs
+        )
+        actual[name] = dict(counts)
+    assert actual == EXPECTED_WORKER_INVENTORY
+
+
 def test_routine_code_taps_only_through_safe_tap():
     offenders = []
     seen = 0
