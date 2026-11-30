@@ -28,6 +28,9 @@ REF_OVERLAY_HEADER = (0, 80, 820, 140)
 
 REF_REWARD_DISMISS_PT = (540, 2220)
 
+# SKIP on the multi-item reward reveal a chest can open (SKIP top right, NEXT below, "1/4" counter)
+REF_REWARD_SKIP_BUTTON = (780, 330, 236, 86)
+
 # Strictly forbidden rects (Store, Exit Battle, Guild Leave, Guild Store tab)
 REF_FORBIDDEN_STORE = (850, 0, 114, 120)
 
