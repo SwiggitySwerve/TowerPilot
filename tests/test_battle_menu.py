@@ -1320,3 +1320,36 @@ def test_reward_reveal_ocr_that_keeps_failing_aborts_with_the_ocr_error(tmp_path
     assert taps == []
     assert routine.active is False
     assert "OCR failed" in (routine.error or "")
+
+
+def test_reward_reveal_garbled_ocr_reply_keeps_the_dismiss_pending_then_skips(tmp_path: Path, monkeypatch):
+    from towerpilot import ocr
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    real = routine._lines_fn
+    fail = {"left": 1}
+
+    def garbled(imgs):
+        if imgs[0].shape[0] == 2560 and fail["left"]:
+            fail["left"] -= 1
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return real(imgs)
+
+    routine._lines_fn = garbled
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    routine.step(frame, 100.0)
+    assert taps == [] and routine.active is True and routine._waiting_dismiss is True
+    routine.step(frame, 101.0)
+    assert len(taps) == 1
+
+
+def test_a_garbled_ocr_batch_reply_is_an_ocr_error():
+    from towerpilot import ocr
+
+    with pytest.raises(ocr.OCRReplyError):
+        ocr._parse_batch_rows(["TP_OCR_IMAGE\t0", "1\t2\tSKIP"], 2)
+    with pytest.raises(ocr.OCRReplyError):
+        ocr._parse_batch_rows(["TP_OCR_IMAGE\tx"], 1)
+    assert issubclass(ocr.OCRReplyError, ValueError)
