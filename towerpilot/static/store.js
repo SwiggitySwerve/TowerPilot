@@ -1,6 +1,6 @@
 // Dashboard store: the shared signals, the single 1 s status poll and the refetch triggers.
 // Reproduces app.js pollStatus / render's refetch logic; panels read signals and call the helpers below.
-import { signal, effect } from "@preact/signals";
+import { signal, effect, batch } from "@preact/signals";
 import { getJson, postJson } from "./api.js";
 
 export const status = signal(null);
@@ -9,6 +9,8 @@ export const metrics = signal(null);
 export const runs = signal(null);
 export const account = signal(null);
 export const online = signal(true);
+export const profilesFailed = signal(false); // /api/profiles failed and nothing is loaded yet ("Profiles unavailable.")
+export const metricsFailed = signal(false); // same for /api/metrics ("Telemetry unavailable.")
 export const streamReload = signal(0); // Date.now() of the last offline -> online recovery; the stream img appends it as ?t=
 
 // Cross-panel UI state
@@ -33,11 +35,14 @@ export function showToast(message, isError = false) {
   toast.value = { message: String(message), isError: Boolean(isError), seq };
 }
 
+// The drawer helpers batch their writes so an effect watching several of these signals runs once, on the final state.
 export function openWiki(query = "") {
-  profileDrawer.value = null;
-  seq += 1;
-  wikiRequest.value = { query, seq };
-  wikiOpen.value = true;
+  batch(() => {
+    profileDrawer.value = null;
+    seq += 1;
+    wikiRequest.value = { query, seq };
+    wikiOpen.value = true;
+  });
 }
 
 export function closeWiki() {
@@ -45,13 +50,17 @@ export function closeWiki() {
 }
 
 export function closeAllDrawers() {
-  wikiOpen.value = false;
-  profileDrawer.value = null;
+  batch(() => {
+    wikiOpen.value = false;
+    profileDrawer.value = null;
+  });
 }
 
 export function openProfileDrawer(idOrNew) {
-  wikiOpen.value = false;
-  profileDrawer.value = idOrNew || "new";
+  batch(() => {
+    wikiOpen.value = false;
+    profileDrawer.value = idOrNew || "new";
+  });
 }
 
 export function closeProfileDrawer() {
@@ -77,21 +86,23 @@ export function selectLoadoutSubtab(sub) {
 
 let lastMetricsFetchTs = 0;
 
-async function refetch(url, target) {
+async function refetch(url, target, failed) {
   try {
     target.value = await getJson(url);
+    if (failed) failed.value = false;
   } catch (_) {
-    // non-fatal: the previous value stays
+    // non-fatal: the previous value stays; with none yet the panel can show its "unavailable" line
+    if (failed && target.peek() == null) failed.value = true;
   }
 }
 
 export function refetchProfiles() {
-  return refetch("/api/profiles", profiles);
+  return refetch("/api/profiles", profiles, profilesFailed);
 }
 
 export function refetchMetrics() {
   lastMetricsFetchTs = Date.now();
-  return refetch("/api/metrics", metrics);
+  return refetch("/api/metrics", metrics, metricsFailed);
 }
 
 export function refetchRuns() {
