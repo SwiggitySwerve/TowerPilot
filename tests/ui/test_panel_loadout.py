@@ -222,6 +222,30 @@ def test_primary_button_and_banner_follow_the_scan_state(dashboard, scenario, la
     assert page.locator("#cancelScanBtn").is_visible() is cancel_visible
 
 
+_STALE_IDLE_JS = f"{_STORE}.then((s) => {{ s.account.peek().scan = {{ running: false, phase: 'idle' }}; }})"
+_CLICK_THEN_READ_JS = """async (selector) => {
+  document.querySelector(selector).click();
+  for (let i = 0; i < 20; i++) await Promise.resolve();  // let Preact render; the account refetch cannot have landed
+  const btn = document.getElementById('cancelScanBtn');
+  const banner = document.getElementById('scanBannerText');
+  return { cancel: Boolean(btn && !btn.hidden && btn.offsetParent !== null), banner: banner ? banner.textContent : null };
+}"""
+
+
+def test_a_running_scan_stays_visible_when_a_stale_idle_account_is_cached(dashboard):
+    _open_with_account_scan(dashboard, "scan_running")
+    page = dashboard.page
+    expected = {"cancel": True, "banner": "Scanning Cards · 12/40"}
+    for selector in (
+        _TAB,
+        "#loadoutSubTabs button[data-subtab='modules']",
+        "#loadoutOwnerFilter button[data-filter='owned']",
+        "#loadoutSubTabs button[data-subtab='cards']",
+    ):
+        page.evaluate(_STALE_IDLE_JS)  # the cached account document says idle; the status poll says running
+        assert page.evaluate(_CLICK_THEN_READ_JS, selector) == expected, selector
+
+
 def test_an_inline_wiki_button_sets_the_wiki_request(dashboard):
     dashboard.open("base")
     page = dashboard.page

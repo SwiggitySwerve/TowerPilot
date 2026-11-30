@@ -6,7 +6,6 @@ import { effect, signal } from "@preact/signals";
 import { html, fmtTime, sectionCatalog, accountLabels } from "../ui.js";
 import * as store from "../store.js";
 
-export const enabled = true;
 
 // ---- catalog helpers (verbatim from app.js) --------------------------------------------------------------------
 
@@ -478,21 +477,7 @@ const bannerLook = signal({
 });
 
 function trackScan() {
-  let first = true;
   const stops = [
-    // A sub-tab change re-delivers the account's scan state (legacy renderAccount re-rendered the catalog).
-    effect(() => {
-      store.loadoutSubtab.value;
-      if (first) {
-        first = false;
-        return;
-      }
-      store.redeliverAccountScan();
-    }),
-    // So does opening the Loadout tab: the legacy page rendered the account on the tab click, before its refetch landed.
-    effect(() => {
-      if (store.sidebarTab.value === "loadout") store.redeliverAccountScan();
-    }),
     effect(() => {
       const s = store.scan.value;
       if (!s) return;
@@ -668,7 +653,6 @@ function Loadout() {
         : `Highlight items equipped in ${presetName}`}
       onClick=${() => {
         setPresetFilter(presetFilter === presetName ? "" : presetName);
-        store.redeliverAccountScan();
       }}
     >${presetName}${countParts.length > 0 ? html`<span class="preset-pill-count">${countParts.join(" · ")}</span>` : null}</button>`;
   };
@@ -705,7 +689,6 @@ function Loadout() {
               class=${ownerFilter === f.key ? "active" : undefined}
               onClick=${() => {
                 if (f.key !== ownerFilter) setOwnerFilter(f.key);
-                store.redeliverAccountScan();
               }}
             >${f.label}</button>`)}
           </div>
