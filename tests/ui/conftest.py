@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 import pytest
-from werkzeug.serving import make_server
+from flask import Flask
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 from app import create_app
 
@@ -22,6 +23,24 @@ from . import scenarios
 
 CLOCK = datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc)
 _HARNESS_PATH = "/__harness__.html"
+
+# Live server base URL -> its Flask app, so Dashboard can serve static files in-process instead of over a new socket.
+_APPS: dict[str, Flask] = {}
+_socket_requests = 0
+_socket_lock = threading.Lock()
+
+
+def socket_request_count() -> int:
+    """HTTP requests the live server has handled over real sockets so far."""
+    return _socket_requests
+
+
+class _CountingRequestHandler(WSGIRequestHandler):
+    def handle_one_request(self) -> None:
+        global _socket_requests
+        with _socket_lock:
+            _socket_requests += 1
+        super().handle_one_request()
 
 
 def pytest_collection_modifyitems(items):
@@ -69,12 +88,15 @@ def live_server(tmp_path_factory):
     """Base URL of a real Flask app (collector never started) on 127.0.0.1 and an ephemeral port."""
     config_path = tmp_path_factory.mktemp("ui_app") / "config.yaml"
     app = create_app(config_path=config_path, frame_source=DummyFrames())
-    server = make_server("127.0.0.1", 0, app, threaded=True)
+    server = make_server("127.0.0.1", 0, app, threaded=True, request_handler=_CountingRequestHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+    _APPS[base_url] = app
     try:
-        yield f"http://127.0.0.1:{server.server_port}"
+        yield base_url
     finally:
+        _APPS.pop(base_url, None)
         server.shutdown()
         thread.join(timeout=5)
         app.extensions["towerpilot"]["shutdown"]()
@@ -136,8 +158,24 @@ class Dashboard:
             route.fulfill(status=200, content_type="text/html; charset=utf-8", body=self.pages[url.path])
         elif url.path.startswith("/api/"):
             self._api(route, request, url)
+        elif request.method in ("GET", "HEAD") and self.base_url in _APPS:
+            self._serve_in_process(route, request, url)
         else:
             route.continue_()
+
+    def _serve_in_process(self, route, request, url) -> None:
+        """Answer from the Flask app directly: a socket per static file leaves thousands in TIME_WAIT over a run."""
+        client = _APPS[self.base_url].test_client()
+        target = url.path + (f"?{url.query}" if url.query else "")
+        resp = client.head(target) if request.method == "HEAD" else client.get(target)
+        try:
+            route.fulfill(
+                status=resp.status_code,
+                headers={"content-type": resp.headers.get("Content-Type", "application/octet-stream")},
+                body=resp.get_data(),
+            )
+        finally:
+            resp.close()
 
     def _api(self, route, request, url) -> None:
         sc = self.scenario
