@@ -30,7 +30,7 @@ from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import Telemetry, recover_open_run
 from towerpilot.runtime.harvest import HarvestMixin
 from towerpilot.runtime.memory_stores import _MemoryAccountStore, _MemoryBattleHistoryStore, _MemoryProfileStore
-from towerpilot.runtime.routine_scheduler import ROUTINE_PATHS, RoutineSchedulerMixin
+from towerpilot.runtime.routine_scheduler import ROUTINE_PATHS, RoutineSchedulerMixin, _ROUTINE_REFUSALS  # noqa: F401  (re-exported)
 from towerpilot.runtime.run_observer import RunObserverMixin
 from towerpilot.runtime.status import StatusMixin, _OFF_BATTLE_SCREENS
 from towerpilot.runtime.tap_gates import TapGatesMixin
@@ -44,17 +44,6 @@ _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
 _LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_window", "tier_mismatch", "auto_continue_off"})
-
-# The routine request admission (_routine_decision, request_routine and this table) stays here:
-# tests/test_enums.py reads its refusal literals from collector.py's source.
-_ROUTINE_REFUSALS: dict[str, str] = {
-    "harvesting_off": "Turn Gem Harvesting ON before running a routine",
-    "setup_test_active": "Cannot run a routine while a Setup Test is active",
-    "routine_active": "Another Battle Menu routine is already running",
-    "scan_running": "An inventory scan is already running",
-    "battle_only": "{label} runs only from the battle side menu; start it during a live battle",
-    "not_home": "{label} runs off-battle only from the Home screen; open Home and try again",
-}
 
 
 class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):
@@ -273,62 +262,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
                 fn(message, title)
             except Exception:
                 pass
-
-    def _routine_decision(
-        self, task: str, on_battle_hud: bool, on_home: Callable[[], bool] | None = None
-    ) -> dict[str, Any]:
-        """Which path `task` takes given whether the battle HUD is on screen (no input).
-
-        `on_home` decides Home eligibility for a `home_menu` path; it runs only when that is the last question.
-        """
-        paths = ROUTINE_PATHS.get(task)
-        if paths is None:
-            raise ValueError(f"task must be one of {tuple(ROUTINE_PATHS)}")
-        context = "battle" if on_battle_hud else "off_battle"
-        via = paths.get("battle") if context == "battle" else paths.get("home")
-        reason: str | None = None
-        if not self.running:
-            reason = "harvesting_off"
-        elif self._setup_tester.active:
-            reason = "setup_test_active"
-        elif self._battle_menu.active:
-            reason = "routine_active"
-        elif self._scanner.running:
-            reason = "scan_running"
-        elif via is None:
-            reason = "battle_only"
-        elif via == "home_menu" and on_home is not None and not on_home():
-            reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
-        message = None
-        if reason is not None:
-            message = _ROUTINE_REFUSALS[reason].format(label=routine_registry.by_id(task).refusal_label)
-        return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
-
-    def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
-        """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
-        with self._lock:
-            frame = self._fresh_frame()
-            on_hud = frame is not None and detectors.menu_toggle_visible(frame)
-            # The same Home decision as status, made fresh on this frame before any input
-            dec = {"task": task, **self._routine_decision(task, on_hud, lambda: frame is not None and self._home_confirmed(frame))}
-            label = routine_registry.by_id(task).refusal_label
-            if dec["reason"] is not None:
-                return {**dec, "outcome": "refused"}
-            if dec["via"] == "battle_menu":
-                self._battle_menu.start(task, battle_live=True, trigger=trigger)
-                return {**dec, "outcome": "started", "message": f"Started {label} (battle side menu)"}
-            if dec["via"] == "home_menu":
-                self._battle_menu.start(task, battle_live=False, trigger=trigger, entry="home")
-                return {**dec, "outcome": "started", "message": f"Started {label} (Home)"}
-            scan = self._queue_scan_until_home(task, frame)
-            if scan["running"]:
-                return {**dec, "outcome": "started", "message": f"Started {label} scan from Home"}
-            return {
-                **dec,
-                "outcome": "queued",
-                "reason": "waiting_for_home",
-                "message": f"{label} scan queued; it starts once the Home screen is confirmed",
-            }
 
     @staticmethod
     def _flow_any_enabled(flow_cfg: dict[str, Any]) -> bool:
