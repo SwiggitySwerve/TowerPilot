@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 from towerpilot import detectors, ocr
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 
 
@@ -104,3 +105,13 @@ def _find_green_claim_buttons(
         if re.search(r"\bCLAIM\b", up) and not _has_dangerous_overlay_text(up) and "GEM" not in up:
             hits.append(rect)
     return hits
+
+
+def _home_tap_fit(rect: tuple[int, int, int, int]) -> tuple[int, int] | None:
+    """(edge margin, jitter cap) for a Home-entry tap in `rect`: the 16px inset and press drift always hold;
+    jitter only goes as far as the rect leaves room. None when even inset + drift does not fit."""
+    room = (min(rect[2], rect[3]) - 1) // 2 - 16 - TAP_DRIFT_PX
+    if room < 0:
+        return None
+    jitter = min(TAP_JITTER_PX, room)
+    return 16 + TAP_DRIFT_PX + jitter, jitter

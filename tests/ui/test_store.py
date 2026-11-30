@@ -497,3 +497,43 @@ def test_request_inventory_sync_toasts_the_scan_label_without_a_server_message(r
     page.evaluate("(task) => window.__store.requestInventorySync(task)", task)
     page.wait_for_function("(m) => window.__store.toast.value && window.__store.toast.value.message === m", arg=message)
     assert [p["body"] for p in _routine_posts(running)] == [{"action": "run", "task": task}]
+
+
+# ---- the shared scan signal (legacy lastScanState: the last delivered scan object wins) -------------------------
+
+
+def test_scan_follows_the_status_scan_on_an_applied_status(running):
+    page = running.page
+    running.serve(scan__running=True, scan__phase="cards")
+    running.tick()
+    assert page.evaluate("window.__store.scan.value.phase") == "cards"
+    assert page.evaluate("window.__store.scan.value.running") is True
+
+
+def test_an_account_scan_replaces_the_scan_until_the_next_applied_status(running):
+    page = running.page
+    running.serve(scan__running=True, scan__phase="cards")
+    running.tick()
+    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'from-account' } }; }")
+    assert page.evaluate("window.__store.scan.value.phase") == "from-account"
+    running.tick()
+    assert page.evaluate("window.__store.scan.value.phase") == "cards"
+
+
+def test_apply_scan_state_updates_the_scan_signal(running):
+    page = running.page
+    running.serve(scan__running=True, scan__phase="cards")
+    running.tick()
+    page.evaluate("(scan) => window.__store.applyScanState(scan)", _SCAN_IDLE)
+    assert page.evaluate("window.__store.scan.value.phase") == "idle"
+    assert page.evaluate("window.__store.scan.value.running") is False
+
+
+def test_redeliver_account_scan_puts_the_account_scan_back(running):
+    page = running.page
+    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'from-account' } }; }")
+    running.serve(scan__running=True, scan__phase="cards")
+    running.tick()
+    assert page.evaluate("window.__store.scan.value.phase") == "cards"
+    page.evaluate("window.__store.redeliverAccountScan()")
+    assert page.evaluate("window.__store.scan.value.phase") == "from-account"

@@ -11,7 +11,10 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from towerpilot import detectors, run_rules
+from towerpilot.routines.constants import _MAX_FAILURES, _MAX_SCROLL_PAGES
 from towerpilot.routines.vision import _clean_amount
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -245,3 +248,40 @@ class BattleHistoryStore:
             data["synced_at"] = round(synced_at if synced_at is not None else time.time(), 3)
             self._write_unlocked(data)
             return {"added": added, "updated": updated, "total": len(data["runs"])}
+
+
+def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+    hdr = rt._read_header(fresh)
+    if "HISTORY" not in hdr:
+        rt._failures += 1
+        if rt._failures >= _MAX_FAILURES:
+            return rt._abort_via_return(f"expected BATTLE HISTORY, saw '{hdr[:32]}'")
+        rt._next_step_at = now + rt._step_delay_sec
+        return True
+    lines = rt._read_lines(fresh, scale=1.0)
+    parsed = parse_battle_history_page(lines, frame_height=fresh.shape[0])
+    new_on_page = 0
+    for item in parsed:
+        k = history_entry_key(item)
+        if k not in rt._seen_keys:
+            rt._seen_keys.add(k)
+            rt._accumulated_runs.append(item)
+            new_on_page += 1
+    rt._page += 1
+    rt._failures = 0
+    rt.detail = f"Battle History page {rt._page} ({len(rt._accumulated_runs)} runs)"
+    if rt._page < _MAX_SCROLL_PAGES and new_on_page > 0:
+        sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
+        rt._swipe(
+            (int(round(540 * sx)), int(round(1920 * sy))),
+            (int(round(540 * sx)), int(round(720 * sy))),
+            fresh,
+            duration_ms=550,
+            reason=f"battle_menu:scroll_history_{rt._page}",
+            input_display=disp,
+        )
+        rt._next_step_at = now + rt._step_delay_sec
+        return True
+    rt.phase = "return_to_game"
+    rt._next_step_at = now + 0.4
+    return True

@@ -60,6 +60,65 @@ export function fmtRate(val) {
   return n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(1);
 }
 
+// ---- inventory labels (shared by the routines and loadout panels) ------------------------------------------------
+
+export function sectionCatalog(snap, key, category) {
+  if (snap && snap.catalog && Array.isArray(snap.catalog[key]) && snap.catalog[key].length > 0) {
+    return snap.catalog[key];
+  }
+  const fallback = snap && Array.isArray(snap[key]) ? snap[key] : [];
+  return fallback.map((item) => ({
+    ...item,
+    category: item.category || category,
+    owned: item.owned !== undefined ? Boolean(item.owned) : true,
+  }));
+}
+
+// The tab badges and the UW+ count; the markup's own values until the first account arrives. catalogs is optional
+// (the loadout panel passes its memoised ones); it is computed from snap when not passed.
+export function accountLabels(snap, catalogs) {
+  if (!snap) {
+    return { cards: "0/32", modules: "0/28", workshop: "0/48", uws: "0/9", uwPlus: "0/9" };
+  }
+  const { cards, modules, uws, uwPlus, workshop } = catalogs || {
+    cards: sectionCatalog(snap, "cards", "card"),
+    modules: sectionCatalog(snap, "modules", "module"),
+    uws: sectionCatalog(snap, "uws", "uw"),
+    uwPlus: sectionCatalog(snap, "uw_plus", "uw_plus"),
+    workshop: sectionCatalog(snap, "workshop", "workshop"),
+  };
+  const counts = snap.counts || {};
+  const cardsOwned = counts.cards_owned ?? cards.filter((i) => i.owned).length;
+  const cardsTotal = counts.cards_total ?? cards.length;
+  const modsOwned = counts.modules_owned ?? modules.filter((i) => i.owned).length;
+  const modsTotal = counts.modules_total ?? modules.length;
+  const uwsOwned = counts.uws_owned ?? uws.filter((i) => i.owned).length;
+  const uwsTotal = counts.uws_total ?? uws.length;
+  const upOwned = counts.uw_plus_owned ?? uwPlus.filter((i) => i.owned).length;
+  const upTotal = counts.uw_plus_total ?? uwPlus.length;
+  const wsOwned = counts.workshop_owned ?? workshop.filter((i) => i.owned).length;
+  const wsTotal = counts.workshop_total ?? workshop.length;
+
+  // Count equipped module slots so badge doesn't read '0/25' beside 'Equipped 4/4'
+  let eqModSlots = 0;
+  if (snap.module_presets && typeof snap.module_presets === "object") {
+    const firstKey = Object.keys(snap.module_presets)[0];
+    if (firstKey && snap.module_presets[firstKey]) {
+      eqModSlots = Object.values(snap.module_presets[firstKey])
+        .filter((v) => v && (v.level || v.rarity || v.name)).length;
+    }
+  }
+  return {
+    cards: cardsTotal > 0 ? `${cardsOwned}/${cardsTotal}` : String(cardsOwned),
+    modules: (modsOwned === 0 && eqModSlots > 0)
+      ? `${eqModSlots} eq`
+      : (modsTotal > 0 ? `${modsOwned}/${modsTotal}` : String(modsOwned)),
+    workshop: wsTotal > 0 ? `${wsOwned}/${wsTotal}` : String(wsOwned),
+    uws: uwsTotal > 0 ? `${uwsOwned}/${uwsTotal}` : String(uwsOwned),
+    uwPlus: `${upOwned}/${upTotal}`,
+  };
+}
+
 // ---- components ------------------------------------------------------------------------------------------------
 
 // setPill: <span class="pill [tone]"><span class="dot"></span>text</span>
