@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import numpy as np
-from typing import Any
 
 from towerpilot import detectors, loadouts
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.constants import _MAX_FAILURES, _MAX_SCROLL_PAGES
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     if "CARD" not in hdr and rt._page == 0:
         rt._failures += 1

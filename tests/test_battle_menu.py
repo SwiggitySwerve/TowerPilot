@@ -13,6 +13,7 @@ from app import create_app
 from towerpilot import battle_menu, detectors, loadouts, run_rules
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.routines import modules as routine_modules
 
 
 def _battle_frame(*, menu_open: bool = False) -> np.ndarray:
@@ -748,6 +749,7 @@ def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_
     )
     ctrl.active = True
     ctrl.task = "modules"
+    ctrl.cursor = routine_modules.new_cursor()
     ctrl.phase = "work"
 
     now = 100.0
@@ -848,6 +850,7 @@ def test_battle_menu_modules_scrolls_inventory_to_top_when_opened_at_bottom(tmp_
     )
     ctrl.active = True
     ctrl.task = "modules"
+    ctrl.cursor = routine_modules.new_cursor()
     ctrl.phase = "work"
 
     now = 100.0

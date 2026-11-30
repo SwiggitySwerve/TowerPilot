@@ -1,12 +1,14 @@
 """Modules scan worker: equipped slots plus Epic+ inventory tiles, with its safety fences."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from towerpilot import detectors, loadouts, screens
 from towerpilot.routines.constants import _MAX_FAILURES
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_EXIT, REF_FORBIDDEN_STORE, _pt_in_rect
 
 _MOD_STEP_DELAY_SEC = 0.55
@@ -60,12 +62,36 @@ def _safe_mod_dismiss_pt(close_center: Any, frame_shape: tuple[int, ...]) -> tup
     return (int(round(dx)), int(round(dy)))
 
 
-def _mod_inv_roi(rt: Any, frame: np.ndarray) -> np.ndarray:
+@dataclass
+class ModuleCursor:
+    """Modules scan position; engine.start() gives each run a fresh one."""
+
+    substate: str = "init"
+    preset: str | None = None
+    slots: dict[str, dict[str, Any]] = field(default_factory=dict)
+    slot_idx: int = 0
+    current_slot: str | None = None
+    current_base: dict[str, Any] = field(default_factory=dict)
+    inv_page: int = 0
+    inv_top_swipes: int = 0
+    inv_queue: list[dict[str, Any]] = field(default_factory=list)
+    inv_taps: int = 0
+    inv_has_lower: bool = False
+    inv_prev_roi: np.ndarray | None = None
+    seen_sigs: list[tuple[str, np.ndarray]] = field(default_factory=list)
+    current_tile: dict[str, Any] | None = None
+
+
+def new_cursor() -> ModuleCursor:
+    return ModuleCursor()
+
+
+def _mod_inv_roi(rt: WorkerContext, frame: np.ndarray) -> np.ndarray:
     x, y, w, h = detectors.scale_rect(_REF_MOD_INV_ROI, frame.shape)
     return frame[y : y + h, x : x + w].copy()
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     """Walk all 4 main equipped module slots + Epic+ inventory tiles (ignoring Rare/Common)."""
     parse_eq = rt._parse_modules_fn or loadouts.parse_modules_equipped
     parse_det = rt._parse_detail_fn or loadouts.parse_module_detail
@@ -75,7 +101,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     sx, sy = fw / float(detectors.REF_W), fh / float(detectors.REF_H)
 
     # 1) Initial screen verify + read 4 outer equipped slots
-    if rt._mod_substate == "init":
+    if rt.cursor.substate == "init":
         hdr = rt._read_header(fresh)
         if "MODULE" not in hdr:
             rt._failures += 1
@@ -84,17 +110,17 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
             rt._next_step_at = now + rt._step_delay_sec
             return True
         obs = parse_eq(fresh)
-        rt._mod_preset = obs.get("active_preset")
-        rt._mod_slots = dict(obs.get("slots") or {})
-        rt._mod_slot_idx = 0
+        rt.cursor.preset = obs.get("active_preset")
+        rt.cursor.slots = dict(obs.get("slots") or {})
+        rt.cursor.slot_idx = 0
         rt._failures = 0
-        for slot_key, entry in rt._mod_slots.items():
+        for slot_key, entry in rt.cursor.slots.items():
             if not isinstance(entry, dict):
                 continue
             if entry.get("level") is None and not entry.get("rarity") and not entry.get("slug"):
                 continue
             rt._account_store.record_module_slot(
-                rt._mod_preset,
+                rt.cursor.preset,
                 slot_key,
                 {
                     "slug": entry.get("slug"),
@@ -103,17 +129,17 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                     "rarity": entry.get("rarity") or "",
                 },
             )
-        rt._mod_substate = "tap_slot"
+        rt.cursor.substate = "tap_slot"
 
     # 2) Tap each of the 4 main equipped slots to read exact module name & substats
-    if rt._mod_substate == "tap_slot":
-        if rt._mod_slot_idx >= len(loadouts.MODULE_SLOT_ORDER):
-            rt._mod_inv_top_swipes = 0
-            rt._mod_inv_prev_roi = None
-            rt._mod_substate = "scroll_inv_top"
+    if rt.cursor.substate == "tap_slot":
+        if rt.cursor.slot_idx >= len(loadouts.MODULE_SLOT_ORDER):
+            rt.cursor.inv_top_swipes = 0
+            rt.cursor.inv_prev_roi = None
+            rt.cursor.substate = "scroll_inv_top"
         else:
-            slot = loadouts.MODULE_SLOT_ORDER[rt._mod_slot_idx]
-            slot_info = dict(rt._mod_slots.get(slot) or {})
+            slot = loadouts.MODULE_SLOT_ORDER[rt.cursor.slot_idx]
+            slot_info = dict(rt.cursor.slots.get(slot) or {})
             center = slot_info.get("center")
             if isinstance(center, (tuple, list)) and len(center) == 2:
                 cx, cy = int(round(center[0])), int(round(center[1]))
@@ -124,21 +150,21 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                 int(round(_REF_MOD_SLOT_X[0] * sx)) <= cx <= int(round(_REF_MOD_SLOT_X[1] * sx))
                 and int(round(_REF_MOD_SLOT_Y[0] * sy)) <= cy <= int(round(_REF_MOD_SLOT_Y[1] * sy))
             ):
-                rt._mod_slot_idx += 1
+                rt.cursor.slot_idx += 1
                 return True
             res = rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_slot_{slot}", input_display=disp)
             if res is None:
                 return rt.active
-            rt._mod_current_slot = slot
-            rt._mod_current_base = slot_info
-            rt._mod_substate = "read_slot_detail"
-            rt.detail = f"Reading equipped {slot.title()} ({rt._mod_slot_idx + 1}/4)"
+            rt.cursor.current_slot = slot
+            rt.cursor.current_base = slot_info
+            rt.cursor.substate = "read_slot_detail"
+            rt.detail = f"Reading equipped {slot.title()} ({rt.cursor.slot_idx + 1}/4)"
             rt._next_step_at = now + delay
             return True
 
     # 3) Read opened equipped-slot detail popup & dismiss safely
-    if rt._mod_substate == "read_slot_detail":
-        slot = rt._mod_current_slot or loadouts.MODULE_SLOT_ORDER[min(rt._mod_slot_idx, 3)]
+    if rt.cursor.substate == "read_slot_detail":
+        slot = rt.cursor.current_slot or loadouts.MODULE_SLOT_ORDER[min(rt.cursor.slot_idx, 3)]
         detail = parse_det(fresh)
         if detail is not None:
             if _is_forbidden_module_detail(detail):
@@ -149,11 +175,11 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                     "name": detail.get("name"),
                     "slot": detail.get("slot") or slot,
                     # Slot level (player's slot, read off the Modules screen); modules have no level
-                    "level": rt._mod_current_base.get("level") if rt._mod_current_base.get("level") is not None else detail.get("level"),
-                    "rarity": detail.get("rarity") or rt._mod_current_base.get("rarity") or "",
+                    "level": rt.cursor.current_base.get("level") if rt.cursor.current_base.get("level") is not None else detail.get("level"),
+                    "rarity": detail.get("rarity") or rt.cursor.current_base.get("rarity") or "",
                     "substats": list(detail.get("substats") or []),
                 }
-                rt._account_store.record_module_slot(rt._mod_preset, slot, merged)
+                rt._account_store.record_module_slot(rt.cursor.preset, slot, merged)
                 rt._seen_items.add(str(merged["slug"]))
             else:
                 rt._log(
@@ -165,15 +191,15 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
             pt = _safe_mod_dismiss_pt(detail.get("close_center"), fresh.shape)
             if rt._safe_tap(pt, fresh, reason=f"battle_menu:mod_close_{slot}", input_display=disp) is None:
                 return rt.active
-            rt._mod_slot_idx += 1
-            rt._mod_substate = "verify_slot_closed"
+            rt.cursor.slot_idx += 1
+            rt.cursor.substate = "verify_slot_closed"
             rt._failures = 0
             rt._next_step_at = now + delay
             return True
         hdr = rt._read_header(fresh)
         if "MODULE" in hdr:
-            rt._mod_slot_idx += 1
-            rt._mod_substate = "tap_slot"
+            rt.cursor.slot_idx += 1
+            rt.cursor.substate = "tap_slot"
             rt._failures = 0
             rt._next_step_at = now + 0.25
             return True
@@ -183,7 +209,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
         rt._next_step_at = now + delay
         return True
 
-    if rt._mod_substate == "verify_slot_closed":
+    if rt.cursor.substate == "verify_slot_closed":
         detail = parse_det(fresh)
         if detail is None and "MODULE" in rt._read_header(fresh):
             rt._failures = 0
@@ -191,7 +217,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                 rt.phase = "return_to_game"
                 rt._next_step_at = now + 0.2
                 return True
-            rt._mod_substate = "tap_slot"
+            rt.cursor.substate = "tap_slot"
             rt._next_step_at = now + 0.2
             return True
         rt._failures += 1
@@ -206,26 +232,26 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
         return rt.active
 
     # 3b) Scroll Modules Inventory back to top (game persists last scroll offset across opens)
-    if rt._mod_substate == "scroll_inv_top":
+    if rt.cursor.substate == "scroll_inv_top":
         inv_roi = _mod_inv_roi(rt, fresh)
         at_top = False
-        if rt._mod_inv_top_swipes > 0 and rt._mod_inv_prev_roi is not None:
-            if inv_roi.shape == rt._mod_inv_prev_roi.shape and inv_roi.size > 0:
-                mad = float(np.mean(np.abs(inv_roi.astype(np.float32) - rt._mod_inv_prev_roi.astype(np.float32))))
+        if rt.cursor.inv_top_swipes > 0 and rt.cursor.inv_prev_roi is not None:
+            if inv_roi.shape == rt.cursor.inv_prev_roi.shape and inv_roi.size > 0:
+                mad = float(np.mean(np.abs(inv_roi.astype(np.float32) - rt.cursor.inv_prev_roi.astype(np.float32))))
                 if mad < _MOD_INV_STALL_MAD:
                     at_top = True
-        if at_top or rt._mod_inv_top_swipes >= _MAX_MOD_INV_TOP_SWIPES:
-            rt._mod_inv_prev_roi = None
-            rt._mod_substate = "scan_inv_page"
+        if at_top or rt.cursor.inv_top_swipes >= _MAX_MOD_INV_TOP_SWIPES:
+            rt.cursor.inv_prev_roi = None
+            rt.cursor.substate = "scan_inv_page"
         else:
-            rt._mod_inv_prev_roi = inv_roi
-            rt._mod_inv_top_swipes += 1
+            rt.cursor.inv_prev_roi = inv_roi
+            rt.cursor.inv_top_swipes += 1
             rt._swipe(
                 (int(round(540 * sx)), int(round(1240 * sy))),
                 (int(round(540 * sx)), int(round(2060 * sy))),
                 fresh,
                 duration_ms=480,
-                reason=f"battle_menu:scroll_mod_inv_top_{rt._mod_inv_top_swipes}",
+                reason=f"battle_menu:scroll_mod_inv_top_{rt.cursor.inv_top_swipes}",
                 input_display=disp,
             )
             rt.detail = "Scrolling Modules inventory to top"
@@ -233,41 +259,41 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
             return True
 
     # 4) Scan visible Epic+ inventory tiles (skip Rare/Common & visual dupes)
-    if rt._mod_substate == "scan_inv_page":
+    if rt.cursor.substate == "scan_inv_page":
         inv_roi = _mod_inv_roi(rt, fresh)
-        if rt._mod_inv_page > 0 and rt._mod_inv_prev_roi is not None:
-            if inv_roi.shape == rt._mod_inv_prev_roi.shape and inv_roi.size > 0:
-                mad = float(np.mean(np.abs(inv_roi.astype(np.float32) - rt._mod_inv_prev_roi.astype(np.float32))))
+        if rt.cursor.inv_page > 0 and rt.cursor.inv_prev_roi is not None:
+            if inv_roi.shape == rt.cursor.inv_prev_roi.shape and inv_roi.size > 0:
+                mad = float(np.mean(np.abs(inv_roi.astype(np.float32) - rt.cursor.inv_prev_roi.astype(np.float32))))
                 if mad < _MOD_INV_STALL_MAD:
                     rt.phase = "return_to_game"
                     rt._next_step_at = now + 0.4
                     return True
-        rt._mod_inv_prev_roi = inv_roi
+        rt.cursor.inv_prev_roi = inv_roi
 
         detected = detect_inv(fresh)
-        rt._mod_inv_has_lower = bool(detected.get("has_lower_tier"))
+        rt.cursor.inv_has_lower = bool(detected.get("has_lower_tier"))
         queue: list[dict[str, Any]] = []
         for tile in detected.get("tiles") or []:
-            if rt._mod_inv_taps + len(queue) >= _MAX_MOD_INV_TAPS:
+            if rt.cursor.inv_taps + len(queue) >= _MAX_MOD_INV_TAPS:
                 break
             rar = str(tile.get("rarity") or "")
             sig = tile.get("sig")
-            if isinstance(sig, np.ndarray) and loadouts.is_duplicate_module_sig(rar, sig, rt._mod_seen_sigs):
+            if isinstance(sig, np.ndarray) and loadouts.is_duplicate_module_sig(rar, sig, rt.cursor.seen_sigs):
                 continue
             if isinstance(sig, np.ndarray):
-                rt._mod_seen_sigs.append((rar, sig))
+                rt.cursor.seen_sigs.append((rar, sig))
             queue.append(tile)
-        rt._mod_inv_queue = queue
+        rt.cursor.inv_queue = queue
         if queue:
-            rt._mod_substate = "tap_inv_tile"
+            rt.cursor.substate = "tap_inv_tile"
         else:
             return _advance_mod_inv_page(rt, fresh, disp, now)
 
     # 5) Tap queued Epic+ inventory tile -> read detail -> record unique module -> dismiss
-    if rt._mod_substate == "tap_inv_tile":
-        if not rt._mod_inv_queue or rt._mod_inv_taps >= _MAX_MOD_INV_TAPS:
+    if rt.cursor.substate == "tap_inv_tile":
+        if not rt.cursor.inv_queue or rt.cursor.inv_taps >= _MAX_MOD_INV_TAPS:
             return _advance_mod_inv_page(rt, fresh, disp, now)
-        tile = rt._mod_inv_queue.pop(0)
+        tile = rt.cursor.inv_queue.pop(0)
         cx, cy = int(round(tile["center"][0])), int(round(tile["center"][1]))
         if not (
             int(round(_REF_MOD_INV_X[0] * sx)) <= cx <= int(round(_REF_MOD_INV_X[1] * sx))
@@ -275,23 +301,23 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
         ):
             rt._next_step_at = now + 0.1
             return True
-        res = rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_inv_{rt._mod_inv_taps}", input_display=disp)
+        res = rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_inv_{rt.cursor.inv_taps}", input_display=disp)
         if res is None:
             return rt.active
-        rt._mod_inv_taps += 1
-        rt._mod_current_tile = tile
-        rt._mod_substate = "read_inv_detail"
-        rt.detail = f"Inspecting Epic+ inventory ({len(rt._seen_items)} unique, {rt._mod_inv_taps} checked)"
+        rt.cursor.inv_taps += 1
+        rt.cursor.current_tile = tile
+        rt.cursor.substate = "read_inv_detail"
+        rt.detail = f"Inspecting Epic+ inventory ({len(rt._seen_items)} unique, {rt.cursor.inv_taps} checked)"
         rt._next_step_at = now + delay
         return True
 
-    if rt._mod_substate == "read_inv_detail":
+    if rt.cursor.substate == "read_inv_detail":
         detail = parse_det(fresh)
         if detail is not None:
             if _is_forbidden_module_detail(detail):
                 return rt._abort("forbidden prompt detected on module popup")
             if detail.get("slug"):
-                tile_rar = (rt._mod_current_tile or {}).get("rarity") or ""
+                tile_rar = (rt.cursor.current_tile or {}).get("rarity") or ""
                 rt._account_store.record_module_item(
                     {
                         "slug": detail.get("slug"),
@@ -305,12 +331,12 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
             pt = _safe_mod_dismiss_pt(detail.get("close_center"), fresh.shape)
             if rt._safe_tap(pt, fresh, reason="battle_menu:mod_inv_close", input_display=disp) is None:
                 return rt.active
-            rt._mod_substate = "verify_inv_closed"
+            rt.cursor.substate = "verify_inv_closed"
             rt._failures = 0
             rt._next_step_at = now + delay
             return True
         if "MODULE" in rt._read_header(fresh):
-            rt._mod_substate = "tap_inv_tile"
+            rt.cursor.substate = "tap_inv_tile"
             rt._failures = 0
             rt._next_step_at = now + 0.2
             return True
@@ -320,7 +346,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
         rt._next_step_at = now + delay
         return True
 
-    if rt._mod_substate == "verify_inv_closed":
+    if rt.cursor.substate == "verify_inv_closed":
         detail = parse_det(fresh)
         if detail is None and "MODULE" in rt._read_header(fresh):
             rt._failures = 0
@@ -328,7 +354,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                 rt.phase = "return_to_game"
                 rt._next_step_at = now + 0.2
                 return True
-            rt._mod_substate = "tap_inv_tile"
+            rt.cursor.substate = "tap_inv_tile"
             rt._next_step_at = now + 0.2
             return True
         rt._failures += 1
@@ -346,12 +372,12 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     return True
 
 
-def _advance_mod_inv_page(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def _advance_mod_inv_page(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     """Scroll Modules Inventory down one page if Epic+ rows remain, else return to battle."""
     if (
-        rt._mod_inv_has_lower
-        or rt._mod_inv_page + 1 >= _MAX_MOD_INV_PAGES
-        or rt._mod_inv_taps >= _MAX_MOD_INV_TAPS
+        rt.cursor.inv_has_lower
+        or rt.cursor.inv_page + 1 >= _MAX_MOD_INV_PAGES
+        or rt.cursor.inv_taps >= _MAX_MOD_INV_TAPS
     ):
         rt.detail = f"Modules scan done ({len(rt._seen_items)} unique)"
         rt.phase = "return_to_game"
@@ -365,11 +391,11 @@ def _advance_mod_inv_page(rt: Any, fresh: np.ndarray, disp: int | None, now: flo
         (int(round(540 * sx)), int(round(1240 * sy))),
         fresh,
         duration_ms=520,
-        reason=f"battle_menu:scroll_mod_inv_{rt._mod_inv_page + 1}",
+        reason=f"battle_menu:scroll_mod_inv_{rt.cursor.inv_page + 1}",
         input_display=disp,
     )
-    rt._mod_inv_page += 1
-    rt._mod_substate = "scan_inv_page"
-    rt.detail = f"Scrolling Modules inventory (page {rt._mod_inv_page + 1}, {len(rt._seen_items)} unique)"
+    rt.cursor.inv_page += 1
+    rt.cursor.substate = "scan_inv_page"
+    rt.detail = f"Scrolling Modules inventory (page {rt.cursor.inv_page + 1}, {len(rt._seen_items)} unique)"
     rt._next_step_at = now + 0.75
     return True
