@@ -438,6 +438,9 @@ def test_p2_2_in_battle_cards_and_modules_persist_to_account_store(tmp_path: Pat
         },
     )
 
+    # The blank frame has no popup text; stub the detail read so real OCR never runs (it timed out on CI).
+    monkeypatch.setattr(loadouts, "parse_module_detail", lambda f, **kw: None)
+
     def tap_close(pt, f, **kw):
         if "return_" in kw.get("reason", ""):
             stage["s"] = "closed"
