@@ -43,6 +43,25 @@ Open `http://127.0.0.1:8620/`. On first launch, `config.yaml` (git-ignored) is c
 - `GET /api/status` — current harvesting state, mode, per-gem status/counts/timers, stream status, battle guard state, and recent activity
 - `POST /api/harvest` — partial update of `running`, `mode`, `ad_gems` (`enabled`, `timer_interval_sec`), `floating_gems` (`enabled`, `timer_interval_sec`), and `run_flow` (`auto_home`, `auto_battle`); persists to `config.yaml` and returns updated status
 
+## Who may act on the screen
+
+One screen owner at a time. `towerpilot/owners.py` defines the owners, in the order `collector.step_once` offers the screen (`OWNER_ORDER`): `setup_test`, `routine`, `scanner`, `navigator`. Every request that would start a second owner is refused by `owners.screen_free()` with the reason of the first refusing check; the checks live in `owners.ADMISSION_CHECKS`, in order. A request is refused when:
+
+| Request | Refused when (in this order) |
+|---|---|
+| Manual routine in battle (`manual_routine`) | Gem Harvesting off; a Setup Test active; a routine active; a scan running |
+| Manual routine from Home (`manual_routine_home`) | the four above, then the navigator owns the screen; a Home Ad Gem collection pending |
+| Auto routine in battle (`auto_routine_battle`) | Gem Harvesting off; no live battle; tournament run; a battle Ad Gem pending; a routine active; a Setup Test active; a scan running |
+| Auto routine on Home (`auto_routine_home`) | Gem Harvesting off; a routine active; a Setup Test active; a scan running; a scan queued; the navigator owns the screen; a Home Ad Gem collection pending |
+| Inventory scan (`scan`) | Gem Harvesting off; a Setup Test active; a routine active |
+| Setup Test (`setup_test`) | Gem Harvesting off; a Setup Test active; a routine active; a scan running; a scan queued; a tournament run in battle |
+
+Admission only covers the owner-related checks. Path-specific checks (no input device, not on Home, the Home OCR throttle, due times, the Setup Test wave guard) stay with each path. The one deliberate difference that remains: a queued scan does not block a manual routine or a battle auto routine (the scan waits for Home), but it does block a Home auto routine and a Setup Test. A scan that is already running or queued is not a refusal for a new scan request; the scanner treats a repeat request as its own.
+
+## Setup Test confirm guard
+
+The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is re-checked on the confirm dialog frame before the confirm tap. In the `confirm_surrender` phase the controller grabs a fresh frame and `_confirm_guard` requires, fail closed: the button label reads `SURRENDER` or `YES`; the button lies inside the confirmation dialog (`detectors.REF_CONFIRM_DIALOG`); and the same wave and tournament check that gates the first tap passes again on that frame (HUD tier readable, not a tournament, wave readable, `1 <= wave <= max_wave`). On any mismatch the Setup Test aborts with a notification and sends no tap.
+
 ## Layout
 
 ### Backend
@@ -68,7 +87,8 @@ Open `http://127.0.0.1:8620/`. On first launch, `config.yaml` (git-ignored) is c
 | `towerpilot/routines/registry.py` | `RoutineSpec` and the `ROUTINES` tuple: ids, labels, config keys, defaults, priority, per-context path; derived views and the catalog served in `/api/status` |
 | `towerpilot/routines/geometry.py` | Leaf module: every forbidden rect, menu and header geometry, `_TASK_ICON_RECTS`, `_pt_in_rect` |
 | `towerpilot/routines/constants.py`, `towerpilot/routines/vision.py` | Shared limits and delays; pure helpers shared by more than one routine |
-| `towerpilot/routines/engine.py` | `BattleMenuRoutine` core: start/cancel/status/step, open/verify/return, `_safe_tap`, `_home_tap_refusal`, `WORKERS` dispatch |
+| `towerpilot/routines/engine.py` | `BattleMenuRoutine` core: start/cancel/status/step, open/verify/return, `_safe_tap`, `_home_tap_refusal`, `WORKERS` dispatch, per-routine cursor factories (`WORKER_CURSORS`) and `last_results` |
+| `towerpilot/routines/context.py` | `WorkerContext` protocol: the only surface a worker may touch (state, parsers, gated `_safe_tap` / `_swipe` / `_tap_point`); the raw tap, frame and foreground callbacks, lock, stop event and notifier are absent |
 | `towerpilot/routines/` `history.py`, `daily.py`, `guild.py`, `event.py`, `cards.py`, `modules.py` | One module per routine: detectors, parsers, store and its `step_work` worker |
 | `towerpilot/battle_menu.py` | Compatibility facade re-exporting the names that tests, collector and app import from `towerpilot/routines/` |
 | `towerpilot/nav.py`, `towerpilot/scanner.py`, `towerpilot/setup_test.py` | Navigator, idle scanner and Setup Test controllers |
@@ -87,6 +107,7 @@ Open `http://127.0.0.1:8620/`. On first launch, `config.yaml` (git-ignored) is c
 | `towerpilot/static/app.js` | Module entry: boots the store and mounts the panels |
 | `towerpilot/static/store.js` | Signals; owns the single 1 s `/api/status` poll and the secondary stores |
 | `towerpilot/static/api.js`, `towerpilot/static/ui.js` | `getJson` / `postJson`; shared components and formatters |
+| `towerpilot/static/run_state.js` | Pure `presentRunState(status)`: one presentation of the run state (state pill, the "why nothing happens" line, the keep-running and stop-after requests, the one-click fix) so the panels do not each recompute hold / freeze / run-outlook precedence |
 | `towerpilot/static/panels/` | One file per panel plus `index.js`, the ordered panel list |
 | `towerpilot/static/vendor/` | Vendored Preact, hooks, signals, signals-core and htm, `importmap.json`, licences, `VERSIONS.md` |
 | `towerpilot/static/style.css` | Dashboard styles |
@@ -102,7 +123,7 @@ A P6 dry run (a dummy battle-only routine with an auto toggle) needed 14 files: 
 Production files:
 
 1. Add a `RoutineSpec` to the `ROUTINES` tuple in `towerpilot/routines/registry.py` (id, label, config keys, defaults, first-run offset, priority, per-context path). For a routine with an auto toggle, also add its id to `AUTO_ORDER` in the same file; the module's order check refuses an auto routine missing from it. Config defaults and validation, the `app.py` patch allowlist, the collector tables and the `routines.catalog` in `/api/status` are all views of these tuples.
-2. Add a worker module `towerpilot/routines/<name>.py` with a `step_work` function.
+2. Add a worker module `towerpilot/routines/<name>.py` with a `step_work` function. It takes a `WorkerContext` (`towerpilot/routines/context.py`), not the controller, and owns its scan cursor: a cursor dataclass plus a `new_cursor()` factory, registered in `WORKER_CURSORS` in `towerpilot/routines/engine.py` (a stateless worker needs neither).
 3. Import it and add its `WORKERS` entry in `towerpilot/routines/engine.py`. Importing the engine fails if `WORKERS` and the registry ids disagree.
 4. Add the routine's icon rect to `_TASK_ICON_RECTS` in `towerpilot/routines/geometry.py`.
 5. For an auto routine, add its two flat status fields (the auto flag and the interval) to the `Routines` model in `towerpilot/schema/status.py`, because the status model is closed.
@@ -140,7 +161,8 @@ python -m pytest -m ui                  # dashboard tests (Playwright)
 
 - The `ui` tests start their own Flask app on an ephemeral port, intercept every `/api` call with synthetic scenarios, and drive Playwright's own bundled Chromium. They never touch the live dashboard, the emulator or ADB, and never close any other browser.
 - Tests use synthetic frames; no game images are stored.
-- DOM goldens live in `tests/ui/golden/`. They were recorded from the legacy page and are now the permanent parity reference; `TP_UPDATE_GOLDEN=1` re-records them from the current page (see `tests/ui/test_legacy_dom.py`). They change only together with a look or wording change the user has approved, stated in the PR.
+- DOM goldens live in `tests/ui/golden/`. They were recorded from the legacy page and are now the permanent parity reference; `TP_UPDATE_GOLDEN=1` re-records them from the current page (see `tests/ui/test_legacy_dom.py`). The `alerts` and `routines` panels are no longer compared pixel-for-pixel with the legacy page (`visual.LEGACY_DIVERGED` in `tests/ui/visual.py`): P7 changes their look on purpose (user decision, 2026-11-30). Their DOM goldens and request table remain enforced.
+- DOM goldens change only together with a look or wording change the user has approved, stated in the PR.
 
 ## Verification
 
