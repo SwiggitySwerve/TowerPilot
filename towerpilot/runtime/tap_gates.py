@@ -1,0 +1,213 @@
+"""Collector-level tap gates: verified frame, foreground and safety checks and the three Tapper dispatchers.
+
+Moved verbatim from towerpilot/collector.py; every method keeps `self` and its attribute names.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from towerpilot import adb, detectors
+from towerpilot.capture import CaptureError
+from towerpilot.input import TAP_JITTER_PX, TapRefused
+
+# Built-in humanization & geometry defaults (kept out of config bloat)
+_TAP_JITTER_PX = TAP_JITTER_PX
+
+_TAP_PRESS_MS = (65, 130)
+
+
+class TapGatesMixin:
+    """Collector-level tap gates: verified frame, foreground and safety checks and the three Tapper dispatchers."""
+
+    def _tap_cfg(self) -> dict[str, Any]:
+        """Build the tapper safety dict: harvesting ON permits taps; guards stay enforced."""
+        return {
+            "screen": self._cfg["screen"],
+            "safety": {
+                "allow_taps": True,
+                "dry_run": False,
+                "jitter_px": _TAP_JITTER_PX,
+                "press_ms": list(_TAP_PRESS_MS),
+                "max_taps_per_sec": self._max_taps_per_sec,
+            },
+        }
+
+    def _grab_verified_frame(self) -> tuple[np.ndarray, int | None]:
+        """Capture a fresh ADB frame atomically paired with its logical input display."""
+        grab_paired = getattr(self._frames, "grab_adb_with_display", None)
+        if callable(grab_paired):
+            return grab_paired()
+        frame = self._frames.grab_adb()
+        return frame, self._frames.input_display
+
+    def _resolve_input_display(self) -> tuple[bool, int | None, str]:
+        try:
+            return True, self._frames.input_display, "ok"
+        except CaptureError as exc:
+            return False, None, f"unpaired_display:{exc}"
+
+    def _check_foreground(self, input_display: int | None) -> tuple[bool, str]:
+        serial = self._cfg["adb"]["serial"]
+        try:
+            if input_display is not None:
+                wins = adb.visible_windows(serial, timeout=4.0, display_id=input_display)
+            else:
+                wins = adb.visible_windows(serial, timeout=4.0)
+            blocker = adb.foreground_blocker(wins)
+        except Exception as exc:
+            self.foreground_blocker = f"windows_unreadable:{type(exc).__name__}"
+            return False, self.foreground_blocker
+        self.foreground_blocker = blocker
+        if blocker is not None:
+            return False, blocker
+        return True, "ok"
+
+    def _check_safety_guard(
+        self,
+        frame: np.ndarray,
+        *,
+        check_foreground: bool = True,
+        input_display: int | None = None,
+    ) -> tuple[bool, str]:
+        """Verify the emulator is unobstructed in a live battle before sending input."""
+        self.menu_state = detectors.side_menu_state(frame)
+        if not self._cfg["safety"]["battle_only"]:
+            self.foreground_blocker = None
+            self.battle_live = True
+            return True, "guard_disabled"
+
+        if self.menu_state == "obscured":
+            self.battle_live = False
+            return False, "hud_obscured"
+
+        if check_foreground:
+            fg_ok, fg_why = self._check_foreground(input_display)
+            if not fg_ok:
+                self.battle_live = False
+                return False, fg_why
+
+        self.battle_live = True
+        return True, "ok"
+
+    def _safe_tap_point(self, pt: tuple[int, int], frame: np.ndarray) -> tuple[bool, str]:
+        if detectors.in_ability_row(pt, frame.shape):
+            return False, "in_ability_row"
+        pad = _TAP_JITTER_PX + 4
+        if detectors.in_open_side_menu(pt, frame, pad=pad):
+            return False, "under_open_side_menu"
+        return True, "ok"
+
+    def _dispatch_tap(
+        self,
+        pt: tuple[int, int],
+        frame: np.ndarray,
+        reason: str,
+        *,
+        input_display: int | None = None,
+        display_resolved: bool = False,
+    ) -> dict[str, Any] | None:
+        if self._stop_event.is_set():
+            return None
+        if not display_resolved:
+            disp_ok, input_display, disp_why = self._resolve_input_display()
+            if not disp_ok:
+                self.log(f"Skipped {reason}: {disp_why}", event="tap_skipped", reason=reason, why=disp_why)
+                return None
+        ok, why = self._safe_tap_point(pt, frame)
+        if not ok:
+            self.log(f"Skipped {reason}: {why}", event="tap_skipped", reason=reason, why=why, point=list(pt))
+            return None
+        if self._stop_event.is_set():
+            return None
+        try:
+            return self._tapper.tap(
+                self._cfg["adb"]["serial"],
+                pt[0],
+                pt[1],
+                cfg=self._tap_cfg(),
+                input_display=input_display,
+                reason=reason,
+                frame_size=(int(frame.shape[1]), int(frame.shape[0])),
+                stop_event=self._stop_event,
+            )
+        except TapRefused as exc:
+            self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            return None
+
+    def _dispatch_menu_tap(
+        self,
+        pt: tuple[int, int],
+        frame: np.ndarray,
+        *,
+        reason: str,
+        input_display: int | None = None,
+        jitter_px: int | None = None,
+        raise_if_sent: bool = False,
+    ) -> dict[str, Any] | None:
+        """Dispatch a MenuNavigator-validated off-battle tap through Tapper. None means the tap was refused;
+        with `raise_if_sent`, a refusal after the ADB command went out (its `__cause__` is the transport
+        error, so the tap may have reached the game) is re-raised instead.
+
+        `jitter_px` caps this tap's jitter (a small verified target); it never raises the configured jitter.
+        """
+        if self._stop_event.is_set():
+            return None
+        tap_cfg = self._tap_cfg()
+        if jitter_px is not None:
+            tap_cfg["safety"]["jitter_px"] = max(0, min(int(tap_cfg["safety"]["jitter_px"]), int(jitter_px)))
+        try:
+            return self._tapper.tap(
+                self._cfg["adb"]["serial"],
+                pt[0],
+                pt[1],
+                cfg=tap_cfg,
+                input_display=input_display,
+                reason=reason,
+                frame_size=(int(frame.shape[1]), int(frame.shape[0])),
+                stop_event=self._stop_event,
+            )
+        except TapRefused as exc:
+            self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            if raise_if_sent and exc.__cause__ is not None:
+                raise
+            return None
+
+    def _dispatch_menu_swipe(
+        self,
+        start: tuple[int, int],
+        end: tuple[int, int],
+        frame: np.ndarray,
+        *,
+        duration_ms: int = 550,
+        reason: str = "",
+        input_display: int | None = None,
+    ) -> dict[str, Any] | None:
+        """Dispatch a scanner-validated off-battle swipe through Tapper."""
+        if self._stop_event.is_set():
+            return None
+        try:
+            return self._tapper.swipe(
+                self._cfg["adb"]["serial"],
+                start[0],
+                start[1],
+                end[0],
+                end[1],
+                duration_ms=duration_ms,
+                cfg=self._tap_cfg(),
+                input_display=input_display,
+                reason=reason,
+                frame_size=(int(frame.shape[1]), int(frame.shape[0])),
+                stop_event=self._stop_event,
+            )
+        except TapRefused as exc:
+            self.log(
+                f"Swipe refused ({reason}): {exc}",
+                event="tap_refused",
+                reason=reason,
+                error=str(exc),
+                start=list(start),
+                end=list(end),
+            )
+            return None
