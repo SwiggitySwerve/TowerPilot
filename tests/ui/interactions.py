@@ -110,7 +110,7 @@ def _resume(reason: str, body: dict[str, Any], toast: str) -> dict[str, Any]:
     return _entry(
         "alerts",
         f"Resume hold ({reason})",
-        [{"click": "#resumeHoldBtn"}],
+        [{"click": "#runVerdictFixBtn"}],
         {"requests": [_post("/api/run-rules", body)], "state": [_toast(toast)]},
         scenario={"status": {"run_flow": {"holding": True, "hold_reason": reason, "status": "Holding at Home"}}},
     )
@@ -250,7 +250,25 @@ INTERACTIONS: list[dict[str, Any]] = [
     _routine_auto("#autoClaimDailyBtn", "auto_claim_daily", True, "Auto Claim Daily Quests"),
     _routine_auto("#autoClaimGuildBtn", "auto_claim_guild", True, "Auto Claim Guild Rewards"),
     _routine_auto("#autoClaimEventBtn", "auto_claim_event", False, "Auto Claim Event Missions"),
-    _routine_auto("#autoSyncHistoryBtn", "auto_sync_history", True, "Auto Sync History"),
+    _routine_auto("#autoSyncHistoryBtn", "auto_sync_history", True, "Auto Sync Battle History"),
+    _entry(
+        "routines",
+        "Claim all now",
+        [{"click": "#claimAllBtn"}],
+        {
+            "requests": [_post("/api/routines", {"action": "claim_all"})],
+            "state": [_toast("Queued 3 reward claims")],
+        },
+        responses={"POST /api/routines": {"status": {"$status": {}}, "claim_all": {"message": "Queued 3 reward claims"}}},
+    ),
+    _entry(
+        "routines",
+        "Daily Quests interval, commit on blur",
+        [_commit("#dailyIntervalInput", "45")],
+        {"requests": [_post("/api/routines", {"daily_interval_min": 45})], "state": [_toast("Daily Quests: every 45 min")]},
+    ),
+    _rejected("routines", "an interval below 5 is rejected client-side", "#dailyIntervalInput", "3", f"Interval must be 5{_DASH}1440 min", "30"),
+    _rejected("routines", "an interval above 1440 is rejected client-side", "#dailyIntervalInput", "2000", f"Interval must be 5{_DASH}1440 min", "30"),
     _entry(
         "routines",
         "a routine's own start message becomes the toast",
@@ -276,6 +294,68 @@ INTERACTIONS: list[dict[str, Any]] = [
     _resume("finish_and_stop", {"finish_and_stop": False}, "Resuming auto-restart"),
     _resume("max_runs", {"action": "reset_run_count"}, f"Counter reset {_EM} resuming"),
     _resume("tier_mismatch", {"expected_tier": 0}, "Expected tier cleared"),
+    _entry(
+        "alerts",
+        "keep running ON turns auto battle and auto retry off",
+        [{"click": "#keepRunningBtn"}],
+        {"requests": [_post("/api/run-rules", {"run_flow": {"auto_battle": False, "auto_retry": False}})]},
+    ),
+    _entry(
+        "alerts",
+        "keep running OFF turns auto home and auto battle on",
+        [{"click": "#keepRunningBtn"}],
+        {"requests": [_post("/api/run-rules", {"run_flow": {"auto_home": True, "auto_battle": True}})]},
+        scenario={"status": {"run_flow": {"auto_battle": False, "auto_retry": False}}},
+    ),
+    _entry(
+        "alerts",
+        "Stop after this run",
+        [{"click": "#stopAfterBtn"}],
+        {"requests": [_post("/api/run-rules", {"finish_and_stop": True})], "state": [_toast("Will hold at Home after this run")]},
+    ),
+    _entry(
+        "alerts",
+        "Keep going clears the armed hold",
+        [{"click": "#stopAfterBtn"}],
+        {"requests": [_post("/api/run-rules", {"finish_and_stop": False})], "state": [_toast("Hold cleared")]},
+        scenario={"status": {"run_rules": {"finish_and_stop": True}}},
+    ),
+    _entry(
+        "alerts",
+        "verdict fix: Turn on Auto Re-Battle",
+        [{"click": "#runVerdictFixBtn"}],
+        {"requests": [_post("/api/run-rules", {"run_flow": {"auto_battle": True}})], "state": [_toast("Turn on Auto Re-Battle")]},
+        scenario={
+            "status": {
+                "run_flow": {"auto_battle": False, "auto_retry": False},
+                "run_outlook": {"code": "auto_battle_off", "route": "none", "text": "No new battle after this run: Auto Re-Battle is off", "will_start": False},
+            }
+        },
+    ),
+    _entry(
+        "alerts",
+        "verdict fix: Turn on Auto-Continue",
+        [{"click": "#runVerdictFixBtn"}],
+        {"requests": [_post("/api/profile-slot", {"auto_continue": True})], "state": [_toast("Auto-Continue on")]},
+        scenario={
+            "status": {
+                "profile": {"next_hold": "auto_continue_off"},
+                "run_outlook": {"code": "next_hold", "route": "none", "text": "No new battle after this run: next run holds (auto_continue_off)", "will_start": False},
+            }
+        },
+    ),
+    _entry(
+        "alerts",
+        "verdict fix: Turn on Gem Harvesting",
+        [{"click": "#runVerdictFixBtn"}],
+        {"requests": [_post("/api/harvest", {"running": True})], "state": [_toast("Gem Harvesting on")]},
+        scenario={
+            "status": {
+                "running": False,
+                "run_outlook": {"code": "harvest_off", "route": "none", "text": "Gem Harvesting is off", "will_start": False},
+            }
+        },
+    ),
     # --- flow ---
     _flow_toggle("#autoHomeBtn", "auto_home"),
     _flow_toggle("#autoRetryBtn", "auto_retry"),

@@ -27,7 +27,22 @@
     {
       "attrs": {},
       "children": [
-        "Rewards"
+        "Rewards",
+        {
+          "attrs": {
+            "title": "Check Daily Quests, Guild Rewards and Event Missions now, one after another",
+            "type": "button"
+          },
+          "children": [
+            "Claim all now"
+          ],
+          "classes": [
+            "cyan",
+            "mini-btn"
+          ],
+          "id": "claimAllBtn",
+          "tag": "button"
+        }
       ],
       "classes": [
         "routine-group-heading",
@@ -86,9 +101,11 @@
                       "tag": "div"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "title": "Daily Quests checked (2 claimed)"
+                      },
                       "children": [
-                        "in 1h02m"
+                        "via side menu · every 30m · next in 1h02m · last 11:10: 2 claimed"
                       ],
                       "classes": [
                         "gem-status",
@@ -153,6 +170,55 @@
               ],
               "id": "",
               "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "dailyIntervalInput"
+                  },
+                  "children": [
+                    "Interval"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "1440",
+                    "min": "5",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "timer-input"
+                  ],
+                  "id": "dailyIntervalInput",
+                  "tag": "input",
+                  "value": "30"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "min"
+                  ],
+                  "classes": [
+                    "timer-unit"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "timer-row"
+              ],
+              "id": "",
+              "tag": "div"
             }
           ],
           "classes": [
@@ -209,7 +275,7 @@
                     {
                       "attrs": {},
                       "children": [
-                        "waiting · 60m"
+                        "via side menu · every 60m · waits for a battle"
                       ],
                       "classes": [
                         "gem-status",
@@ -274,6 +340,55 @@
               ],
               "id": "",
               "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "guildIntervalInput"
+                  },
+                  "children": [
+                    "Interval"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "1440",
+                    "min": "5",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "timer-input"
+                  ],
+                  "id": "guildIntervalInput",
+                  "tag": "input",
+                  "value": "60"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "min"
+                  ],
+                  "classes": [
+                    "timer-unit"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "timer-row"
+              ],
+              "id": "",
+              "tag": "div"
             }
           ],
           "classes": [
@@ -330,7 +445,7 @@
                     {
                       "attrs": {},
                       "children": [
-                        "waiting · 30m"
+                        "via side menu · every 30m · waits for a battle"
                       ],
                       "classes": [
                         "gem-status",
@@ -392,6 +507,55 @@
               ],
               "classes": [
                 "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "eventIntervalInput"
+                  },
+                  "children": [
+                    "Interval"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "1440",
+                    "min": "5",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "timer-input"
+                  ],
+                  "id": "eventIntervalInput",
+                  "tag": "input",
+                  "value": "30"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "min"
+                  ],
+                  "classes": [
+                    "timer-unit"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "timer-row"
               ],
               "id": "",
               "tag": "div"
@@ -487,9 +651,11 @@
                       "tag": "div"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "title": "Battle History synced (1 new, 3 total runs)"
+                      },
                       "children": [
-                        "in 59s"
+                        "every 60m · next in 59s · last 11:30: done"
                       ],
                       "classes": [
                         "gem-status",
@@ -551,6 +717,55 @@
               ],
               "classes": [
                 "gem-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "for": "historyIntervalInput"
+                  },
+                  "children": [
+                    "Interval"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "label"
+                },
+                {
+                  "attrs": {
+                    "inputmode": "numeric",
+                    "max": "1440",
+                    "min": "5",
+                    "step": "1",
+                    "type": "number"
+                  },
+                  "checked": false,
+                  "children": [],
+                  "classes": [
+                    "timer-input"
+                  ],
+                  "id": "historyIntervalInput",
+                  "tag": "input",
+                  "value": "60"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "min"
+                  ],
+                  "classes": [
+                    "timer-unit"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "timer-row"
               ],
               "id": "",
               "tag": "div"

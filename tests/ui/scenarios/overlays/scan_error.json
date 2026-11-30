@@ -4,5 +4,11 @@
       "error": "Scan stopped: Home not reached",
       "phase": "error"
     }
+  },
+  "account": {
+    "scan": {
+      "error": "Scan stopped: Home not reached",
+      "phase": "error"
+    }
   }
 }

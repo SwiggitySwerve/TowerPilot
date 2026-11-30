@@ -29,12 +29,29 @@
       "attrs": {},
       "children": [
         {
+          "attrs": {
+            "aria-pressed": "true",
+            "title": "Keep running after each run",
+            "type": "button"
+          },
+          "children": [
+            "ON"
+          ],
+          "classes": [
+            "flow",
+            "on",
+            "toggle-btn"
+          ],
+          "id": "keepRunningBtn",
+          "tag": "button"
+        },
+        {
           "attrs": {},
           "children": [
             "Holding: tier mismatch (T9, expected T10)"
           ],
           "classes": [],
-          "id": "holdBannerText",
+          "id": "runVerdictText",
           "tag": "span"
         },
         {
@@ -48,7 +65,20 @@
             "amber",
             "mini-btn"
           ],
-          "id": "resumeHoldBtn",
+          "id": "runVerdictFixBtn",
+          "tag": "button"
+        },
+        {
+          "attrs": {
+            "type": "button"
+          },
+          "children": [
+            "Keep going"
+          ],
+          "classes": [
+            "mini-btn"
+          ],
+          "id": "stopAfterBtn",
           "tag": "button"
         }
       ],
@@ -56,7 +86,7 @@
         "alert-banner",
         "amber"
       ],
-      "id": "holdBanner",
+      "id": "runVerdict",
       "tag": "div"
     },
     {
