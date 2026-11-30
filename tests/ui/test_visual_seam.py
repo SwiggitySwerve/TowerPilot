@@ -1,10 +1,16 @@
-"""The final page renders pixel-for-pixel what the legacy page (legacy_ref.txt) renders, panel by panel in every scenario."""
+"""The final page renders pixel-for-pixel what the legacy page (legacy_ref.txt) renders, panel by panel in every scenario.
+
+Exception: the panels in visual.LEGACY_DIVERGED ('alerts' and 'routines') are intentionally no longer legacy-identical.
+P7 (user decisions, 2026-11-30) adds the run-state line and controls to the alerts strip and the "Battle History" label
+to the routines card; those two are skipped in the pixel comparison and kept honest by their DOM goldens.
+"""
 from __future__ import annotations
 
 import pytest
 
 from . import scenarios
-from .visual import assert_all_panels_same, assert_same_pixels, pixel_pair
+from .panels import PANELS
+from .visual import LEGACY_DIVERGED, assert_all_panels_same, assert_same_pixels, pixel_pair
 
 pytestmark = pytest.mark.ui
 
@@ -25,3 +31,8 @@ def test_the_helper_reports_a_real_difference(dashboard):
         pair.current.page.evaluate("document.querySelector('header.app-header').style.opacity = '0.5'")
         with pytest.raises(AssertionError, match="pixels differ"):
             pair.assert_same("header.app-header")
+
+
+def test_only_alerts_and_routines_are_exempt_from_the_legacy_pixels():
+    assert LEGACY_DIVERGED <= set(PANELS)
+    assert not {"header", "flow", "profiles", "master", "stream"} & LEGACY_DIVERGED
