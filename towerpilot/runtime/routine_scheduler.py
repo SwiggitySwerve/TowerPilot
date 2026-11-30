@@ -55,6 +55,7 @@ class RoutineSchedulerMixin:
 
     def cancel_battle_menu(self) -> dict[str, Any]:
         with self._lock:
+            self._claim_queue.clear()
             return self._attach_history_meta(self._battle_menu.cancel())
 
     def _fresh_frame(self) -> np.ndarray | None:
@@ -125,6 +126,37 @@ class RoutineSchedulerMixin:
                 "reason": "waiting_for_home",
                 "message": f"{label} scan queued; it starts once the Home screen is confirmed",
             }
+
+    def request_claim_all(self) -> dict[str, Any]:
+        """Queue the reward routines; each one starts through request_routine, one at a time."""
+        with self._lock:
+            tasks = list(routine_registry.reward_ids())
+            if not self.running:
+                return {
+                    "outcome": "refused", "tasks": tasks, "reason": "harvesting_off",
+                    "message": _ROUTINE_REFUSALS["harvesting_off"],
+                }
+            if self._claim_queue:
+                return {
+                    "outcome": "refused", "tasks": tasks, "reason": "claim_all_active",
+                    "message": "Claim all is already running",
+                }
+            self._claim_queue = list(tasks)
+            self._claim_next_try_at = 0.0
+            self._step_claim_queue(time.monotonic())
+            return {"outcome": "queued", "tasks": tasks, "reason": None, "message": "Claim all queued"}
+
+    def _step_claim_queue(self, now: float) -> None:
+        """Press Run for the head of the claim-all queue; a transient refusal keeps it and retries later."""
+        if not self._claim_queue or now < self._claim_next_try_at:
+            return
+        res = self.request_routine(self._claim_queue[0], trigger="claim_all")
+        if res["outcome"] in ("started", "queued") or res.get("reason") == "battle_only":
+            self._claim_queue.pop(0)
+        elif res.get("reason") == "harvesting_off":
+            self._claim_queue.clear()
+        else:
+            self._claim_next_try_at = now + _HOME_AUTO_CHECK_SEC
 
     @staticmethod
     def _home_read(frame: np.ndarray) -> bool | None:

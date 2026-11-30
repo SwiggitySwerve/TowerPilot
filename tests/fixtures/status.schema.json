@@ -205,6 +205,13 @@
           ],
           "title": "Last Result"
         },
+        "last_results": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RoutineLastResult"
+          },
+          "title": "Last Results",
+          "type": "object"
+        },
         "next_auto_sec": {
           "additionalProperties": {
             "anyOf": [
@@ -245,7 +252,8 @@
         "last_completed_at",
         "history_synced_at",
         "history_count",
-        "next_auto_sec"
+        "next_auto_sec",
+        "last_results"
       ],
       "title": "BattleMenu",
       "type": "object"
@@ -606,6 +614,52 @@
       "title": "RoutineCatalogEntry",
       "type": "object"
     },
+    "RoutineLastResult": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "title": "At",
+          "type": "number"
+        },
+        "claimed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Claimed"
+        },
+        "entry": {
+          "title": "Entry",
+          "type": "string"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "trigger": {
+          "title": "Trigger",
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "ok",
+        "summary",
+        "trigger",
+        "entry",
+        "claimed"
+      ],
+      "title": "RoutineLastResult",
+      "type": "object"
+    },
     "Routines": {
       "additionalProperties": false,
       "properties": {
@@ -639,6 +693,13 @@
           "title": "Catalog",
           "type": "array"
         },
+        "claim_queue": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Claim Queue",
+          "type": "array"
+        },
         "daily_interval_min": {
           "title": "Daily Interval Min",
           "type": "integer"
@@ -666,7 +727,8 @@
         "guild_interval_min",
         "event_interval_min",
         "availability",
-        "catalog"
+        "catalog",
+        "claim_queue"
       ],
       "title": "Routines",
       "type": "object"
