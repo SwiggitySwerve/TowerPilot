@@ -51,6 +51,7 @@ import numpy as np
 from towerpilot import detectors, loadouts, ocr, run_rules, screens
 from towerpilot.config import ROOT
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+from towerpilot.routines import registry
 
 DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
 
@@ -74,15 +75,11 @@ REF_FORBIDDEN_EXIT = (850, 640, 230, 110)
 REF_FORBIDDEN_GUILD_LEAVE = (840, 440, 240, 100)
 REF_FORBIDDEN_GUILD_STORE = (620, 235, 330, 105)
 
-VALID_TASKS = ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions")
+VALID_TASKS = registry.task_ids()
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button): task -> (Home entry / overlay name, header token on the opened screen)
-_HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = {
-    "event_missions": ("event", "EVENT"),
-    "guild_rewards": ("guild", "GUILD"),
-    "daily_quests": ("daily", "DAILY"),
-}
+_HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = registry.home_entry_map()
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
@@ -127,15 +124,13 @@ _TASK_ICON_RECTS: dict[str, tuple[int, int, int, int]] = {
     "guild_rewards": REF_MENU_GUILD,
     "event_missions": REF_MENU_EVENT,
 }
+if set(_TASK_ICON_RECTS) != set(VALID_TASKS):
+    raise RuntimeError(
+        "routine registry and _TASK_ICON_RECTS disagree: "
+        f"{sorted(set(VALID_TASKS) ^ set(_TASK_ICON_RECTS))} need an icon rect in battle_menu.py"
+    )
 
-_TASK_LABELS: dict[str, str] = {
-    "history": "Battle History",
-    "cards": "Cards",
-    "modules": "Modules",
-    "daily_quests": "Daily Quests",
-    "guild_rewards": "Guild Rewards",
-    "event_missions": "Event Missions",
-}
+_TASK_LABELS: dict[str, str] = registry.labels()
 
 # Event Missions list geometry (1080x2560 reference)
 _REF_EVT_LIST_Y = (380, 2360)       # below the Missions / Event Shop / Bots tab row, above the return bar
