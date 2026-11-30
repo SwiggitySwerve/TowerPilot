@@ -127,6 +127,42 @@ def test_module_registry_validates():
     reg.RoutineRegistry(routines=reg.ROUTINES)
 
 
+def test_check_orders_passes_on_module_values():
+    reg._check_orders(reg.ROUTINES, reg.AUTO_ORDER, reg._HOME_ENTRY_ORDER)
+
+
+def test_check_orders_rejects_auto_spec_missing_from_auto_order():
+    order = tuple(i for i in reg.AUTO_ORDER if i != "guild_rewards")
+    with pytest.raises(ValueError, match="guild_rewards"):
+        reg._check_orders(reg.ROUTINES, order, reg._HOME_ENTRY_ORDER)
+
+
+def test_check_orders_rejects_home_entry_spec_missing_from_home_entry_order():
+    order = tuple(i for i in reg._HOME_ENTRY_ORDER if i != "daily_quests")
+    with pytest.raises(ValueError, match="daily_quests"):
+        reg._check_orders(reg.ROUTINES, reg.AUTO_ORDER, order)
+
+
+def test_check_orders_rejects_home_menu_without_home_entry():
+    daily = reg.by_id("daily_quests").model_copy(update={"home_entry": None})
+    routines = tuple(daily if r.id == "daily_quests" else r for r in reg.ROUTINES)
+    order = tuple(i for i in reg._HOME_ENTRY_ORDER if i != "daily_quests")
+    with pytest.raises(ValueError, match="daily_quests"):
+        reg._check_orders(routines, reg.AUTO_ORDER, order)
+
+
+def test_check_orders_rejects_scan_path_with_home_entry():
+    scan = reg.by_id("daily_quests").model_copy(update={"home_path": "scan"})
+    routines = tuple(scan if r.id == "daily_quests" else r for r in reg.ROUTINES)
+    with pytest.raises(ValueError, match="daily_quests"):
+        reg._check_orders(routines, reg.AUTO_ORDER, reg._HOME_ENTRY_ORDER)
+
+
+def test_check_orders_rejects_duplicate_ids():
+    with pytest.raises(ValueError, match="history"):
+        reg._check_orders(reg.ROUTINES, reg.AUTO_ORDER + ("history",), reg._HOME_ENTRY_ORDER)
+
+
 def _flatten(tp):
     yield tp
     for arg in typing.get_args(tp):

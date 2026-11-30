@@ -130,6 +130,27 @@ _HOME_ENTRY_ORDER: tuple[str, ...] = ("event_missions", "guild_rewards", "daily_
 RoutineRegistry(routines=ROUTINES)  # fail at import time on a duplicate id or config key
 
 
+def _check_orders(routines: tuple[RoutineSpec, ...], auto_order: tuple[str, ...], home_entry_order: tuple[str, ...]) -> None:
+    """Raise ValueError when the hand-kept order tuples and the specs disagree."""
+    for name, order, expected in (
+        ("AUTO_ORDER", auto_order, [r.id for r in routines if r.auto is not None]),
+        ("_HOME_ENTRY_ORDER", home_entry_order, [r.id for r in routines if r.home_entry is not None]),
+    ):
+        dupes = sorted({i for i in order if order.count(i) > 1})
+        if dupes:
+            raise ValueError(f"{name} has duplicate ids: {dupes}")
+        missing = sorted(set(expected) - set(order))
+        extra = sorted(set(order) - set(expected))
+        if missing or extra:
+            raise ValueError(f"{name} disagrees with the specs: missing {missing}, unexpected {extra}")
+    bad = sorted(r.id for r in routines if (r.home_entry is not None) != (r.home_path == "home_menu"))
+    if bad:
+        raise ValueError(f"home_entry must be set exactly when home_path is 'home_menu': {bad}")
+
+
+_check_orders(ROUTINES, AUTO_ORDER, _HOME_ENTRY_ORDER)
+
+
 def task_ids() -> tuple[str, ...]:
     return tuple(r.id for r in ROUTINES)
 
