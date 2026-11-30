@@ -164,7 +164,7 @@ class Routines(_Closed):  # GemCollector.status "routines"
     availability: dict[str, RoutineAvailability]  # keyed by routine task id
     catalog: list[RoutineCatalogEntry]
     claim_queue: list[str]  # routine ids still waiting in the claim-all queue
-    claim_all_active: bool  # a Claim all batch is queued or its last started routine is still running
+    claim_all_active: bool  # the claim-all queue is not empty or a routine Claim all started is still running
 
 
 class BattleMenu(_Closed):  # BattleMenuRoutine.status + GemCollector._attach_history_meta + next_auto_sec

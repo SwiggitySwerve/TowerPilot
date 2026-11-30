@@ -572,6 +572,10 @@ def detect_exit_battle_button(
     return None
 
 
+_CONFIRM_DECLINE_LABELS = ("NO", "CANCEL", "GO HOME")
+_CONFIRM_ROW_TOL_PX = 40  # reference px: a button row's labels share a baseline within this
+
+
 def detect_surrender_confirm(
     frame: np.ndarray,
     *,
@@ -599,13 +603,18 @@ def detect_surrender_confirm(
         return None
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
-    # Only a bare SURRENDER / YES button label below the dialog's top line counts: never the title, and never a
-    # question that merely mentions surrendering. The lowest such label is the button row.
-    top_ly = min(ly for ly, _, _ in lines)
+    # A confirm button counts only on a verified button row: a bare SURRENDER / YES label with its decline partner
+    # (NO, CANCEL or GO HOME) on the same row. A title or a wrapped prompt line has no partner, so it never counts.
+    row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
+    labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
+    declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     chosen: tuple[int, int, str] | None = None
-    for ly, lx, text in lines:
-        up = " ".join(text.upper().split())
-        if ly > top_ly and up in ("SURRENDER", "YES") and (chosen is None or ly > chosen[0]):
+    for ly, lx, up in labelled:
+        if up not in ("SURRENDER", "YES"):
+            continue
+        if not any(abs(dy - ly) <= row_tol and dx != lx for dy, dx in declines):
+            continue
+        if chosen is None or ly > chosen[0]:
             chosen = (ly, lx, up)
 
     if chosen is None:

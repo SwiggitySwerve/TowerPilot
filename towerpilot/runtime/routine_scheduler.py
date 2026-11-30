@@ -56,7 +56,6 @@ class RoutineSchedulerMixin:
     def cancel_battle_menu(self) -> dict[str, Any]:
         with self._lock:
             self._claim_queue.clear()
-            self._claim_started = None
             return self._attach_history_meta(self._battle_menu.cancel())
 
     def _fresh_frame(self) -> np.ndarray | None:
@@ -140,24 +139,15 @@ class RoutineSchedulerMixin:
 
     def claim_all_active(self) -> bool:
         """A Claim all batch runs until its queue is empty and the routine it started last has finished."""
-        return bool(self._claim_queue) or (
-            self._claim_started is not None
-            and self._battle_menu.owns_screen()
-            and self._battle_menu.task == self._claim_started
-        )
+        return bool(self._claim_queue) or (self._battle_menu.owns_screen() and self._battle_menu.trigger == "claim_all")
 
     def _step_claim_queue(self, now: float) -> None:
         """Press Run for the head of the claim-all queue; a transient refusal keeps it and retries later."""
-        if self._claim_started is not None and not self._battle_menu.owns_screen():
-            self._claim_started = None
         if not self._claim_queue or now < self._claim_next_try_at:
             return
-        task = self._claim_queue[0]
-        res = self.request_routine(task, trigger="claim_all")
+        res = self.request_routine(self._claim_queue[0], trigger="claim_all")
         if res["outcome"] in ("started", "queued") or res.get("reason") == "battle_only":
             self._claim_queue.pop(0)
-            if res["outcome"] == "started":
-                self._claim_started = task
         elif res.get("reason") == "harvesting_off":
             self._claim_queue.clear()
         else:

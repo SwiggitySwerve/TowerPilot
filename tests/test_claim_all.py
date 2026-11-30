@@ -23,6 +23,7 @@ def col(monkeypatch):
         starts.append((task, trigger, entry))
         collector._battle_menu.active = True
         collector._battle_menu.task = task
+        collector._battle_menu._trigger = trigger
         return {}
 
     monkeypatch.setattr(collector._battle_menu, "start", fake_start)
@@ -198,16 +199,13 @@ def test_claim_all_stays_active_until_the_last_started_routine_finishes(col):
     assert [s[0] for s in col._starts] == REWARDS  # nothing queued twice
     _finish(col)
     assert col.claim_all_active() is False
-    col._step_claim_queue(1e9 + 200)
-    assert col._claim_started is None
     assert col.request_claim_all()["outcome"] == "queued"
 
 
-def test_a_manual_run_after_claim_all_is_not_counted_as_claim_all(col):
+def test_a_manual_run_right_after_claim_all_is_not_counted_as_claim_all(col):
     col.request_claim_all()
     col._claim_queue = []
-    _finish(col)
-    col._step_claim_queue(1e9)  # observes the finish
-    col._battle_menu.active = True  # the person runs Daily Quests again by hand
-    col._battle_menu.task = "daily_quests"
+    _finish(col)  # no claim-queue step runs in between (e.g. Run Flow took that tick)
+    col._battle_menu.start("event_missions", battle_live=True)  # the person runs it by hand
     assert col.claim_all_active() is False
+    assert col.request_claim_all()["outcome"] == "queued"

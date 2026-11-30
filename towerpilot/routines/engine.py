@@ -158,6 +158,11 @@ class BattleMenuRoutine:
                 "last_completed_at": dict(self.last_completed_at),
             }
 
+    @property
+    def trigger(self) -> str:
+        """What started the current (or last) routine: manual, auto or claim_all."""
+        return self._trigger
+
     def last_results_snapshot(self) -> dict[str, dict[str, Any]]:
         with self._lock:
             return copy.deepcopy(self.last_results)

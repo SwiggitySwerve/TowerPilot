@@ -88,10 +88,11 @@ _TABLE = [
      "hold", "amber", "Holding at Home", "Resume", RR, {"expected_tier": 0}, "Expected tier cleared"),
     (_status(flow={"holding": True, "hold_reason": "no_path"}),
      "hold", "amber", "Holding at Home", None, None, None, None),
+    # The line names no destination: a queued scan or End Stats -> Home decides where the game parks.
     (_status(rules={"finish_and_stop": True}),
-     "stopping", "amber", "Stops after this run: parks on Home", None, None, None, None),
+     "stopping", "amber", "Stops after this run: no new battle starts", None, None, None, None),
     (_status(rules={"finish_and_stop": True}, flow={"auto_home": False, "auto_battle": False, "auto_retry": True}),
-     "stopping", "amber", "Stops after this run: holds on GAME STATS", None, None, None, None),
+     "stopping", "amber", "Stops after this run: no new battle starts", None, None, None, None),
     (_blocked("flow_off", "Run Flow is off"),
      "blocked", "amber", "Run Flow is off", "Turn on Run Flow", RR, {"run_flow": {"auto_home": True, "auto_battle": True}}, None),
     (_blocked("auto_battle_off", "Auto Re-Battle is off"),
@@ -138,7 +139,7 @@ def test_keep_running_and_stop_after(present):
     }
     retry_only = present(_status(flow={"auto_home": False, "auto_battle": False, "auto_retry": True}))
     assert retry_only["keepRunning"]["on"] is True
-    assert retry_only["stopAfter"]["toast"] == "Will hold on GAME STATS after this run"
+    assert retry_only["stopAfter"]["toast"] == "No new battle after this run"
     off = present(_status(flow={"auto_home": True, "auto_battle": False, "auto_retry": False}))
     assert off["keepRunning"] == {
         "on": False,
@@ -148,7 +149,7 @@ def test_keep_running_and_stop_after(present):
         "armed": False,
         "label": "Stop after this run",
         "request": {"url": RR, "body": {"finish_and_stop": True}},
-        "toast": "Will hold at Home after this run",
+        "toast": "No new battle after this run",
     }
     armed = present(_status(rules={"finish_and_stop": True}))
     assert armed["stopAfter"] == {

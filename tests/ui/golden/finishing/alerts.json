@@ -48,7 +48,7 @@
         {
           "attrs": {},
           "children": [
-            "Stops after this run: parks on Home"
+            "Stops after this run: no new battle starts"
           ],
           "classes": [],
           "id": "runVerdictText",

@@ -212,7 +212,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
         self._home_auto_check_at: float = 0.0
         self._claim_queue: list[str] = []
         self._claim_next_try_at: float = 0.0
-        self._claim_started: str | None = None  # the routine Claim all started last, until it finishes
         self._avail_home: bool = False
         self._avail_home_frame: np.ndarray | None = None
 
@@ -413,7 +412,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
         with self._lock:
             self.running = False
             self._claim_queue.clear()
-            self._claim_started = None
             self._thread = None
             self.foreground_blocker = None
             self._last_battle_state = None

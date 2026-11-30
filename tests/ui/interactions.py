@@ -311,7 +311,7 @@ INTERACTIONS: list[dict[str, Any]] = [
         "alerts",
         "Stop after this run",
         [{"click": "#stopAfterBtn"}],
-        {"requests": [_post("/api/run-rules", {"finish_and_stop": True})], "state": [_toast("Will hold at Home after this run")]},
+        {"requests": [_post("/api/run-rules", {"finish_and_stop": True})], "state": [_toast("No new battle after this run")]},
     ),
     _entry(
         "alerts",

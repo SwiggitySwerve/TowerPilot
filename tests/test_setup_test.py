@@ -792,6 +792,10 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(80, 300, "SURRENDER"), (520, 150, "NO"), (520, 500, "YES")], "YES"),
         ([(80, 120, "ARE YOU SURE YOU WANT TO SURRENDER?"), (520, 150, "NO"), (520, 500, "YES")], "YES"),
         ([(80, 300, "SURRENDER"), (300, 120, "LEAVE THIS BATTLE?")], None),
+        ([(80, 120, "ARE YOU SURE YOU WANT TO"), (130, 400, "SURRENDER"), (180, 300, "THIS RUN?")], None),
+        ([(80, 120, "ARE YOU SURE YOU WANT TO"), (130, 400, "SURRENDER"), (520, 150, "NO"), (520, 500, "YES")], "YES"),
+        ([(80, 180, "END ROUND?"), (520, 500, "YES")], None),
+        ([(80, 180, "END ROUND?"), (300, 150, "NO"), (520, 500, "YES")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], "SURRENDER"),
     ],
 )

@@ -37,7 +37,7 @@ VERDICTS = [
     ("outlook_wont_start", "amber", _BLOCKED_TEXT + "Auto Re-Battle is off", "OFF", "Stop after this run", "Turn on Auto Re-Battle"),
     ("outlook_wont_start_home", "amber", _BLOCKED_TEXT + "next run holds (max_runs)", "ON", "Stop after this run", "Reset run count"),
     ("holding", "amber", "Holding: tier mismatch (T9, expected T10)", "ON", "Keep going", "Resume"),
-    ("finishing", "amber", "Stops after this run: parks on Home", "ON", "Keep going", None),
+    ("finishing", "amber", "Stops after this run: no new battle starts", "ON", "Keep going", None),
     ("harvest_off", "", "Gem Harvesting is off", "ON", "Stop after this run", "Turn on Gem Harvesting"),
     ("frozen", "", "RETRY after this run", "ON", "Stop after this run", None),
     ("home_idle", "", "Confirming the BATTLE start", "ON", "Stop after this run", None),
