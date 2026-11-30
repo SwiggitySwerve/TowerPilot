@@ -159,10 +159,10 @@ def test_tapper_calls_only_inside_dispatchers():
 EXPECTED_TAP_INVENTORY = {
     # battle_menu / routines
     ("_safe_tap", "_tap"): 2,
-    ("_step_work", "_swipe"): 2,
-    ("_step_modules_work", "_swipe"): 1,
+    # was _step_work 2 + _step_modules_work 1 + _advance_mod_inv_page 1 + _step_event_work 2: the
+    # branches now live in routines/{history,cards,modules,event}.step_work, the page advance stays named
+    ("step_work", "_swipe"): 5,
     ("_advance_mod_inv_page", "_swipe"): 1,
-    ("_step_event_work", "_swipe"): 2,
     # scanner
     ("_tap_validated_target", "_tap"): 1,
     ("_swipe_inventory", "_swipe"): 1,
@@ -252,14 +252,13 @@ EXPECTED_GATED_INVENTORY = {
     ("step", "_tap_verified_return_to_game"): 1,
     ("_step_open_home_target", "_tap_point"): 1,
     ("_step_open_home_target", "_safe_tap"): 1,
-    ("_step_work", "_tap_verified_reward_dismiss"): 2,
-    ("_step_work", "_safe_tap"): 3,
-    ("_step_work", "_tap_point"): 2,
-    ("_step_modules_work", "_safe_tap"): 6,
+    # was _step_work (reward_dismiss 2, safe_tap 3, tap_point 2) + _step_modules_work (safe_tap 6)
+    # + _step_event_work (tap_point 2, safe_tap 2), now all named step_work in routines/*
+    ("step_work", "_tap_verified_reward_dismiss"): 2,
+    ("step_work", "_safe_tap"): 11,
+    ("step_work", "_tap_point"): 4,
     ("_tap_home_daily_claim", "_tap_point"): 1,
     ("_tap_home_daily_claim", "_safe_tap"): 1,
-    ("_step_event_work", "_tap_point"): 2,
-    ("_step_event_work", "_safe_tap"): 2,
 }
 
 

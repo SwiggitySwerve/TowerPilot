@@ -1,0 +1,8 @@
+"""Limits and delays shared by the routine engine and its workers (leaf: no towerpilot imports)."""
+from __future__ import annotations
+
+_STEP_DELAY_SEC = 1.0
+_MAX_FAILURES = 4
+_MAX_SCROLL_PAGES = 3
+_MAX_CLAIMS_PER_RUN = 10
+_MAX_RETURN_ATTEMPTS = 4
