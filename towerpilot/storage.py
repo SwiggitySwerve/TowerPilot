@@ -1,7 +1,9 @@
 """Atomic file writes shared by the JSON/YAML stores.
 
-Five stores each carry a copy of the same mkstemp + os.replace block. They are
-not wired to this module yet; the table records what each copy does so the
+Five stores each carried a copy of the same mkstemp + os.replace block.
+config.save_config, profiles.ProfileStore, loadouts.AccountStore and
+wiki._save_cache now call this module; the battle_menu history writer still
+carries its own copy. The table records what each copy does so the
 keyword arguments below reproduce every caller's exact bytes.
 
 | Copy (prefix)                      | mkdir parents | fsync | cleanup on error | json kwargs                      | trailing newline |

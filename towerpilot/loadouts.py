@@ -10,9 +10,7 @@ Provides:
 from __future__ import annotations
 
 import json
-import os
 import re
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -22,6 +20,7 @@ import cv2
 import numpy as np
 
 from towerpilot import detectors, ocr, screens, wiki
+from towerpilot.storage import atomic_write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ACCOUNT_PATH = ROOT / "data" / "account.json"
@@ -1203,19 +1202,7 @@ class AccountStore:
         return self._empty()
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(data, ensure_ascii=False, indent=2)
-        fd, tmp_name = tempfile.mkstemp(prefix=".account_", suffix=".tmp", dir=str(self._path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.replace(tmp_name, self._path)
-        except BaseException:
-            try:
-                os.remove(tmp_name)
-            except OSError:
-                pass
-            raise
+        atomic_write_json(self._path, data, prefix=".account_", ensure_ascii=False, indent=2)
 
     def _build_catalog(self, data: dict[str, Any]) -> tuple[dict[str, list[dict[str, Any]]], dict[str, int]]:
         items_by_slug: dict[str, dict[str, Any]] = data.get("items") or {}

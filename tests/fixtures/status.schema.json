@@ -537,6 +537,73 @@
       "title": "RoutineAvailability",
       "type": "object"
     },
+    "RoutineCatalogEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Auto Key"
+        },
+        "group": {
+          "enum": [
+            "rewards",
+            "data"
+          ],
+          "title": "Group",
+          "type": "string"
+        },
+        "has_home_path": {
+          "title": "Has Home Path",
+          "type": "boolean"
+        },
+        "hint": {
+          "title": "Hint",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "interval_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Interval Key"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "group",
+        "name",
+        "hint",
+        "auto_key",
+        "interval_key",
+        "has_home_path"
+      ],
+      "title": "RoutineCatalogEntry",
+      "type": "object"
+    },
     "Routines": {
       "additionalProperties": false,
       "properties": {
@@ -562,6 +629,13 @@
           },
           "title": "Availability",
           "type": "object"
+        },
+        "catalog": {
+          "items": {
+            "$ref": "#/$defs/RoutineCatalogEntry"
+          },
+          "title": "Catalog",
+          "type": "array"
         },
         "daily_interval_min": {
           "title": "Daily Interval Min",
@@ -589,7 +663,8 @@
         "daily_interval_min",
         "guild_interval_min",
         "event_interval_min",
-        "availability"
+        "availability",
+        "catalog"
       ],
       "title": "Routines",
       "type": "object"

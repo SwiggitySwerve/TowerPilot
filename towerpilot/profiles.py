@@ -6,15 +6,14 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
-import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from towerpilot.run_rules import in_time_window, valid_hhmm
+from towerpilot.storage import atomic_write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILES_PATH = ROOT / "data" / "profiles.json"
@@ -475,19 +474,7 @@ class ProfileStore:
         }
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(data, ensure_ascii=False, indent=2)
-        fd, tmp_name = tempfile.mkstemp(prefix=".profiles_", suffix=".tmp", dir=str(self._path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-            os.replace(tmp_name, self._path)
-        except BaseException:
-            try:
-                os.remove(tmp_name)
-            except OSError:
-                pass
-            raise
+        atomic_write_json(self._path, data, prefix=".profiles_", ensure_ascii=False, indent=2)
 
     def seed_from_config(self, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         """Populate 3 starter profiles on first load if the store file does not yet exist."""

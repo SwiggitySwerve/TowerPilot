@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import mimetypes
 import os
 import threading
 import time
@@ -20,7 +21,11 @@ from towerpilot.capture import FrameSource
 from towerpilot.collector import GemCollector
 from towerpilot.config import CONFIG_PATH, VALID_MODES, deep_merge, load_config, save_config
 from towerpilot.profiles import ProfileStore
+from towerpilot.routines import registry
 from towerpilot.telemetry import Telemetry
+
+# Browsers refuse module scripts served as non-JavaScript; Windows mimetypes may map .js to text/plain.
+mimetypes.add_type("text/javascript", ".js")
 
 STATIC_DIR = Path(__file__).resolve().parent / "towerpilot" / "static"
 
@@ -40,18 +45,7 @@ _RUN_RULES_KEYS = frozenset(
         "notify_on_death",
     }
 )
-_ROUTINES_KEYS = frozenset(
-    {
-        "auto_sync_history",
-        "auto_claim_daily",
-        "auto_claim_guild",
-        "auto_claim_event",
-        "history_interval_min",
-        "daily_interval_min",
-        "guild_interval_min",
-        "event_interval_min",
-    }
-)
+_ROUTINES_KEYS = frozenset(registry.patchable_keys())
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
