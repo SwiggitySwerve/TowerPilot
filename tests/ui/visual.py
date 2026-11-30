@@ -27,6 +27,12 @@ _REF_FILE = Path(__file__).with_name("legacy_ref.txt")
 _STATIC = "towerpilot/static"
 
 
+# Panels that are intentionally no longer legacy-identical: P7 (user decision, 2026-11-30) adds the "why nothing
+# happens" line and the keep-running controls to the alerts strip and renames the routine label to "Battle History"
+# in the routines card. Their DOM goldens and request table stay enforced; only the legacy-pixel check is skipped.
+LEGACY_DIVERGED = frozenset({"alerts", "routines"})
+
+
 @lru_cache(maxsize=1)
 def _legacy_sources() -> tuple[bytes | None, bytes | None, str]:
     """(index.html, app.js, reason): the legacy files from the pinned ref, or None and why they are unavailable."""
@@ -180,6 +186,8 @@ def assert_all_panels_same(pair: PixelPair, scenario: str) -> None:
     failures: list[str] = []
 
     def check(name: str) -> None:
+        if name in LEGACY_DIVERGED:
+            return
         try:
             pair.assert_same(PANELS[name], name)
         except AssertionError as exc:
