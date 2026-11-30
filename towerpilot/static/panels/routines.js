@@ -1,10 +1,8 @@
 // Routines panel: one RoutineRow per entry of status.routines.catalog, in two lists (group "rewards" / "data").
 // Reads only store signals; writes only through store.post / runRoutine / requestInventorySync.
 import { render } from "preact";
-import { html, fmtCountdown, accountLabels, ToggleBtn, MiniBtn } from "../ui.js";
+import { html, fmtCountdown, accountLabels, ToggleBtn, MiniBtn, CommitInput } from "../ui.js";
 import { status, account, scan as scanSignal, scanRequestBusy, post, runRoutine, requestInventorySync } from "../store.js";
-
-export const enabled = true;
 
 const GROUPS = [
   { group: "rewards", heading: "Rewards", label: "Reward Routines" },
@@ -13,14 +11,14 @@ const GROUPS = [
 
 // Exists only for selector / pixel / wording parity with the legacy markup, whose element ids and button wording are
 // irregular. A routine without an entry here gets ids derived from its id (see rowIds) and wording derived from its
-// catalog name. Keys: meta/run/auto/count = element ids; runTitle = the Run button's own title; runLabel / toggleLabel =
-// toast wording; count = the count chip kind; inventory = a Cards/Modules read (one in flight, follows the scan state);
-// interval = false when the chip shows no "<n>m" interval; defaultInterval = chip fallback when the config has none.
+// catalog name. Keys: meta/run/auto/count/intervalId = element ids; runTitle = the Run button's own title; runLabel /
+// toggleLabel = toast wording; count = the count chip kind; inventory = a Cards/Modules read (one in flight, follows the
+// scan state); defaultInterval = interval fallback when the config has none.
 const PARITY = {
   history: {
     meta: "historySyncMeta", run: "runHistoryBtn", auto: "autoSyncHistoryBtn", count: "historyCount",
     countKind: "history", runTitle: "Open Battle History now", runLabel: "Battle History sync",
-    toggleLabel: "Auto Sync History", interval: false,
+    toggleLabel: "Auto Sync Battle History", intervalId: "historyIntervalInput", defaultInterval: 60,
   },
   cards: {
     meta: "cardsSyncMeta", run: "runCardsBtn", count: "syncCardsCount", countKind: "cards",
@@ -33,17 +31,17 @@ const PARITY = {
   daily_quests: {
     meta: "dailyRoutineMeta", run: "runDailyBtn", auto: "autoClaimDailyBtn",
     runTitle: "Check & claim Daily Quests now", runLabel: "Daily Quests check",
-    toggleLabel: "Auto Claim Daily Quests", defaultInterval: 30,
+    toggleLabel: "Auto Claim Daily Quests", intervalId: "dailyIntervalInput", defaultInterval: 30,
   },
   guild_rewards: {
     meta: "guildRoutineMeta", run: "runGuildBtn", auto: "autoClaimGuildBtn",
     runTitle: "Check & claim Guild Rewards now", runLabel: "Guild Rewards check",
-    toggleLabel: "Auto Claim Guild Rewards", defaultInterval: 60,
+    toggleLabel: "Auto Claim Guild Rewards", intervalId: "guildIntervalInput", defaultInterval: 60,
   },
   event_missions: {
     meta: "eventRoutineMeta", run: "runEventBtn", auto: "autoClaimEventBtn",
     runTitle: "Check & claim Event Missions now", runLabel: "Event Missions check",
-    toggleLabel: "Auto Claim Event Missions", defaultInterval: 30,
+    toggleLabel: "Auto Claim Event Missions", intervalId: "eventIntervalInput", defaultInterval: 30,
   },
 };
 
@@ -64,24 +62,46 @@ function rowIds(entry) {
     run: p.run || `routine-${entry.id}-run`,
     auto: p.auto || `routine-${entry.id}-auto`,
     count: p.count || `routine-${entry.id}-count`,
+    interval: p.intervalId || `routine-${entry.id}-interval`,
   };
 }
 
+const intervalMinutes = (entry, parity, cfg) => cfg[entry.interval_key] || parity.defaultInterval || 30;
+
+// "HH:MM" of a unix time, in the browser's timezone
+const clock = (at) => new Date(Number(at) * 1000).toTimeString().slice(0, 5);
+
+function routeText(avail) {
+  if (avail.reason === "battle_only" || avail.reason === "not_home") return "not from here";
+  if (avail.via === "battle_menu") return "via side menu";
+  if (avail.via === "home_menu") return "via Home";
+  if (avail.via === "scan") return "Home scan";
+  return null;
+}
+
+function lastText(result) {
+  if (!result) return null;
+  if (!result.ok) return `last ${clock(result.at)}: failed`;
+  return typeof result.claimed === "number" ? `last ${clock(result.at)}: ${result.claimed} claimed` : `last ${clock(result.at)}: done`;
+}
+
 function metaText(entry, parity, ctx) {
-  const { data, cfg, nextAuto, avail, scan, scanBusy } = ctx;
+  const { data, cfg, nextAuto, avail, scan, scanBusy, running, claimQueue, results } = ctx;
   if (!data) return "—";
   if (!entry.auto_key) {
     if (parity.inventory && scanBusy) return scan.running ? "scanning" : "scan queued";
     return avail.via === "scan" ? "Home scan" : avail.via === "battle_menu" ? "battle menu" : "menu or Home";
   }
-  const withInterval = parity.interval !== false;
-  const minutes = (cfg[entry.interval_key] || parity.defaultInterval || 30) + "m";
-  if (cfg[entry.auto_key]) {
-    const next = nextAuto[entry.id];
-    if (next !== null && next !== undefined) return `in ${fmtCountdown(next)}`;
-    return withInterval ? `waiting · ${minutes}` : "waiting";
-  }
-  return withInterval ? `off · ${minutes}` : "off";
+  const auto = Boolean(cfg[entry.auto_key]);
+  const next = nextAuto[entry.id];
+  const nextText = !running ? "waits for Gem Harvesting" : typeof next === "number" ? `next in ${fmtCountdown(next)}` : "waits for a battle";
+  return [
+    claimQueue.includes(entry.id) ? "queued" : null,
+    routeText(avail),
+    auto ? `every ${intervalMinutes(entry, parity, cfg)}m` : "auto off",
+    auto ? nextText : null,
+    lastText(results[entry.id]),
+  ].filter(Boolean).join(" · ");
 }
 
 function RoutineRow({ entry, ctx }) {
@@ -93,6 +113,11 @@ function RoutineRow({ entry, ctx }) {
   const blocked = Boolean(avail && ctx.availability[entry.id] && !avail.available);
   const disabled = bmActive || blocked || (Boolean(parity.inventory) && (scanBusy || scanRequestBusy.value));
   const title = blocked ? String(avail.message || "") : runTitle;
+  const result = ctx.results[entry.id];
+  const notFromHere = avail.reason === "battle_only" || avail.reason === "not_home";
+  const chipTitle = notFromHere ? String(avail.message || "") : result ? String(result.summary || "") : undefined;
+  const auto = Boolean(entry.auto_key && cfg[entry.auto_key]);
+  const onInterval = (n) => post("/api/routines", { [entry.interval_key]: n }, { success: `${name}: every ${n} min` });
 
   let countText = null;
   let countTitle = "";
@@ -123,14 +148,45 @@ function RoutineRow({ entry, ctx }) {
             <span class="gem-name">${name}</span>
             ${countText !== null && html`<span id=${ids.count} class="gem-count" title=${countTitle}>${countText}</span>`}
           </div>
-          <span id=${ids.meta} class="gem-status routine-chip">${metaText(entry, parity, ctx)}</span>
+          <span id=${ids.meta} class="gem-status routine-chip" title=${chipTitle}>${metaText(entry, parity, ctx)}</span>
         </div>
         <div class="routine-controls">
           <${MiniBtn} tone="cyan" id=${ids.run} title=${title} data-base-title=${data ? runTitle : undefined} disabled=${disabled} onClick=${onRun}>Run<//>
-          ${entry.auto_key && html`<${ToggleBtn} id=${ids.auto} variant="flow" on=${Boolean(cfg[entry.auto_key])} onClick=${onToggle} />`}
+          ${entry.auto_key && html`<${ToggleBtn} id=${ids.auto} variant="flow" on=${auto} onClick=${onToggle} />`}
         </div>
       </div>
+      ${auto && entry.interval_key && html`
+        <div class="timer-row">
+          <label for=${ids.interval}>Interval</label>
+          <${CommitInput}
+            id=${ids.interval}
+            class="timer-input"
+            type="number"
+            min="5"
+            max="1440"
+            step="1"
+            inputmode="numeric"
+            value=${intervalMinutes(entry, parity, cfg)}
+            invalidMessage="Interval must be 5–1440 min"
+            onCommit=${onInterval}
+          />
+          <span class="timer-unit">min</span>
+        </div>`}
     </div>`;
+}
+
+function ClaimAllBtn({ running, queued }) {
+  const title = !running
+    ? "Turn on Gem Harvesting to claim rewards"
+    : queued
+      ? "Claiming rewards one after another"
+      : "Check Daily Quests, Guild Rewards and Event Missions now, one after another";
+  const onClick = () =>
+    post("/api/routines", { action: "claim_all" }, {
+      apply: "status",
+      success: (data) => (data && data.claim_all && data.claim_all.message) || "Claiming rewards",
+    });
+  return html`<${MiniBtn} tone="cyan" id="claimAllBtn" title=${title} disabled=${!running || queued} onClick=${onClick}>${queued ? "Claiming…" : "Claim all now"}<//>`;
 }
 
 function Routines() {
@@ -150,6 +206,9 @@ function Routines() {
     bmActive: Boolean(bm.active),
     scan,
     scanBusy: Boolean(scan.running || scan.queued),
+    running: Boolean(data && data.running),
+    claimQueue: Array.isArray(cfg.claim_queue) ? cfg.claim_queue : [],
+    results: bm.last_results && typeof bm.last_results === "object" ? bm.last_results : {},
     labels: accountLabels(snap),
   };
   return html`
@@ -158,7 +217,10 @@ function Routines() {
     </div>
     ${GROUPS.map(
       ({ group, heading, label }) => html`
-        <div class="section-heading routine-group-heading">${heading}</div>
+        <div class="section-heading routine-group-heading">
+          ${heading}
+          ${group === "rewards" && html`<${ClaimAllBtn} running=${base.running} queued=${base.claimQueue.length > 0} />`}
+        </div>
         <div class="gem-list automation-list" aria-label=${label}>
           ${catalog
             .filter((entry) => entry.group === group)

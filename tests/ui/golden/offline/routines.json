@@ -27,7 +27,23 @@
     {
       "attrs": {},
       "children": [
-        "Rewards"
+        "Rewards",
+        {
+          "attrs": {
+            "disabled": "",
+            "title": "Turn on Gem Harvesting to claim rewards",
+            "type": "button"
+          },
+          "children": [
+            "Claim all now"
+          ],
+          "classes": [
+            "cyan",
+            "mini-btn"
+          ],
+          "id": "claimAllBtn",
+          "tag": "button"
+        }
       ],
       "classes": [
         "routine-group-heading",

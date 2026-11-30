@@ -250,7 +250,25 @@ INTERACTIONS: list[dict[str, Any]] = [
     _routine_auto("#autoClaimDailyBtn", "auto_claim_daily", True, "Auto Claim Daily Quests"),
     _routine_auto("#autoClaimGuildBtn", "auto_claim_guild", True, "Auto Claim Guild Rewards"),
     _routine_auto("#autoClaimEventBtn", "auto_claim_event", False, "Auto Claim Event Missions"),
-    _routine_auto("#autoSyncHistoryBtn", "auto_sync_history", True, "Auto Sync History"),
+    _routine_auto("#autoSyncHistoryBtn", "auto_sync_history", True, "Auto Sync Battle History"),
+    _entry(
+        "routines",
+        "Claim all now",
+        [{"click": "#claimAllBtn"}],
+        {
+            "requests": [_post("/api/routines", {"action": "claim_all"})],
+            "state": [_toast("Queued 3 reward claims")],
+        },
+        responses={"POST /api/routines": {"status": {"$status": {}}, "claim_all": {"message": "Queued 3 reward claims"}}},
+    ),
+    _entry(
+        "routines",
+        "Daily Quests interval, commit on blur",
+        [_commit("#dailyIntervalInput", "45")],
+        {"requests": [_post("/api/routines", {"daily_interval_min": 45})], "state": [_toast("Daily Quests: every 45 min")]},
+    ),
+    _rejected("routines", "an interval below 5 is rejected client-side", "#dailyIntervalInput", "3", f"Interval must be 5{_DASH}1440 min", "30"),
+    _rejected("routines", "an interval above 1440 is rejected client-side", "#dailyIntervalInput", "2000", f"Interval must be 5{_DASH}1440 min", "30"),
     _entry(
         "routines",
         "a routine's own start message becomes the toast",
