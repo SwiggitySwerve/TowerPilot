@@ -8,6 +8,7 @@ image files).
 from __future__ import annotations
 
 import argparse
+import errno
 import logging
 import os
 import sys
@@ -72,9 +73,11 @@ def acquire_instance_lock(port: int) -> TextIO | None:
     try:
         handle.seek(0)
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    except OSError:
+    except OSError as exc:
         handle.close()
-        return None
+        if exc.errno == errno.EACCES:  # another tray holds it
+            return None
+        raise
     return handle
 
 
