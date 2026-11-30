@@ -796,6 +796,9 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(80, 120, "ARE YOU SURE YOU WANT TO"), (130, 400, "SURRENDER"), (520, 150, "NO"), (520, 500, "YES")], "YES"),
         ([(80, 180, "END ROUND?"), (520, 500, "YES")], None),
         ([(80, 180, "END ROUND?"), (300, 150, "NO"), (520, 500, "YES")], None),
+        ([(80, 300, "SURRENDER"), (90, 120, "NO")], None),  # a title beside a stray NO: nothing above the row
+        ([(80, 180, "EXIT BATTLE?"), (520, 120, "NO"), (520, 400, "YES"), (520, 700, "SURRENDER")], None),  # ambiguous
+        ([(80, 180, "EXIT BATTLE?"), (300, 120, "NO"), (300, 500, "YES"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], "SURRENDER"),
     ],
 )

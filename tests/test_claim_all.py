@@ -202,10 +202,14 @@ def test_claim_all_stays_active_until_the_last_started_routine_finishes(col):
     assert col.request_claim_all()["outcome"] == "queued"
 
 
-def test_a_manual_run_right_after_claim_all_is_not_counted_as_claim_all(col):
+def test_a_manual_rerun_of_the_batch_last_routine_is_not_counted_as_claim_all(col):
     col.request_claim_all()
-    col._claim_queue = []
+    _finish(col)
+    col._step_claim_queue(1e9)
+    _finish(col)
+    col._step_claim_queue(1e9 + 100)
+    assert col._starts[-1] == ("event_missions", "claim_all", "battle")
     _finish(col)  # no claim-queue step runs in between (e.g. Run Flow took that tick)
-    col._battle_menu.start("event_missions", battle_live=True)  # the person runs it by hand
+    col._battle_menu.start("event_missions", battle_live=True)  # the person runs the same routine again by hand
     assert col.claim_all_active() is False
     assert col.request_claim_all()["outcome"] == "queued"

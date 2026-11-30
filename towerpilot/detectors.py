@@ -604,22 +604,21 @@ def detect_surrender_confirm(
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
     # A confirm button counts only on a verified button row: a bare SURRENDER / YES label with its decline partner
-    # (NO, CANCEL or GO HOME) on the same row. A title or a wrapped prompt line has no partner, so it never counts.
+    # (NO, CANCEL or GO HOME) on the same row, and dialog text above that row. Exactly one label may qualify; none
+    # or several (an ambiguous read) means no button, so the Setup Test fails closed.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
-    chosen: tuple[int, int, str] | None = None
-    for ly, lx, up in labelled:
-        if up not in ("SURRENDER", "YES"):
-            continue
-        if not any(abs(dy - ly) <= row_tol and dx != lx for dy, dx in declines):
-            continue
-        if chosen is None or ly > chosen[0]:
-            chosen = (ly, lx, up)
-
-    if chosen is None:
+    candidates = [
+        (ly, lx, up)
+        for ly, lx, up in labelled
+        if up in ("SURRENDER", "YES")
+        and any(abs(dy - ly) <= row_tol and dx != lx for dy, dx in declines)
+        and any(oy < ly - row_tol for oy, _, _ in labelled)
+    ]
+    if len(candidates) != 1:
         return None
-    ly, lx, label = chosen
+    ly, lx, label = candidates[0]
     rw = int(round(260 * sx))
     rh = int(round(90 * sy))
     cx = bx + lx + int(round(70 * sx))
