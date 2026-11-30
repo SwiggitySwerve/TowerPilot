@@ -1273,3 +1273,50 @@ def test_reward_reveal_skip_point_keeps_jitter_and_drift_off_every_fence(size):
     ):
         fx, fy, fw, fh = detectors.scale_rect(raw, frame.shape)
         assert not (fx - reach <= pt[0] <= fx + fw + reach and fy - reach <= pt[1] <= fy + fh + reach)
+
+
+def test_reward_reveal_ocr_timeout_keeps_the_dismiss_pending_then_skips(tmp_path: Path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    real = routine._lines_fn
+    fail = {"left": 1}
+
+    def flaky(imgs):
+        if imgs[0].shape[0] == 2560 and fail["left"]:
+            fail["left"] -= 1
+            raise subprocess.TimeoutExpired("winocr-warm", 0)
+        return real(imgs)
+
+    routine._lines_fn = flaky
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    routine.step(frame, 100.0)
+    assert taps == [] and routine.active is True and routine._waiting_dismiss is True
+    routine.step(frame, 101.0)
+    assert len(taps) == 1 and taps[0][1] == "battle_menu:dismiss_guild_reward"
+
+
+def test_reward_reveal_ocr_that_keeps_failing_aborts_with_the_ocr_error(tmp_path: Path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    taps: list = []
+    routine = _reward_reveal_routine(tmp_path, _REVEAL_LINES, taps)
+    real = routine._lines_fn
+
+    def broken(imgs):
+        if imgs[0].shape[0] == 2560:
+            raise subprocess.TimeoutExpired("winocr-warm", 0)
+        return real(imgs)
+
+    routine._lines_fn = broken
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    for i in range(10):
+        if not routine.active:
+            break
+        routine.step(frame, 100.0 + i)
+    assert taps == []
+    assert routine.active is False
+    assert "OCR failed" in (routine.error or "")

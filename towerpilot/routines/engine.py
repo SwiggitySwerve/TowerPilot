@@ -7,6 +7,7 @@ Import graph, one way: geometry / constants / vision <- workers <- engine <- bat
 from __future__ import annotations
 
 import copy
+import subprocess
 import threading
 import time
 from typing import Any, Callable
@@ -470,7 +471,16 @@ class BattleMenuRoutine:
         if danger:
             self._abort(danger)
             return False
-        lines = self._read_lines(frame)
+        try:
+            lines = self._read_lines(frame)
+        except (subprocess.SubprocessError, OSError) as exc:
+            # An OCR hiccup decides nothing: keep the dismissal pending and look again on the next fresh frame
+            self._failures += 1
+            if self._failures >= _MAX_FAILURES:
+                self._abort(f"reward screen OCR failed: {exc}")
+                return False
+            self._waiting_dismiss = True
+            return False
         if self._is_reward_reveal(frame, lines):
             if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
                 self._abort("forbidden or purchase text on a reward reveal — refusing tap")
