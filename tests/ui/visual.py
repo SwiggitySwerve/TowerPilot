@@ -70,11 +70,16 @@ def _png_to_image(png: bytes) -> Image.Image:
     return Image.open(io.BytesIO(png)).convert("RGB")
 
 
+# Chromium's compositor can shift a channel by a level or two between runs on a loaded machine (seen on CI as
+# 108 pixels off by at most 2 around a badge); anything a person could see differs by far more.
+_RASTER_NOISE_LEVELS = 2
+
+
 def _differing_pixels(a: Image.Image, b: Image.Image) -> int:
     diff = ImageChops.difference(a, b)
     if diff.getbbox() is None:
         return 0
-    bands = [band.point(lambda v: 255 if v else 0) for band in diff.split()]
+    bands = [band.point(lambda v: 255 if v > _RASTER_NOISE_LEVELS else 0) for band in diff.split()]
     changed = bands[0]
     for band in bands[1:]:
         changed = ImageChops.lighter(changed, band)
@@ -175,6 +180,22 @@ def assert_same_pixels(dashboard: Dashboard, scenario: str, selector: str) -> No
         pair.assert_same(selector)
 
 
+def _open_loadout_settled(page, scenario: str) -> None:
+    """Open Loadout and wait until its scan state settles the same way on both pages.
+
+    Both pages refetch the account when Loadout opens, and its scan state replaces the status feed's until the
+    next 1 s poll; screenshot before that poll and a slow runner catches the two pages at different moments.
+    Offline every request fails, so there is no response to wait for and nothing to race.
+    """
+    if scenario == "offline":
+        page.click("#sidebarTabs button[data-tab='loadout']")
+        return
+    with page.expect_response(lambda r: "/api/account" in r.url):
+        page.click("#sidebarTabs button[data-tab='loadout']")
+    with page.expect_response(lambda r: "/api/status" in r.url):
+        pass
+
+
 def assert_all_panels_same(pair: PixelPair, scenario: str) -> None:
     """Every panel, in the order tests/ui/test_legacy_dom.py reads them (tabs and drawers change what is visible)."""
     failures: list[str] = []
@@ -188,7 +209,7 @@ def assert_all_panels_same(pair: PixelPair, scenario: str) -> None:
     for name in ("header", "alerts", "stream", "master", "routines", "profiles", "flow", "history"):
         check(name)
 
-    pair.each(lambda page: page.click("#sidebarTabs button[data-tab='loadout']"))
+    pair.each(lambda page: _open_loadout_settled(page, scenario))
     pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
     check("loadout")
 
