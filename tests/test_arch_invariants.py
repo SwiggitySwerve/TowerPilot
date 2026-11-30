@@ -278,7 +278,6 @@ EXPECTED_WORKER_INVENTORY = {
     "guild": {"_safe_tap": 1, "_tap_point": 1, "_tap_verified_reward_dismiss": 1},
     "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
     "modules": {"_safe_tap": 6, "_swipe": 2},
-    "dry_run_probe": {},
 }
 
 

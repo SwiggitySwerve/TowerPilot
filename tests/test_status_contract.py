@@ -134,7 +134,7 @@ def test_routines_catalog_lists_registry_in_order():
     collector, _ = make_collector()
     st = _validate(collector.status())
     assert [e.id for e in st.routines.catalog] == list(registry.task_ids())
-    assert len(st.routines.catalog) == 7
+    assert len(st.routines.catalog) == 6
     for entry in st.routines.catalog:
         spec = registry.by_id(entry.id)
         assert entry.label == spec.label

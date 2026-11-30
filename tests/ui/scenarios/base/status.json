@@ -31,7 +31,6 @@
     "last_result": null,
     "next_auto_sec": {
       "daily_quests": 540,
-      "dry_run_probe": null,
       "event_missions": null,
       "guild_rewards": 1260,
       "history": 300
@@ -170,7 +169,6 @@
     "auto_claim_daily": true,
     "auto_claim_event": false,
     "auto_claim_guild": true,
-    "auto_dry_run_probe": false,
     "auto_sync_history": true,
     "availability": {
       "cards": {
@@ -181,13 +179,6 @@
         "via": "battle_menu"
       },
       "daily_quests": {
-        "available": true,
-        "context": "battle",
-        "message": "",
-        "reason": null,
-        "via": "battle_menu"
-      },
-      "dry_run_probe": {
         "available": true,
         "context": "battle",
         "message": "",
@@ -283,20 +274,9 @@
         "interval_key": "event_interval_min",
         "label": "Event Missions",
         "name": "Event Missions"
-      },
-      {
-        "auto_key": "auto_dry_run_probe",
-        "group": "data",
-        "has_home_path": false,
-        "hint": "Scratch probe",
-        "id": "dry_run_probe",
-        "interval_key": "dry_run_probe_interval_min",
-        "label": "Dry Run Probe",
-        "name": "Dry Run Probe"
       }
     ],
     "daily_interval_min": 30,
-    "dry_run_probe_interval_min": 60,
     "event_interval_min": 30,
     "guild_interval_min": 60,
     "history_interval_min": 60

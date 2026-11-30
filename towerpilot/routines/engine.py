@@ -16,7 +16,7 @@ import numpy as np
 from towerpilot import detectors, loadouts, ocr, screens
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines import registry
-from towerpilot.routines import cards, daily, dry_run_probe, event, guild, history, modules
+from towerpilot.routines import cards, daily, event, guild, history, modules
 from towerpilot.routines.constants import (
     _MAX_FAILURES,
     _MAX_RETURN_ATTEMPTS,
@@ -63,7 +63,6 @@ WORKERS = {
     "daily_quests": daily.step_work,
     "guild_rewards": guild.step_work,
     "event_missions": event.step_work,
-    "dry_run_probe": dry_run_probe.step_work,
 }
 if set(WORKERS) != set(VALID_TASKS):
     raise RuntimeError(
