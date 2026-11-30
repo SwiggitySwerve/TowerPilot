@@ -418,3 +418,82 @@ def test_api_json_helpers_extract_the_server_error(harness):
     opts = page.evaluate("window.__opts.filter(([p]) => p === '/api/harvest').map(([, o]) => o)")
     assert opts[0] == {"method": "POST", "headers": {"Content-Type": "application/json"}, "body": '{"a":1}'}
     assert opts[1] == {"cache": "no-store"}
+
+
+# ---- runRoutine / requestInventorySync (shared by the routines and loadout panels) -----------------------------
+
+_HOLD_ROUTINES_POST = """() => {
+  window.__routinePosts = 0;
+  const inner = window.fetch;
+  window.fetch = (url, opts) => {
+    if (new URL(url, location.href).pathname !== '/api/routines') return inner(url, opts);
+    window.__routinePosts += 1;
+    return new Promise((resolve) => { window.__releaseRoutines = () => resolve(inner(url, opts)); });
+  };
+}"""
+
+
+def _routine_posts(running) -> list[dict]:
+    return [p for p in running.dash.posts if p["path"] == "/api/routines"]
+
+
+def test_run_routine_posts_the_task_applies_the_status_and_toasts_the_server_message(running):
+    page = running.page
+    running.dash.responses[("POST", "/api/routines")] = {"status": {"marker": "routine"}, "routine": {"message": "Queued"}}
+    page.evaluate("window.__store.runRoutine('history', 'Battle History')")
+    page.wait_for_function("window.__store.toast.value && window.__store.toast.value.message === 'Queued'")
+    assert [p["body"] for p in _routine_posts(running)] == [{"action": "run", "task": "history"}]
+    assert page.evaluate("window.__store.status.value.marker") == "routine"
+    assert page.evaluate("window.__store.toast.value.isError") is False
+
+
+def test_run_routine_toasts_started_label_when_the_response_has_no_message(running):
+    page = running.page
+    running.dash.responses[("POST", "/api/routines")] = {"ok": True}
+    status_before = page.evaluate("window.__store.status.value")
+    page.evaluate("window.__store.runRoutine('history', 'Battle History')")
+    page.wait_for_function("window.__store.toast.value && window.__store.toast.value.message === 'Started Battle History'")
+    assert page.evaluate("window.__store.status.value") == status_before  # no status in the response: nothing applied
+
+
+def test_run_routine_failure_toasts_the_error_and_releases_in_flight(running):
+    page = running.page
+    running.dash.scenario["routes"]["/api/routines"] = 409
+    page.evaluate("window.__store.runRoutine('history', 'Battle History')")
+    page.wait_for_function("window.__store.toast.value && window.__store.toast.value.isError")
+    assert page.evaluate("window.__store.toast.value.message") == "scenario"
+    running.tick()  # in flight released: the next poll is applied
+
+    del running.dash.scenario["routes"]["/api/routines"]
+    page.route("**/api/routines", lambda route: route.fulfill(status=500, content_type="application/json", body="{}"))
+    page.evaluate("window.__store.runRoutine('history', 'Battle History')")
+    page.wait_for_function("window.__store.toast.value.message === 'HTTP 500'")  # legacy: err.message wins over the label
+    assert page.evaluate("window.__store.toast.value.isError") is True
+    running.tick()
+
+
+def test_request_inventory_sync_allows_one_in_flight_request_then_polls_at_once(running):
+    page = running.page
+    page.evaluate(_HOLD_ROUTINES_POST)
+    page.evaluate("() => { window.__first = window.__store.requestInventorySync('cards'); }")
+    assert page.evaluate("window.__store.scanRequestBusy.value") is True
+    page.evaluate("() => { window.__second = window.__store.requestInventorySync('modules'); }")
+    assert page.evaluate("window.__second === undefined") is True
+    assert page.evaluate("window.__routinePosts") == 1
+
+    before = running.gets()
+    page.evaluate("window.__releaseRoutines()")
+    page.wait_for_function("window.__store.scanRequestBusy.value === false")
+    page.wait_for_function("(n) => (window.__settled['/api/status'] || 0) > n", arg=before["/api/status"])
+    assert running.delta(before) == {"/api/status": 1, "/api/routines": 1}  # no wait for the 1000 ms timer
+    assert page.evaluate("window.__routinePosts") == 1
+    assert [p["body"] for p in _routine_posts(running)] == [{"action": "run", "task": "cards"}]
+
+
+@pytest.mark.parametrize("task,message", [("modules", "Started Modules scan"), ("cards", "Started Cards scan")])
+def test_request_inventory_sync_toasts_the_scan_label_without_a_server_message(running, task, message):
+    page = running.page
+    running.dash.responses[("POST", "/api/routines")] = {"ok": True}
+    page.evaluate("(task) => window.__store.requestInventorySync(task)", task)
+    page.wait_for_function("(m) => window.__store.toast.value && window.__store.toast.value.message === m", arg=message)
+    assert [p["body"] for p in _routine_posts(running)] == [{"action": "run", "task": task}]
