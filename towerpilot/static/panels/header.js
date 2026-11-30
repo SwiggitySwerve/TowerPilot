@@ -3,32 +3,8 @@
 import { render } from "preact";
 import { useRef } from "preact/hooks";
 import { status, online, openWiki } from "../store.js";
+import { presentRunState } from "../run_state.js";
 import { html, Pill } from "../ui.js";
-
-export const enabled = true;
-
-// The sidebar state pill: one decision shared with the alerts panel's hold banner.
-// Precedence: a nav hold, then Frozen (an alarm outranks the outlook), then the outlook's "no battle starts", then
-// Active / Finishing, else Paused / Passive.
-function statePillFor(data) {
-  const battle = data.battle || {};
-  const flow = data.run_flow || {};
-  const rules = data.run_rules || {};
-  const outlook = data.run_outlook || {};
-  const running = Boolean(data.running);
-  const anyFlow = [flow.auto_home, flow.auto_retry, flow.auto_battle, flow.auto_resume].some(Boolean);
-  if (Boolean(flow.holding)) return { text: "Holding", tone: "amber", title: "" };
-  if (battle.frozen) return { text: "Frozen", tone: "red", title: "" };
-  if (running && anyFlow && outlook.will_start === false) {
-    // The server says no battle starts after this run: never show Active.
-    if (battle.live) return { text: "Finishing", tone: "amber", title: String(outlook.text || "") };
-    return { text: "Holding", tone: "amber", title: "" };
-  }
-  if (running && anyFlow) {
-    return rules.finish_and_stop ? { text: "Finishing", tone: "amber", title: "" } : { text: "Active", tone: "green", title: "" };
-  }
-  return { text: anyFlow ? "Paused" : "Passive", tone: "", title: "" };
-}
 
 function backendPillFor(stream) {
   const backend = String(stream.backend || "none").toLowerCase();
@@ -60,7 +36,7 @@ function Header() {
   let badgeClass = "screen-badge";
   let badgeText = "unknown";
   if (data) {
-    state = statePillFor(data);
+    state = presentRunState(data).pill;
     backend = backendPillFor(data.stream || {});
     battlePill = battlePillFor(data.battle || {});
     const info = data.profile || {};
