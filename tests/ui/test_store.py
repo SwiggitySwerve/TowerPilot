@@ -293,6 +293,36 @@ def test_scan_finishing_refetches_the_account_and_toasts(running):
     assert (toast["message"], toast["isError"]) == ("OCR failed", True)
 
 
+_SCAN_IDLE = {"running": False, "queued": False, "phase": "idle", "error": None}
+
+
+def test_apply_scan_state_does_not_fire_the_scan_finished_trigger(running):
+    page = running.page
+    running.serve(scan__running=True, scan__phase="cards")
+    running.tick()
+    before = running.gets()
+    page.evaluate("(scan) => window.__store.applyScanState(scan)", _SCAN_IDLE)
+    assert page.evaluate("window.__store.status.value.scan.running") is False
+    page.wait_for_timeout(150)
+    assert "/api/account" not in running.delta(before)
+    running.serve(scan__running=False, scan__phase="idle")
+    running.tick()
+    running.tick()
+    assert running.delta(before) == {"/api/status": 2}
+    assert page.evaluate("window.__store.toast.value") is None
+
+
+def test_apply_scan_state_running_keeps_the_latch_armed(running):
+    page = running.page
+    running.serve(scan__running=False, scan__phase="idle")
+    running.tick()
+    before = running.gets()
+    page.evaluate("(scan) => window.__store.applyScanState(scan)", {**_SCAN_IDLE, "running": True, "phase": "cards"})
+    assert page.evaluate("window.__store.status.value.scan.running") is True
+    running.tick()
+    assert running.delta(before) == {"/api/status": 1, "/api/account": 1}
+
+
 @pytest.mark.parametrize(
     "task,expected",
     [

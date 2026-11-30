@@ -165,12 +165,20 @@ export function pollNow() {
   return pollStatus();
 }
 
+let lastScanRunning = false;
+
+// Mirrors legacy cancelInventoryScan: apply a scan state from a POST response without arming the scan-finished trigger.
+export function applyScanState(scan) {
+  if (!scan || typeof scan !== "object") return;
+  lastScanRunning = Boolean(scan.running);
+  if (status.peek()) status.value = { ...status.peek(), scan };
+}
+
 // Refetch triggers, evaluated on every applied status (legacy render()).
 function statusTriggers() {
   let lastRunsLogged = -1;
   let lastProfileSig = "";
   let lastMetricsSig = "";
-  let lastScanRunning = false;
   let lastBattleMenuActive = false;
   let lastBattleMenuTask = null;
 
@@ -257,6 +265,7 @@ export function startPolling() {
     clearTimeout(pollTimer);
     for (const stop of stops) stop();
     stopCurrent = null;
+    lastScanRunning = false;
   };
   return stopCurrent;
 }
