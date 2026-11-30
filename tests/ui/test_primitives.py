@@ -1,17 +1,20 @@
 """ui.js primitives against the legacy helpers: same DOM for the same inputs, same formatter output, same toast timing.
 
-The legacy side is the real dashboard page (app.js loaded, its helpers are globals); the new side is ui.js served
+The legacy side is the pinned legacy dashboard page (index.html and app.js from the git ref in legacy_ref.txt, its
+helpers are classic-script globals); the new side is ui.js served
 through the vendored import map on a harness page.
 """
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
 from .conftest import Dashboard
 from .domsnap import snapshot
+from .visual import _legacy_sources, _wait_ready
 
 pytestmark = pytest.mark.ui
 
@@ -45,9 +48,25 @@ def _freeze(page) -> None:
 
 @pytest.fixture
 def legacy(page, live_server):
+    index, app_js, reason = _legacy_sources()
+    if index is None or app_js is None:
+        pytest.skip(f"legacy page unavailable: {reason}")
     other = page.context.new_page()
     dash = Dashboard(other, live_server)
-    dash.open("base")
+    dash.install("base")
+
+    def serve(route) -> None:
+        path = urlsplit(route.request.url).path
+        if path == "/":
+            route.fulfill(status=200, content_type="text/html; charset=utf-8", body=index)
+        elif path == "/static/app.js":
+            route.fulfill(status=200, content_type="text/javascript; charset=utf-8", body=app_js)
+        else:
+            route.fallback()
+
+    other.route("**/*", serve)
+    other.goto(dash.base_url + "/")
+    _wait_ready(other, "base")
     yield dash
     other.close()
 

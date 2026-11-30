@@ -4,7 +4,6 @@
 import { effect, untracked } from "@preact/signals";
 import * as store from "./store.js";
 import { panels } from "./panels/index.js";
-import { fmtDuration, fmtCountdown, fmtTime, fmtRunWhen, fmtInt, fmtRate } from "./ui.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -55,38 +54,6 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && (store.profileDrawer.peek() || store.wikiOpen.peek())) {
     store.closeAllDrawers();
   }
-});
-
-// --- Legacy reference helpers -----------------------------------------------------------------------------------
-// tests/ui/test_primitives.py compares the ui.js primitives against these three DOM helpers and the formatters on
-// the live page. No panel calls them.
-
-function setPill(el, text, tone) {
-  el.className = "pill" + (tone ? " " + tone : "");
-  el.textContent = "";
-  const dot = document.createElement("span");
-  dot.className = "dot";
-  el.appendChild(dot);
-  el.appendChild(document.createTextNode(text));
-}
-
-function setToggle(btn, isOn, variant) {
-  btn.textContent = isOn ? "ON" : "OFF";
-  btn.className = `toggle-btn ${variant}` + (isOn ? " on" : "");
-  btn.setAttribute("aria-pressed", String(isOn));
-}
-
-function makeProfileBadge(text, tone) {
-  const badge = document.createElement("span");
-  badge.className = "pill" + (tone ? ` ${tone}` : "");
-  badge.textContent = text;
-  badge.title = text;
-  return badge;
-}
-
-Object.assign(window, {
-  setPill, setToggle, makeProfileBadge, showToast: store.showToast,
-  fmtDuration, fmtCountdown, fmtTime, fmtRunWhen, fmtInt, fmtRate,
 });
 
 // --- Boot -------------------------------------------------------------------------------------------------------
