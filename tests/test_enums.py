@@ -190,10 +190,10 @@ def test_setup_phase_covers_setup_test_and_comment():
 
 def test_routine_refusal_equals_collector_table():
     assert _values(RoutineRefusal) == set(collector._ROUTINE_REFUSALS) | {"waiting_for_home"}
-    src = (_PKG / "collector.py").read_text(encoding="utf8")
+    src = (_PKG / "runtime" / "routine_scheduler.py").read_text(encoding="utf8")
     assert '"reason": "waiting_for_home"' in src
     # every `reason = "x"` assignment in request_routine's admission is a member
-    assigned = _assigned(_tree("collector"), {"reason"})
+    assigned = _assigned(_tree("runtime/routine_scheduler"), {"reason"})
     assert {"harvesting_off", "setup_test_active", "routine_active", "scan_running", "battle_only", "not_home"} <= assigned
     assert assigned <= _values(RoutineRefusal)
 
