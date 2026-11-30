@@ -38,6 +38,23 @@ def _tree(mod: str) -> ast.Module:
     return ast.parse((_PKG / f"{mod}.py").read_text(encoding="utf8"))
 
 
+def _files(mod: str) -> list[Path]:
+    """Every file that holds the code of logical module `mod` (facade plus its split package)."""
+    if mod == "collector":
+        return [_PKG / "collector.py", *sorted((_PKG / "runtime").glob("*.py"))]
+    if mod == "battle_menu":
+        return [_PKG / "battle_menu.py", *sorted((_PKG / "routines").glob("*.py"))]
+    return [_PKG / f"{mod}.py"]
+
+
+def _trees(mod: str) -> list[ast.Module]:
+    return [ast.parse(p.read_text(encoding="utf8")) for p in _files(mod)]
+
+
+def _source(mod: str) -> str:
+    return "\n".join(p.read_text(encoding="utf8") for p in _files(mod))
+
+
 def _strs(node: ast.AST) -> set[str]:
     """String literals in a constant / tuple / list / set / conditional expression."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -83,59 +100,61 @@ def _compared(tree: ast.Module, left_ok) -> set[str]:
 
 
 def _phase_literals(mod: str) -> set[str]:
-    tree = _tree(mod)
-    return _assigned(tree, {"phase"}) | _compared(tree, lambda left: _attr(left) == "phase")
+    out: set[str] = set()
+    for tree in _trees(mod):
+        out |= _assigned(tree, {"phase"}) | _compared(tree, lambda left: _attr(left) == "phase")
+    return out
 
 
 def _hold_literals() -> set[str]:
     out: set[str] = set()
     for mod in _HOLD_SCANNED:
-        tree = _tree(mod)
-        out |= _assigned(tree, {"hold_reason", "_last_hold_reason"})
-        out |= _compared(tree, lambda left: _attr(left) in ("hold_reason", "_last_hold_reason"))
-        for n in ast.walk(tree):
-            # self._set_hold("reason", ...)
-            if isinstance(n, ast.Call) and _attr(n.func) == "_set_hold" and n.args:
-                out |= _strs(n.args[0])
-            # {"action": "hold", "reason": "x"}
-            if isinstance(n, ast.Dict) and mod != "collector":  # collector's "reason" keys are routine outcomes
-                for k, v in zip(n.keys, n.values):
-                    if isinstance(k, ast.Constant) and k.value == "reason":
-                        out |= _strs(v)
-            # return "hold", "x"
-            if isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple) and len(n.value.elts) == 2:
-                first, second = n.value.elts
-                if isinstance(first, ast.Constant) and first.value == "hold":
-                    out |= _strs(second)
-            # return (profile, "reason", source, wait) from profiles._choose
-            if mod == "profiles" and isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple) and len(n.value.elts) == 4:
-                out |= _strs(n.value.elts[1])
+        for tree in _trees(mod):
+            out |= _assigned(tree, {"hold_reason", "_last_hold_reason"})
+            out |= _compared(tree, lambda left: _attr(left) in ("hold_reason", "_last_hold_reason"))
+            for n in ast.walk(tree):
+                # self._set_hold("reason", ...)
+                if isinstance(n, ast.Call) and _attr(n.func) == "_set_hold" and n.args:
+                    out |= _strs(n.args[0])
+                # {"action": "hold", "reason": "x"}
+                if isinstance(n, ast.Dict) and mod != "collector":  # collector's "reason" keys are routine outcomes
+                    for k, v in zip(n.keys, n.values):
+                        if isinstance(k, ast.Constant) and k.value == "reason":
+                            out |= _strs(v)
+                # return "hold", "x"
+                if isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple) and len(n.value.elts) == 2:
+                    first, second = n.value.elts
+                    if isinstance(first, ast.Constant) and first.value == "hold":
+                        out |= _strs(second)
+                # return (profile, "reason", source, wait) from profiles._choose
+                if mod == "profiles" and isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple) and len(n.value.elts) == 4:
+                    out |= _strs(n.value.elts[1])
     return out
 
 
 def _screen_literals() -> set[str]:
     out: set[str] = set()
     for mod in _SCANNED:
-        tree = _tree(mod)
+        for tree in _trees(mod):
 
-        def left_ok(left: ast.AST) -> bool:
-            if isinstance(left, ast.Name):
-                return left.id in _SCREEN_LEFT_NAMES
-            if isinstance(left, ast.Attribute):
-                if left.attr == "current_screen":
-                    return True
-                return left.attr == "name" and isinstance(left.value, ast.Name) and left.value.id in _SCREEN_OBJ_NAMES
-            return False
+            def left_ok(left: ast.AST) -> bool:
+                if isinstance(left, ast.Name):
+                    return left.id in _SCREEN_LEFT_NAMES
+                if isinstance(left, ast.Attribute):
+                    if left.attr == "current_screen":
+                        return True
+                    return left.attr == "name" and isinstance(left.value, ast.Name) and left.value.id in _SCREEN_OBJ_NAMES
+                return False
 
-        out |= _compared(tree, left_ok)
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Call):
-                fn = _attr(n.func)
-                if fn == "Screen" and n.args:
-                    out |= _strs(n.args[0])
-                if fn == "NavEdge":
-                    for a in n.args[:2]:
-                        out |= _strs(a)
+            out |= _compared(tree, left_ok)
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Call):
+                    fn = _attr(n.func)
+                    if fn == "Screen" and n.args:
+                        out |= _strs(n.args[0])
+                    if fn == "NavEdge":
+                        for a in n.args[:2]:
+                            out |= _strs(a)
     out |= set(screens.RAIL_OVERLAY_HEADERS)
     return out
 
@@ -190,10 +209,10 @@ def test_setup_phase_covers_setup_test_and_comment():
 
 def test_routine_refusal_equals_collector_table():
     assert _values(RoutineRefusal) == set(collector._ROUTINE_REFUSALS) | {"waiting_for_home"}
-    src = (_PKG / "collector.py").read_text(encoding="utf8")
+    src = _source("collector")
     assert '"reason": "waiting_for_home"' in src
     # every `reason = "x"` assignment in request_routine's admission is a member
-    assigned = _assigned(_tree("collector"), {"reason"})
+    assigned = set().union(*(_assigned(tree, {"reason"}) for tree in _trees("collector")))
     assert {"harvesting_off", "setup_test_active", "routine_active", "scan_running", "battle_only", "not_home"} <= assigned
     assert assigned <= _values(RoutineRefusal)
 
@@ -209,11 +228,20 @@ def test_routine_path_enums_cover_collector_tables():
 
 def test_nav_state_constants_match_code():
     nav_src = (_PKG / "nav.py").read_text(encoding="utf8")
-    col_src = (_PKG / "collector.py").read_text(encoding="utf8")
+    col_src = _source("collector")
     assert f'"{NAV_STATE_CONFIRMING_BATTLE}"' in nav_src
     assert f'"{NAV_STATE_CONFIRMING_BATTLE}"' in col_src
     assert (NAV_STATE_OFF, NAV_STATE_STOPPED, NAV_STATE_IN_BATTLE) == ("off", "stopped", "in battle")
     assert f'("{NAV_STATE_OFF}", "{NAV_STATE_STOPPED}", "{NAV_STATE_IN_BATTLE}")' in nav_src
+
+
+def test_scan_groups_cover_split_packages():
+    collector_files = _files("collector")
+    battle_menu_files = _files("battle_menu")
+    assert _PKG / "collector.py" in collector_files
+    assert _PKG / "battle_menu.py" in battle_menu_files
+    assert set((_PKG / "runtime").glob("*.py")) <= set(collector_files)
+    assert set((_PKG / "routines").glob("*.py")) <= set(battle_menu_files)
 
 
 @pytest.mark.parametrize(

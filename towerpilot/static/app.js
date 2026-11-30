@@ -1,32 +1,32 @@
+// Legacy dashboard, now an ES module hosting Preact islands. store.js owns the poll, the fetched data and the shared
+// UI state; this file still renders every panel itself unless the panel's module says `enabled = true`.
+import { effect, untracked } from "@preact/signals";
+import * as store from "./store.js";
+import { deleteJson, postJson as apiPostJson } from "./api.js";
+import { panels as panelList } from "./panels/index.js";
+
+const panels = Object.fromEntries(panelList.map(({ name, module }) => [name, module]));
+
 const $ = (id) => document.getElementById(id);
 
-let lastStatus = null;
-let lastRunsLogged = -1;
-let lastProfilesStore = null;
-let lastMetrics = null;
+// Store data read at the moment of use (peek: legacy code never subscribes).
+const curStatus = () => store.status.peek();
+const curProfiles = () => store.profiles.peek();
+const curMetrics = () => store.metrics.peek();
+const curAccount = () => store.account.peek();
+
 let lastRunsPayload = null;
 const LEDGER_STEP = 6;
 let ledgerShown = LEDGER_STEP; // survives background refreshes
 let metricsScope = "all_time";
-let lastMetricsSig = "";
-let lastMetricsFetchTs = 0;
 let lastProfileSig = "";
 let editingProfileId = null;
 let priorityTouched = false;
-let pollTimer = null;
-let inFlight = 0;
-let serverWasOffline = false;
 let activeWikiQuery = "";
 let activeWikiCategory = "";
-let lastAccountSnap = null;
 let lastScanState = null;
-let lastScanRunning = false;
-let lastBattleMenuActive = false;
-let lastBattleMenuTask = null;
-let scanRequestBusy = false;
 let loadoutOwnerFilter = "all";
 let loadoutPresetFilter = "";
-let activeLoadoutSubtab = "cards";
 
 const KIND_LABELS = {
   farm: "FARM",
@@ -40,14 +40,19 @@ const DEFAULT_PRIORITIES = {
   tournament: 30,
 };
 
-function showToast(msg, isError = false) {
+const showToast = store.showToast;
+
+// The toast element is shell, not a panel: it renders whatever store.toast says.
+let toastTimer = null;
+function renderToast(t) {
+  if (!t) return;
   const el = $("toast");
-  el.textContent = msg;
-  el.className = "toast show" + (isError ? " error" : "");
-  clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => {
+  el.textContent = t.message;
+  el.className = "toast show" + (t.isError ? " error" : "");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
     el.classList.remove("show");
-  }, isError ? 2800 : 1600);
+  }, t.isError ? 2800 : 1600);
 }
 
 function fmtDuration(sec) {
@@ -164,11 +169,12 @@ function makeInlineWikiButton(label, query, className = "inline-link") {
   btn.className = className;
   btn.textContent = label;
   btn.title = `Open wiki for ${label}`;
-  btn.addEventListener("click", () => openWiki(query));
+  btn.addEventListener("click", () => store.openWiki(query));
   return btn;
 }
 
 function renderActivity(recent) {
+  if (panels.telemetry.enabled) return;
   const list = $("activityList");
   list.textContent = "";
   if (!Array.isArray(recent) || recent.length === 0) {
@@ -283,10 +289,13 @@ function buildNextChipText(info, flow) {
 
 function renderActiveProfileStrip(profileInfo, flowInfo) {
   const info = profileInfo || {};
-  const screenEl = $("screenBadge");
-  const screen = info.screen ? String(info.screen).toLowerCase() : "unknown";
-  screenEl.textContent = screen;
-  screenEl.className = "screen-badge" + (screen ? ` ${screen.replace(/[^a-z0-9_-]/g, "")}` : "");
+  if (!panels.header.enabled) {
+    const screenEl = $("screenBadge");
+    const screen = info.screen ? String(info.screen).toLowerCase() : "unknown";
+    screenEl.textContent = screen;
+    screenEl.className = "screen-badge" + (screen ? ` ${screen.replace(/[^a-z0-9_-]/g, "")}` : "");
+  }
+  if (panels.profiles.enabled) return;
 
   const kindEl = $("activeKindPill");
   const nameEl = $("activeProfileName");
@@ -355,30 +364,31 @@ function makeProfileBadge(text, tone) {
   return badge;
 }
 
-function renderProfiles(store) {
+function renderProfiles(profileStore) {
+  if (panels.profiles.enabled) return;
   const container = $("profilesList");
   container.textContent = "";
-  if (!store || !Array.isArray(store.profiles) || store.profiles.length === 0) {
+  if (!profileStore || !Array.isArray(profileStore.profiles) || profileStore.profiles.length === 0) {
     const empty = document.createElement("div");
     empty.className = "ledger-empty";
-    empty.textContent = store ? "No profiles configured." : "Profiles unavailable.";
+    empty.textContent = profileStore ? "No profiles configured." : "Profiles unavailable.";
     container.appendChild(empty);
     return;
   }
 
-  const statusProfile = (lastStatus && lastStatus.profile) || {};
-  const activeId = statusProfile.active_id || store.active_id || null;
-  const queuedId = statusProfile.queued_id !== undefined ? statusProfile.queued_id : (store.queued_id || null);
+  const statusProfile = (curStatus() && curStatus().profile) || {};
+  const activeId = statusProfile.active_id || profileStore.active_id || null;
+  const queuedId = statusProfile.queued_id !== undefined ? statusProfile.queued_id : (profileStore.queued_id || null);
   const autoContinue = statusProfile.auto_continue !== undefined
     ? statusProfile.auto_continue !== false
-    : store.auto_continue !== false;
+    : profileStore.auto_continue !== false;
 
   const byId = {};
-  for (const p of store.profiles) {
+  for (const p of profileStore.profiles) {
     byId[p.id] = p;
   }
 
-  for (const prof of store.profiles) {
+  for (const prof of profileStore.profiles) {
     const isActive = prof.id === activeId;
     const isQueued = Boolean(queuedId && prof.id === queuedId);
     const doneMap = statusProfile.done || {};
@@ -462,7 +472,7 @@ function renderProfiles(store) {
     editBtn.className = "mini-btn";
     editBtn.textContent = "Edit";
     editBtn.title = `Edit ${prof.name || prof.id}`;
-    editBtn.addEventListener("click", () => openProfileDrawer(prof));
+    editBtn.addEventListener("click", () => store.openProfileDrawer(prof.id));
 
     if (actBtn) {
       actBtn.type = "button";
@@ -486,90 +496,37 @@ function renderProfiles(store) {
   }
 }
 
-async function fetchProfiles() {
-  try {
-    const res = await fetch("/api/profiles", { cache: "no-store" });
-    if (!res.ok) {
-      if (!lastProfilesStore) renderProfiles(null);
-      return;
-    }
-    const data = await res.json();
-    lastProfilesStore = data;
-    renderProfiles(data);
-  } catch (_) {
-    if (!lastProfilesStore) renderProfiles(null);
-  }
-}
-
+// Legacy order: the store from the reply first, then the status (render), then the profile list again so it reads the
+// new status. mutate applies data.status after fn returns, so the profile list is drawn once more afterwards.
 async function activateProfile(profileId, mode, displayName) {
   if (!profileId) return;
-  inFlight += 1;
-  try {
-    const res = await fetch(`/api/profiles/${encodeURIComponent(profileId)}/activate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (data.store) {
-      lastProfilesStore = data.store;
-    }
-    if (data.status) {
-      render(data.status);
-    }
-    if (lastProfilesStore) {
-      renderProfiles(lastProfilesStore);
-    }
-    const label = displayName || profileId;
+  const label = displayName || profileId;
+  await store.mutate(async () => {
+    const data = await apiPostJson(`/api/profiles/${encodeURIComponent(profileId)}/activate`, { mode });
+    if (data.store) store.profiles.value = data.store;
+    return data;
+  }, {
+    apply: "status",
     // Selection only ever applies at the next run; the active profile changes when that run starts.
-    if (mode === "cancel") {
-      showToast("Queued profile cancelled");
-    } else if (data.store && data.store.queued_id === profileId) {
-      showToast(`Queued next: ${label}`);
-    } else {
-      showToast(`Already looping: ${label}`);
-    }
-  } catch (err) {
-    showToast(err.message || "Profile switch failed", true);
-  } finally {
-    inFlight = Math.max(0, inFlight - 1);
-  }
+    success: (data) => (mode === "cancel"
+      ? "Queued profile cancelled"
+      : data.store && data.store.queued_id === profileId ? `Queued next: ${label}` : `Already looping: ${label}`),
+    failure: "Profile switch failed",
+  });
+  if (curProfiles()) renderProfiles(curProfiles());
 }
 
 async function updateProfileSlot(autoContinue) {
-  inFlight += 1;
-  try {
-    const res = await fetch("/api/profile-slot", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ auto_continue: autoContinue }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (data.store) {
-      lastProfilesStore = data.store;
-    }
-    if (data.status) {
-      render(data.status);
-    }
-    if (lastProfilesStore) {
-      renderProfiles(lastProfilesStore);
-    }
-    showToast(autoContinue ? "Auto-Continue ON: looping the active profile" : "Auto-Continue OFF: holds after this run");
-  } catch (err) {
-    showToast(err.message || "Auto-Continue update failed", true);
-  } finally {
-    inFlight = Math.max(0, inFlight - 1);
-  }
-}
-
-function closeProfileDrawer() {
-  $("profileDrawer").hidden = true;
-  if ($("wikiDrawer").hidden) {
-    $("wikiBackdrop").hidden = true;
-  }
-  editingProfileId = null;
+  await store.mutate(async () => {
+    const data = await apiPostJson("/api/profile-slot", { auto_continue: autoContinue });
+    if (data.store) store.profiles.value = data.store;
+    return data;
+  }, {
+    apply: "status",
+    success: autoContinue ? "Auto-Continue ON: looping the active profile" : "Auto-Continue OFF: holds after this run",
+    failure: "Auto-Continue update failed",
+  });
+  if (curProfiles()) renderProfiles(curProfiles());
 }
 
 function syncProfileDrawerVisibility() {
@@ -586,8 +543,8 @@ function populateThenOptions(excludeId, selectedThen) {
   noneOpt.textContent = "None";
   sel.appendChild(noneOpt);
 
-  const list = (lastProfilesStore && Array.isArray(lastProfilesStore.profiles))
-    ? lastProfilesStore.profiles
+  const list = (curProfiles() && Array.isArray(curProfiles().profiles))
+    ? curProfiles().profiles
     : [];
   for (const p of list) {
     if (excludeId && p.id === excludeId) continue;
@@ -618,12 +575,8 @@ function renderProfileRuntimeInfo(profile) {
   box.hidden = false;
 }
 
-function openProfileDrawer(profile = null) {
-  // Coordinate cleanly with Wiki drawer so only one drawer is open at a time
-  $("wikiDrawer").hidden = true;
-  $("wikiBackdrop").hidden = false;
-  $("profileDrawer").hidden = false;
-
+// Fills the drawer form. Showing/hiding the drawer and its backdrop is the store's profileDrawer signal (drawerEffect).
+function populateProfileDrawer(profile = null) {
   const isEdit = Boolean(profile && profile.id);
   editingProfileId = isEdit ? profile.id : null;
   priorityTouched = isEdit;
@@ -668,8 +621,8 @@ function openProfileDrawer(profile = null) {
   syncProfileDrawerVisibility();
   renderProfileRuntimeInfo(isEdit ? profile : null);
 
-  const totalCount = (lastProfilesStore && Array.isArray(lastProfilesStore.profiles))
-    ? lastProfilesStore.profiles.length
+  const totalCount = (curProfiles() && Array.isArray(curProfiles().profiles))
+    ? curProfiles().profiles.length
     : 0;
   $("resetProfileStatsBtn").hidden = !isEdit;
   $("deleteProfileBtn").hidden = !isEdit || totalCount <= 1;
@@ -741,23 +694,16 @@ async function saveProfileForm(e) {
   const saveBtn = $("saveProfileBtn");
   saveBtn.disabled = true;
   try {
-    const res = await fetch("/api/profiles", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const data = await apiPostJson("/api/profiles", payload);
     const wasEdit = Boolean(editingProfileId);
     if (data.store) {
-      lastProfilesStore = data.store;
-      renderProfiles(data.store);
+      store.profiles.value = data.store;
     } else {
-      fetchProfiles();
+      store.refetchProfiles();
     }
-    closeProfileDrawer();
+    store.closeProfileDrawer();
     showToast(wasEdit ? "Profile saved" : "Profile created");
-    pollStatus();
+    store.pollNow();
   } catch (err) {
     showToast(err.message || "Failed to save profile", true);
   } finally {
@@ -768,14 +714,9 @@ async function saveProfileForm(e) {
 async function resetEditingProfileStats() {
   if (!editingProfileId) return;
   try {
-    const res = await fetch(`/api/profiles/${encodeURIComponent(editingProfileId)}/reset`, {
-      method: "POST",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const data = await apiPostJson(`/api/profiles/${encodeURIComponent(editingProfileId)}/reset`);
     if (data.store) {
-      lastProfilesStore = data.store;
-      renderProfiles(data.store);
+      store.profiles.value = data.store;
     }
     if (data.profile) {
       renderProfileRuntimeInfo(data.profile);
@@ -788,25 +729,20 @@ async function resetEditingProfileStats() {
 
 async function deleteEditingProfile() {
   if (!editingProfileId) return;
-  const totalCount = (lastProfilesStore && Array.isArray(lastProfilesStore.profiles))
-    ? lastProfilesStore.profiles.length
+  const totalCount = (curProfiles() && Array.isArray(curProfiles().profiles))
+    ? curProfiles().profiles.length
     : 0;
   if (totalCount <= 1) return;
   try {
-    const res = await fetch(`/api/profiles/${encodeURIComponent(editingProfileId)}`, {
-      method: "DELETE",
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const data = await deleteJson(`/api/profiles/${encodeURIComponent(editingProfileId)}`);
     if (data.store) {
-      lastProfilesStore = data.store;
-      renderProfiles(data.store);
+      store.profiles.value = data.store;
     } else {
-      fetchProfiles();
+      store.refetchProfiles();
     }
-    closeProfileDrawer();
+    store.closeProfileDrawer();
     showToast("Profile deleted");
-    pollStatus();
+    store.pollNow();
   } catch (err) {
     showToast(err.message || "Delete failed", true);
   }
@@ -818,10 +754,10 @@ function computeProfileGemsPerHour(metrics, bucket) {
   const byProfile = (metrics && metrics.by_profile && typeof metrics.by_profile === "object")
     ? metrics.by_profile
     : {};
-  const activeId = (lastStatus && lastStatus.profile && lastStatus.profile.active_id)
+  const activeId = (curStatus() && curStatus().profile && curStatus().profile.active_id)
     || (metrics && metrics.active_profile && metrics.active_profile.profile_id)
     || null;
-  const activeName = (lastStatus && lastStatus.profile && lastStatus.profile.active_name)
+  const activeName = (curStatus() && curStatus().profile && curStatus().profile.active_name)
     || (metrics && metrics.active_profile && metrics.active_profile.profile_name)
     || null;
 
@@ -844,6 +780,7 @@ function computeProfileGemsPerHour(metrics, bucket) {
 }
 
 function renderMetrics(metrics) {
+  if (panels.telemetry.enabled) return;
   const totalGemsEl = $("metricTotalGems");
   const runsEl = $("metricRuns");
   const navTapsEl = $("metricNavTaps");
@@ -931,28 +868,21 @@ function renderMetrics(metrics) {
   }
 }
 
-async function fetchMetrics() {
-  lastMetricsFetchTs = Date.now();
-  try {
-    const res = await fetch("/api/metrics", { cache: "no-store" });
-    if (!res.ok) {
-      if (!lastMetrics) renderMetrics(null);
-      return;
-    }
-    const data = await res.json();
-    lastMetrics = data;
-    renderMetrics(data);
-    // Re-render ledger so per-iteration gem badges stay in sync with metrics
-    if (lastRunsPayload) {
-      renderLedger(lastRunsPayload);
-    } else if (Array.isArray(data.iterations) && data.iterations.length > 0) {
-      renderLedger({
-        by_tier: Array.isArray(data.by_tier) ? data.by_tier : [],
-        runs: data.iterations,
-      });
-    }
-  } catch (_) {
-    if (!lastMetrics) renderMetrics(null);
+// Runs when the store has new metrics (or none could be loaded).
+function onMetrics(data) {
+  if (!data) {
+    renderMetrics(null);
+    return;
+  }
+  renderMetrics(data);
+  // Re-render ledger so per-iteration gem badges stay in sync with metrics
+  if (lastRunsPayload) {
+    renderLedger(lastRunsPayload);
+  } else if (Array.isArray(data.iterations) && data.iterations.length > 0) {
+    renderLedger({
+      by_tier: Array.isArray(data.by_tier) ? data.by_tier : [],
+      runs: data.iterations,
+    });
   }
 }
 
@@ -964,8 +894,8 @@ function findIterationGems(run) {
   if (ad > 0 || fg > 0) {
     return { ad, fg, total: ad + fg };
   }
-  const iterations = (lastMetrics && Array.isArray(lastMetrics.iterations))
-    ? lastMetrics.iterations
+  const iterations = (curMetrics() && Array.isArray(curMetrics().iterations))
+    ? curMetrics().iterations
     : [];
   if (iterations.length === 0) return null;
 
@@ -996,6 +926,7 @@ function findIterationGems(run) {
 
 function renderLedger(payload) {
   lastRunsPayload = payload;
+  if (panels.history.enabled) return;
   const tierBox = $("tierSummaryList");
   const ledgerList = $("runLedgerList");
   const byTier = Array.isArray(payload && payload.by_tier) ? payload.by_tier : [];
@@ -1171,17 +1102,6 @@ function renderLedger(payload) {
   }
 }
 
-async function fetchRuns() {
-  try {
-    const res = await fetch("/api/runs", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    renderLedger(data);
-  } catch (_) {
-    // non-fatal
-  }
-}
-
 // --- Loadout tab (inventory scanner & master catalog) ------------------
 
 const SLOT_LABELS = {
@@ -1198,12 +1118,12 @@ function normalizeKey(str) {
 }
 
 function getActiveProfilePresets() {
-  const profStatus = (lastStatus && lastStatus.profile) || {};
+  const profStatus = (curStatus() && curStatus().profile) || {};
   let cards = profStatus.verified_cards || null;
   let modules = profStatus.verified_modules || null;
-  if ((!cards || !modules) && lastProfilesStore && Array.isArray(lastProfilesStore.profiles)) {
-    const activeId = profStatus.active_id || lastProfilesStore.active_id;
-    const found = lastProfilesStore.profiles.find((p) => p && p.id === activeId);
+  if ((!cards || !modules) && curProfiles() && Array.isArray(curProfiles().profiles)) {
+    const activeId = profStatus.active_id || curProfiles().active_id;
+    const found = curProfiles().profiles.find((p) => p && p.id === activeId);
     if (found && found.presets) {
       if (!cards && found.presets.cards) cards = found.presets.cards;
       if (!modules && found.presets.modules) modules = found.presets.modules;
@@ -1426,14 +1346,15 @@ function formatScanProgress(scan) {
 }
 
 function updateLoadoutPrimaryBtn() {
+  if (panels.loadout.enabled) return;
   const btn = $("loadoutPrimaryBtn");
   if (!btn) return;
   const s = lastScanState || {};
   const isRunning = Boolean(s.running);
   const isQueued = Boolean(s.queued) && !isRunning;
-  const bmActive = Boolean(lastStatus && lastStatus.battle_menu && lastStatus.battle_menu.active);
+  const bmActive = Boolean(curStatus() && curStatus().battle_menu && curStatus().battle_menu.active);
 
-  if (scanRequestBusy) {
+  if (store.scanRequestBusy.peek()) {
     btn.disabled = true;
     btn.className = "mini-btn cyan loadout-primary-btn";
     btn.textContent = "Starting\u2026";
@@ -1448,15 +1369,15 @@ function updateLoadoutPrimaryBtn() {
     btn.className = "mini-btn amber loadout-primary-btn";
     btn.textContent = "Scan Queued";
     btn.title = "Scan queued for next run boundary";
-  } else if (activeLoadoutSubtab === "workshop" || activeLoadoutSubtab === "uws") {
+  } else if (store.loadoutSubtab.peek() === "workshop" || store.loadoutSubtab.peek() === "uws") {
     btn.disabled = false;
     btn.className = "mini-btn cyan loadout-primary-btn";
     btn.textContent = "Observe";
     btn.title = "Zero-tap read on out-of-battle Home Workshop or UWs (never pulls battle perks)";
   } else {
     // Label follows the server's path for the selected tab: side-menu read in battle, Home scan off-battle
-    const isMods = activeLoadoutSubtab === "modules";
-    const availability = (lastStatus && lastStatus.routines && lastStatus.routines.availability) || {};
+    const isMods = store.loadoutSubtab.peek() === "modules";
+    const availability = (curStatus() && curStatus().routines && curStatus().routines.availability) || {};
     const avail = availability[isMods ? "modules" : "cards"] || {};
     btn.disabled = bmActive || avail.available === false;
     btn.className = "mini-btn cyan loadout-primary-btn";
@@ -1475,29 +1396,28 @@ function updateLoadoutPrimaryBtn() {
 }
 
 function triggerLoadoutPrimaryAction() {
-  if (activeLoadoutSubtab === "workshop" || activeLoadoutSubtab === "uws") {
+  if (store.loadoutSubtab.peek() === "workshop" || store.loadoutSubtab.peek() === "uws") {
     observeScreen();
   } else {
-    requestInventorySync(activeLoadoutSubtab === "modules" ? "modules" : "cards");
+    store.requestInventorySync(store.loadoutSubtab.peek() === "modules" ? "modules" : "cards");
   }
 }
 
-// One in-flight inventory request at a time, from the Loadout tab or the Data Sync rows.
-// The server decides the path from where the game is now (battle side menu, or a Home scan).
-function requestInventorySync(task) {
-  if (scanRequestBusy) return;
-  scanRequestBusy = true;
-  $("runCardsBtn").disabled = true;
-  $("runModulesBtn").disabled = true;
+// One in-flight inventory request at a time (store.requestInventorySync, from the Loadout tab or the Data Sync rows):
+// while it is being sent both Run buttons and the Loadout button show it.
+function renderScanRequestBusy(busy) {
+  if (busy && !panels.routines.enabled) {
+    $("runCardsBtn").disabled = true;
+    $("runModulesBtn").disabled = true;
+  }
   updateLoadoutPrimaryBtn();
-  runBattleMenuRoutine(task, task === "modules" ? "Modules scan" : "Cards scan").finally(() => {
-    scanRequestBusy = false;
-    updateLoadoutPrimaryBtn();
-    pollStatus();
-  });
 }
 
 function renderScanState(scan) {
+  if (panels.loadout.enabled) {
+    if (scan && typeof scan === "object") lastScanState = scan;
+    return;
+  }
   if (scan && typeof scan === "object") {
     lastScanState = scan;
   }
@@ -1638,7 +1558,7 @@ function buildCatalogCell(item, category, membershipMaps, activePresets) {
   btn.appendChild(subRow);
 
   btn.title = buildItemTooltip(item, category, detailText, equippedIn);
-  btn.addEventListener("click", () => openWiki(item.slug || item.name));
+  btn.addEventListener("click", () => store.openWiki(item.slug || item.name));
   return btn;
 }
 
@@ -1794,7 +1714,7 @@ function renderPresetSummary(snap, catalogCards, catalogModules, membershipMaps)
   const presetsRow = $("loadoutPresetsRow");
   presetsBox.textContent = "";
   const presetNames = collectPresetNames(snap);
-  const showPresets = (activeLoadoutSubtab === "cards" || activeLoadoutSubtab === "modules") && presetNames.length > 0;
+  const showPresets = (store.loadoutSubtab.peek() === "cards" || store.loadoutSubtab.peek() === "modules") && presetNames.length > 0;
   presetsRow.hidden = !showPresets;
   if (!showPresets) return;
 
@@ -1835,7 +1755,7 @@ function renderPresetSummary(snap, catalogCards, catalogModules, membershipMaps)
       : `Highlight items equipped in ${presetName}`;
     btn.addEventListener("click", () => {
       loadoutPresetFilter = loadoutPresetFilter === presetName ? "" : presetName;
-      if (lastAccountSnap) renderAccount(lastAccountSnap);
+      if (curAccount()) renderAccount(curAccount());
     });
     presetsBox.appendChild(btn);
   }
@@ -1856,7 +1776,7 @@ function getSectionCatalog(snap, key, category) {
 function renderObserveMeta(snap) {
   const el = $("observeMeta");
   if (!el) return;
-  if (activeLoadoutSubtab === "workshop" || activeLoadoutSubtab === "uws") {
+  if (store.loadoutSubtab.peek() === "workshop" || store.loadoutSubtab.peek() === "uws") {
     el.textContent = "Base unlocks only \u2014 open Home Workshop / UWs between runs and click Observe.";
     return;
   }
@@ -1883,7 +1803,6 @@ function renderObserveMeta(snap) {
 
 function renderAccount(snap) {
   if (!snap) return;
-  lastAccountSnap = snap;
 
   if (snap.scan && typeof snap.scan === "object") {
     renderScanState(snap.scan);
@@ -1926,16 +1845,20 @@ function renderAccount(snap) {
   const uwsLabel = uwsTotal > 0 ? `${uwsOwned}/${uwsTotal}` : String(uwsOwned);
   const wsLabel = wsTotal > 0 ? `${wsOwned}/${wsTotal}` : String(wsOwned);
 
+  if (!panels.routines.enabled) {
+    $("syncCardsCount").textContent = cardsLabel;
+    $("syncModulesCount").textContent = modsLabel;
+  }
+  if (panels.loadout.enabled) return;
+
   $("cardsTabBadge").textContent = cardsLabel;
   $("modulesTabBadge").textContent = modsLabel;
-  $("syncCardsCount").textContent = cardsLabel;
-  $("syncModulesCount").textContent = modsLabel;
   $("workshopTabBadge").textContent = wsLabel;
   $("uwsTabBadge").textContent = uwsLabel;
   $("uwPlusCount").textContent = `${upOwned}/${upTotal}`;
 
   const slotsBadge = $("cardSlotsBadge");
-  if (snap.active_card_slots && activeLoadoutSubtab === "cards") {
+  if (snap.active_card_slots && store.loadoutSubtab.peek() === "cards") {
     slotsBadge.textContent = `${snap.active_card_slots} slots`;
     slotsBadge.hidden = false;
   } else {
@@ -1955,37 +1878,15 @@ function renderAccount(snap) {
   renderObserveMeta(snap);
 }
 
-async function fetchAccount() {
-  try {
-    const res = await fetch("/api/account", { cache: "no-store" });
-    if (!res.ok) return;
-    renderAccount(await res.json());
-  } catch (_) {
-    // non-fatal
-  }
-}
-
-async function postJsonRaw(url, payload) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
-}
-
 async function cancelInventoryScan() {
   const cancelBtn = $("cancelScanBtn");
   cancelBtn.disabled = true;
   try {
-    const data = await postJsonRaw("/api/account", { action: "cancel_scan" });
+    const data = await apiPostJson("/api/account", { action: "cancel_scan" });
     if (data.scan) {
-      lastScanRunning = Boolean(data.scan.running);
-      renderScanState(data.scan);
+      store.applyScanState(data.scan); // renders the scan state through the status effect
     }
-    if (data.account) renderAccount(data.account);
+    if (data.account) store.account.value = data.account;
     showToast("Scan cancelled");
   } catch (err) {
     showToast(err.message || "Cancel failed", true);
@@ -2001,8 +1902,8 @@ async function observeScreen() {
     btn.textContent = "Observing\u2026";
   }
   try {
-    const data = await postJsonRaw("/api/account", { action: "observe" });
-    renderAccount(data.account);
+    const data = await apiPostJson("/api/account", { action: "observe" });
+    if (data.account) store.account.value = data.account;
     const found = (data.observed && Array.isArray(data.observed.items)) ? data.observed.items.length : 0;
     const screen = (data.observed && data.observed.screen) ? data.observed.screen : "screen";
     if (screen === "battle") {
@@ -2019,8 +1920,8 @@ async function observeScreen() {
 
 async function resetAccount() {
   try {
-    const data = await postJsonRaw("/api/account", { action: "reset" });
-    renderAccount(data.account);
+    const data = await apiPostJson("/api/account", { action: "reset" });
+    if (data.account) store.account.value = data.account;
     showToast("Observed loadout cleared");
   } catch (err) {
     showToast(err.message || "Clear failed", true);
@@ -2028,20 +1929,6 @@ async function resetAccount() {
 }
 
 // --- Contextual Wiki Drawer --------------------------------------------
-
-function closeWiki() {
-  $("wikiDrawer").hidden = true;
-  if ($("profileDrawer").hidden) {
-    $("wikiBackdrop").hidden = true;
-  }
-}
-
-function closeAllDrawers() {
-  $("wikiDrawer").hidden = true;
-  $("profileDrawer").hidden = true;
-  $("wikiBackdrop").hidden = true;
-  editingProfileId = null;
-}
 
 async function searchWikiIndex(q, category) {
   const params = new URLSearchParams({ mode: "search", q: q || "" });
@@ -2160,12 +2047,8 @@ async function loadWikiEntry(query, refresh = false) {
   }
 }
 
-function openWiki(query = "") {
-  // Coordinate cleanly with Profile Editor drawer so only one drawer is open at a time
-  $("profileDrawer").hidden = true;
-  editingProfileId = null;
-  $("wikiBackdrop").hidden = false;
-  $("wikiDrawer").hidden = false;
+// store.openWiki(query) shows the drawer (drawerEffect); this fills it for that request.
+function loadWikiRequest(query = "") {
   const input = $("wikiSearchInput");
   if (query) {
     const displayQ = String(query).includes(":") ? String(query).split(":").slice(1).join(":").replace(/_/g, " ") : String(query);
@@ -2181,374 +2064,340 @@ function openWiki(query = "") {
 // --- Main status render ------------------------------------------------
 
 function render(data) {
-  lastStatus = data;
-  $("connPill").hidden = true;
-
-  if (data.version) {
-    $("versionTag").textContent = "v" + String(data.version).replace(/^v/i, "");
-  }
-
-  // Stream backend + frame size + error
   const stream = data.stream || {};
-  const backend = String(stream.backend || "none").toLowerCase();
-  if (backend === "mumu") {
-    setPill($("backendPill"), "MuMu", "green");
-  } else if (backend === "adb") {
-    setPill($("backendPill"), "ADB", "cyan");
-  } else {
-    setPill($("backendPill"), "Offline", "red");
-  }
-
-  if (Array.isArray(stream.frame_size) && stream.frame_size.length === 2) {
-    const [w, h] = stream.frame_size;
-    if (w > 0 && h > 0) {
-      $("streamStage").style.aspectRatio = `${w} / ${h}`;
-    }
-  }
-
-  const streamErr = $("streamError");
-  if (stream.error) {
-    streamErr.textContent = String(stream.error);
-    streamErr.hidden = false;
-  } else {
-    streamErr.hidden = true;
-  }
-
-  // Battle status pill & live run telemetry
   const battle = data.battle || {};
-  if (battle.frozen) {
-    setPill($("battlePill"), "Frozen", "red");
-  } else if (battle.blocker) {
-    setPill($("battlePill"), String(battle.blocker), "amber");
-  } else if (battle.live) {
-    setPill($("battlePill"), "Battle Live", "green");
-  } else {
-    setPill($("battlePill"), "Waiting", "");
-  }
-
-  const tierBtn = $("liveTierBtn");
-  if (battle.tier !== null && battle.tier !== undefined) {
-    tierBtn.textContent = `T${battle.tier}`;
-    tierBtn.disabled = false;
-    tierBtn.dataset.tier = String(battle.tier);
-  } else {
-    tierBtn.textContent = "\u2014";
-    tierBtn.disabled = true;
-    delete tierBtn.dataset.tier;
-  }
-  $("liveWave").textContent = battle.wave !== null && battle.wave !== undefined ? String(battle.wave) : "\u2014";
-  $("liveElapsed").textContent = battle.elapsed_sec !== null && battle.elapsed_sec !== undefined
-    ? fmtDuration(battle.elapsed_sec)
-    : "\u2014";
-  const liveCphEl = $("liveCoinsPerHour");
-  if (liveCphEl) {
-    if (battle.live_coins_per_hour_fmt) {
-      liveCphEl.textContent = `${battle.live_coins_per_hour_fmt}/hr`;
-      liveCphEl.title = battle.coins_raw ? `Balance: ${battle.coins_raw}` : "Live in-run rate";
-    } else if (battle.coins_raw) {
-      liveCphEl.textContent = `${battle.coins_raw}`;
-      liveCphEl.title = `Balance: ${battle.coins_raw} (sampling live Coins/hr\u2026)`;
-    } else {
-      liveCphEl.textContent = "\u2014";
-      liveCphEl.title = "Samples live HUD coin rate during battle";
-    }
-  }
-  $("freezeBanner").hidden = !battle.frozen;
-
-  const stBanner = $("setupTestBanner");
-  if (stBanner) {
-    const st = data.setup_test || {};
-    if (st.active) {
-      $("setupTestBannerText").textContent = st.detail ? String(st.detail) : `Setup test: ${st.phase || "running"}`;
-      stBanner.hidden = false;
-    } else {
-      stBanner.hidden = true;
-    }
-  }
-
-  // Active Profile & Screen Strip
+  const flow = data.run_flow || {};
+  const rules = data.run_rules || {};
   const profileInfo = data.profile || {};
+  const routinesCfg = data.routines || {};
+  const bm = data.battle_menu || {};
+  const bmActive = Boolean(bm.active);
+  const running = Boolean(data.running);
+  const mode = data.mode === "timer" ? "timer" : "ocr";
+
+  // The sidebar state pill (header) and the hold banner (alerts) come from one decision.
+  // Precedence: a nav hold keeps its own label and Resume control, and Frozen (an alarm) outranks the outlook.
+  const enabledFlowCount = [flow.auto_home, flow.auto_retry, flow.auto_battle, flow.auto_resume].filter(Boolean).length;
+  const anyFlow = enabledFlowCount > 0;
+  const outlook = data.run_outlook || {};
+  let statePill;
+  let statePillTitle = "";
+  let holdBanner = null; // { text, resumeHidden } or null when the banner is hidden (resumeHidden undefined: untouched)
+  if (Boolean(flow.holding)) {
+    statePill = ["Holding", "amber"];
+    holdBanner = {
+      text: flow.status ? String(flow.status) : "Holding at Home",
+      resumeHidden: !(
+        flow.hold_reason === "finish_and_stop"
+        || flow.hold_reason === "max_runs"
+        || flow.hold_reason === "tier_mismatch"
+      ),
+    };
+  } else if (battle.frozen) {
+    statePill = ["Frozen", "red"];
+  } else if (running && anyFlow && outlook.will_start === false) {
+    // The server says no battle starts after this run: never show Active.
+    const why = String(outlook.text || "");
+    if (battle.live) {
+      statePill = ["Finishing", "amber"];
+      statePillTitle = why;
+    } else {
+      statePill = ["Holding", "amber"];
+      holdBanner = { text: why || "Holding at Home", resumeHidden: true };
+    }
+  } else if (running && anyFlow) {
+    statePill = rules.finish_and_stop ? ["Finishing", "amber"] : ["Active", "green"];
+  } else {
+    statePill = [anyFlow ? "Paused" : "Passive", ""];
+  }
+
+  if (!panels.header.enabled) {
+    if (data.version) {
+      $("versionTag").textContent = "v" + String(data.version).replace(/^v/i, "");
+    }
+
+    const backend = String(stream.backend || "none").toLowerCase();
+    if (backend === "mumu") {
+      setPill($("backendPill"), "MuMu", "green");
+    } else if (backend === "adb") {
+      setPill($("backendPill"), "ADB", "cyan");
+    } else {
+      setPill($("backendPill"), "Offline", "red");
+    }
+
+    if (battle.frozen) {
+      setPill($("battlePill"), "Frozen", "red");
+    } else if (battle.blocker) {
+      setPill($("battlePill"), String(battle.blocker), "amber");
+    } else if (battle.live) {
+      setPill($("battlePill"), "Battle Live", "green");
+    } else {
+      setPill($("battlePill"), "Waiting", "");
+    }
+
+    $("sidebarStatePill").title = statePillTitle;
+    setPill($("sidebarStatePill"), statePill[0], statePill[1]);
+  }
+
+  if (!panels.stream.enabled) {
+    if (Array.isArray(stream.frame_size) && stream.frame_size.length === 2) {
+      const [w, h] = stream.frame_size;
+      if (w > 0 && h > 0) {
+        $("streamStage").style.aspectRatio = `${w} / ${h}`;
+      }
+    }
+
+    const streamErr = $("streamError");
+    if (stream.error) {
+      streamErr.textContent = String(stream.error);
+      streamErr.hidden = false;
+    } else {
+      streamErr.hidden = true;
+    }
+
+    const tierBtn = $("liveTierBtn");
+    if (battle.tier !== null && battle.tier !== undefined) {
+      tierBtn.textContent = `T${battle.tier}`;
+      tierBtn.disabled = false;
+      tierBtn.dataset.tier = String(battle.tier);
+    } else {
+      tierBtn.textContent = "—";
+      tierBtn.disabled = true;
+      delete tierBtn.dataset.tier;
+    }
+    $("liveWave").textContent = battle.wave !== null && battle.wave !== undefined ? String(battle.wave) : "—";
+    $("liveElapsed").textContent = battle.elapsed_sec !== null && battle.elapsed_sec !== undefined
+      ? fmtDuration(battle.elapsed_sec)
+      : "—";
+    const liveCphEl = $("liveCoinsPerHour");
+    if (liveCphEl) {
+      if (battle.live_coins_per_hour_fmt) {
+        liveCphEl.textContent = `${battle.live_coins_per_hour_fmt}/hr`;
+        liveCphEl.title = battle.coins_raw ? `Balance: ${battle.coins_raw}` : "Live in-run rate";
+      } else if (battle.coins_raw) {
+        liveCphEl.textContent = `${battle.coins_raw}`;
+        liveCphEl.title = `Balance: ${battle.coins_raw} (sampling live Coins/hr…)`;
+      } else {
+        liveCphEl.textContent = "—";
+        liveCphEl.title = "Samples live HUD coin rate during battle";
+      }
+    }
+  }
+
+  if (!panels.alerts.enabled) {
+    $("freezeBanner").hidden = !battle.frozen;
+
+    const stBanner = $("setupTestBanner");
+    if (stBanner) {
+      const st = data.setup_test || {};
+      if (st.active) {
+        $("setupTestBannerText").textContent = st.detail ? String(st.detail) : `Setup test: ${st.phase || "running"}`;
+        stBanner.hidden = false;
+      } else {
+        stBanner.hidden = true;
+      }
+    }
+
+    if (holdBanner) {
+      $("holdBannerText").textContent = holdBanner.text;
+      $("holdBanner").hidden = false;
+      if (holdBanner.resumeHidden !== undefined) $("resumeHoldBtn").hidden = holdBanner.resumeHidden;
+    } else {
+      $("holdBanner").hidden = true;
+    }
+
+    const bmBanner = $("battleMenuBanner");
+    if (bmActive) {
+      $("battleMenuBannerText").textContent = bm.detail ? String(bm.detail) : "Running Battle Menu routine…";
+      bmBanner.hidden = false;
+    } else {
+      bmBanner.hidden = true;
+    }
+  }
+
+  // Active Profile & Screen Strip (screen badge: header, the rest: profiles)
   renderActiveProfileStrip(profileInfo, data.run_flow);
 
-  // Keep profile cards & store in sync when active/queued/logged runs or the Up next preview shift
+  // Keep profile cards in sync when the Up next preview shifts. A change of active/queued/logged runs is refetched
+  // by the store (store.js statusTriggers), which redraws the list when the profiles arrive.
   const storeSig = `${profileInfo.active_id || ""}|${profileInfo.queued_id || ""}|${(data.run_flow && data.run_flow.runs_logged) || 0}`;
   const nextProfileSig = `${storeSig}|${profileInfo.auto_continue !== false ? "1" : "0"}|${profileInfo.next_id || ""}|${profileInfo.next_source || ""}|${profileInfo.next_wait || ""}|${Object.keys(profileInfo.done || {}).join(",")}`;
   if (nextProfileSig !== lastProfileSig) {
     const changedIds = lastProfileSig.split("|").slice(0, 3).join("|") !== storeSig;
     lastProfileSig = nextProfileSig;
-    if (changedIds) {
-      fetchProfiles();
-    } else if (lastProfilesStore) {
-      renderProfiles(lastProfilesStore);
+    if (!changedIds && curProfiles()) renderProfiles(curProfiles());
+  }
+
+  if (!panels.master.enabled) {
+    // Master harvesting button
+    const harvestBtn = $("harvestBtn");
+    harvestBtn.className = "harvest-btn" + (running ? " on" : "");
+    harvestBtn.setAttribute("aria-pressed", String(running));
+    $("harvestLabel").textContent = running ? "Gem Harvesting: ON" : "Gem Harvesting: OFF";
+    $("harvestBadge").textContent = running ? "RUNNING" : "STOPPED";
+
+    // Collection mode switch
+    $("modeHint").textContent = mode === "timer"
+      ? "Periodic taps on fixed timer intervals"
+      : "OCR & vision detection";
+    for (const btn of $("modeSeg").querySelectorAll("button")) {
+      const active = btn.dataset.mode === mode;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
     }
+
+    // Ad Gems row
+    const ad = data.ad_gems || {};
+    setToggle($("adToggleBtn"), Boolean(ad.enabled), "ad");
+    $("adCount").textContent = String(ad.count ?? 0);
+    $("adStatus").textContent = formatGemStatus(ad, mode);
+    $("adTimerRow").hidden = mode !== "timer";
+    syncTimerInput($("adTimerInput"), $("adTimerHuman"), ad.timer_interval_sec);
+
+    // Floating Gems row
+    const fg = data.floating_gems || {};
+    setToggle($("floatingToggleBtn"), Boolean(fg.enabled), "floating");
+    $("floatingCount").textContent = String(fg.count ?? 0);
+    $("floatingStatus").textContent = formatGemStatus(fg, mode);
+    $("floatingTimerRow").hidden = mode !== "timer";
+    syncTimerInput($("floatingTimerInput"), $("floatingTimerHuman"), fg.timer_interval_sec);
   }
 
-  // Master harvesting button
-  const running = Boolean(data.running);
-  const harvestBtn = $("harvestBtn");
-  harvestBtn.className = "harvest-btn" + (running ? " on" : "");
-  harvestBtn.setAttribute("aria-pressed", String(running));
-  $("harvestLabel").textContent = running ? "Gem Harvesting: ON" : "Gem Harvesting: OFF";
-  $("harvestBadge").textContent = running ? "RUNNING" : "STOPPED";
+  if (!panels.flow.enabled) {
+    // Run continuity & rules (left sidebar -> Advanced Flow & Guards)
+    setToggle($("autoHomeBtn"), Boolean(flow.auto_home), "flow");
+    setToggle($("autoRetryBtn"), Boolean(flow.auto_retry), "flow");
+    setToggle($("autoBattleBtn"), Boolean(flow.auto_battle), "flow");
+    setToggle($("autoResumeBtn"), Boolean(flow.auto_resume), "flow");
+    setToggle($("finishStopBtn"), Boolean(rules.finish_and_stop), "amber");
+    setToggle($("noStartBtn"), Boolean(rules.no_start_enabled), "amber");
+    setToggle($("notifyDeathBtn"), Boolean(rules.notify_on_death), "flow");
 
-  // Collection mode switch
-  const mode = data.mode === "timer" ? "timer" : "ocr";
-  $("modeHint").textContent = mode === "timer"
-    ? "Periodic taps on fixed timer intervals"
-    : "OCR & vision detection";
-  for (const btn of $("modeSeg").querySelectorAll("button")) {
-    const active = btn.dataset.mode === mode;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-pressed", String(active));
-  }
+    $("runsRestarted").textContent = String(flow.runs_restarted ?? 0);
+    $("flowStatus").textContent = flow.status ? String(flow.status) : "off";
 
-  // Ad Gems row
-  const ad = data.ad_gems || {};
-  setToggle($("adToggleBtn"), Boolean(ad.enabled), "ad");
-  $("adCount").textContent = String(ad.count ?? 0);
-  $("adStatus").textContent = formatGemStatus(ad, mode);
-  $("adTimerRow").hidden = mode !== "timer";
-  syncTimerInput($("adTimerInput"), $("adTimerHuman"), ad.timer_interval_sec);
+    syncInputValue($("expectedTierInput"), rules.expected_tier ?? 0);
+    syncInputValue($("maxRunsInput"), rules.max_runs ?? 0);
+    syncInputValue($("noStartFrom"), rules.no_start_from || "23:00");
+    syncInputValue($("noStartUntil"), rules.no_start_until || "07:00");
+    $("noStartTimesRow").hidden = !rules.no_start_enabled;
+    syncInputValue($("freezeMinInput"), rules.freeze_timeout_min ?? 10);
 
-  // Floating Gems row
-  const fg = data.floating_gems || {};
-  setToggle($("floatingToggleBtn"), Boolean(fg.enabled), "floating");
-  $("floatingCount").textContent = String(fg.count ?? 0);
-  $("floatingStatus").textContent = formatGemStatus(fg, mode);
-  $("floatingTimerRow").hidden = mode !== "timer";
-  syncTimerInput($("floatingTimerInput"), $("floatingTimerHuman"), fg.timer_interval_sec);
-
-  // Run continuity & rules (left sidebar -> Advanced Flow & Guards)
-  const flow = data.run_flow || {};
-  const rules = data.run_rules || {};
-  setToggle($("autoHomeBtn"), Boolean(flow.auto_home), "flow");
-  setToggle($("autoRetryBtn"), Boolean(flow.auto_retry), "flow");
-  setToggle($("autoBattleBtn"), Boolean(flow.auto_battle), "flow");
-  setToggle($("autoResumeBtn"), Boolean(flow.auto_resume), "flow");
-  setToggle($("finishStopBtn"), Boolean(rules.finish_and_stop), "amber");
-  setToggle($("noStartBtn"), Boolean(rules.no_start_enabled), "amber");
-  setToggle($("notifyDeathBtn"), Boolean(rules.notify_on_death), "flow");
-
-  $("runsRestarted").textContent = String(flow.runs_restarted ?? 0);
-  $("flowStatus").textContent = flow.status ? String(flow.status) : "off";
-
-  syncInputValue($("expectedTierInput"), rules.expected_tier ?? 0);
-  syncInputValue($("maxRunsInput"), rules.max_runs ?? 0);
-  syncInputValue($("noStartFrom"), rules.no_start_from || "23:00");
-  syncInputValue($("noStartUntil"), rules.no_start_until || "07:00");
-  $("noStartTimesRow").hidden = !rules.no_start_enabled;
-  syncInputValue($("freezeMinInput"), rules.freeze_timeout_min ?? 10);
-
-  // Summary badge for collapsible Guards & Limits
-  const enabledFlowCount = [flow.auto_home, flow.auto_retry, flow.auto_battle, flow.auto_resume].filter(Boolean).length;
-  const activeGuards = [
-    rules.finish_and_stop,
-    rules.no_start_enabled,
-    Number(rules.expected_tier || 0) > 0,
-    Number(rules.max_runs || 0) > 0,
-    Number(rules.freeze_timeout_min || 0) > 0,
-  ].filter(Boolean).length;
-  const advBadge = $("advancedFlowSummaryBadge");
-  if (rules.finish_and_stop) {
-    advBadge.textContent = "hold after run";
-    advBadge.className = "flow-summary-badge amber";
-  } else if (activeGuards > 0) {
-    advBadge.textContent = `${activeGuards} set`;
-    advBadge.className = "flow-summary-badge green";
-  } else {
-    advBadge.textContent = "default";
-    advBadge.className = "flow-summary-badge";
-  }
-
-  // Sidebar status pill + hold banner
-  const anyFlow = enabledFlowCount > 0;
-  const holding = Boolean(flow.holding);
-  const holdBanner = $("holdBanner");
-  const resumeBtn = $("resumeHoldBtn");
-  const outlook = data.run_outlook || {};
-  $("sidebarStatePill").title = "";
-  // Precedence: a nav hold keeps its own label and Resume control, and Frozen (an alarm) outranks the outlook.
-  if (holding) {
-    setPill($("sidebarStatePill"), "Holding", "amber");
-    $("holdBannerText").textContent = flow.status ? String(flow.status) : "Holding at Home";
-    holdBanner.hidden = false;
-    resumeBtn.hidden = !(
-      flow.hold_reason === "finish_and_stop"
-      || flow.hold_reason === "max_runs"
-      || flow.hold_reason === "tier_mismatch"
-    );
-  } else if (battle.frozen) {
-    setPill($("sidebarStatePill"), "Frozen", "red");
-    holdBanner.hidden = true;
-  } else if (running && anyFlow && outlook.will_start === false) {
-    // The server says no battle starts after this run: never show Active.
-    const why = String(outlook.text || "");
-    if (battle.live) {
-      setPill($("sidebarStatePill"), "Finishing", "amber");
-      $("sidebarStatePill").title = why;
-      holdBanner.hidden = true;
+    // Summary badge for collapsible Guards & Limits
+    const activeGuards = [
+      rules.finish_and_stop,
+      rules.no_start_enabled,
+      Number(rules.expected_tier || 0) > 0,
+      Number(rules.max_runs || 0) > 0,
+      Number(rules.freeze_timeout_min || 0) > 0,
+    ].filter(Boolean).length;
+    const advBadge = $("advancedFlowSummaryBadge");
+    if (rules.finish_and_stop) {
+      advBadge.textContent = "hold after run";
+      advBadge.className = "flow-summary-badge amber";
+    } else if (activeGuards > 0) {
+      advBadge.textContent = `${activeGuards} set`;
+      advBadge.className = "flow-summary-badge green";
     } else {
-      setPill($("sidebarStatePill"), "Holding", "amber");
-      $("holdBannerText").textContent = why || "Holding at Home";
-      holdBanner.hidden = false;
-      resumeBtn.hidden = true;
+      advBadge.textContent = "default";
+      advBadge.className = "flow-summary-badge";
     }
-  } else if (running && anyFlow) {
-    setPill($("sidebarStatePill"), rules.finish_and_stop ? "Finishing" : "Active", rules.finish_and_stop ? "amber" : "green");
-    holdBanner.hidden = true;
-  } else {
-    setPill($("sidebarStatePill"), anyFlow ? "Paused" : "Passive", "");
-    holdBanner.hidden = true;
   }
 
-  // Refresh run ledger, profiles, and telemetry metrics on run/telemetry changes
-  const logged = Number(flow.runs_logged ?? 0);
-  const telemetry = data.telemetry || {};
-  const nextMetricsSig = `${telemetry.all_time_gems ?? ""}|${telemetry.all_time_runs ?? ""}|${telemetry.iteration_id ?? ""}|${logged}|${flow.runs_restarted ?? 0}`;
-  const metricsStale = (Date.now() - lastMetricsFetchTs) > 10000;
-
-  if (logged !== lastRunsLogged) {
-    lastRunsLogged = logged;
-    fetchRuns();
-    fetchProfiles();
-    lastMetricsSig = nextMetricsSig;
-    fetchMetrics();
-  } else if (nextMetricsSig !== lastMetricsSig || metricsStale) {
-    lastMetricsSig = nextMetricsSig;
-    fetchMetrics();
-  }
-
-  // Live inventory scan status & auto-refresh when scan finishes (true -> false)
+  // Refetching on run/telemetry changes, and the scan / battle-menu finished toasts, are the store's
+  // (store.js statusTriggers). Live inventory scan state (loadout) is rendered here.
   if (data.scan && typeof data.scan === "object") {
-    const isRunning = Boolean(data.scan.running);
     renderScanState(data.scan);
-    if (lastScanRunning && !isRunning) {
-      fetchAccount();
-      if (data.scan.error) {
-        showToast(String(data.scan.error), true);
-      } else if (data.scan.phase === "done") {
-        showToast("Inventory scan complete");
-      }
-    }
-    lastScanRunning = isRunning;
   } else {
     renderScanState(null);
   }
 
   // Live Battle Menu routines (auto toggles + on-demand status)
-  const routinesCfg = data.routines || {};
-  setToggle($("autoSyncHistoryBtn"), Boolean(routinesCfg.auto_sync_history), "flow");
-  setToggle($("autoClaimDailyBtn"), Boolean(routinesCfg.auto_claim_daily), "flow");
-  setToggle($("autoClaimGuildBtn"), Boolean(routinesCfg.auto_claim_guild), "flow");
-  setToggle($("autoClaimEventBtn"), Boolean(routinesCfg.auto_claim_event), "flow");
+  if (!panels.routines.enabled) {
+    setToggle($("autoSyncHistoryBtn"), Boolean(routinesCfg.auto_sync_history), "flow");
+    setToggle($("autoClaimDailyBtn"), Boolean(routinesCfg.auto_claim_daily), "flow");
+    setToggle($("autoClaimGuildBtn"), Boolean(routinesCfg.auto_claim_guild), "flow");
+    setToggle($("autoClaimEventBtn"), Boolean(routinesCfg.auto_claim_event), "flow");
 
-  const bm = data.battle_menu || {};
-  const bmActive = Boolean(bm.active);
-  const bmBanner = $("battleMenuBanner");
-  if (bmActive) {
-    $("battleMenuBannerText").textContent = bm.detail ? String(bm.detail) : "Running Battle Menu routine\u2026";
-    bmBanner.hidden = false;
-  } else {
-    bmBanner.hidden = true;
-  }
-  const nextAuto = (bm.next_auto_sec && typeof bm.next_auto_sec === "object") ? bm.next_auto_sec : {};
-  const hCount = Number(bm.history_count || 0);
-  const hNext = nextAuto.history;
-  $("historyCount").textContent = String(hCount);
-  if (routinesCfg.auto_sync_history) {
-    $("historySyncMeta").textContent = (hNext !== null && hNext !== undefined)
-      ? `in ${fmtCountdown(hNext)}`
-      : "waiting";
-  } else {
-    $("historySyncMeta").textContent = "off";
-  }
+    const nextAuto = (bm.next_auto_sec && typeof bm.next_auto_sec === "object") ? bm.next_auto_sec : {};
+    const hCount = Number(bm.history_count || 0);
+    const hNext = nextAuto.history;
+    $("historyCount").textContent = String(hCount);
+    if (routinesCfg.auto_sync_history) {
+      $("historySyncMeta").textContent = (hNext !== null && hNext !== undefined)
+        ? `in ${fmtCountdown(hNext)}`
+        : "waiting";
+    } else {
+      $("historySyncMeta").textContent = "off";
+    }
 
-  const dNext = nextAuto.daily_quests;
-  if (routinesCfg.auto_claim_daily) {
-    $("dailyRoutineMeta").textContent = (dNext !== null && dNext !== undefined)
-      ? `in ${fmtCountdown(dNext)}`
-      : `waiting \u00b7 ${routinesCfg.daily_interval_min || 30}m`;
-  } else {
-    $("dailyRoutineMeta").textContent = `off \u00b7 ${routinesCfg.daily_interval_min || 30}m`;
-  }
+    const dNext = nextAuto.daily_quests;
+    if (routinesCfg.auto_claim_daily) {
+      $("dailyRoutineMeta").textContent = (dNext !== null && dNext !== undefined)
+        ? `in ${fmtCountdown(dNext)}`
+        : `waiting · ${routinesCfg.daily_interval_min || 30}m`;
+    } else {
+      $("dailyRoutineMeta").textContent = `off · ${routinesCfg.daily_interval_min || 30}m`;
+    }
 
-  const gNext = nextAuto.guild_rewards;
-  if (routinesCfg.auto_claim_guild) {
-    $("guildRoutineMeta").textContent = (gNext !== null && gNext !== undefined)
-      ? `in ${fmtCountdown(gNext)}`
-      : `waiting \u00b7 ${routinesCfg.guild_interval_min || 60}m`;
-  } else {
-    $("guildRoutineMeta").textContent = `off \u00b7 ${routinesCfg.guild_interval_min || 60}m`;
-  }
+    const gNext = nextAuto.guild_rewards;
+    if (routinesCfg.auto_claim_guild) {
+      $("guildRoutineMeta").textContent = (gNext !== null && gNext !== undefined)
+        ? `in ${fmtCountdown(gNext)}`
+        : `waiting · ${routinesCfg.guild_interval_min || 60}m`;
+    } else {
+      $("guildRoutineMeta").textContent = `off · ${routinesCfg.guild_interval_min || 60}m`;
+    }
 
-  const eNext = nextAuto.event_missions;
-  if (routinesCfg.auto_claim_event) {
-    $("eventRoutineMeta").textContent = (eNext !== null && eNext !== undefined)
-      ? `in ${fmtCountdown(eNext)}`
-      : `waiting \u00b7 ${routinesCfg.event_interval_min || 30}m`;
-  } else {
-    $("eventRoutineMeta").textContent = `off \u00b7 ${routinesCfg.event_interval_min || 30}m`;
-  }
+    const eNext = nextAuto.event_missions;
+    if (routinesCfg.auto_claim_event) {
+      $("eventRoutineMeta").textContent = (eNext !== null && eNext !== undefined)
+        ? `in ${fmtCountdown(eNext)}`
+        : `waiting · ${routinesCfg.event_interval_min || 30}m`;
+    } else {
+      $("eventRoutineMeta").textContent = `off · ${routinesCfg.event_interval_min || 30}m`;
+    }
 
-  // Run buttons follow the server's per-context availability (battle-only routines grey out off-battle)
-  const availability = (routinesCfg.availability && typeof routinesCfg.availability === "object") ? routinesCfg.availability : {};
-  const scanBusy = Boolean(lastScanState && (lastScanState.running || lastScanState.queued));
-  for (const [id, task] of [
-    ["runHistoryBtn", "history"],
-    ["runDailyBtn", "daily_quests"],
-    ["runGuildBtn", "guild_rewards"],
-    ["runEventBtn", "event_missions"],
-    ["runCardsBtn", "cards"],
-    ["runModulesBtn", "modules"],
-  ]) {
-    const avail = availability[task];
-    const blocked = Boolean(avail && !avail.available);
-    const btn = $(id);
-    if (btn.dataset.baseTitle === undefined) btn.dataset.baseTitle = btn.title;
-    btn.disabled = bmActive || blocked || ((task === "cards" || task === "modules") && (scanBusy || scanRequestBusy));
-    btn.title = blocked ? String(avail.message || "") : btn.dataset.baseTitle;
-  }
-  // Inventory rows name the path the server will take from where the game is now
-  for (const [metaId, task] of [["cardsSyncMeta", "cards"], ["modulesSyncMeta", "modules"]]) {
-    const avail = availability[task] || {};
-    $(metaId).textContent = scanBusy
-      ? (lastScanState.running ? "scanning" : "scan queued")
-      : avail.via === "scan" ? "Home scan" : avail.via === "battle_menu" ? "battle menu" : "menu or Home";
+    // Run buttons follow the server's per-context availability (battle-only routines grey out off-battle)
+    const availability = (routinesCfg.availability && typeof routinesCfg.availability === "object") ? routinesCfg.availability : {};
+    const scanBusy = Boolean(lastScanState && (lastScanState.running || lastScanState.queued));
+    for (const [id, task] of [
+      ["runHistoryBtn", "history"],
+      ["runDailyBtn", "daily_quests"],
+      ["runGuildBtn", "guild_rewards"],
+      ["runEventBtn", "event_missions"],
+      ["runCardsBtn", "cards"],
+      ["runModulesBtn", "modules"],
+    ]) {
+      const avail = availability[task];
+      const blocked = Boolean(avail && !avail.available);
+      const btn = $(id);
+      if (btn.dataset.baseTitle === undefined) btn.dataset.baseTitle = btn.title;
+      btn.disabled = bmActive || blocked || ((task === "cards" || task === "modules") && (scanBusy || store.scanRequestBusy.peek()));
+      btn.title = blocked ? String(avail.message || "") : btn.dataset.baseTitle;
+    }
+    // Inventory rows name the path the server will take from where the game is now
+    for (const [metaId, task] of [["cardsSyncMeta", "cards"], ["modulesSyncMeta", "modules"]]) {
+      const avail = availability[task] || {};
+      $(metaId).textContent = scanBusy
+        ? (lastScanState.running ? "scanning" : "scan queued")
+        : avail.via === "scan" ? "Home scan" : avail.via === "battle_menu" ? "battle menu" : "menu or Home";
+    }
   }
   updateLoadoutPrimaryBtn();
-  if (lastBattleMenuActive && !bmActive) {
-    if (bm.error) {
-      showToast(String(bm.error), true);
-    } else if (bm.last_result && bm.last_result.summary) {
-      showToast(String(bm.last_result.summary));
-    }
-    if (lastBattleMenuTask === "history") {
-      fetchRuns();
-      fetchMetrics();
-    } else if (lastBattleMenuTask === "cards" || lastBattleMenuTask === "modules") {
-      fetchAccount();
-    }
-  }
-  lastBattleMenuActive = bmActive;
-  if (bmActive) {
-    lastBattleMenuTask = bm.task || null;
-  }
 
   renderActivity(data.recent);
 }
 
-async function postJson(url, payload, toastLabel) {
-  inFlight += 1;
-  try {
-    const data = await postJsonRaw(url, payload);
-    render(data && data.status ? data.status : data);
-    if (toastLabel) showToast(toastLabel);
-  } catch (err) {
-    showToast(err.message || "Update failed", true);
-    if (lastStatus) render(lastStatus);
-  } finally {
-    inFlight = Math.max(0, inFlight - 1);
-  }
+// Re-render the current status (a rejected edit puts the field back to the server's value).
+function rerender() {
+  const current = curStatus();
+  if (current) store.status.value = { ...current };
+}
+
+// POST through the store so a polled status cannot overwrite the reply while it is in flight.
+function postJson(url, payload, toastLabel) {
+  return store.post(url, payload, { success: toastLabel });
 }
 
 function updateHarvest(payload, toastLabel) {
@@ -2563,350 +2412,161 @@ function updateRoutines(payload, toastLabel) {
   return postJson("/api/routines", payload, toastLabel);
 }
 
-async function runBattleMenuRoutine(task, label) {
-  inFlight += 1;
-  try {
-    const data = await postJsonRaw("/api/routines", { action: "run", task });
-    if (data.status) render(data.status);
-    showToast((data.routine && data.routine.message) || `Started ${label}`);
-  } catch (err) {
-    showToast(err.message || `Failed to start ${label}`, true);
-  } finally {
-    inFlight = Math.max(0, inFlight - 1);
-  }
-}
+// --- Store wiring: the legacy renderers run from the store's signals -------------------------------------------
 
-async function pollStatus() {
-  clearTimeout(pollTimer);
-  try {
-    const res = await fetch("/api/status", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (serverWasOffline) {
-      serverWasOffline = false;
-      $("streamImg").src = "/api/stream.mjpg?t=" + Date.now();
-      fetchProfiles();
-      fetchMetrics();
-      fetchAccount();
-    }
-    if (inFlight === 0) {
-      render(data);
-    }
-  } catch (_) {
-    serverWasOffline = true;
-    const conn = $("connPill");
+effect(() => {
+  const data = store.status.value;
+  if (data) untracked(() => render(data));
+});
+
+effect(() => {
+  const online = store.online.value;
+  if (panels.header.enabled) return;
+  const conn = $("connPill");
+  if (online) {
+    conn.hidden = true;
+  } else {
     setPill(conn, "Server Offline", "red");
     conn.hidden = false;
-  } finally {
-    pollTimer = setTimeout(pollStatus, 1000);
   }
-}
+});
 
-// Workspace tabs (History | Loadout | Telemetry)
-function selectSidebarTab(tabName) {
-  const activeTab = (tabName === "loadout" || tabName === "telemetry") ? tabName : "runs";
-  $("tabRuns").hidden = activeTab !== "runs";
-  // History grows with the page; Loadout and Telemetry keep the fixed-height panel and its own scroll
-  $("runsSidebar").classList.toggle("workspace-auto", activeTab === "runs");
-  $("tabLoadout").hidden = activeTab !== "loadout";
-  if ($("tabTelemetry")) {
-    $("tabTelemetry").hidden = activeTab !== "telemetry";
+effect(() => {
+  const stamp = store.streamReload.value;
+  if (stamp > 0 && !panels.stream.enabled) $("streamImg").src = "/api/stream.mjpg?t=" + stamp;
+});
+
+effect(() => {
+  const data = store.profiles.value;
+  const failed = store.profilesFailed.value;
+  untracked(() => {
+    if (data) renderProfiles(data);
+    else if (failed) renderProfiles(null);
+  });
+});
+
+effect(() => {
+  const data = store.metrics.value;
+  const failed = store.metricsFailed.value;
+  untracked(() => {
+    if (data) onMetrics(data);
+    else if (failed) onMetrics(null);
+  });
+});
+
+effect(() => {
+  const data = store.runs.value;
+  if (data) untracked(() => renderLedger(data));
+});
+
+effect(() => {
+  const data = store.account.value;
+  if (data) untracked(() => renderAccount(data));
+});
+
+effect(() => {
+  renderToast(store.toast.value);
+});
+
+effect(() => {
+  const busy = store.scanRequestBusy.value;
+  untracked(() => renderScanRequestBusy(busy));
+});
+
+// Workspace tabs (History | Loadout | Telemetry). The tab buttons and #runsSidebar are shell.
+effect(() => {
+  const activeTab = store.sidebarTab.value;
+  untracked(() => {
+    if (!panels.history.enabled) $("tabRuns").hidden = activeTab !== "runs";
+    // History grows with the page; Loadout and Telemetry keep the fixed-height panel and its own scroll
+    $("runsSidebar").classList.toggle("workspace-auto", activeTab === "runs");
+    if (!panels.loadout.enabled) $("tabLoadout").hidden = activeTab !== "loadout";
+    if (!panels.telemetry.enabled && $("tabTelemetry")) {
+      $("tabTelemetry").hidden = activeTab !== "telemetry";
+    }
+    for (const btn of $("sidebarTabs").querySelectorAll("button[data-tab]")) {
+      const active = btn.dataset.tab === activeTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+  });
+});
+
+// Loadout inventory sub-tabs (Cards | Modules | Workshop | UWs). Skipped on the first run: the markup is the start state.
+let subtabStarted = false;
+effect(() => {
+  const active = store.loadoutSubtab.value;
+  if (!subtabStarted) {
+    subtabStarted = true;
+    return;
   }
-  for (const btn of $("sidebarTabs").querySelectorAll("button[data-tab]")) {
-    const active = btn.dataset.tab === activeTab;
-    btn.classList.toggle("active", active);
-    btn.setAttribute("aria-selected", String(active));
-  }
-  if (activeTab === "loadout") fetchAccount();
-  if (activeTab === "telemetry") fetchMetrics();
-}
+  untracked(() => {
+    if (panels.loadout.enabled) return;
+    const map = {
+      cards: "subtabCards",
+      modules: "subtabModules",
+      workshop: "subtabWorkshop",
+      uws: "subtabUws",
+    };
+    for (const [key, id] of Object.entries(map)) {
+      $(id).hidden = key !== active;
+    }
+    for (const btn of $("loadoutSubTabs").querySelectorAll("button[data-subtab]")) {
+      const isAct = btn.dataset.subtab === active;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-selected", String(isAct));
+    }
+    updateLoadoutPrimaryBtn();
+    if (curAccount()) {
+      renderAccount(curAccount());
+    } else {
+      renderObserveMeta(null);
+    }
+  });
+});
+
+// The two drawers and their backdrop (shell) follow wikiOpen / profileDrawer; a new wikiRequest or a newly opened
+// profileDrawer then fills the drawer. One effect, so showing always happens before filling (focus needs it).
+let seenWikiSeq = 0;
+let seenDrawer = null;
+effect(() => {
+  const wikiShown = store.wikiOpen.value;
+  const request = store.wikiRequest.value;
+  const drawer = store.profileDrawer.value;
+  untracked(() => {
+    $("wikiBackdrop").hidden = !(wikiShown || drawer);
+    if (!panels.wiki.enabled) $("wikiDrawer").hidden = !wikiShown;
+    if (!panels.profile_drawer.enabled) {
+      $("profileDrawer").hidden = !drawer;
+      if (!drawer) editingProfileId = null;
+    }
+
+    if (request && request.seq !== seenWikiSeq) {
+      seenWikiSeq = request.seq;
+      if (!panels.wiki.enabled) loadWikiRequest(request.query);
+    }
+    if (drawer && drawer !== seenDrawer && !panels.profile_drawer.enabled) {
+      const list = curProfiles() && Array.isArray(curProfiles().profiles) ? curProfiles().profiles : [];
+      populateProfileDrawer(drawer === "new" ? null : list.find((p) => p.id === drawer) || null);
+    }
+    seenDrawer = drawer;
+  });
+});
+
+// --- Bindings: shell first, then each panel's own (skipped when that panel is migrated) ----------------------
 
 $("sidebarTabs").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-tab]");
-  if (btn) selectSidebarTab(btn.dataset.tab);
+  if (btn) store.selectSidebarTab(btn.dataset.tab);
 });
 
-// Loadout inventory sub-tabs (Cards | Modules | Workshop | UWs)
-function selectLoadoutSubtab(sub) {
-  const valid = ["cards", "modules", "workshop", "uws"];
-  const active = valid.includes(sub) ? sub : "cards";
-  activeLoadoutSubtab = active;
-  const map = {
-    cards: "subtabCards",
-    modules: "subtabModules",
-    workshop: "subtabWorkshop",
-    uws: "subtabUws",
-  };
-  for (const [key, id] of Object.entries(map)) {
-    $(id).hidden = key !== active;
-  }
-  for (const btn of $("loadoutSubTabs").querySelectorAll("button[data-subtab]")) {
-    const isAct = btn.dataset.subtab === active;
-    btn.classList.toggle("active", isAct);
-    btn.setAttribute("aria-selected", String(isAct));
-  }
-  updateLoadoutPrimaryBtn();
-  if (lastAccountSnap) {
-    renderAccount(lastAccountSnap);
-  } else {
-    renderObserveMeta(null);
-  }
-}
-
-$("loadoutSubTabs").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-subtab]");
-  if (btn) selectLoadoutSubtab(btn.dataset.subtab);
-});
-
-try {
-  if (localStorage.getItem("tp_advanced_flow_open") === "1") {
-    $("advancedFlowDetails").open = true;
-  }
-} catch (_) {
-  // ignore
-}
-
-$("advancedFlowDetails").addEventListener("toggle", () => {
-  try {
-    localStorage.setItem("tp_advanced_flow_open", $("advancedFlowDetails").open ? "1" : "0");
-  } catch (_) {
-    // ignore
-  }
-});
-
-// Profiles & Profile Drawer bindings
-$("newProfileBtn").addEventListener("click", () => openProfileDrawer(null));
-$("cancelQueuedBtn").addEventListener("click", () => {
-  const qid = $("cancelQueuedBtn").dataset.profileId
-    || (lastStatus && lastStatus.profile && lastStatus.profile.queued_id);
-  if (qid) activateProfile(qid, "cancel", "");
-});
-$("autoContinueBtn").addEventListener("click", () => {
-  const cur = !(lastStatus && lastStatus.profile && lastStatus.profile.auto_continue === false);
-  updateProfileSlot(!cur);
-});
-$("closeProfileDrawerBtn").addEventListener("click", closeProfileDrawer);
-$("profileForm").addEventListener("submit", saveProfileForm);
-$("resetProfileStatsBtn").addEventListener("click", resetEditingProfileStats);
-$("deleteProfileBtn").addEventListener("click", deleteEditingProfile);
-
-$("profEnabledBtn").addEventListener("click", () => {
-  const next = $("profEnabledBtn").getAttribute("aria-pressed") !== "true";
-  setToggle($("profEnabledBtn"), next, "flow");
-});
-
-$("profQuietEnabledBtn").addEventListener("click", () => {
-  const next = $("profQuietEnabledBtn").getAttribute("aria-pressed") !== "true";
-  setToggle($("profQuietEnabledBtn"), next, "amber");
-  syncProfileDrawerVisibility();
-});
-
-$("profTierMode").addEventListener("change", syncProfileDrawerVisibility);
-
-$("profPriority").addEventListener("input", () => {
-  priorityTouched = true;
-});
-
-$("profKind").addEventListener("change", () => {
-  const kind = $("profKind").value;
-  if (!priorityTouched) {
-    $("profPriority").value = String(DEFAULT_PRIORITIES[kind] || 10);
-  }
-  if (!editingProfileId) {
-    if (kind === "tournament") {
-      $("profTierMode").value = "ignore";
-    } else if (kind === "push") {
-      $("profTierMode").value = "highest_unlocked";
-    } else {
-      $("profTierMode").value = "current";
-    }
-    syncProfileDrawerVisibility();
-  }
-});
-
-// Telemetry scope toggle bindings
-$("metricsScopeToggle").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-scope]");
-  if (!btn) return;
-  metricsScope = btn.dataset.scope === "session" ? "session" : "all_time";
-  for (const b of $("metricsScopeToggle").querySelectorAll("button[data-scope]")) {
-    const active = b.dataset.scope === metricsScope;
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-pressed", String(active));
-  }
-  if (lastMetrics) renderMetrics(lastMetrics);
-});
-
-// Wiki & Drawer shared bindings
-$("openWikiBtn").addEventListener("click", () => openWiki(""));
-$("closeWikiBtn").addEventListener("click", closeWiki);
-$("wikiBackdrop").addEventListener("click", closeAllDrawers);
-$("wikiRefreshBtn").addEventListener("click", () => {
-  if (activeWikiQuery) loadWikiEntry(activeWikiQuery, true);
-});
-$("wikiSearchInput").addEventListener("input", () => {
-  searchWikiIndex($("wikiSearchInput").value.trim(), activeWikiCategory);
-});
-$("wikiSearchInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    const q = $("wikiSearchInput").value.trim();
-    if (q) loadWikiEntry(q);
-  }
-});
-$("wikiCats").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-cat]");
-  if (!btn) return;
-  activeWikiCategory = btn.dataset.cat || "";
-  for (const b of $("wikiCats").querySelectorAll("button[data-cat]")) {
-    b.classList.toggle("active", b === btn);
-  }
-  searchWikiIndex($("wikiSearchInput").value.trim(), activeWikiCategory);
-});
+$("wikiBackdrop").addEventListener("click", store.closeAllDrawers);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
-    if (!$("profileDrawer").hidden || !$("wikiDrawer").hidden) {
-      closeAllDrawers();
+    if (store.profileDrawer.peek() || store.wikiOpen.peek()) {
+      store.closeAllDrawers();
     }
   }
-});
-
-// Loadout & Battle Menu routine bindings
-$("loadoutPrimaryBtn").addEventListener("click", triggerLoadoutPrimaryAction);
-$("ledgerMoreBtn").addEventListener("click", () => {
-  const firstNew = Math.min(ledgerShown, (lastRunsPayload && lastRunsPayload.runs || []).length);
-  ledgerShown += LEDGER_STEP;
-  if (lastRunsPayload) renderLedger(lastRunsPayload);
-  if ($("ledgerMoreBtn").hidden) {
-    // The button vanished with the last batch: keep keyboard focus on the first newly revealed run
-    const item = $("runLedgerList").children[firstNew];
-    if (item) {
-      item.tabIndex = -1;
-      item.focus();
-    }
-  }
-});
-$("cancelScanBtn").addEventListener("click", cancelInventoryScan);
-$("runHistoryBtn").addEventListener("click", () => runBattleMenuRoutine("history", "Battle History sync"));
-$("runDailyBtn").addEventListener("click", () => runBattleMenuRoutine("daily_quests", "Daily Quests check"));
-$("runGuildBtn").addEventListener("click", () => runBattleMenuRoutine("guild_rewards", "Guild Rewards check"));
-$("runEventBtn").addEventListener("click", () => runBattleMenuRoutine("event_missions", "Event Missions check"));
-$("runCardsBtn").addEventListener("click", () => requestInventorySync("cards"));
-$("runModulesBtn").addEventListener("click", () => requestInventorySync("modules"));
-$("cancelBattleMenuBtn").addEventListener("click", () => {
-  postJson("/api/routines", { action: "cancel" }, "Battle Menu routine cancelled");
-});
-$("autoSyncHistoryBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.routines && lastStatus.routines.auto_sync_history);
-  updateRoutines({ auto_sync_history: next }, next ? "Auto Sync History ON" : "Auto Sync History OFF");
-});
-$("autoClaimDailyBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.routines && lastStatus.routines.auto_claim_daily);
-  updateRoutines({ auto_claim_daily: next }, next ? "Auto Claim Daily Quests ON" : "Auto Claim Daily Quests OFF");
-});
-$("autoClaimGuildBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.routines && lastStatus.routines.auto_claim_guild);
-  updateRoutines({ auto_claim_guild: next }, next ? "Auto Claim Guild Rewards ON" : "Auto Claim Guild Rewards OFF");
-});
-$("autoClaimEventBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.routines && lastStatus.routines.auto_claim_event);
-  updateRoutines({ auto_claim_event: next }, next ? "Auto Claim Event Missions ON" : "Auto Claim Event Missions OFF");
-});
-$("cancelSetupTestBtn").addEventListener("click", () => {
-  postJson("/api/setup-test", { action: "cancel" }, "Setup test cancelled");
-});
-$("resetAccountBtn").addEventListener("click", resetAccount);
-$("loadoutOwnerFilter").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-filter]");
-  if (!btn) return;
-  const next = btn.dataset.filter;
-  if (next !== "all" && next !== "owned" && next !== "missing") return;
-  loadoutOwnerFilter = next;
-  for (const b of $("loadoutOwnerFilter").querySelectorAll("button[data-filter]")) {
-    const active = b.dataset.filter === loadoutOwnerFilter;
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-pressed", String(active));
-  }
-  if (lastAccountSnap) renderAccount(lastAccountSnap);
-});
-$("liveTierBtn").addEventListener("click", () => {
-  const t = $("liveTierBtn").dataset.tier;
-  if (t) openWiki(`tier:${t}`);
-});
-
-// Harvesting bindings
-$("harvestBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.running);
-  updateHarvest({ running: next });
-});
-
-$("modeSeg").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-mode]");
-  if (!btn) return;
-  const mode = btn.dataset.mode;
-  if (lastStatus && lastStatus.mode === mode) return;
-  updateHarvest({ mode });
-});
-
-$("adToggleBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.ad_gems && lastStatus.ad_gems.enabled);
-  updateHarvest({ ad_gems: { enabled: next } });
-});
-
-$("floatingToggleBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.floating_gems && lastStatus.floating_gems.enabled);
-  updateHarvest({ floating_gems: { enabled: next } });
-});
-
-// Runs sidebar bindings
-$("autoHomeBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_flow && lastStatus.run_flow.auto_home);
-  updateRunRules({ run_flow: { auto_home: next } });
-});
-
-$("autoRetryBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_flow && lastStatus.run_flow.auto_retry);
-  updateRunRules({ run_flow: { auto_retry: next } });
-});
-
-$("autoBattleBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_flow && lastStatus.run_flow.auto_battle);
-  updateRunRules({ run_flow: { auto_battle: next } });
-});
-
-$("autoResumeBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_flow && lastStatus.run_flow.auto_resume);
-  updateRunRules({ run_flow: { auto_resume: next } });
-});
-
-$("resetRunsBtn").addEventListener("click", () => {
-  updateRunRules({ action: "reset_run_count" }, "Run counter reset");
-});
-
-$("finishStopBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_rules && lastStatus.run_rules.finish_and_stop);
-  updateRunRules({ finish_and_stop: next }, next ? "Will hold at Home after this run" : "Hold cleared");
-});
-
-$("resumeHoldBtn").addEventListener("click", () => {
-  const reason = lastStatus && lastStatus.run_flow && lastStatus.run_flow.hold_reason;
-  if (reason === "finish_and_stop") {
-    updateRunRules({ finish_and_stop: false }, "Resuming auto-restart");
-  } else if (reason === "max_runs") {
-    updateRunRules({ action: "reset_run_count" }, "Counter reset \u2014 resuming");
-  } else if (reason === "tier_mismatch") {
-    updateRunRules({ expected_tier: 0 }, "Expected tier cleared");
-  }
-});
-
-$("noStartBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_rules && lastStatus.run_rules.no_start_enabled);
-  updateRunRules({ no_start_enabled: next });
-});
-
-$("notifyDeathBtn").addEventListener("click", () => {
-  const next = !(lastStatus && lastStatus.run_rules && lastStatus.run_rules.notify_on_death);
-  updateRunRules({ notify_on_death: next });
 });
 
 function bindCommitInput(inputEl, handler) {
@@ -2919,46 +2579,6 @@ function bindCommitInput(inputEl, handler) {
   });
 }
 
-bindCommitInput($("expectedTierInput"), () => {
-  const val = parseInt($("expectedTierInput").value, 10);
-  if (!Number.isInteger(val) || val < 0 || val > 24) {
-    showToast("Expected tier must be 0\u201324", true);
-    if (lastStatus) render(lastStatus);
-    return;
-  }
-  updateRunRules({ expected_tier: val }, val === 0 ? "Expected tier: any" : `Expected tier: T${val}`);
-});
-
-bindCommitInput($("maxRunsInput"), () => {
-  const val = parseInt($("maxRunsInput").value, 10);
-  if (!Number.isInteger(val) || val < 0 || val > 9999) {
-    showToast("Max runs must be 0\u20139999", true);
-    if (lastStatus) render(lastStatus);
-    return;
-  }
-  updateRunRules({ max_runs: val }, val === 0 ? "Max runs: unlimited" : `Max runs: ${val}`);
-});
-
-bindCommitInput($("freezeMinInput"), () => {
-  const val = parseInt($("freezeMinInput").value, 10);
-  if (!Number.isInteger(val) || val < 0 || val > 180) {
-    showToast("Freeze alert must be 0\u2013180 min", true);
-    if (lastStatus) render(lastStatus);
-    return;
-  }
-  updateRunRules({ freeze_timeout_min: val }, val === 0 ? "Freeze alert off" : `Freeze alert: ${val}m`);
-});
-
-bindCommitInput($("noStartFrom"), () => {
-  const val = $("noStartFrom").value;
-  if (val) updateRunRules({ no_start_from: val }, "Quiet window updated");
-});
-
-bindCommitInput($("noStartUntil"), () => {
-  const val = $("noStartUntil").value;
-  if (val) updateRunRules({ no_start_until: val }, "Quiet window updated");
-});
-
 function bindTimerInput(inputEl, humanEl, key) {
   inputEl.addEventListener("input", () => {
     const v = Number(inputEl.value);
@@ -2968,8 +2588,8 @@ function bindTimerInput(inputEl, humanEl, key) {
   const commit = () => {
     const val = Number(inputEl.value);
     if (!Number.isFinite(val) || val <= 0) {
-      if (lastStatus && lastStatus[key]) {
-        const prev = Math.round(Number(lastStatus[key].timer_interval_sec || 0));
+      if (curStatus() && curStatus()[key]) {
+        const prev = Math.round(Number(curStatus()[key].timer_interval_sec || 0));
         inputEl.value = prev > 0 ? String(prev) : "";
         humanEl.textContent = fmtDuration(prev);
       }
@@ -2982,11 +2602,351 @@ function bindTimerInput(inputEl, humanEl, key) {
   bindCommitInput(inputEl, commit);
 }
 
-bindTimerInput($("adTimerInput"), $("adTimerHuman"), "ad_gems");
-bindTimerInput($("floatingTimerInput"), $("floatingTimerHuman"), "floating_gems");
+// Header
+if (!panels.header.enabled) {
+  $("openWikiBtn").addEventListener("click", () => store.openWiki(""));
+}
 
-// Initial loads
-pollStatus();
-fetchProfiles();
-fetchMetrics();
-fetchAccount();
+// Alerts
+if (!panels.alerts.enabled) {
+  $("cancelBattleMenuBtn").addEventListener("click", () => {
+    postJson("/api/routines", { action: "cancel" }, "Battle Menu routine cancelled");
+  });
+  $("cancelSetupTestBtn").addEventListener("click", () => {
+    postJson("/api/setup-test", { action: "cancel" }, "Setup test cancelled");
+  });
+  $("resumeHoldBtn").addEventListener("click", () => {
+    const reason = curStatus() && curStatus().run_flow && curStatus().run_flow.hold_reason;
+    if (reason === "finish_and_stop") {
+      updateRunRules({ finish_and_stop: false }, "Resuming auto-restart");
+    } else if (reason === "max_runs") {
+      updateRunRules({ action: "reset_run_count" }, "Counter reset — resuming");
+    } else if (reason === "tier_mismatch") {
+      updateRunRules({ expected_tier: 0 }, "Expected tier cleared");
+    }
+  });
+}
+
+// Stream
+if (!panels.stream.enabled) {
+  $("liveTierBtn").addEventListener("click", () => {
+    const t = $("liveTierBtn").dataset.tier;
+    if (t) store.openWiki(`tier:${t}`);
+  });
+}
+
+// Master (harvesting)
+if (!panels.master.enabled) {
+  $("harvestBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().running);
+    updateHarvest({ running: next });
+  });
+
+  $("modeSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    const mode = btn.dataset.mode;
+    if (curStatus() && curStatus().mode === mode) return;
+    updateHarvest({ mode });
+  });
+
+  $("adToggleBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().ad_gems && curStatus().ad_gems.enabled);
+    updateHarvest({ ad_gems: { enabled: next } });
+  });
+
+  $("floatingToggleBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().floating_gems && curStatus().floating_gems.enabled);
+    updateHarvest({ floating_gems: { enabled: next } });
+  });
+
+  bindTimerInput($("adTimerInput"), $("adTimerHuman"), "ad_gems");
+  bindTimerInput($("floatingTimerInput"), $("floatingTimerHuman"), "floating_gems");
+}
+
+// Routines
+if (!panels.routines.enabled) {
+  $("runHistoryBtn").addEventListener("click", () => store.runRoutine("history", "Battle History sync"));
+  $("runDailyBtn").addEventListener("click", () => store.runRoutine("daily_quests", "Daily Quests check"));
+  $("runGuildBtn").addEventListener("click", () => store.runRoutine("guild_rewards", "Guild Rewards check"));
+  $("runEventBtn").addEventListener("click", () => store.runRoutine("event_missions", "Event Missions check"));
+  $("runCardsBtn").addEventListener("click", () => store.requestInventorySync("cards"));
+  $("runModulesBtn").addEventListener("click", () => store.requestInventorySync("modules"));
+  $("autoSyncHistoryBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().routines && curStatus().routines.auto_sync_history);
+    updateRoutines({ auto_sync_history: next }, next ? "Auto Sync History ON" : "Auto Sync History OFF");
+  });
+  $("autoClaimDailyBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().routines && curStatus().routines.auto_claim_daily);
+    updateRoutines({ auto_claim_daily: next }, next ? "Auto Claim Daily Quests ON" : "Auto Claim Daily Quests OFF");
+  });
+  $("autoClaimGuildBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().routines && curStatus().routines.auto_claim_guild);
+    updateRoutines({ auto_claim_guild: next }, next ? "Auto Claim Guild Rewards ON" : "Auto Claim Guild Rewards OFF");
+  });
+  $("autoClaimEventBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().routines && curStatus().routines.auto_claim_event);
+    updateRoutines({ auto_claim_event: next }, next ? "Auto Claim Event Missions ON" : "Auto Claim Event Missions OFF");
+  });
+}
+
+// Profiles
+if (!panels.profiles.enabled) {
+  $("newProfileBtn").addEventListener("click", () => store.openProfileDrawer(null));
+  $("cancelQueuedBtn").addEventListener("click", () => {
+    const qid = $("cancelQueuedBtn").dataset.profileId
+      || (curStatus() && curStatus().profile && curStatus().profile.queued_id);
+    if (qid) activateProfile(qid, "cancel", "");
+  });
+  $("autoContinueBtn").addEventListener("click", () => {
+    const cur = !(curStatus() && curStatus().profile && curStatus().profile.auto_continue === false);
+    updateProfileSlot(!cur);
+  });
+}
+
+// Profile drawer
+if (!panels.profile_drawer.enabled) {
+  $("closeProfileDrawerBtn").addEventListener("click", store.closeProfileDrawer);
+  $("profileForm").addEventListener("submit", saveProfileForm);
+  $("resetProfileStatsBtn").addEventListener("click", resetEditingProfileStats);
+  $("deleteProfileBtn").addEventListener("click", deleteEditingProfile);
+
+  $("profEnabledBtn").addEventListener("click", () => {
+    const next = $("profEnabledBtn").getAttribute("aria-pressed") !== "true";
+    setToggle($("profEnabledBtn"), next, "flow");
+  });
+
+  $("profQuietEnabledBtn").addEventListener("click", () => {
+    const next = $("profQuietEnabledBtn").getAttribute("aria-pressed") !== "true";
+    setToggle($("profQuietEnabledBtn"), next, "amber");
+    syncProfileDrawerVisibility();
+  });
+
+  $("profTierMode").addEventListener("change", syncProfileDrawerVisibility);
+
+  $("profPriority").addEventListener("input", () => {
+    priorityTouched = true;
+  });
+
+  $("profKind").addEventListener("change", () => {
+    const kind = $("profKind").value;
+    if (!priorityTouched) {
+      $("profPriority").value = String(DEFAULT_PRIORITIES[kind] || 10);
+    }
+    if (!editingProfileId) {
+      if (kind === "tournament") {
+        $("profTierMode").value = "ignore";
+      } else if (kind === "push") {
+        $("profTierMode").value = "highest_unlocked";
+      } else {
+        $("profTierMode").value = "current";
+      }
+      syncProfileDrawerVisibility();
+    }
+  });
+}
+
+// Flow
+if (!panels.flow.enabled) {
+  try {
+    if (localStorage.getItem("tp_advanced_flow_open") === "1") {
+      $("advancedFlowDetails").open = true;
+    }
+  } catch (_) {
+    // ignore
+  }
+
+  $("advancedFlowDetails").addEventListener("toggle", () => {
+    try {
+      localStorage.setItem("tp_advanced_flow_open", $("advancedFlowDetails").open ? "1" : "0");
+    } catch (_) {
+      // ignore
+    }
+  });
+
+  $("autoHomeBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_flow && curStatus().run_flow.auto_home);
+    updateRunRules({ run_flow: { auto_home: next } });
+  });
+
+  $("autoRetryBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_flow && curStatus().run_flow.auto_retry);
+    updateRunRules({ run_flow: { auto_retry: next } });
+  });
+
+  $("autoBattleBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_flow && curStatus().run_flow.auto_battle);
+    updateRunRules({ run_flow: { auto_battle: next } });
+  });
+
+  $("autoResumeBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_flow && curStatus().run_flow.auto_resume);
+    updateRunRules({ run_flow: { auto_resume: next } });
+  });
+
+  $("resetRunsBtn").addEventListener("click", () => {
+    updateRunRules({ action: "reset_run_count" }, "Run counter reset");
+  });
+
+  $("finishStopBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_rules && curStatus().run_rules.finish_and_stop);
+    updateRunRules({ finish_and_stop: next }, next ? "Will hold at Home after this run" : "Hold cleared");
+  });
+
+  $("noStartBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_rules && curStatus().run_rules.no_start_enabled);
+    updateRunRules({ no_start_enabled: next });
+  });
+
+  $("notifyDeathBtn").addEventListener("click", () => {
+    const next = !(curStatus() && curStatus().run_rules && curStatus().run_rules.notify_on_death);
+    updateRunRules({ notify_on_death: next });
+  });
+
+  bindCommitInput($("expectedTierInput"), () => {
+    const val = parseInt($("expectedTierInput").value, 10);
+    if (!Number.isInteger(val) || val < 0 || val > 24) {
+      showToast("Expected tier must be 0–24", true);
+      rerender();
+      return;
+    }
+    updateRunRules({ expected_tier: val }, val === 0 ? "Expected tier: any" : `Expected tier: T${val}`);
+  });
+
+  bindCommitInput($("maxRunsInput"), () => {
+    const val = parseInt($("maxRunsInput").value, 10);
+    if (!Number.isInteger(val) || val < 0 || val > 9999) {
+      showToast("Max runs must be 0–9999", true);
+      rerender();
+      return;
+    }
+    updateRunRules({ max_runs: val }, val === 0 ? "Max runs: unlimited" : `Max runs: ${val}`);
+  });
+
+  bindCommitInput($("freezeMinInput"), () => {
+    const val = parseInt($("freezeMinInput").value, 10);
+    if (!Number.isInteger(val) || val < 0 || val > 180) {
+      showToast("Freeze alert must be 0–180 min", true);
+      rerender();
+      return;
+    }
+    updateRunRules({ freeze_timeout_min: val }, val === 0 ? "Freeze alert off" : `Freeze alert: ${val}m`);
+  });
+
+  bindCommitInput($("noStartFrom"), () => {
+    const val = $("noStartFrom").value;
+    if (val) updateRunRules({ no_start_from: val }, "Quiet window updated");
+  });
+
+  bindCommitInput($("noStartUntil"), () => {
+    const val = $("noStartUntil").value;
+    if (val) updateRunRules({ no_start_until: val }, "Quiet window updated");
+  });
+}
+
+// History
+if (!panels.history.enabled) {
+  $("ledgerMoreBtn").addEventListener("click", () => {
+    const firstNew = Math.min(ledgerShown, (lastRunsPayload && lastRunsPayload.runs || []).length);
+    ledgerShown += LEDGER_STEP;
+    if (lastRunsPayload) renderLedger(lastRunsPayload);
+    if ($("ledgerMoreBtn").hidden) {
+      // The button vanished with the last batch: keep keyboard focus on the first newly revealed run
+      const item = $("runLedgerList").children[firstNew];
+      if (item) {
+        item.tabIndex = -1;
+        item.focus();
+      }
+    }
+  });
+}
+
+// Loadout
+if (!panels.loadout.enabled) {
+  $("loadoutSubTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-subtab]");
+    if (btn) store.selectLoadoutSubtab(btn.dataset.subtab);
+  });
+  $("loadoutPrimaryBtn").addEventListener("click", triggerLoadoutPrimaryAction);
+  $("cancelScanBtn").addEventListener("click", cancelInventoryScan);
+  $("resetAccountBtn").addEventListener("click", resetAccount);
+  $("loadoutOwnerFilter").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-filter]");
+    if (!btn) return;
+    const next = btn.dataset.filter;
+    if (next !== "all" && next !== "owned" && next !== "missing") return;
+    loadoutOwnerFilter = next;
+    for (const b of $("loadoutOwnerFilter").querySelectorAll("button[data-filter]")) {
+      const active = b.dataset.filter === loadoutOwnerFilter;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    }
+    if (curAccount()) renderAccount(curAccount());
+  });
+}
+
+// Telemetry
+if (!panels.telemetry.enabled) {
+  $("metricsScopeToggle").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-scope]");
+    if (!btn) return;
+    metricsScope = btn.dataset.scope === "session" ? "session" : "all_time";
+    for (const b of $("metricsScopeToggle").querySelectorAll("button[data-scope]")) {
+      const active = b.dataset.scope === metricsScope;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    }
+    if (curMetrics()) renderMetrics(curMetrics());
+  });
+}
+
+// Wiki
+if (!panels.wiki.enabled) {
+  $("closeWikiBtn").addEventListener("click", store.closeWiki);
+  $("wikiRefreshBtn").addEventListener("click", () => {
+    if (activeWikiQuery) loadWikiEntry(activeWikiQuery, true);
+  });
+  $("wikiSearchInput").addEventListener("input", () => {
+    searchWikiIndex($("wikiSearchInput").value.trim(), activeWikiCategory);
+  });
+  $("wikiSearchInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const q = $("wikiSearchInput").value.trim();
+      if (q) loadWikiEntry(q);
+    }
+  });
+  $("wikiCats").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-cat]");
+    if (!btn) return;
+    activeWikiCategory = btn.dataset.cat || "";
+    for (const b of $("wikiCats").querySelectorAll("button[data-cat]")) {
+      b.classList.toggle("active", b === btn);
+    }
+    searchWikiIndex($("wikiSearchInput").value.trim(), activeWikiCategory);
+  });
+}
+
+// --- Boot ------------------------------------------------------------------------------------------------------
+
+// The classic script leaked its helpers as globals, and tests/ui/test_primitives.py compares ui.js against them.
+// A module no longer does, so the few helpers the tests (and a console user) call are published explicitly.
+Object.assign(window, {
+  setPill, setToggle, makeProfileBadge, showToast,
+  fmtDuration, fmtCountdown, fmtTime, fmtRunWhen, fmtInt, fmtRate,
+});
+
+// Migrated panels replace their legacy markup and mount themselves; every other panel stays as rendered above.
+for (const { name, module } of panelList) {
+  if (!module.enabled) continue;
+  try {
+    const el = document.querySelector(`[data-panel="${name}"]`);
+    if (!el) throw new Error(`no [data-panel="${name}"] element`);
+    el.replaceChildren();
+    module.mount(el);
+  } catch (err) {
+    console.error(`panel ${name} failed to mount`, err);
+  }
+}
+
+store.startPolling();
