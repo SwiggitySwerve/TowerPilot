@@ -219,7 +219,7 @@ function Routines() {
       ({ group, heading, label }) => html`
         <div class="section-heading routine-group-heading">
           ${heading}
-          ${group === "rewards" && html`<${ClaimAllBtn} running=${base.running} queued=${base.claimQueue.length > 0} />`}
+          ${group === "rewards" && html`<${ClaimAllBtn} running=${base.running} queued=${Boolean(cfg.claim_all_active)} />`}
         </div>
         <div class="gem-list automation-list" aria-label=${label}>
           ${catalog

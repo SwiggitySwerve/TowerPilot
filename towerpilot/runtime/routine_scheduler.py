@@ -56,6 +56,7 @@ class RoutineSchedulerMixin:
     def cancel_battle_menu(self) -> dict[str, Any]:
         with self._lock:
             self._claim_queue.clear()
+            self._claim_started = None
             return self._attach_history_meta(self._battle_menu.cancel())
 
     def _fresh_frame(self) -> np.ndarray | None:
@@ -80,17 +81,8 @@ class RoutineSchedulerMixin:
         via = paths.get("battle") if context == "battle" else paths.get("home")
         # A Home-menu routine off-battle also waits for the navigator and the Home Ad Gem (one owner at a time)
         request = "manual_routine_home" if via == "home_menu" and context == "off_battle" else "manual_routine"
-        refusal = owners.screen_free(self._owner_snapshot(), request)
-        # Spelled out so every owner refusal stays a literal key of _ROUTINE_REFUSALS (tests/test_enums.py reads these)
-        reason = (
-            "harvesting_off" if refusal == "harvesting_off"
-            else "setup_test_active" if refusal == "setup_test_active"
-            else "routine_active" if refusal == "routine_active"
-            else "scan_running" if refusal == "scan_running"
-            else "nav_owns_screen" if refusal == "nav_owns_screen"
-            else "home_ad_pending" if refusal == "home_ad_pending"
-            else refusal  # a reason without a branch here still refuses
-        )
+        # Every owner refusal is a key of _ROUTINE_REFUSALS (tests/test_owner_wiring.py checks it against the table)
+        reason = owners.screen_free(self._owner_snapshot(), request)
         if reason is None:
             if via is None:
                 reason = "battle_only"
@@ -136,7 +128,7 @@ class RoutineSchedulerMixin:
                     "outcome": "refused", "tasks": tasks, "reason": "harvesting_off",
                     "message": _ROUTINE_REFUSALS["harvesting_off"],
                 }
-            if self._claim_queue:
+            if self.claim_all_active():
                 return {
                     "outcome": "refused", "tasks": tasks, "reason": "claim_all_active",
                     "message": "Claim all is already running",
@@ -146,13 +138,26 @@ class RoutineSchedulerMixin:
             self._step_claim_queue(time.monotonic())
             return {"outcome": "queued", "tasks": tasks, "reason": None, "message": "Claim all queued"}
 
+    def claim_all_active(self) -> bool:
+        """A Claim all batch runs until its queue is empty and the routine it started last has finished."""
+        return bool(self._claim_queue) or (
+            self._claim_started is not None
+            and self._battle_menu.owns_screen()
+            and self._battle_menu.task == self._claim_started
+        )
+
     def _step_claim_queue(self, now: float) -> None:
         """Press Run for the head of the claim-all queue; a transient refusal keeps it and retries later."""
+        if self._claim_started is not None and not self._battle_menu.owns_screen():
+            self._claim_started = None
         if not self._claim_queue or now < self._claim_next_try_at:
             return
-        res = self.request_routine(self._claim_queue[0], trigger="claim_all")
+        task = self._claim_queue[0]
+        res = self.request_routine(task, trigger="claim_all")
         if res["outcome"] in ("started", "queued") or res.get("reason") == "battle_only":
             self._claim_queue.pop(0)
+            if res["outcome"] == "started":
+                self._claim_started = task
         elif res.get("reason") == "harvesting_off":
             self._claim_queue.clear()
         else:

@@ -283,6 +283,7 @@ class StatusMixin:
                     },
                     "availability": availability,
                     "claim_queue": list(self._claim_queue),
+                    "claim_all_active": self.claim_all_active(),
                     "catalog": routine_registry.catalog(),
                 },
                 "battle_menu": self.battle_menu_status(),

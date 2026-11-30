@@ -499,7 +499,7 @@ def test_request_inventory_sync_toasts_the_scan_label_without_a_server_message(r
     assert [p["body"] for p in _routine_posts(running)] == [{"action": "run", "task": task}]
 
 
-# ---- the shared scan signal (legacy lastScanState: the last delivered scan object wins) -------------------------
+# ---- the shared scan signal (the status feed owns it; an account response only seeds it before any status) ------
 
 
 def test_scan_follows_the_status_scan_on_an_applied_status(running):
@@ -510,14 +510,13 @@ def test_scan_follows_the_status_scan_on_an_applied_status(running):
     assert page.evaluate("window.__store.scan.value.running") is True
 
 
-def test_an_account_scan_replaces_the_scan_until_the_next_applied_status(running):
+def test_an_account_scan_never_replaces_a_status_scan(running):
     page = running.page
     running.serve(scan__running=True, scan__phase="cards")
     running.tick()
     page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'from-account' } }; }")
-    assert page.evaluate("window.__store.scan.value.phase") == "from-account"
-    running.tick()
     assert page.evaluate("window.__store.scan.value.phase") == "cards"
+    assert page.evaluate("window.__store.scan.value.running") is True
 
 
 def test_apply_scan_state_updates_the_scan_signal(running):
@@ -546,21 +545,20 @@ def test_opening_loadout_keeps_the_live_scan_over_a_cached_idle_account_scan(run
     assert after['running'] is True and after['phase'] == "cards"
 
 
-def test_the_first_account_response_after_a_status_is_applied_to_the_scan(harness):
-    page = harness.page  # polling not started: no account has been seen yet
-    page.evaluate("(s) => { window.__store.status.value = s; }", harness.serve(scan__running=True, scan__phase="cards"))
-    assert page.evaluate("window.__store.scan.value.phase") == "cards"
+def test_an_account_response_before_any_status_seeds_the_scan(harness):
+    page = harness.page  # polling not started: no status has been seen yet
     page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'from-account' } }; }")
     assert page.evaluate("window.__store.scan.value.phase") == "from-account"
+    page.evaluate("(s) => { window.__store.status.value = s; }", harness.serve(scan__running=True, scan__phase="cards"))
+    assert page.evaluate("window.__store.scan.value.phase") == "cards"
 
 
-def test_a_refetched_account_response_replaces_the_scan(running):
-    page = running.page
-    running.serve(scan__running=True, scan__phase="cards")
-    running.tick()
-    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'refetched' } }; }")
-    assert page.evaluate("window.__store.scan.value.phase") == "refetched"
-    assert page.evaluate("window.__store.scan.value.running") is False
+def test_a_slow_startup_account_reply_cannot_roll_back_a_running_scan(harness):
+    page = harness.page
+    page.evaluate("(s) => { window.__store.status.value = s; }", harness.serve(scan__running=True, scan__phase="cards"))
+    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'idle' } }; }")
+    assert page.evaluate("window.__store.scan.value.running") is True
+    assert page.evaluate("window.__store.scan.value.phase") == "cards"
 
 
 def test_the_account_scan_redelivery_export_is_gone(running):

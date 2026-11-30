@@ -778,3 +778,49 @@ def test_confirm_dialog_with_spend_wording_is_never_tapped(monkeypatch):
     assert tester.phase == SetupPhase.ABORTED
     assert tester.error == "Surrender confirmation dialog not found"
     assert len(notes) == 1
+
+
+
+# --- 6. Confirm label and one confirm tap (PR #75 review) --------------------
+
+_REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
+
+
+@pytest.mark.parametrize(
+    "lines,label",
+    [
+        ([(80, 300, "SURRENDER"), (520, 150, "NO"), (520, 500, "YES")], "YES"),
+        ([(80, 120, "ARE YOU SURE YOU WANT TO SURRENDER?"), (520, 150, "NO"), (520, 500, "YES")], "YES"),
+        ([(80, 300, "SURRENDER"), (300, 120, "LEAVE THIS BATTLE?")], None),
+        ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], "SURRENDER"),
+    ],
+)
+def test_surrender_confirm_takes_only_a_bare_button_label_below_the_title(lines, label):
+    hit = detectors.detect_surrender_confirm(_confirm_dialog_frame(), lines_fn=lambda c: [lines])
+    assert (hit.label if hit else None) == label
+
+
+def test_confirm_guard_through_the_real_detector_taps_yes_not_the_title(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, phase=SetupPhase.CONFIRM_SURRENDER)
+    monkeypatch.setattr(detectors, "detect_surrender_confirm", _REAL_DETECT_SURRENDER_CONFIRM)
+    monkeypatch.setattr(
+        detectors.ocr,
+        "read_lines",
+        lambda items, **kw: [[(80, 300, "SURRENDER"), (520, 150, "NO"), (520, 500, "YES")]],
+    )
+    tester.step(frame, 100.0)
+    assert taps == ["setup_test:confirm_yes"]
+    assert notes == []
+
+
+def test_a_dialog_still_up_after_the_confirm_tap_is_never_tapped_again(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, phase=SetupPhase.CONFIRM_SURRENDER)
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen("unknown"))
+    now = 100.0
+    for _ in range(10):
+        tester.step(frame, now)
+        now += 5.0
+    assert taps == ["setup_test:confirm_surrender"]
+    assert tester.active is False
+    assert tester.phase == SetupPhase.ABORTED
+    assert len(notes) == 1

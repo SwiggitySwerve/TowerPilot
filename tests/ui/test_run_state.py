@@ -90,6 +90,8 @@ _TABLE = [
      "hold", "amber", "Holding at Home", None, None, None, None),
     (_status(rules={"finish_and_stop": True}),
      "stopping", "amber", "Stops after this run: parks on Home", None, None, None, None),
+    (_status(rules={"finish_and_stop": True}, flow={"auto_home": False, "auto_battle": False, "auto_retry": True}),
+     "stopping", "amber", "Stops after this run: holds on GAME STATS", None, None, None, None),
     (_blocked("flow_off", "Run Flow is off"),
      "blocked", "amber", "Run Flow is off", "Turn on Run Flow", RR, {"run_flow": {"auto_home": True, "auto_battle": True}}, None),
     (_blocked("auto_battle_off", "Auto Re-Battle is off"),
@@ -136,6 +138,7 @@ def test_keep_running_and_stop_after(present):
     }
     retry_only = present(_status(flow={"auto_home": False, "auto_battle": False, "auto_retry": True}))
     assert retry_only["keepRunning"]["on"] is True
+    assert retry_only["stopAfter"]["toast"] == "Will hold on GAME STATS after this run"
     off = present(_status(flow={"auto_home": True, "auto_battle": False, "auto_retry": False}))
     assert off["keepRunning"] == {
         "on": False,

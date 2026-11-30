@@ -599,19 +599,15 @@ def detect_surrender_confirm(
         return None
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
-    surrender_line: tuple[int, int, str] | None = None
-    yes_line: tuple[int, int, str] | None = None
+    # Only a bare SURRENDER / YES button label below the dialog's top line counts: never the title, and never a
+    # question that merely mentions surrendering. The lowest such label is the button row.
+    top_ly = min(ly for ly, _, _ in lines)
+    chosen: tuple[int, int, str] | None = None
     for ly, lx, text in lines:
         up = " ".join(text.upper().split())
-        if re.search(r"\bSURRENDER\b", up) and "GO HOME" not in up and "CANCEL" not in up:
-            # Prefer the lower button row (y > 250 inside dialog) over dialog title
-            if surrender_line is None or ly > surrender_line[0]:
-                surrender_line = (ly, lx, up)
-        elif re.fullmatch(r"YES", up):
-            if yes_line is None or ly > yes_line[0]:
-                yes_line = (ly, lx, up)
+        if ly > top_ly and up in ("SURRENDER", "YES") and (chosen is None or ly > chosen[0]):
+            chosen = (ly, lx, up)
 
-    chosen = surrender_line or yes_line
     if chosen is None:
         return None
     ly, lx, label = chosen

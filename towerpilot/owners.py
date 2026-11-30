@@ -54,22 +54,20 @@ class OwnerSnapshot:
         return self.tournament and self.battle_live
 
 
+# collector._routine_decision for a battle-menu or scan path: ignores scan_queued, nav_owns_screen and the Home ad timers.
+_MANUAL_ROUTINE: tuple[tuple[str, bool, str], ...] = (
+    ('running', False, 'harvesting_off'),
+    ('setup_test_active', True, 'setup_test_active'),
+    ('routine_active', True, 'routine_active'),
+    ('scan_running', True, 'scan_running'),
+)
+
 # request -> ordered (fact, value that refuses, reason); the first clause that holds names the refusal.
 ADMISSION_CHECKS: dict[str, tuple[tuple[str, bool, str], ...]] = {
-    # collector._routine_decision for a battle-menu or scan path: ignores scan_queued, nav_owns_screen and the Home ad timers.
-    'manual_routine': (
-        ('running', False, 'harvesting_off'),
-        ('setup_test_active', True, 'setup_test_active'),
-        ('routine_active', True, 'routine_active'),
-        ('scan_running', True, 'scan_running'),
-    ),
+    'manual_routine': _MANUAL_ROUTINE,
     # collector._routine_decision for a Home-menu path off-battle: the 'manual_routine' clauses, then the
     # navigator and the Home ad timers (one owner at a time); still ignores scan_queued.
-    'manual_routine_home': (
-        ('running', False, 'harvesting_off'),
-        ('setup_test_active', True, 'setup_test_active'),
-        ('routine_active', True, 'routine_active'),
-        ('scan_running', True, 'scan_running'),
+    'manual_routine_home': _MANUAL_ROUTINE + (
         ('nav_owns_screen', True, 'nav_owns_screen'),
         ('home_ad_pending', True, 'home_ad_pending'),
     ),

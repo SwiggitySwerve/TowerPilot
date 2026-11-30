@@ -24,7 +24,8 @@
           "reason": "routine_active"
         }
       },
-      "claim_queue": ["guild_rewards", "event_missions"]
+      "claim_queue": ["guild_rewards", "event_missions"],
+      "claim_all_active": true
     }
   }
 }

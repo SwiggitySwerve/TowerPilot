@@ -69,6 +69,9 @@ function fixFor(kind, data) {
   return null;
 }
 
+// Where a finish-and-stop hold leaves the game: nav taps HOME on GAME STATS only with End Stats → Home on.
+const stopPlace = (flow) => (flow.auto_home ? "parks on Home" : "holds on GAME STATS");
+
 function lineFor(data) {
   const flow = data.run_flow || {};
   const rules = data.run_rules || {};
@@ -76,7 +79,7 @@ function lineFor(data) {
   const text = String(outlook.text || "");
   if (!data.running) return { kind: "off", tone: "", text };
   if (flow.holding) return { kind: "hold", tone: "amber", text: flow.status ? String(flow.status) : "Holding at Home" };
-  if (rules.finish_and_stop) return { kind: "stopping", tone: "amber", text: "Stops after this run: parks on Home" };
+  if (rules.finish_and_stop) return { kind: "stopping", tone: "amber", text: `Stops after this run: ${stopPlace(flow)}` };
   if (outlook.will_start === false) return { kind: "blocked", tone: "amber", text };
   if (outlook.will_start === true) return { kind: "ok", tone: "", text };
   return { kind: "unknown", tone: "", text };
@@ -102,7 +105,7 @@ export function presentRunState(status) {
       armed,
       label: armed ? "Keep going" : "Stop after this run",
       request: { url: "/api/run-rules", body: { finish_and_stop: !armed } },
-      toast: armed ? "Hold cleared" : "Will hold at Home after this run",
+      toast: armed ? "Hold cleared" : flow.auto_home ? "Will hold at Home after this run" : "Will hold on GAME STATS after this run",
     },
     fix: fixFor(line.kind, data),
   };

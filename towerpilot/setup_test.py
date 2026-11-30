@@ -416,12 +416,7 @@ class SetupTester:
                         self._failures = 0
                         self._next_step_at = now + 1.5
                     return True
-                # Dialog might still be up if fade swallowed the confirm tap
-                confirm_hit = detectors.detect_surrender_confirm(fresh)
-                if confirm_hit is not None:
-                    self.phase = SetupPhase.CONFIRM_SURRENDER
-                    self._next_step_at = now + 0.5
-                    return True
+                # One confirm tap per Setup Test: a dialog still showing after it only counts toward the abort.
                 self._failures += 1
                 if self._failures >= _MAX_FAILURES:
                     return self._abort(f"did not return to Home after surrender (saw {scr.name})")

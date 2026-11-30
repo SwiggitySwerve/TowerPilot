@@ -55,11 +55,18 @@ def test_step_once_offers_the_tick_to_owners_in_owner_order(monkeypatch):
     assert tuple(seen) == OWNER_ORDER
 
 
-def test_every_manual_routine_refusal_has_a_message():
+@pytest.mark.parametrize("request_name", ["manual_routine", "manual_routine_home"])
+def test_every_manual_routine_refusal_has_a_message_and_reaches_the_decision(monkeypatch, request_name):
     from towerpilot.runtime import routine_scheduler
 
-    for _fact, _refuses, reason in owners.ADMISSION_CHECKS["manual_routine"]:
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    for _fact, _refuses, reason in owners.ADMISSION_CHECKS[request_name]:
         assert reason in routine_scheduler._ROUTINE_REFUSALS
+        monkeypatch.setattr(owners, "screen_free", lambda snap, request, r=reason: r)
+        dec = col._routine_decision("daily_quests", True)
+        assert dec["reason"] == reason and dec["available"] is False
+        assert dec["message"] == routine_scheduler._ROUTINE_REFUSALS[reason].format(label="Daily Quests")
 
 
 def test_an_owner_refusal_without_a_named_branch_still_refuses_a_manual_routine(monkeypatch):

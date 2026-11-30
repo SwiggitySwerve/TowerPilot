@@ -22,8 +22,8 @@ export const wikiOpen = signal(false);
 export const profileDrawer = signal(null); // profile id, "new" or null
 export const scanRequestBusy = signal(false); // an inventory sync request is being sent (routines + loadout panels)
 
-// The last delivered inventory scan state: whichever of the status feed and a new account response delivered a scan
-// object last wins. Exactly two writers, each applying whatever arrives; nothing replays a cached copy.
+// The inventory scan state. The status feed (and the scan mutations, which write into it) owns it; an account
+// response only seeds it before any status has carried a scan, so a slow account reply cannot roll it back.
 export const scan = signal(null);
 
 effect(() => {
@@ -32,6 +32,8 @@ effect(() => {
 });
 effect(() => {
   const a = account.value;
+  const s = status.peek();
+  if (s && s.scan && typeof s.scan === "object") return;
   if (a && a.scan && typeof a.scan === "object") scan.value = a.scan;
 });
 

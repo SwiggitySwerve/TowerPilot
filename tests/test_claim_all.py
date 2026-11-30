@@ -182,3 +182,32 @@ def test_api_claim_all(tmp_path, monkeypatch):
         assert sent == []
     finally:
         app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_claim_all_stays_active_until_the_last_started_routine_finishes(col):
+    col.request_claim_all()
+    _finish(col)
+    col._step_claim_queue(1e9)
+    _finish(col)
+    col._step_claim_queue(1e9 + 100)
+    assert col._claim_queue == [] and col._battle_menu.active is True  # Event Missions running, queue empty
+    assert col.claim_all_active() is True
+    assert col.status()["routines"]["claim_all_active"] is True
+    res = col.request_claim_all()
+    assert res["outcome"] == "refused" and res["reason"] == "claim_all_active"
+    assert [s[0] for s in col._starts] == REWARDS  # nothing queued twice
+    _finish(col)
+    assert col.claim_all_active() is False
+    col._step_claim_queue(1e9 + 200)
+    assert col._claim_started is None
+    assert col.request_claim_all()["outcome"] == "queued"
+
+
+def test_a_manual_run_after_claim_all_is_not_counted_as_claim_all(col):
+    col.request_claim_all()
+    col._claim_queue = []
+    _finish(col)
+    col._step_claim_queue(1e9)  # observes the finish
+    col._battle_menu.active = True  # the person runs Daily Quests again by hand
+    col._battle_menu.task = "daily_quests"
+    assert col.claim_all_active() is False

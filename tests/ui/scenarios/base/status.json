@@ -189,6 +189,7 @@
     "auto_claim_guild": true,
     "auto_sync_history": true,
     "claim_queue": [],
+    "claim_all_active": false,
     "availability": {
       "cards": {
         "available": true,

@@ -693,6 +693,10 @@
           "title": "Catalog",
           "type": "array"
         },
+        "claim_all_active": {
+          "title": "Claim All Active",
+          "type": "boolean"
+        },
         "claim_queue": {
           "items": {
             "type": "string"
@@ -728,7 +732,8 @@
         "event_interval_min",
         "availability",
         "catalog",
-        "claim_queue"
+        "claim_queue",
+        "claim_all_active"
       ],
       "title": "Routines",
       "type": "object"
