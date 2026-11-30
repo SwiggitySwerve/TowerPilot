@@ -6,7 +6,8 @@ from typing import Any
 
 import numpy as np
 
-from towerpilot import detectors
+from towerpilot import detectors, screens
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
 
@@ -77,3 +78,65 @@ def detect_guild_claimables(
         "total_contribution": total_contribution,
         "chest_claims": chest_claims,
     }
+
+
+def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+    if rt._waiting_dismiss and rt.entry == "home":
+        # From Home there is no fixed-point dismiss: wait until the Guild screen is identified again
+        if screens.identify_rail_overlay(rt._read_header(fresh), rt._read_return_bar(fresh)) != "guild":
+            rt._failures += 1
+            if rt._failures >= _MAX_FAILURES:
+                return rt._abort("Guild reward popup did not clear; not tapping an unidentified popup")
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
+        rt._waiting_dismiss = False
+        rt._failures = 0
+    if rt._waiting_dismiss:
+        rt._waiting_dismiss = False
+        rt._tap_verified_reward_dismiss(fresh, disp, reason="battle_menu:dismiss_guild_reward")
+        if not rt.active:
+            return False
+        rt._next_step_at = now + rt._step_delay_sec
+        return True
+    hdr = rt._read_header(fresh)
+    if "GUILD" not in hdr:
+        return rt._abort_via_return(f"expected GUILD, saw '{hdr[:32]}'")
+
+    lines = rt._read_lines(fresh, scale=1.5)
+    found = detect_guild_claimables(fresh, lines)
+
+    if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
+        thr = rt._pending_claim.get("key")
+        still = any(t == thr for t, _ in found["chest_claims"])
+        rt._confirm_pending_claim(kind="guild_chest", still_present=still)
+
+    if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
+        thr, rect = found["chest_claims"][0]
+        pt = rt._tap_point(rect, 12)
+        if pt is None:
+            return rt._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
+        res = rt._safe_tap(
+            pt,
+            fresh,
+            reason=f"battle_menu:claim_guild_{thr}",
+            input_display=disp,
+            guild_guard=True,
+            allow_guild_750_chest=(thr == 750),
+            target=screens.Target("guild_chest", rect, str(thr), ("guild",)),
+        )
+        if res is not None:
+            rt._claim_attempts += 1
+            rt._pending_claim = {
+                "kind": "guild_chest",
+                "key": thr,
+                "total_contribution": found["total_contribution"],
+            }
+            rt._waiting_dismiss = True
+            rt._failures = 0
+            rt.detail = f"Claiming Guild chest ({thr})"
+            rt._next_step_at = now + rt._step_delay_sec
+        return rt.active
+    rt.phase = "return_to_game"
+    rt._failures = 0
+    rt._next_step_at = now + 0.4
+    return True

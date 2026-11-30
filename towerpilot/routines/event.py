@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.vision import _has_dangerous_overlay_text
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit
 
 
 
@@ -190,3 +191,161 @@ def detect_event_claim_button(
     bx0, by0 = max(0, x - px), max(0, y - py)
     bx1, by1 = min(fw, x + w + px), min(fh, y + h + py)
     return (bx0, by0, bx1 - bx0, by1 - by0), (x, y, w, h)
+
+
+def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+    """Claim completed Event Missions top-down; stop at the first COMPLETED card or the list footer.
+
+    One action per tick: a CLAIM tap is counted only when the medal counter rises on the
+    next frame. Claimed cards advance in place to their next stage (which may already be
+    met), so the same page is re-read after every claim before scrolling on.
+    """
+    hdr = rt._read_header(fresh)
+    if "EVENT" not in hdr:
+        rt._failures += 1
+        if rt._failures >= _MAX_FAILURES:
+            return rt._abort_via_return(f"expected EVENT screen, saw '{hdr[:32]}'")
+        rt._next_step_at = now + rt._step_delay_sec
+        return True
+
+    lines = rt._read_lines(fresh, scale=1.0)
+    found = detect_event_mission_claims(lines, fresh.shape)
+    sx = fresh.shape[1] / float(detectors.REF_W)
+    sy = fresh.shape[0] / float(detectors.REF_H)
+
+    medals = found["medals"]
+    prev_medals, rt._evt_prev_medals = rt._evt_prev_medals, medals
+    if rt._pending_claim is not None and rt._pending_claim.get("kind") == "event_mission":
+        before = rt._pending_claim.get("medals_before")
+        rose = before is not None and medals is not None and medals > before
+        checks = int(rt._pending_claim.get("checks", 0))
+        if not rose and checks < _EVT_VERIFY_CHECKS:
+            # The medal counter counts up for ~2s after a claim: re-read before judging
+            rt._pending_claim["checks"] = checks + 1
+            rt._next_step_at = now + 0.8
+            return True
+        rt._pending_claim["medals_after"] = medals
+        rt._confirm_pending_claim(kind="event_mission", still_present=not rose)
+
+    if not found["on_missions"]:
+        # The Event screen may reopen on Event Shop / Bots: switch to Missions once, by its re-read label
+        tab = next(
+            (
+                ly
+                for ly, lx, t in lines
+                if t.strip().upper() == "MISSIONS" and lx < 330 * sx and 240 * sy <= ly <= 340 * sy
+            ),
+            None,
+        )
+        if tab is not None and rt._evt_tab_taps < 1:
+            rt._evt_tab_taps += 1
+            pt = (int(round(170 * sx)), int(tab + round(20 * sy)))
+            tab_rect = (int(round(90 * sx)), int(tab - round(15 * sy)), int(round(160 * sx)), int(round(70 * sy)))
+            if rt.entry == "home":
+                pt = rt._tap_point(tab_rect, 16)
+                if pt is None:
+                    return rt._abort_via_return("Missions tab too small for an inset tap")
+            tab_target = screens.Target("missions_tab", tab_rect, "MISSIONS", ("event",))
+            if rt._safe_tap(pt, fresh, reason="battle_menu:event_missions_tab", input_display=disp, target=tab_target) is None:
+                return rt.active
+            rt.detail = "Opening Event Missions tab"
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
+        rt._failures += 1
+        if rt._failures >= _MAX_FAILURES:
+            return rt._abort_via_return("Event Missions list not found")
+        rt._next_step_at = now + rt._step_delay_sec
+        return True
+    rt._failures = 0
+    lane = int(round(_REF_EVT_SWIPE_X * sx))
+    grab_dy = int(round(12 * sy))
+    drag_px = int(round(900 * sy))
+
+    if rt._evt_substate == "top":
+        if found["at_top"] or rt._evt_top_swipes >= _MAX_EVT_TOP_SWIPES:
+            rt._evt_substate = "scan"
+        else:
+            rt._evt_top_swipes += 1
+            upper = [y for y, _t in found["desc"] if 400 * sy <= y <= 1400 * sy]
+            y0 = (upper[0] + grab_dy) if upper else int(round(1300 * sy))
+            rt._swipe(
+                (lane, y0),
+                (lane, min(y0 + drag_px, int(round(2300 * sy)))),
+                fresh,
+                duration_ms=480,
+                reason=f"battle_menu:scroll_event_top_{rt._evt_top_swipes}",
+                input_display=disp,
+            )
+            rt.detail = "Scrolling Event Missions to top"
+            rt._next_step_at = now + 0.8
+            return True
+
+    if found["claims"] and rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
+        # Let the previous claim's count-up finish, so it cannot verify this claim
+        moving = medals is not None and prev_medals is not None and medals != prev_medals
+        if moving and rt._evt_settle_waits < _EVT_SETTLE_CHECKS:
+            rt._evt_settle_waits += 1
+            rt._next_step_at = now + 0.6
+            return True
+        rt._evt_settle_waits = 0
+        ly, lx, text = found["claim_labels"][0]
+        claim_lane = tap_rect = found["claims"][0]
+        label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
+        if rt.entry == "home":
+            # Tap the real CLAIM button under this label, only when the label is its only text
+            button = detect_event_claim_button(fresh, label_box, claim_lane)
+            if button is None:
+                return rt._abort_via_return("Event CLAIM button not found unambiguously; not tapping")
+            outer, _fill = button
+            if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, (ly, lx, text), outer, fresh.shape):
+                return rt._abort_via_return("other text on the Event CLAIM button; not tapping")
+            tap_rect = screens.event_claim_tap_rect(outer, claim_lane)
+            if tap_rect is None or not screens.box_inside(label_box, tap_rect):
+                return rt._abort_via_return("Event CLAIM label is off the claim lane; not tapping")
+            # Never past the mission list's top or bottom edge
+            list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
+            top, bottom = max(tap_rect[1], list_lo), min(tap_rect[1] + tap_rect[3], list_hi)
+            tap_rect = (tap_rect[0], top, tap_rect[2], bottom - top) if bottom > top else None
+            if tap_rect is None or not screens.box_inside(label_box, tap_rect) or _home_tap_fit(tap_rect) is None:
+                tap_rect = None  # too near the list edge for a safe inset tap: scroll it into view below
+        if tap_rect is not None:
+            pt = rt._tap_point(tap_rect, 16)
+            if pt is None:
+                return rt._abort_via_return("Event claim button too small for an inset tap")
+            claim_target = screens.Target("event_claim", tap_rect, text, ("event",), label_box=label_box)
+            res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
+            if res is not None:
+                rt._claim_attempts += 1
+                rt._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
+                rt.detail = f"Claiming event mission ({rt._claim_attempts})"
+                rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
+            return rt.active
+
+    sig = tuple(t for _y, t in found["desc"])
+    if (
+        found["completed_seen"]
+        or found["end_seen"]
+        or rt._page >= _MAX_EVT_PAGES
+        or rt._claim_attempts >= _MAX_CLAIMS_PER_RUN
+        or sig == rt._evt_last_sig  # last scroll did not move the list
+    ):
+        rt.detail = f"Event Missions done ({rt._claims_done} claimed)"
+        rt.phase = "return_to_game"
+        rt._next_step_at = now + 0.4
+        return True
+
+    rt._evt_last_sig = sig
+    lower = [y for y, _t in found["desc"] if 1500 * sy <= y <= 2300 * sy]
+    y0 = (lower[-1] + grab_dy) if lower else int(round(2200 * sy))
+    rt._swipe(
+        (lane, y0),
+        (lane, max(y0 - drag_px, int(round(400 * sy)))),
+        fresh,
+        duration_ms=520,
+        reason=f"battle_menu:scroll_event_{rt._page + 1}",
+        input_display=disp,
+    )
+    rt._page += 1
+    rt.detail = f"Scrolling Event Missions (page {rt._page + 1})"
+    rt._next_step_at = now + 0.8
+    return True
