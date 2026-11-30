@@ -15,7 +15,8 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, screens
+from towerpilot import detectors, gates, screens
+from towerpilot.enums import SetupPhase
 
 MAX_ALLOWED_WAVE_CAP = 100
 DEFAULT_MAX_WAVE = 50
@@ -48,7 +49,7 @@ class SetupTester:
         self._lock = threading.RLock()
         self.active: bool = False
         self.mode: str = "idle"  # idle | iteration | surrender_only
-        self.phase: str = "idle"  # idle | enter_battle | wait_battle | open_menu | tap_exit | confirm_surrender | tap_home | done | aborted
+        self.phase: str = SetupPhase.IDLE  # idle | enter_battle | wait_battle | open_menu | tap_exit | confirm_surrender | tap_home | done | aborted
         self.max_wave: int = DEFAULT_MAX_WAVE
         self.detail: str = ""
         self.error: str | None = None
@@ -76,6 +77,12 @@ class SetupTester:
             raise ValueError(f"max_wave must be between 1 and {MAX_ALLOWED_WAVE_CAP}")
         return max_wave
 
+    validate_max_wave = _validate_max_wave
+    name = "setup_test"
+
+    def owns_screen(self) -> bool:
+        return self.active
+
     def start_surrender(
         self,
         *,
@@ -99,7 +106,7 @@ class SetupTester:
         with self._lock:
             self.active = True
             self.mode = "surrender_only"
-            self.phase = "open_menu"
+            self.phase = SetupPhase.OPEN_MENU
             self.max_wave = cap
             self.detail = f"Surrendering Wave {current_wave} (cap {cap})"
             self.error = None
@@ -133,7 +140,7 @@ class SetupTester:
         with self._lock:
             self.active = True
             self.mode = "iteration"
-            self.phase = "open_menu" if battle_live else "enter_battle"
+            self.phase = SetupPhase.OPEN_MENU if battle_live else SetupPhase.ENTER_BATTLE
             self.max_wave = cap
             self.detail = "Entering battle for setup test" if not battle_live else f"Surrendering Wave {current_wave}"
             self.error = None
@@ -152,7 +159,7 @@ class SetupTester:
             was_active = self.active
             self.active = False
             self.mode = "idle"
-            self.phase = "idle"
+            self.phase = SetupPhase.IDLE
             self.detail = ""
             self.error = None
             if was_active:
@@ -162,7 +169,7 @@ class SetupTester:
     def _abort(self, reason: str) -> bool:
         self.active = False
         self.mode = "idle"
-        self.phase = "aborted"
+        self.phase = SetupPhase.ABORTED
         self.detail = reason
         self.error = reason
         self._log(f"Setup test aborted: {reason}", event="setup_test_aborted", reason=reason)
@@ -174,21 +181,18 @@ class SetupTester:
         return False
 
     def _verified_grab_and_fg(self) -> tuple[np.ndarray, int | None] | None:
-        if self._stop_event.is_set():
-            self.cancel()
+        res = gates.verified_frame(self._grab, self._check_fg, self._stop_event)
+        if isinstance(res, gates.FrameRefusal):
+            if res.kind == "stopped":
+                self.cancel()
+            elif res.kind == "capture_failed":
+                self._failures += 1
+                if self._failures >= _MAX_FAILURES:
+                    self._abort(f"capture failed: {res.error}")
+            else:
+                self._abort(f"foreground blocked: {res.detail}")
             return None
-        try:
-            fresh, input_display = self._grab()
-        except Exception as exc:
-            self._failures += 1
-            if self._failures >= _MAX_FAILURES:
-                self._abort(f"capture failed: {exc}")
-            return None
-        fg_ok, fg_why = self._check_fg(input_display)
-        if not fg_ok:
-            self._abort(f"foreground blocked: {fg_why}")
-            return None
-        return fresh, input_display
+        return res.frame, res.input_display
 
     def _check_wave_and_tourney_guard(self, frame: np.ndarray, *, known_wave: int | None = None) -> tuple[bool, str]:
         """Fail-closed fresh-frame guard: requires readable non-tournament tier and explicit 1 <= Wave <= cap."""
@@ -215,9 +219,9 @@ class SetupTester:
 
             in_battle = detectors.menu_toggle_visible(frame)
 
-            if self.phase == "enter_battle":
+            if self.phase == SetupPhase.ENTER_BATTLE:
                 if in_battle:
-                    self.phase = "wait_battle"
+                    self.phase = SetupPhase.WAIT_BATTLE
                     self.detail = "Battle started; verifying wave"
                     self._next_step_at = now + self._cooldown_sec
                     return True
@@ -227,7 +231,7 @@ class SetupTester:
                 fresh, input_display = grabbed
                 scr = screens.identify(fresh)
                 if scr.name == "battle":
-                    self.phase = "wait_battle"
+                    self.phase = SetupPhase.WAIT_BATTLE
                     self._next_step_at = now + self._cooldown_sec
                     return True
                 if scr.name == "home" and "battle" in scr.targets:
@@ -237,7 +241,7 @@ class SetupTester:
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     res = self._tap(pt, fresh, reason="setup_test:enter_battle", input_display=input_display)
                     if res is not None:
-                        self.phase = "wait_battle"
+                        self.phase = SetupPhase.WAIT_BATTLE
                         self.detail = "Tapped BATTLE; waiting for wave"
                         self._failures = 0
                         self._next_step_at = now + 2.0
@@ -254,7 +258,7 @@ class SetupTester:
                 self._next_step_at = now + self._cooldown_sec
                 return True
 
-            if self.phase == "wait_battle":
+            if self.phase == SetupPhase.WAIT_BATTLE:
                 if not in_battle:
                     self._failures += 1
                     if self._failures >= _MAX_FAILURES:
@@ -264,16 +268,16 @@ class SetupTester:
                 ok, info = self._check_wave_and_tourney_guard(frame, known_wave=known_wave)
                 if not ok:
                     return self._abort(info)
-                self.phase = "open_menu"
+                self.phase = SetupPhase.OPEN_MENU
                 self.detail = f"Verified {info}; opening side menu"
                 self._failures = 0
                 self._next_step_at = now + 0.5
                 return True
 
-            if self.phase == "open_menu":
+            if self.phase == SetupPhase.OPEN_MENU:
                 if not in_battle:
                     # Already left battle (confirm dialog or stats)
-                    self.phase = "confirm_surrender"
+                    self.phase = SetupPhase.CONFIRM_SURRENDER
                     self._next_step_at = now + 0.5
                     return True
                 grabbed = self._verified_grab_and_fg()
@@ -285,7 +289,7 @@ class SetupTester:
                     return self._abort(info)
                 mstate = detectors.side_menu_state(fresh)
                 if mstate == "open":
-                    self.phase = "tap_exit"
+                    self.phase = SetupPhase.TAP_EXIT
                     self.detail = "Side menu open; locating EXIT BATTLE"
                     self._failures = 0
                     self._next_step_at = now + 0.4
@@ -295,7 +299,7 @@ class SetupTester:
                     pt = detectors.sample_interior_point(rect, inset_px=12)
                     res = self._tap(pt, fresh, reason="setup_test:open_side_menu", input_display=input_display)
                     if res is not None:
-                        self.phase = "tap_exit"
+                        self.phase = SetupPhase.TAP_EXIT
                         self.detail = "Opening side menu"
                         self._failures = 0
                         self._next_step_at = now + 1.0
@@ -306,20 +310,20 @@ class SetupTester:
                 self._next_step_at = now + self._cooldown_sec
                 return True
 
-            if self.phase == "tap_exit":
+            if self.phase == SetupPhase.TAP_EXIT:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return True
                 fresh, input_display = grabbed
                 if not detectors.menu_toggle_visible(fresh):
-                    self.phase = "confirm_surrender"
+                    self.phase = SetupPhase.CONFIRM_SURRENDER
                     self._next_step_at = now + 0.5
                     return True
                 ok, info = self._check_wave_and_tourney_guard(fresh, known_wave=known_wave)
                 if not ok:
                     return self._abort(info)
                 if detectors.side_menu_state(fresh) == "closed":
-                    self.phase = "open_menu"
+                    self.phase = SetupPhase.OPEN_MENU
                     self._next_step_at = now + 0.5
                     return True
                 hit = detectors.detect_exit_battle_button(fresh)
@@ -327,7 +331,7 @@ class SetupTester:
                     pt = detectors.sample_interior_point(hit.rect, inset_px=10)
                     res = self._tap(pt, fresh, reason=f"setup_test:{hit.label.lower()}", input_display=input_display)
                     if res is not None:
-                        self.phase = "confirm_surrender"
+                        self.phase = SetupPhase.CONFIRM_SURRENDER
                         self.detail = f"Tapped {hit.label}; waiting for confirmation"
                         self._failures = 0
                         self._next_step_at = now + 1.2
@@ -338,14 +342,14 @@ class SetupTester:
                 self._next_step_at = now + self._cooldown_sec
                 return True
 
-            if self.phase == "confirm_surrender":
+            if self.phase == SetupPhase.CONFIRM_SURRENDER:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return True
                 fresh, input_display = grabbed
                 # Check if GAME STATS already appeared
                 if detectors.detect_end_stats_home(fresh) is not None:
-                    self.phase = "tap_home"
+                    self.phase = SetupPhase.TAP_HOME
                     self.detail = "GAME STATS up; tapping HOME"
                     self._failures = 0
                     self._next_step_at = now + 0.6
@@ -355,7 +359,7 @@ class SetupTester:
                     pt = detectors.sample_interior_point(hit.rect, inset_px=12)
                     res = self._tap(pt, fresh, reason=f"setup_test:confirm_{hit.label.lower()}", input_display=input_display)
                     if res is not None:
-                        self.phase = "tap_home"
+                        self.phase = SetupPhase.TAP_HOME
                         self.detail = f"Confirmed {hit.label}; waiting for GAME STATS"
                         self._failures = 0
                         self._log(
@@ -372,7 +376,7 @@ class SetupTester:
                 self._next_step_at = now + self._cooldown_sec
                 return True
 
-            if self.phase == "tap_home":
+            if self.phase == SetupPhase.TAP_HOME:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return True
@@ -381,7 +385,7 @@ class SetupTester:
                 if scr.name == "home":
                     self.active = False
                     self.mode = "idle"
-                    self.phase = "done"
+                    self.phase = SetupPhase.DONE
                     self.iterations_completed += 1
                     self.detail = f"Returned to Home (iteration #{self.iterations_completed})"
                     self._log(
@@ -402,7 +406,7 @@ class SetupTester:
                 # Dialog might still be up if fade swallowed the confirm tap
                 confirm_hit = detectors.detect_surrender_confirm(fresh)
                 if confirm_hit is not None:
-                    self.phase = "confirm_surrender"
+                    self.phase = SetupPhase.CONFIRM_SURRENDER
                     self._next_step_at = now + 0.5
                     return True
                 self._failures += 1
