@@ -1,6 +1,6 @@
 """Pydantic implementation of the config.yaml validator, proven identical to towerpilot.config.validate_config.
 
-Not wired in: only tests import this module. It reproduces the legacy output (keys, key order, types) and the
+Wired in: towerpilot.config.validate_config delegates here. It reproduces the legacy output (keys, key order, types) and the
 legacy ValueError text for the first failing key in legacy check order. Strict types are mandatory: lax
 coercion would let a malformed PATCH flip a flag or safety.battle_only.
 
@@ -12,18 +12,21 @@ from typing import Annotated, Any, Sequence
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError, create_model
 from pydantic import field_validator
 
+from towerpilot.routines import registry
+
 VALID_MODES = ("ocr", "timer")
 VALID_BACKENDS = ("auto", "mumu", "adb")
 
 # (flag_key, default_enabled, interval_key, default_interval_min, min, max), one tuple per auto routine.
 AutoSpec = tuple[str, bool, str, int, int, int]
 
-_LEGACY_AUTO_SPECS: tuple[AutoSpec, ...] = (
-    ("auto_sync_history", False, "history_interval_min", 60, 5, 1440),
-    ("auto_claim_daily", False, "daily_interval_min", 30, 5, 1440),
-    ("auto_claim_guild", False, "guild_interval_min", 60, 5, 1440),
-    ("auto_claim_event", False, "event_interval_min", 30, 5, 1440),
-)
+def _registry_auto_specs() -> tuple[AutoSpec, ...]:
+    return tuple(
+        (r.auto.flag_key, r.auto.default_enabled, r.auto.interval_key, r.auto.default_interval_min,
+         r.auto.min_interval_min, r.auto.max_interval_min)
+        for r in registry.auto_specs()
+    )
+
 
 _SECTION_ORDER = (
     "ad_gems",
@@ -173,8 +176,8 @@ def build_config_model(auto_specs: Sequence[AutoSpec]) -> type[BaseModel]:
     )
 
 
-ROUTINES_MODEL = build_routines_model(_LEGACY_AUTO_SPECS)
-CONFIG_MODEL = build_config_model(_LEGACY_AUTO_SPECS)
+ROUTINES_MODEL = build_routines_model(_registry_auto_specs())
+CONFIG_MODEL = build_config_model(_registry_auto_specs())
 
 MODELS: tuple[type[BaseModel], ...] = (
     CONFIG_MODEL,
