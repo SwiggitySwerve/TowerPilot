@@ -385,7 +385,8 @@ class BattleMenuRoutine:
                 else:
                     self._abort(f"refused tap inside forbidden zone ({reason})")
                 return None
-        if self.entry == RoutineEntry.HOME:
+        # literal on purpose: this gate's body stays identical to the pre-split battle_menu._safe_tap
+        if self.entry == "home":
             why = self._home_tap_refusal(pt, frame, target)
             if why is not None:
                 msg = f"refused Home tap ({reason}): {why}"
