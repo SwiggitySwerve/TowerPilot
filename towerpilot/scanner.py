@@ -17,6 +17,7 @@ from typing import Any, Callable
 import numpy as np
 
 from towerpilot import detectors, loadouts, screens
+from towerpilot.enums import ScanPhase
 
 VALID_SCOPES: tuple[str, ...] = ("all", "cards", "modules")
 
@@ -108,6 +109,11 @@ def _roi_mad(prev_roi: np.ndarray, curr_roi: np.ndarray) -> float:
 class InventoryScanner:
     """Single-step-per-tick automated Cards & Modules inventory scanner."""
 
+    name = "scanner"
+
+    def owns_screen(self) -> bool:
+        return self.running
+
     def __init__(
         self,
         *,
@@ -148,7 +154,7 @@ class InventoryScanner:
         self.allow_paused_run: bool = False
         self.started_on: screens.Screen | None = None  # the Home screen a queued scan last started on
         self.scope: str = "all"
-        self.phase: str = "idle"
+        self.phase: str = ScanPhase.IDLE
         self.detail: str = ""
         self.progress: str = ""
         self.last_scan_at: float | None = None
@@ -204,10 +210,10 @@ class InventoryScanner:
     def _start_now(self, scope: str, *, reason_detail: str = "Preparing scan") -> None:
         self._reset_cursor()
         self.scope, self.running, self.queued = scope, True, False
-        self.phase, self.detail, self.progress, self.error = "starting", reason_detail, "", None
+        self.phase, self.detail, self.progress, self.error = ScanPhase.STARTING, reason_detail, "", None
         self._phase_queue = [
-            *([p for p in ("cards", "modules") if scope in ("all", p)]),
-            "returning",
+            *([p for p in (ScanPhase.CARDS, ScanPhase.MODULES) if scope in ("all", p)]),
+            ScanPhase.RETURNING,
         ]
 
     def request_scan(
@@ -234,7 +240,7 @@ class InventoryScanner:
                 self._reset_cursor()
                 self.allow_paused_run = allow_paused_run
                 self.scope, self.running, self.queued = scope, False, True
-                self.phase, self.detail, self.progress, self.error = "queued", "Waiting for run boundary", "", None
+                self.phase, self.detail, self.progress, self.error = ScanPhase.QUEUED, "Waiting for run boundary", "", None
                 self._log(f"Inventory scan queued for next boundary ({scope})", event="inventory_scan_queued", scope=scope)
                 return self.status()
             raise RuntimeError("Battle is live; queue for next boundary or wait until battle ends")
@@ -251,8 +257,8 @@ class InventoryScanner:
             and not self._stop_event.is_set()
             and self._substate != "restore"
             and (
-                (self.phase == "cards" and self._orig_card_preset)
-                or (self.phase == "modules" and self._orig_mod_preset)
+                (self.phase == ScanPhase.CARDS and self._orig_card_preset)
+                or (self.phase == ScanPhase.MODULES and self._orig_mod_preset)
             )
         ):
             self._cancelling = True
@@ -267,7 +273,7 @@ class InventoryScanner:
             return self.status()
         self._reset_cursor()
         self.running = self.queued = False
-        self.phase, self.detail, self.progress, self.error = "idle", "", "", None
+        self.phase, self.detail, self.progress, self.error = ScanPhase.IDLE, "", "", None
         self._log("Inventory scan cancelled", event="inventory_scan_cancelled", scope=self.scope)
         return self.status()
 
@@ -283,8 +289,8 @@ class InventoryScanner:
             and self._substate != "restore"
             and self._abort_after_restore is None
             and (
-                (self.phase == "cards" and self._orig_card_preset)
-                or (self.phase == "modules" and self._orig_mod_preset)
+                (self.phase == ScanPhase.CARDS and self._orig_card_preset)
+                or (self.phase == ScanPhase.MODULES and self._orig_mod_preset)
             )
         ):
             self._abort_after_restore = (error_msg, reason)
@@ -297,7 +303,7 @@ class InventoryScanner:
             return
         self._reset_cursor()
         self.running = self.queued = False
-        self.phase, self.detail, self.progress, self.error = "error", "", "", error_msg
+        self.phase, self.detail, self.progress, self.error = ScanPhase.ERROR, "", "", error_msg
         self._log(f"Inventory scan aborted: {error_msg}", event="inventory_scan_aborted", scope=self.scope, reason=reason, error=error_msg)
         if notify:
             self._notify(f"Inventory scan paused: {error_msg}", "Tower Pilot")
@@ -484,7 +490,7 @@ class InventoryScanner:
             err_msg, err_reason = self._abort_after_restore
             self._abort(err_msg, reason=err_reason, notify=True)
             return
-        self.phase = self._phase_queue.pop(0) if self._phase_queue else "returning"
+        self.phase = self._phase_queue.pop(0) if self._phase_queue else ScanPhase.RETURNING
         self._substate = "route"
         self._failures = 0
         self._awaiting_preset = None
@@ -522,7 +528,7 @@ class InventoryScanner:
         if verified is None:
             return self.running
         fresh, input_display = verified
-        if self.phase == "starting":
+        if self.phase == ScanPhase.STARTING:
             self._advance_phase()
 
         screen_cache: list[screens.Screen | None] = [None]
@@ -535,11 +541,11 @@ class InventoryScanner:
         for _ in range(8):
             if not self.running:
                 return False
-            if self.phase == "cards":
+            if self.phase == ScanPhase.CARDS:
                 done_tick = self._step_cards(fresh, input_display, now, _get_screen)
-            elif self.phase == "modules":
+            elif self.phase == ScanPhase.MODULES:
                 done_tick = self._step_modules(fresh, input_display, now, _get_screen)
-            elif self.phase == "returning":
+            elif self.phase == ScanPhase.RETURNING:
                 done_tick = self._step_returning(fresh, input_display, now, _get_screen)
             else:
                 return False
@@ -910,7 +916,7 @@ class InventoryScanner:
             counts = (self._account_store.snapshot(include_catalog=False)).get("counts") or {}
             self._reset_cursor()
             self.running = self.queued = False
-            self.phase = "done"
+            self.phase = ScanPhase.DONE
             self.detail = f"Cards {counts.get('cards_owned', 0)}/{counts.get('cards_total', 0)} · Modules {counts.get('modules_owned', 0)}/{counts.get('modules_total', 0)}"
             self.progress, self.last_scan_at, self.error = "", time.time(), None
             self._log(f"Inventory scan completed ({self.detail})", event="inventory_scan_completed", scope=self.scope, counts=counts)
