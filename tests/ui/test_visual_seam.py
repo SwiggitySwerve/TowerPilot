@@ -1,4 +1,4 @@
-"""With every panel stub disabled the seam build renders pixel-for-pixel what the legacy page (legacy_ref.txt) renders."""
+"""The final page renders pixel-for-pixel what the legacy page (legacy_ref.txt) renders, panel by panel in every scenario."""
 from __future__ import annotations
 
 import pytest

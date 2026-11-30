@@ -1,7 +1,8 @@
-"""Legacy dashboard DOM goldens: every scenario x every panel, recorded from the unmodified legacy page.
+"""Permanent DOM parity suite: every scenario x every panel against the committed goldens recorded from the legacy page.
 
 The goldens in ``tests/ui/golden/<scenario>/<panel>.json`` are the normalised ``domsnap.snapshot`` trees the rebuilt
-Preact panels must reproduce. Regenerate them (from the legacy page only) with ``TP_UPDATE_GOLDEN=1``.
+Preact panels must reproduce. Goldens change only with a user-approved look or wording change, stated in the PR; regenerate with
+``TP_UPDATE_GOLDEN=1``.
 
 Per scenario the page is opened once and the panels are read in a fixed order, because the tabs and drawers change
 what is hidden: the always-mounted panels first, then History, then the Loadout and Telemetry tabs, then the wiki

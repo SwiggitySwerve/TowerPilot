@@ -11,7 +11,7 @@ import * as loadout from "./loadout.js";
 import * as telemetry from "./telemetry.js";
 import * as wiki from "./wiki.js";
 
-// Ordered list of the twelve dashboard panels; app.js mounts the enabled ones into [data-panel=name].
+// Ordered list of the twelve dashboard panels; app.js mounts all of them into [data-panel=name].
 export const panels = [
   { name: "header", module: header },
   { name: "alerts", module: alerts },
