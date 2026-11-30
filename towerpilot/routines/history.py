@@ -1,0 +1,247 @@
+"""Battle History parsing and persistent store."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from towerpilot import detectors, run_rules
+from towerpilot.routines.vision import _clean_amount
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+
+DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
+
+_DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
+
+_TIER_RE = re.compile(r"\bTier\s*[:#-]?\s*([0-9IliOo]{1,2})\s*(\+)?", re.IGNORECASE)
+
+_WAVE_RE = re.compile(r"\bWave\s*[:#-]?\s*([\d,]{1,7})\b", re.IGNORECASE)
+
+_COINS_RE = re.compile(r"\bCoins\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
+
+_CPH_RE = re.compile(r"Coins\s*/\s*Hour\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
+
+_CELLS_RE = re.compile(r"\bCells\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
+
+
+
+def _date_sort_key(date_str: str | None) -> tuple[int, int, int]:
+    if not date_str:
+        return (0, 0, 0)
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})$", date_str.strip())
+    if not m:
+        return (0, 0, 0)
+    mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if yr < 100:
+        yr += 2000
+    return (yr, mo, dy)
+
+
+
+def history_entry_key(entry: dict[str, Any]) -> tuple[Any, ...]:
+    """Stable deduplication key for a Battle History row."""
+    return (
+        str(entry.get("date") or ""),
+        entry.get("tier"),
+        bool(entry.get("tournament", False)),
+        entry.get("wave"),
+        str(entry.get("total_coins_raw") or entry.get("coins_raw") or ""),
+    )
+
+
+
+def parse_battle_history_page(
+    lines: list[tuple[int, int, str]],
+    *,
+    frame_height: int = detectors.REF_H,
+) -> list[dict[str, Any]]:
+    """Parse OCR lines `(y, x, text)` from a BATTLE HISTORY screen into run records.
+
+    Skips partially clipped bottom cards whose metrics row (`Coins:` / `Coins/Hour:`)
+    is missing so incomplete rows never pollute deduplication or ledger reconciliation.
+    """
+    if not lines:
+        return []
+    sy = frame_height / float(detectors.REF_H)
+    row_band = max(45, int(round(135 * sy)))
+    min_y = int(round(230 * sy))
+    max_y = int(round(2390 * sy))
+
+    body = [(y, x, t.strip()) for y, x, t in lines if min_y <= y <= max_y and t and t.strip()]
+    body.sort(key=lambda it: (it[0], it[1]))
+
+    anchors: list[int] = []
+    for y, _x, text in body:
+        if _TIER_RE.search(text) or _WAVE_RE.search(text):
+            if not anchors or (y - anchors[-1]) > int(round(90 * sy)):
+                anchors.append(y)
+
+    entries: list[dict[str, Any]] = []
+    for idx, ay in enumerate(anchors):
+        next_ay = anchors[idx + 1] if idx + 1 < len(anchors) else max_y
+        lo_y = ay - int(round(36 * sy))
+        hi_y = min(ay + row_band, next_ay - int(round(30 * sy)))
+        card_lines = [t for y, _x, t in body if lo_y <= y <= hi_y]
+        joined = " ".join(card_lines)
+
+        m_tier = _TIER_RE.search(joined)
+        m_wave = _WAVE_RE.search(joined)
+        if not m_tier or not m_wave:
+            continue
+
+        m_coins = _COINS_RE.search(joined)
+        m_cph = _CPH_RE.search(joined)
+        # Skip clipped bottom cards that are missing their Coins metrics line
+        if not m_coins and not m_cph:
+            continue
+
+        tier_digits = m_tier.group(1).translate(str.maketrans("IliOo", "11100"))
+        if not tier_digits.isdigit():
+            continue
+        tier = int(tier_digits)
+        tournament = bool(m_tier.group(2))
+        wave = int(m_wave.group(1).replace(",", ""))
+        m_date = _DATE_RE.search(joined)
+        date_str = m_date.group(1) if m_date else None
+
+        m_cells = _CELLS_RE.search(joined)
+
+        coins_raw = _clean_amount(m_coins.group(1)) if m_coins else None
+        cph_raw = _clean_amount(m_cph.group(1)) if m_cph else None
+        cells_raw = _clean_amount(m_cells.group(1)) if m_cells else None
+
+        coins_val = run_rules.parse_coins(coins_raw)
+        cph_val = run_rules.parse_coins(cph_raw)
+        cells_val = run_rules.parse_coins(cells_raw)
+        if coins_val is None and cph_val is None:
+            continue
+
+        duration_sec: float | None = None
+        if coins_val is not None and coins_val > 0 and cph_val is not None and cph_val > 0:
+            dur = (coins_val / cph_val) * 3600.0
+            if 10.0 <= dur <= 72.0 * 3600.0:
+                duration_sec = round(dur, 1)
+
+        entries.append(
+            {
+                "source": "battle_history",
+                "date": date_str,
+                "tier": tier,
+                "tournament": tournament,
+                "wave": wave,
+                "total_coins_raw": coins_raw,
+                "total_coins": coins_val,
+                "coins_verified": coins_val is not None,
+                "coins_per_hour": cph_val,
+                "coins_per_hour_fmt": cph_raw or (run_rules.format_coins(cph_val) if cph_val else None),
+                "cells_raw": cells_raw,
+                "cells": cells_val,
+                "duration_sec": duration_sec,
+                "duration_exact": duration_sec is not None,
+                "profile": "Tournament" if tournament else "",
+            }
+        )
+    return entries
+
+
+
+class BattleHistoryStore:
+    """Thread-safe atomic JSON store for authoritative in-game Battle History runs."""
+
+    def __init__(self, path: Path = DEFAULT_HISTORY_PATH) -> None:
+        self._path = path
+        self._lock = threading.RLock()
+
+    @staticmethod
+    def _empty() -> dict[str, Any]:
+        return {"version": 1, "synced_at": None, "runs": []}
+
+    def _read_unlocked(self) -> dict[str, Any]:
+        if not self._path.is_file():
+            return self._empty()
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except Exception:
+            return self._empty()
+        if not isinstance(raw, dict):
+            return self._empty()
+        runs = raw.get("runs")
+        return {
+            "version": 1,
+            "synced_at": raw.get("synced_at"),
+            "runs": list(runs) if isinstance(runs, list) else [],
+        }
+
+    def _write_unlocked(self, data: dict[str, Any]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(data, indent=2, sort_keys=False)
+        fd, tmp = tempfile.mkstemp(prefix=".history_", suffix=".tmp", dir=str(self._path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp, self._path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self._read_unlocked())
+
+    def merge_runs(self, new_runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
+        """Merge newly scraped Battle History entries, preserving newest-first order."""
+        with self._lock:
+            data = self._read_unlocked()
+            existing: list[dict[str, Any]] = data["runs"]
+            by_key: dict[tuple[Any, ...], dict[str, Any]] = {
+                history_entry_key(r): dict(r) for r in existing
+            }
+            ordered_keys: list[tuple[Any, ...]] = []
+            added = 0
+            updated = 0
+
+            for item in new_runs:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("total_coins") is None and item.get("coins_per_hour") is None:
+                    continue
+                k = history_entry_key(item)
+                if k not in by_key:
+                    added += 1
+                    by_key[k] = dict(item)
+                else:
+                    merged = dict(by_key[k])
+                    changed = False
+                    for fld, val in item.items():
+                        if val is not None and merged.get(fld) != val:
+                            merged[fld] = val
+                            changed = True
+                    if changed:
+                        updated += 1
+                    by_key[k] = merged
+                if k not in ordered_keys:
+                    ordered_keys.append(k)
+
+            for r in existing:
+                k = history_entry_key(r)
+                if k not in ordered_keys:
+                    ordered_keys.append(k)
+
+            merged_list = [by_key[k] for k in ordered_keys]
+            merged_list.sort(key=lambda r: _date_sort_key(r.get("date")), reverse=True)
+            data["runs"] = merged_list[:100]
+            data["synced_at"] = round(synced_at if synced_at is not None else time.time(), 3)
+            self._write_unlocked(data)
+            return {"added": added, "updated": updated, "total": len(data["runs"])}
