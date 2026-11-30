@@ -91,3 +91,21 @@ def test_gates_imports_nothing_from_towerpilot():
             assert not (node.module or "").startswith("towerpilot")
         elif isinstance(node, ast.Import):
             assert not any(a.name.startswith("towerpilot") for a in node.names)
+
+
+def test_after_capture_string_refuses_and_skips_foreground():
+    calls, grab, fg = _recorders()
+    res = verified_frame(grab, fg, threading.Event(), after_capture=lambda frame: "battle_live")
+    assert isinstance(res, FrameRefusal)
+    assert res.kind == "after_capture"
+    assert res.detail == "battle_live"
+    assert calls == ["grab"]
+
+
+def test_after_capture_none_runs_foreground_and_returns_frame():
+    seen = []
+    calls, grab, fg = _recorders()
+    res = verified_frame(grab, fg, threading.Event(), after_capture=lambda frame: seen.append(frame))
+    assert isinstance(res, VerifiedFrame)
+    assert seen == [res.frame]
+    assert calls == ["grab", ("fg", 7)]

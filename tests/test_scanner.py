@@ -1067,3 +1067,80 @@ def test_widening_never_extends_a_paused_run_opt_in_to_another_scope(tmp_path: P
     scanner.request_scan(scope="cards", battle_live=True, queue_if_battle=True, allow_paused_run=True)
     scanner.request_scan(scope="modules", battle_live=True, queue_if_battle=True, allow_paused_run=False)
     assert scanner.queued and scanner.scope == "cards" and scanner.allow_paused_run is True
+
+
+def _gv_scanner(tmp_path, *, frame=None, grab_exc=None, fg=(True, "ok"), stop_during_grab=False, stopped=False):
+    """Scanner with spies on the grab / foreground / cancel / abort / failure hooks."""
+    spy: dict[str, Any] = {"grabs": 0, "fg": 0, "cancel": 0, "battle": 0, "aborts": [], "failures": []}
+    stop = threading.Event()
+    if stopped:
+        stop.set()
+    shown = frame if frame is not None else _blank_frame()
+
+    def grab():
+        spy["grabs"] += 1
+        if stop_during_grab:
+            stop.set()
+        if grab_exc is not None:
+            raise grab_exc
+        return shown, 3
+
+    def check_fg(disp):
+        spy["fg"] += 1
+        spy["fg_disp"] = disp
+        return fg
+
+    scanner = InventoryScanner(
+        grab_verified_frame=grab,
+        check_foreground=check_fg,
+        tap=lambda *a, **k: None,
+        swipe=lambda *a, **k: None,
+        log=lambda msg, **kw: None,
+        notify=lambda msg, title="Tower Pilot": None,
+        stop_event=stop,
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(1),
+    )
+    scanner.cancel = lambda **kw: spy.__setitem__("cancel", spy["cancel"] + 1)  # type: ignore[method-assign]
+    scanner.abort_for_battle = lambda: spy.__setitem__("battle", spy["battle"] + 1)  # type: ignore[method-assign]
+    scanner._abort = lambda msg, *, reason="aborted", notify=True: spy["aborts"].append((msg, reason))  # type: ignore[method-assign]
+    scanner._record_failure = lambda msg: spy["failures"].append(msg) or False  # type: ignore[method-assign]
+    return scanner, spy, shown
+
+
+def test_grab_and_verify_stop_before_grab_cancels_without_grabbing(tmp_path):
+    scanner, spy, _ = _gv_scanner(tmp_path, stopped=True)
+    assert scanner._grab_and_verify() is None
+    assert spy["cancel"] == 1 and spy["grabs"] == 0 and spy["fg"] == 0
+
+
+def test_grab_and_verify_capture_exception_records_failure(tmp_path):
+    scanner, spy, _ = _gv_scanner(tmp_path, grab_exc=RuntimeError("boom"))
+    assert scanner._grab_and_verify() is None
+    assert spy["failures"] == ["ADB capture failed: boom"]
+    assert spy["fg"] == 0 and spy["cancel"] == 0
+
+
+def test_grab_and_verify_stop_during_grab_cancels_before_foreground(tmp_path):
+    scanner, spy, _ = _gv_scanner(tmp_path, stop_during_grab=True)
+    assert scanner._grab_and_verify() is None
+    assert spy["cancel"] == 1 and spy["fg"] == 0 and spy["battle"] == 0
+
+
+def test_grab_and_verify_live_battle_aborts_before_foreground(tmp_path):
+    scanner, spy, _ = _gv_scanner(tmp_path, frame=_battle_frame())
+    assert scanner._grab_and_verify() is None
+    assert spy["battle"] == 1 and spy["fg"] == 0 and spy["aborts"] == []
+
+
+def test_grab_and_verify_foreground_blocked_aborts_with_reason(tmp_path):
+    scanner, spy, _ = _gv_scanner(tmp_path, fg=(False, "dialog"))
+    assert scanner._grab_and_verify() is None
+    assert spy["aborts"] == [("Foreground blocked (dialog)", "dialog")]
+
+
+def test_grab_and_verify_returns_paired_frame_and_display(tmp_path):
+    scanner, spy, shown = _gv_scanner(tmp_path)
+    got = scanner._grab_and_verify()
+    assert got is not None and got[0] is shown and got[1] == 3
+    assert spy["grabs"] == 1 and spy["fg_disp"] == 3
