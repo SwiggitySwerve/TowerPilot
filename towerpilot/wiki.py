@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -18,6 +16,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+from towerpilot.storage import atomic_write_json
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_WIKI_CACHE_PATH = ROOT / "data" / "wiki_cache.json"
@@ -517,19 +517,7 @@ def _load_cache(cache_path: Path) -> dict[str, Any]:
 
 
 def _save_cache(cache_path: Path, data: dict[str, Any]) -> None:
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(data, ensure_ascii=False, indent=2)
-    fd, tmp_name = tempfile.mkstemp(prefix=".wiki_cache_", suffix=".tmp", dir=str(cache_path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp_name, cache_path)
-    except BaseException:
-        try:
-            os.remove(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_json(cache_path, data, prefix=".wiki_cache_", ensure_ascii=False, indent=2)
 
 
 def _http_get_json(params: dict[str, str], timeout: float = 8.0) -> dict[str, Any]:
