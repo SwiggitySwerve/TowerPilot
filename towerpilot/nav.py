@@ -273,6 +273,13 @@ class MenuNavigator:
         self._expected_tier_step = None
         self._expected_preset = None
 
+    def clear_hold(self, *, profile: bool = False) -> None:
+        """Drop the hold and its last-logged copy; `profile` also forgets the profile it was logged for."""
+        self.hold_reason = None
+        self._last_hold_reason = None
+        if profile:
+            self._last_hold_profile = None
+
     def reset_verification(self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False) -> None:
         """Clear in-flight expectations and optionally preset/tier/hold verification state."""
         if clear_presets:
