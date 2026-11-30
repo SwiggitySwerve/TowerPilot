@@ -152,19 +152,19 @@ class StatusMixin:
             queued_prof = by_id.get(queued_id)
             nxt = preview_next(
                 self._now_local_fn(), store_snap,
-                tournament_open=self._nav._last_tournament_open,
+                tournament_open=self._nav.last_tournament_open,
                 global_finish_and_stop=bool(rules_cfg.get("finish_and_stop", False)),
             )
             next_prof = by_id.get(nxt["id"])
             if nxt["hold"] is None:
                 # Same global run-start rules navigation applies before BATTLE / RETRY.
-                rule_hold = self._nav._legacy_guard(
+                rule_hold = self._nav.legacy_guard(
                     rules_cfg, profile=next_prof, detected_tier=self.current_tier, check_tier=False, has_tier_arrows=False,
                 )
                 if rule_hold is not None:
                     nxt = {**nxt, "source": None, "hold": rule_hold}
             # nav's GAME STATS guard and RETRY decision, from the same functions and arguments nav.step uses.
-            tier_hold = self._nav._legacy_guard(
+            tier_hold = self._nav.legacy_guard(
                 rules_cfg, profile=next_prof or active_prof, detected_tier=self.current_tier,
                 check_tier=True, has_tier_arrows=False,
             )
