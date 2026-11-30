@@ -28,11 +28,11 @@ from towerpilot.battle_menu import (
 from towerpilot.capture import CaptureError, FrameSource
 from towerpilot.input import TAP_JITTER_PX, TapRefused, Tapper
 from towerpilot.loadouts import AccountStore
-from towerpilot.routines import registry as routine_registry
 from towerpilot.nav import MenuNavigator, VerifiedTapContext, run_outlook
 from towerpilot.profiles import (
     ProfileStore, done_reason, presets_match, preview_next, should_direct_retry, tier_matches,
 )
+from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import InventoryScanner, validate_scope as validate_scan_scope
 from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import DEFAULT_EVENT_LOG_PATH, Telemetry, recover_open_run
