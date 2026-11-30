@@ -500,7 +500,9 @@
                 "routine_active",
                 "scan_running",
                 "battle_only",
-                "not_home"
+                "not_home",
+                "nav_owns_screen",
+                "home_ad_pending"
               ],
               "type": "string"
             },

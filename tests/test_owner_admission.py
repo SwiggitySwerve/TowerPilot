@@ -40,6 +40,7 @@ FACTS = (
 )
 PATHS = (
     "routine_decision",
+    "routine_decision_home",
     "step_home_auto_routines",
     "step_auto_routines",
     "request_scan",
@@ -80,6 +81,8 @@ def drive(path: str, facts: dict[str, bool], monkeypatch) -> str:
     col._battle_menu.start = lambda task, **kw: started.append(task)
     if path == "routine_decision":
         return col._routine_decision("history", True)["reason"] or "admit"
+    if path == "routine_decision_home":
+        return col._routine_decision("event_missions", False, lambda: True)["reason"] or "admit"
     if path == "step_home_auto_routines":
         col._step_home_auto_routines(blank_frame(), time.monotonic() + 1e6)
         return "admit" if started else "refused"
@@ -121,7 +124,7 @@ def test_expected_module_is_complete_and_well_formed():
 @pytest.mark.parametrize("path", PATHS)
 def test_admission_matches_the_literal_table_over_the_full_fact_product(path, monkeypatch):
     sent = record_adb_taps(monkeypatch)
-    observed_reason = path in ("routine_decision", "request_scan", "request_setup_test")
+    observed_reason = path in ("routine_decision", "routine_decision_home", "request_scan", "request_setup_test")
     wrong: list[str] = []
     for facts in _bits_rows():
         want = _expected_row(path, facts)
@@ -155,6 +158,18 @@ def test_a_home_ad_verify_timer_blocks_the_home_auto_step_like_the_due_timer(mon
     col._home_ad_verify_at = None
     col._step_home_auto_routines(blank_frame(), time.monotonic() + 1e6)
     assert started == ["event_missions"]
+
+
+def test_a_home_ad_verify_timer_refuses_a_manual_home_routine_like_the_due_timer(monkeypatch):
+    record_adb_taps(monkeypatch)
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    assert col._routine_decision("event_missions", False, lambda: True)["reason"] is None
+    col._home_ad_verify_at = 1.0
+    assert col._routine_decision("event_missions", False, lambda: True)["reason"] == "home_ad_pending"
+    col._home_ad_verify_at = None
+    col._home_ad_due_at = 1.0
+    assert col._routine_decision("event_missions", False, lambda: True)["reason"] == "home_ad_pending"
 
 
 def test_battle_menu_start_checks_only_its_own_active_flag(monkeypatch):

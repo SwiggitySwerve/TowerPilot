@@ -115,6 +115,8 @@ class RoutineRefusal(StrEnum):
     SCAN_RUNNING = "scan_running"
     BATTLE_ONLY = "battle_only"
     NOT_HOME = "not_home"
+    NAV_OWNS_SCREEN = "nav_owns_screen"
+    HOME_AD_PENDING = "home_ad_pending"
     WAITING_FOR_HOME = "waiting_for_home"  # outcome "queued", not a refusal
 
 
