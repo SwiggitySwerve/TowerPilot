@@ -209,6 +209,16 @@ class SetupTester:
             return False, f"Wave {wave} exceeds safety cap {self.max_wave}"
         return True, f"Tier {meta['tier']} Wave {wave}"
 
+    def _confirm_guard(self, fresh: np.ndarray, hit: detectors.ButtonHit) -> tuple[bool, str]:
+        """Fail-closed guard on the confirm-surrender frame: label, dialog rect, then fresh wave and tier."""
+        if hit.label.upper() not in ("SURRENDER", "YES"):
+            return False, f"unexpected confirm label {hit.label!r}"
+        dx, dy, dw, dh = detectors.scale_rect(detectors.REF_CONFIRM_DIALOG, fresh.shape)
+        x, y, w, h = hit.rect
+        if x < dx or y < dy or x + w > dx + dw or y + h > dy + dh:
+            return False, "confirm button is outside the confirmation dialog"
+        return self._check_wave_and_tourney_guard(fresh)
+
     def step(self, frame: np.ndarray, now: float, *, known_wave: int | None = None) -> bool:
         """Execute at most one verified setup-test step; returns True when owning control."""
         with self._lock:
@@ -356,6 +366,9 @@ class SetupTester:
                     return True
                 hit = detectors.detect_surrender_confirm(fresh)
                 if hit is not None:
+                    ok, info = self._confirm_guard(fresh, hit)
+                    if not ok:
+                        return self._abort(f"confirm-surrender guard refused: {info}")
                     pt = detectors.sample_interior_point(hit.rect, inset_px=12)
                     res = self._tap(pt, fresh, reason=f"setup_test:confirm_{hit.label.lower()}", input_display=input_display)
                     if res is not None:
