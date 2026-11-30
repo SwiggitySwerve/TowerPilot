@@ -29,7 +29,7 @@ class RunObserverMixin:
                     prof["runtime"]["runs_completed"] = 0
                     self._profile_store.upsert(prof)
             if self._nav.hold_reason == "max_runs":
-                self._clear_nav_hold(profile=True)
+                self._nav.clear_hold(profile=True)
                 if self.running:
                     self._nav.nav_state = "watching"
             self.log("Run counter reset to 0", event="run_count_reset")

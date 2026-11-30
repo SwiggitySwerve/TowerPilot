@@ -1,7 +1,6 @@
 """The owner protocol as wired into GemCollector: tick order, _owner_snapshot and screen_free at each admission path."""
 from __future__ import annotations
 
-import inspect
 import itertools
 import re
 import time
@@ -176,24 +175,22 @@ def test_request_setup_test_without_require_running_still_refuses_an_active_rout
 def test_the_collector_no_longer_reads_navigator_or_setup_test_privates():
     sources = [collector_mod.__file__, *(p for p in _runtime_files())]
     pattern = re.compile(r"nav\._legacy_guard|nav\._last_|setup_tester\._validate_max_wave")
-    # nav exposes no public writer for its last-logged hold copies, so the hold clears go through one helper
-    allowed = inspect.getsource(collector_mod.GemCollector._clear_nav_hold)
     for path in sources:
-        text = open(path, encoding="utf8").read().replace(allowed, "")
+        text = open(path, encoding="utf8").read()
         assert not pattern.search(text), path
 
 
-def test_clear_nav_hold_matches_the_writes_it_replaced(monkeypatch):
+def test_nav_clear_hold_matches_the_writes_it_replaced(monkeypatch):
     record_adb_taps(monkeypatch)
     col, _ = make_collector(frame=blank_frame())
     nav = col._nav
     nav._set_hold("max_runs", col._rules_cfg(), profile={"id": "p"})
     nav.pending_action = ("home_battle",)
-    col._clear_nav_hold()
+    nav.clear_hold()
     assert nav.hold_reason is None and nav.last_hold_reason is None
     assert nav.last_hold_profile == {"id": "p"} and nav.pending_action == ("home_battle",)
     nav._set_hold("max_runs", col._rules_cfg(), profile={"id": "p"})
-    col._clear_nav_hold(profile=True)
+    nav.clear_hold(profile=True)
     assert nav.hold_reason is None and nav.last_hold_reason is None and nav.last_hold_profile is None
 
 

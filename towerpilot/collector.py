@@ -269,13 +269,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
 
     _flow_any_enabled = staticmethod(_nav_flow_any_enabled)
 
-    def _clear_nav_hold(self, *, profile: bool = False) -> None:
-        """Drop the navigator's hold and its last-logged copy (nav has no public setter for either)."""
-        self._nav.hold_reason = None
-        self._nav._last_hold_reason = None
-        if profile:
-            self._nav._last_hold_profile = None
-
     def _rules_cfg(self) -> dict[str, Any]:
         raw = self._cfg.get("run_rules")
         return raw if isinstance(raw, dict) else {}
@@ -342,12 +335,12 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
 
             if not self._flow_any_enabled(flow_cfg):
                 if is_legacy_hold:
-                    self._clear_nav_hold()
+                    self._nav.clear_hold()
                 if not is_safety_hold:
                     self._nav.nav_state = "off"
             elif not self.running:
                 if is_legacy_hold:
-                    self._clear_nav_hold()
+                    self._nav.clear_hold()
                 if not is_safety_hold:
                     self._nav.nav_state = "stopped"
             elif (flow_cfg.get("auto_battle") or flow_cfg.get("auto_retry")) and not self.battle_live:
@@ -360,7 +353,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
                 )
                 if action != "hold":
                     if is_legacy_hold:
-                        self._clear_nav_hold()
+                        self._nav.clear_hold()
                         self._nav.nav_state = "watching"
                 elif not is_safety_hold:
                     if (
