@@ -3,7 +3,7 @@
 import { render } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { effect, signal } from "@preact/signals";
-import { html, fmtTime } from "../ui.js";
+import { html, fmtTime, sectionCatalog, accountLabels } from "../ui.js";
 import * as store from "../store.js";
 
 export const enabled = true;
@@ -274,18 +274,6 @@ const GROUP_DEFS_BY_CATEGORY = {
   workshop: { defs: WORKSHOP_SLOT_GROUPS, field: "slot", fallback: "" },
 };
 
-function getSectionCatalog(snap, key, category) {
-  if (snap && snap.catalog && Array.isArray(snap.catalog[key]) && snap.catalog[key].length > 0) {
-    return snap.catalog[key];
-  }
-  const fallback = snap && Array.isArray(snap[key]) ? snap[key] : [];
-  return fallback.map((item) => ({
-    ...item,
-    category: item.category || category,
-    owned: item.owned !== undefined ? Boolean(item.owned) : true,
-  }));
-}
-
 // ---- catalog rendering -----------------------------------------------------------------------------------------
 
 function CatalogCell({ item, category, membershipMaps, activePresets, presetFilter }) {
@@ -479,49 +467,8 @@ function observeMetaText(snap, sub) {
     : "Base unlocks only — scan or observe between runs.";
 }
 
-// The tab badges and the UW+ count; the markup's own values until the first account arrives.
-function accountLabels(snap, catalogs) {
-  if (!snap) {
-    return { cards: "0/32", modules: "0/28", workshop: "0/48", uws: "0/9", uwPlus: "0/9" };
-  }
-  const { cards, modules, uws, uwPlus, workshop } = catalogs;
-  const counts = snap.counts || {};
-  const cardsOwned = counts.cards_owned ?? cards.filter((i) => i.owned).length;
-  const cardsTotal = counts.cards_total ?? cards.length;
-  const modsOwned = counts.modules_owned ?? modules.filter((i) => i.owned).length;
-  const modsTotal = counts.modules_total ?? modules.length;
-  const uwsOwned = counts.uws_owned ?? uws.filter((i) => i.owned).length;
-  const uwsTotal = counts.uws_total ?? uws.length;
-  const upOwned = counts.uw_plus_owned ?? uwPlus.filter((i) => i.owned).length;
-  const upTotal = counts.uw_plus_total ?? uwPlus.length;
-  const wsOwned = counts.workshop_owned ?? workshop.filter((i) => i.owned).length;
-  const wsTotal = counts.workshop_total ?? workshop.length;
-
-  // Count equipped module slots so badge doesn't read '0/25' beside 'Equipped 4/4'
-  let eqModSlots = 0;
-  if (snap.module_presets && typeof snap.module_presets === "object") {
-    const firstKey = Object.keys(snap.module_presets)[0];
-    if (firstKey && snap.module_presets[firstKey]) {
-      eqModSlots = Object.values(snap.module_presets[firstKey])
-        .filter((v) => v && (v.level || v.rarity || v.name)).length;
-    }
-  }
-  return {
-    cards: cardsTotal > 0 ? `${cardsOwned}/${cardsTotal}` : String(cardsOwned),
-    modules: (modsOwned === 0 && eqModSlots > 0)
-      ? `${eqModSlots} eq`
-      : (modsTotal > 0 ? `${modsOwned}/${modsTotal}` : String(modsOwned)),
-    workshop: wsTotal > 0 ? `${wsOwned}/${wsTotal}` : String(wsOwned),
-    uws: uwsTotal > 0 ? `${uwsOwned}/${uwsTotal}` : String(uwsOwned),
-    uwPlus: `${upOwned}/${upTotal}`,
-  };
-}
-
 // ---- scan controls ---------------------------------------------------------------------------------------------
 
-// Live scan state, as the legacy page kept it (lastScanState): whichever of the status feed and the account document
-// delivered a scan object last wins, so the status poll and a fresh account fetch overwrite each other.
-const lastScan = signal(null);
 // Hiding the banner leaves its class, text and title as the last visible state set them (legacy renderScanState).
 const bannerLook = signal({
   cls: "alert-banner loadout-scan-banner cyan",
@@ -530,37 +477,27 @@ const bannerLook = signal({
   cancelCls: "mini-btn",
 });
 
-function setScan(scan) {
-  lastScan.value = scan;
-  const banner = scanBanner(scan);
-  if (!banner.hidden) bannerLook.value = banner;
-}
-
-// Legacy renderAccount re-delivered the account's scan state on every re-render of the catalog (sub-tab switch,
-// ownership filter, preset pill), which put it back over the status feed's until the next poll.
-function redeliverAccountScan() {
-  const a = store.account.peek();
-  if (a && a.scan && typeof a.scan === "object") setScan(a.scan);
-}
-
 function trackScan() {
   let first = true;
   const stops = [
+    // A sub-tab change re-delivers the account's scan state (legacy renderAccount re-rendered the catalog).
     effect(() => {
       store.loadoutSubtab.value;
       if (first) {
         first = false;
         return;
       }
-      redeliverAccountScan();
+      store.redeliverAccountScan();
+    }),
+    // So does opening the Loadout tab: the legacy page rendered the account on the tab click, before its refetch landed.
+    effect(() => {
+      if (store.sidebarTab.value === "loadout") store.redeliverAccountScan();
     }),
     effect(() => {
-      const s = store.status.value;
-      if (s && s.scan && typeof s.scan === "object") setScan(s.scan);
-    }),
-    effect(() => {
-      const a = store.account.value;
-      if (a && a.scan && typeof a.scan === "object") setScan(a.scan);
+      const s = store.scan.value;
+      if (!s) return;
+      const banner = scanBanner(s);
+      if (!banner.hidden) bannerLook.value = banner;
     }),
   ];
   return () => stops.forEach((stop) => stop());
@@ -665,7 +602,7 @@ function Loadout() {
   const [observing, setObserving] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
-  const scan = lastScan.value || {};
+  const scan = store.scan.value || {};
   const primary = primaryButton({ scan, status, sub, busy, observing });
   const banner = { ...bannerLook.value, ...scanBanner(scan) };
 
@@ -676,11 +613,11 @@ function Loadout() {
   const model = useMemo(() => {
     if (!snap) return null;
     const catalogs = {
-      cards: getSectionCatalog(snap, "cards", "card"),
-      modules: getSectionCatalog(snap, "modules", "module"),
-      uws: getSectionCatalog(snap, "uws", "uw"),
-      uwPlus: getSectionCatalog(snap, "uw_plus", "uw_plus"),
-      workshop: getSectionCatalog(snap, "workshop", "workshop"),
+      cards: sectionCatalog(snap, "cards", "card"),
+      modules: sectionCatalog(snap, "modules", "module"),
+      uws: sectionCatalog(snap, "uws", "uw"),
+      uwPlus: sectionCatalog(snap, "uw_plus", "uw_plus"),
+      workshop: sectionCatalog(snap, "workshop", "workshop"),
     };
     const membershipMaps = buildPresetMembershipMaps(snap);
     const active = { cards: presetCards, modules: presetModules };
@@ -731,7 +668,7 @@ function Loadout() {
         : `Highlight items equipped in ${presetName}`}
       onClick=${() => {
         setPresetFilter(presetFilter === presetName ? "" : presetName);
-        redeliverAccountScan();
+        store.redeliverAccountScan();
       }}
     >${presetName}${countParts.length > 0 ? html`<span class="preset-pill-count">${countParts.join(" · ")}</span>` : null}</button>`;
   };
@@ -768,7 +705,7 @@ function Loadout() {
               class=${ownerFilter === f.key ? "active" : undefined}
               onClick=${() => {
                 if (f.key !== ownerFilter) setOwnerFilter(f.key);
-                redeliverAccountScan();
+                store.redeliverAccountScan();
               }}
             >${f.label}</button>`)}
           </div>

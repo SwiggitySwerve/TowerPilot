@@ -1,8 +1,8 @@
 // Routines panel: one RoutineRow per entry of status.routines.catalog, in two lists (group "rewards" / "data").
 // Reads only store signals; writes only through store.post / runRoutine / requestInventorySync.
 import { render } from "preact";
-import { html, fmtCountdown, ToggleBtn, MiniBtn } from "../ui.js";
-import { status, account, scanRequestBusy, post, runRoutine, requestInventorySync } from "../store.js";
+import { html, fmtCountdown, accountLabels, ToggleBtn, MiniBtn } from "../ui.js";
+import { status, account, scan as scanSignal, scanRequestBusy, post, runRoutine, requestInventorySync } from "../store.js";
 
 export const enabled = true;
 
@@ -65,43 +65,6 @@ function rowIds(entry) {
     auto: p.auto || `routine-${entry.id}-auto`,
     count: p.count || `routine-${entry.id}-count`,
   };
-}
-
-// Cards / Modules "owned/total" labels from the account document (verbatim from the legacy renderAccount).
-function sectionCatalog(snap, key) {
-  if (snap && snap.catalog && Array.isArray(snap.catalog[key]) && snap.catalog[key].length > 0) return snap.catalog[key];
-  const fallback = snap && Array.isArray(snap[key]) ? snap[key] : [];
-  return fallback.map((item) => ({ ...item, owned: item.owned !== undefined ? Boolean(item.owned) : true }));
-}
-
-function inventoryLabels(snap) {
-  if (!snap) return { cards: "0/32", modules: "0/28" };
-  const counts = snap.counts || {};
-  const cards = sectionCatalog(snap, "cards");
-  const mods = sectionCatalog(snap, "modules");
-  const cardsOwned = counts.cards_owned ?? cards.filter((i) => i.owned).length;
-  const cardsTotal = counts.cards_total ?? cards.length;
-  const modsOwned = counts.modules_owned ?? mods.filter((i) => i.owned).length;
-  const modsTotal = counts.modules_total ?? mods.length;
-  let eqModSlots = 0;
-  if (snap.module_presets && typeof snap.module_presets === "object") {
-    const firstKey = Object.keys(snap.module_presets)[0];
-    if (firstKey && snap.module_presets[firstKey]) {
-      eqModSlots = Object.values(snap.module_presets[firstKey]).filter((v) => v && (v.level || v.rarity || v.name)).length;
-    }
-  }
-  return {
-    cards: cardsTotal > 0 ? `${cardsOwned}/${cardsTotal}` : String(cardsOwned),
-    modules: modsOwned === 0 && eqModSlots > 0 ? `${eqModSlots} eq` : modsTotal > 0 ? `${modsOwned}/${modsTotal}` : String(modsOwned),
-  };
-}
-
-// The inventory scan state: the status's, else the account document's, else the last one seen (legacy lastScanState).
-let lastScan = null;
-function scanState(data, snap) {
-  if (data && data.scan && typeof data.scan === "object") lastScan = data.scan;
-  else if (snap && snap.scan && typeof snap.scan === "object") lastScan = snap.scan;
-  return lastScan || {};
 }
 
 function metaText(entry, parity, ctx) {
@@ -176,7 +139,7 @@ function Routines() {
   const cfg = (data && data.routines) || {};
   const bm = (data && data.battle_menu) || {};
   const availability = cfg.availability && typeof cfg.availability === "object" ? cfg.availability : {};
-  const scan = scanState(data, snap);
+  const scan = scanSignal.value || {};
   const catalog = Array.isArray(cfg.catalog) && cfg.catalog.length > 0 ? cfg.catalog : FALLBACK_CATALOG;
   const base = {
     data,
@@ -187,7 +150,7 @@ function Routines() {
     bmActive: Boolean(bm.active),
     scan,
     scanBusy: Boolean(scan.running || scan.queued),
-    labels: inventoryLabels(snap),
+    labels: accountLabels(snap),
   };
   return html`
     <div class="card-header">
