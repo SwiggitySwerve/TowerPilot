@@ -9,5 +9,13 @@
       "progress": "12/40",
       "running": true
     }
+  },
+  "account": {
+    "scan": {
+      "detail": "Scanning cards",
+      "phase": "cards",
+      "progress": "12/40",
+      "running": true
+    }
   }
 }

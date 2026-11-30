@@ -70,15 +70,28 @@ def _png_to_image(png: bytes) -> Image.Image:
     return Image.open(io.BytesIO(png)).convert("RGB")
 
 
-def _differing_pixels(a: Image.Image, b: Image.Image) -> int:
-    diff = ImageChops.difference(a, b)
-    if diff.getbbox() is None:
-        return 0
-    bands = [band.point(lambda v: 255 if v else 0) for band in diff.split()]
+# Chromium's compositor can shift a channel by a level or two between runs on a loaded machine (seen on CI as
+# 108 pixels off by at most 2 around a badge). That much is forgiven; a wider faint change (a CSS tint across a
+# panel) still counts in full.
+_RASTER_NOISE_LEVELS = 2
+_RASTER_NOISE_MAX_PIXELS = 256
+
+
+def _count_changed(diff: Image.Image, above: int) -> int:
+    bands = [band.point(lambda v: 255 if v > above else 0) for band in diff.split()]
     changed = bands[0]
     for band in bands[1:]:
         changed = ImageChops.lighter(changed, band)
     return changed.histogram()[255]
+
+
+def _differing_pixels(a: Image.Image, b: Image.Image) -> int:
+    diff = ImageChops.difference(a, b)
+    if diff.getbbox() is None:
+        return 0
+    real = _count_changed(diff, _RASTER_NOISE_LEVELS)
+    faint = _count_changed(diff, 0) - real
+    return real + (faint if faint > _RASTER_NOISE_MAX_PIXELS else 0)
 
 
 def _wait_ready(page, scenario: str) -> None:
