@@ -150,6 +150,11 @@ def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int,
     return rows
 
 
+# What read_lines / read_texts raise when recognition itself fails (timeout, worker exit, temp file); callers that
+# retry on OCR trouble catch these without importing subprocess themselves.
+ERRORS: tuple[type[BaseException], ...] = (subprocess.SubprocessError, OSError)
+
+
 def read_lines(
     crops: Iterable[np.ndarray],
     *,

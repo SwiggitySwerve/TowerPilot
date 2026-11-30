@@ -7,7 +7,6 @@ Import graph, one way: geometry / constants / vision <- workers <- engine <- bat
 from __future__ import annotations
 
 import copy
-import subprocess
 import threading
 import time
 from typing import Any, Callable
@@ -473,7 +472,7 @@ class BattleMenuRoutine:
             return False
         try:
             lines = self._read_lines(frame)
-        except (subprocess.SubprocessError, OSError) as exc:
+        except ocr.ERRORS as exc:
             # An OCR hiccup decides nothing: keep the dismissal pending and look again on the next fresh frame
             self._failures += 1
             if self._failures >= _MAX_FAILURES:
