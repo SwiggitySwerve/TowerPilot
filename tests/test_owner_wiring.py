@@ -1,6 +1,7 @@
 """The owner protocol as wired into GemCollector: tick order, _owner_snapshot and screen_free at each admission path."""
 from __future__ import annotations
 
+import inspect
 import itertools
 import re
 import time
@@ -8,9 +9,11 @@ import time
 import pytest
 
 from tests.support.fakes import battle_frame, blank_frame, make_collector, record_adb_taps
+from towerpilot import __version__
 from towerpilot import collector as collector_mod
 from towerpilot import owners, screens
 from towerpilot.owners import OWNER_ORDER, OwnerSnapshot
+from towerpilot.schema.status import StatusModel
 
 _AUTO_ON = {"routines": {"auto_claim_event": True}}
 
@@ -172,10 +175,26 @@ def test_request_setup_test_without_require_running_still_refuses_an_active_rout
 
 def test_the_collector_no_longer_reads_navigator_or_setup_test_privates():
     sources = [collector_mod.__file__, *(p for p in _runtime_files())]
-    pattern = re.compile(r"nav\._legacy_guard|nav\._last_tournament_open|setup_tester\._validate_max_wave")
+    pattern = re.compile(r"nav\._legacy_guard|nav\._last_|setup_tester\._validate_max_wave")
+    # nav exposes no public writer for its last-logged hold copies, so the hold clears go through one helper
+    allowed = inspect.getsource(collector_mod.GemCollector._clear_nav_hold)
     for path in sources:
-        text = open(path, encoding="utf8").read()
+        text = open(path, encoding="utf8").read().replace(allowed, "")
         assert not pattern.search(text), path
+
+
+def test_clear_nav_hold_matches_the_writes_it_replaced(monkeypatch):
+    record_adb_taps(monkeypatch)
+    col, _ = make_collector(frame=blank_frame())
+    nav = col._nav
+    nav._set_hold("max_runs", col._rules_cfg(), profile={"id": "p"})
+    nav.pending_action = ("home_battle",)
+    col._clear_nav_hold()
+    assert nav.hold_reason is None and nav.last_hold_reason is None
+    assert nav.last_hold_profile == {"id": "p"} and nav.pending_action == ("home_battle",)
+    nav._set_hold("max_runs", col._rules_cfg(), profile={"id": "p"})
+    col._clear_nav_hold(profile=True)
+    assert nav.hold_reason is None and nav.last_hold_reason is None and nav.last_hold_profile is None
 
 
 def _runtime_files():
@@ -184,8 +203,13 @@ def _runtime_files():
     return sorted(Path(collector_mod.__file__).parent.joinpath("runtime").glob("*.py"))
 
 
-def test_status_still_has_no_owner_key(monkeypatch):
+@pytest.mark.parametrize("active", [None, *OWNER_ORDER])
+def test_status_keeps_the_contract_with_each_owner_active(active, monkeypatch):
     record_adb_taps(monkeypatch)
     col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    if active is not None:
+        _OWNERS[active][0](col)
     status = col.status()
     assert "owner" not in status and "owners" not in status
+    StatusModel.model_validate({"version": __version__, **status})  # extra keys are forbidden by the model
