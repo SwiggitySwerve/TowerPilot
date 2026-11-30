@@ -542,6 +542,12 @@ def create_app(
             if action == "cancel":
                 bm = gem_collector.cancel_battle_menu()
                 return jsonify({"battle_menu": bm, "status": status_payload()})
+            if action == "claim_all":
+                claim = gem_collector.request_claim_all()
+                body = {"claim_all": claim, "battle_menu": gem_collector.battle_menu_status(), "status": status_payload()}
+                if claim["outcome"] == "refused":
+                    return jsonify({**body, "error": claim["message"]}), 409
+                return jsonify(body)
             if action == "run":
                 task = payload.get("task")
                 if not isinstance(task, str):

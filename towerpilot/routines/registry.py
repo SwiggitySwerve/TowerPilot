@@ -155,6 +155,11 @@ def by_id(routine_id: str) -> RoutineSpec:
     raise KeyError(routine_id)
 
 
+def reward_ids() -> tuple[str, ...]:
+    """Ids of the reward-claiming routines, in ROUTINES order (the claim-all queue)."""
+    return tuple(r.id for r in ROUTINES if r.group == "rewards")
+
+
 def labels() -> dict[str, str]:
     return {r.id: r.label for r in ROUTINES}
 

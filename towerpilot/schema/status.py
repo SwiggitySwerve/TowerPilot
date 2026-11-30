@@ -143,6 +143,15 @@ class RoutineCatalogEntry(_Closed):  # routines.registry.catalog()
     has_home_path: bool
 
 
+class RoutineLastResult(_Closed):  # BattleMenuRoutine.last_results[task]
+    at: float
+    ok: bool
+    summary: str
+    trigger: str
+    entry: str
+    claimed: int | None
+
+
 class Routines(_Closed):  # GemCollector.status "routines"
     auto_sync_history: bool
     auto_claim_daily: bool
@@ -154,6 +163,7 @@ class Routines(_Closed):  # GemCollector.status "routines"
     event_interval_min: int
     availability: dict[str, RoutineAvailability]  # keyed by routine task id
     catalog: list[RoutineCatalogEntry]
+    claim_queue: list[str]  # routine ids still waiting in the claim-all queue
 
 
 class BattleMenu(_Closed):  # BattleMenuRoutine.status + GemCollector._attach_history_meta + next_auto_sec
@@ -167,6 +177,7 @@ class BattleMenu(_Closed):  # BattleMenuRoutine.status + GemCollector._attach_hi
     history_synced_at: float | None
     history_count: int
     next_auto_sec: dict[str, float | None]
+    last_results: dict[str, RoutineLastResult]  # keyed by routine task id
 
 
 class RunOutlook(_Closed):  # nav.run_outlook
