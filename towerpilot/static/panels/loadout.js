@@ -6,7 +6,6 @@ import { effect, signal } from "@preact/signals";
 import { html, fmtTime, sectionCatalog, accountLabels } from "../ui.js";
 import * as store from "../store.js";
 
-
 // ---- catalog helpers (verbatim from app.js) --------------------------------------------------------------------
 
 const SLOT_LABELS = {
