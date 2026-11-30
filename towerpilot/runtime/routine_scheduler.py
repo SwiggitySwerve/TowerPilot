@@ -229,10 +229,12 @@ class RoutineSchedulerMixin:
                 raise RuntimeError("Turn Gem Harvesting ON before running a setup test")
             if refusal == "routine_active":
                 raise RuntimeError("Cannot start a setup test while a Battle Menu routine is active")
+            battle_live = self._effective_battle_live()
+            # Decide again on the effective battle state the Setup Test itself will use
+            refusal = owners.screen_free(dataclasses.replace(snap, battle_live=battle_live), "setup_test")
             # a "tournament" refusal is raised by the Setup Test itself, with its own wave guard
             if refusal not in (None, "tournament"):
                 raise RuntimeError(f"Cannot start a setup test now ({refusal})")
-            battle_live = self._effective_battle_live()
             if action == "surrender":
                 return self._setup_tester.start_surrender(
                     battle_live=battle_live,

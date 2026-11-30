@@ -82,6 +82,24 @@ def test_any_owner_refusal_refuses_a_scan(monkeypatch):
         col.request_scan()
 
 
+def test_setup_test_admission_uses_the_effective_battle_state(monkeypatch):
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    col.battle_live = False
+    monkeypatch.setattr(col, "_effective_battle_live", lambda: True)
+    seen: list[bool] = []
+    real = owners.screen_free
+
+    def spy(snap, request):
+        seen.append(snap.battle_live)
+        return real(snap, request)
+
+    monkeypatch.setattr(owners, "screen_free", spy)
+    monkeypatch.setattr(col._setup_tester, "start_iteration", lambda **kw: {"active": True})
+    col.request_setup_test()
+    assert seen[-1] is True
+
+
 def test_setup_test_refusals_come_before_the_battle_preview_read(monkeypatch):
     col, _ = make_collector(frame=blank_frame())
     col.running = False
