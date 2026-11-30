@@ -17,6 +17,10 @@ from typing import Any, Callable
 import numpy as np
 
 from towerpilot import detectors, profiles, run_rules, screens
+from towerpilot.enums import (
+    NAV_STATE_IN_BATTLE, NAV_STATE_OFF, HoldReason,
+)
+from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TapRefused
 from towerpilot.profiles import ProfileStore
 
@@ -29,7 +33,7 @@ _PRESET_NUM_RE = re.compile(r"preset\s*(\d+)", re.IGNORECASE)
 _MAX_STEP_FAILURES = 3
 _MAX_TIER_STEPS = 25
 _CEILING_STALL_THRESHOLD = 2
-_HARD_NAV_HOLDS = frozenset({"nav_verify_failed", "tier_step_failed", "preset_verify_failed", "tier_step_limit"})
+_HARD_NAV_HOLDS = HoldReason.HARD
 
 
 @dataclass
@@ -202,7 +206,7 @@ class MenuNavigator:
 
         self.current_screen: str = "unknown"
         self.resume_pending: bool = False  # the last identified Home showed RESUME (a paused run)
-        self.nav_state: str = "off"
+        self.nav_state: str = NAV_STATE_OFF
         self.hold_reason: str | None = None
         self._last_hold_reason: str | None = None
 
@@ -233,6 +237,20 @@ class MenuNavigator:
         self._last_tournament_open: bool = False
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
+
+    name = "navigator"
+
+    @property
+    def last_tournament_open(self) -> bool:
+        return self._last_tournament_open
+
+    @property
+    def last_hold_reason(self) -> str | None:
+        return self._last_hold_reason
+
+    @property
+    def last_hold_profile(self) -> dict[str, Any] | None:
+        return self._last_hold_profile
 
     def owns_screen(self) -> bool:
         """A tap is scheduled, or one was dispatched and its post-condition has not been verified yet."""
@@ -279,7 +297,7 @@ class MenuNavigator:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
-        self.nav_state = "in battle" if flow_enabled else "off"
+        self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
     def _format_hold_label(
         self,
@@ -289,26 +307,26 @@ class MenuNavigator:
         profile: dict[str, Any] | None = None,
         detected_tier: int | None = None,
     ) -> str:
-        if reason == "auto_continue_off":
+        if reason == HoldReason.AUTO_CONTINUE_OFF:
             return "holding (auto-continue off)"
-        if reason == "goal_completed":
+        if reason == HoldReason.GOAL_COMPLETED:
             return "holding (goal reached)"
         prof = profile if profile is not None else self._last_hold_profile
         if prof is not None:
-            if reason == "max_runs":
+            if reason == HoldReason.MAX_RUNS:
                 prof_max = int(prof.get("max_runs", 0) or 0)
                 if prof_max > 0:
                     done = int((prof.get("runtime") or {}).get("runs_completed", 0) or 0)
                     return f"holding (max runs {done}/{prof_max})"
-            elif reason == "no_start_window":
+            elif reason == HoldReason.NO_START_WINDOW:
                 qw = prof.get("quiet_window") or {}
                 if qw.get("enabled"):
                     return f"holding (quiet {qw.get('from', '')}-{qw.get('until', '')})"
-            elif reason == "outside_window":
+            elif reason == HoldReason.OUTSIDE_WINDOW:
                 win = prof.get("window") or {}
                 if isinstance(win, dict) and win.get("enabled"):
                     return f"holding (window {win.get('from', '')}-{win.get('until', '')})"
-            elif reason == "tier_mismatch":
+            elif reason == HoldReason.TIER_MISMATCH:
                 tier_cfg = prof.get("tier") or {}
                 if tier_cfg.get("mode") == "fixed" and int(tier_cfg.get("value", 0) or 0) > 0:
                     got = f"T{detected_tier}" if detected_tier is not None else "T?"
@@ -367,7 +385,7 @@ class MenuNavigator:
             )
             if self.step_failures >= _MAX_STEP_FAILURES:
                 self._set_hold(
-                    "nav_verify_failed", rules, detected_tier=self.current_tier,
+                    HoldReason.NAV_VERIFY_FAILED, rules, detected_tier=self.current_tier,
                     label_override=f"holding (nav failed 3x on {screen.name})",
                     notify_msg=f"Navigation paused: unexpected screen '{screen.name}' after 3 attempts.",
                 )
@@ -399,7 +417,7 @@ class MenuNavigator:
                     self.step_failures += 1
                     if self.step_failures >= _MAX_STEP_FAILURES:
                         self._set_hold(
-                            "tier_step_failed", rules, detected_tier=new_tier,
+                            HoldReason.TIER_STEP_FAILED, rules, detected_tier=new_tier,
                             label_override="holding (tier step failed 3x)",
                             notify_msg="Navigation paused: tier failed to change after 3 attempts.",
                         )
@@ -418,7 +436,7 @@ class MenuNavigator:
                 self.step_failures += 1
                 if self.step_failures >= _MAX_STEP_FAILURES:
                     self._set_hold(
-                        "preset_verify_failed", rules,
+                        HoldReason.PRESET_VERIFY_FAILED, rules,
                         label_override=f"holding ({preset_kind} preset verify failed 3x)",
                         notify_msg=f"Navigation paused: {preset_kind} preset did not switch to {wanted}.",
                     )
@@ -451,17 +469,15 @@ class MenuNavigator:
         before_tap_fn: Callable[[np.ndarray, screens.Screen, screens.Target], bool] | None = None,
     ) -> tuple[bool, dict[str, Any] | None, screens.Screen | None]:
         """Unified menu tap pipeline: fresh ADB -> foreground -> identify -> validate -> 16px inset -> tap."""
-        if self._ctx.stop_event.is_set():
-            self.pending_action = None
-            return False, None, None
-        try:
-            fresh, input_display = self._ctx.grab_verified_frame()
-        except Exception as exc:
-            return self._fail_tap("capture error", "auto_restart_error", f"Auto-restart capture failed: {exc}", action=reason, error=str(exc))
-
-        fg_ok, fg_why = self._ctx.check_foreground(input_display)
-        if not fg_ok:
-            return self._fail_tap(f"skipped ({fg_why})", "auto_restart_skipped", f"Auto-restart skipped ({reason}): {fg_why}", action=reason, reason=fg_why)
+        got = verified_frame(self._ctx.grab_verified_frame, self._ctx.check_foreground, self._ctx.stop_event)
+        if isinstance(got, FrameRefusal):
+            if got.kind == "stopped":
+                self.pending_action = None
+                return False, None, None
+            if got.kind == "capture_failed":
+                return self._fail_tap("capture error", "auto_restart_error", f"Auto-restart capture failed: {got.detail}", action=reason, error=got.detail)
+            return self._fail_tap(f"skipped ({got.detail})", "auto_restart_skipped", f"Auto-restart skipped ({reason}): {got.detail}", action=reason, reason=got.detail)
+        fresh, input_display = got.frame, got.input_display
 
         try:
             screen = self._identify_screen(fresh, allow_resume=allow_resume, legacy_kind=legacy_kind)
@@ -571,6 +587,8 @@ class MenuNavigator:
         )
         return reason if action == "hold" else None
 
+    legacy_guard = _legacy_guard
+
     def _record_profile_run(self, profile_store: ProfileStore, profile_id: str, record: dict[str, Any]) -> None:
         try:
             res = profile_store.record_run_ended(profile_id, record)
@@ -663,7 +681,7 @@ class MenuNavigator:
                 self.current_tier = tval
             prof = profile_store.get(run_pid)
             if prof is not None and not profiles.tier_matches(prof, tval, ceiling_reached=self.ceiling_tier_reached):
-                self._set_hold("tier_mismatch", rules, profile=prof, detected_tier=tval)
+                self._set_hold(HoldReason.TIER_MISMATCH, rules, profile=prof, detected_tier=tval)
                 return False
             why = self._legacy_guard(
                 rules, profile=prof, detected_tier=tval,
@@ -681,7 +699,7 @@ class MenuNavigator:
                     name = prof["name"] if prof else run_pid
                     msg = None if self._save_fail_notified else f"Could not save {name} as the active profile; run not started. Retrying."
                     self._save_fail_notified = True
-                    self._set_hold("profile_save_failed", rules, label_override="holding (profile save failed)", notify_msg=msg)
+                    self._set_hold(HoldReason.PROFILE_SAVE_FAILED, rules, label_override="holding (profile save failed)", notify_msg=msg)
                     self._ctx.log(f"Saving active profile failed: {exc}", event="profile_save_failed", error=str(exc))
                     return False
                 nonlocal saved_new_active
@@ -835,7 +853,7 @@ class MenuNavigator:
         if not (_flow_any_enabled(flow_cfg) or must_go_home):
             self.pending_action = self.hold_reason = self._last_hold_reason = None
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
-            self.nav_state = "off"
+            self.nav_state = NAV_STATE_OFF
             if now - self.last_scan >= self._ctx.scan_interval_sec:
                 self.last_scan = now
                 try:
@@ -1024,18 +1042,18 @@ class MenuNavigator:
             current_tier=self.current_tier, ceiling_reached=self.ceiling_tier_reached,
         )
         action = goal["action"]
-        if action != "enter_tournament" and self.hold_reason == "tournament_capture_needed":
+        if action != "enter_tournament" and self.hold_reason == HoldReason.TOURNAMENT_CAPTURE_NEEDED:
             self.hold_reason = self._last_hold_reason = None
             self._tournament_notified = False
         if action == "hold":
-            self._set_hold(str(goal.get("reason") or "hold"), rules, detected_tier=self.current_tier)
+            self._set_hold(str(goal.get("reason") or HoldReason.HOLD), rules, detected_tier=self.current_tier)
             return False
 
         target_screen = str(goal.get("target_screen") or "home")
         if screen.name != target_screen:
             path = screens.plan_path(screen.name, target_screen)
             if not path:
-                self._set_hold("nav_no_path", rules, label_override=f"holding (no path {screen.name} -> {target_screen})")
+                self._set_hold(HoldReason.NAV_NO_PATH, rules, label_override=f"holding (no path {screen.name} -> {target_screen})")
                 return False
             edge = path[0]
             if edge.target_name not in screen.targets:
@@ -1052,7 +1070,7 @@ class MenuNavigator:
             wanted, kind_lbl = str(goal["preset"]), ("cards" if action == "select_card_preset" else "modules")
             tname = _preset_target_name(kind_lbl, wanted)
             if tname is None or tname not in screen.targets:
-                self._set_hold("preset_missing", rules, label_override=f"holding ({kind_lbl} {wanted} not visible)")
+                self._set_hold(HoldReason.PRESET_MISSING, rules, label_override=f"holding ({kind_lbl} {wanted} not visible)")
                 return False
             self.nav_state = f"switching {kind_lbl} -> {wanted}"
             ok, _, _ = self._execute_verified_tap(
@@ -1066,7 +1084,7 @@ class MenuNavigator:
         if action == "set_tier":
             if self._tier_steps_taken >= _MAX_TIER_STEPS:
                 self._set_hold(
-                    "tier_step_limit", rules, detected_tier=self.current_tier,
+                    HoldReason.TIER_STEP_LIMIT, rules, detected_tier=self.current_tier,
                     label_override="holding (tier step limit reached)",
                     notify_msg="Navigation paused: reached max 25 tier steps.",
                 )
@@ -1097,7 +1115,7 @@ class MenuNavigator:
                 msg = None if self._tournament_notified else "Tournament is open! Capture a tournament screen to enable auto-entry."
                 self._tournament_notified = True
                 self._set_hold(
-                    "tournament_capture_needed", rules, detected_tier=self.current_tier,
+                    HoldReason.TOURNAMENT_CAPTURE_NEEDED, rules, detected_tier=self.current_tier,
                     label_override="holding (tournament capture needed)", notify_msg=msg,
                 )
                 return False
