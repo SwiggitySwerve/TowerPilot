@@ -246,7 +246,7 @@ def test_next_auto_sec_key_set():
 def test_status_routines_scalar_defaults():
     col, _ = make_collector()
     routines = col.status()["routines"]
-    scalars = {k: v for k, v in routines.items() if k not in ("availability", "catalog")}
+    scalars = {k: v for k, v in routines.items() if k not in ("availability", "catalog", "claim_queue")}
     assert scalars == EXPECTED["status_routines_scalars"]
     assert "availability" in routines
 

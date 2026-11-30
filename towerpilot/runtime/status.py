@@ -40,6 +40,7 @@ class StatusMixin:
                 else:
                     next_auto[task] = None
             st["next_auto_sec"] = next_auto
+            st["last_results"] = self._battle_menu.last_results_snapshot()
             return st
 
     def scan_status(self) -> dict[str, Any]:
@@ -281,6 +282,7 @@ class StatusMixin:
                         for spec in routine_registry.auto_specs()
                     },
                     "availability": availability,
+                    "claim_queue": list(self._claim_queue),
                     "catalog": routine_registry.catalog(),
                 },
                 "battle_menu": self.battle_menu_status(),
