@@ -97,13 +97,31 @@ Frontend libraries are vendored (no CDN, no Node). Versions, SHA-256 hashes and 
 
 ## Adding a routine
 
-1. Add a `RoutineSpec` to the `ROUTINES` tuple in `towerpilot/routines/registry.py` (id, label, config keys, defaults, first-run offset, priority, per-context path). Config defaults and validation, the `app.py` patch allowlist, the collector tables and the `routines.catalog` in `/api/status` are all views of this tuple.
-2. Add a worker module `towerpilot/routines/<name>.py` with a `step_work` function and register it in `WORKERS` in `towerpilot/routines/engine.py`. Importing the engine fails if `WORKERS` and the registry ids disagree.
-3. Add the routine's icon rect to `_TASK_ICON_RECTS` in `towerpilot/routines/geometry.py`.
-4. If the routine has a Home path, write its validator in `towerpilot/screens.py` by hand. Without it the path fails closed and nothing is tapped.
-5. Add the routine to the `EXPECTED` literal in `tests/test_routine_tables_snapshot.py` (typed by hand, never imported from the code under test).
+A P6 dry run (a dummy battle-only routine with an auto toggle) needed 14 files: 5 production and 9 tests or fixtures.
 
-The registry never carries coordinates and never grants a tap capability: every tap still passes the gates in `CLAUDE.md`. The dashboard needs no edit, because the routine rows are rendered from the catalog in `/api/status`.
+Production files:
+
+1. Add a `RoutineSpec` to the `ROUTINES` tuple in `towerpilot/routines/registry.py` (id, label, config keys, defaults, first-run offset, priority, per-context path). For a routine with an auto toggle, also add its id to `AUTO_ORDER` in the same file; the module's order check refuses an auto routine missing from it. Config defaults and validation, the `app.py` patch allowlist, the collector tables and the `routines.catalog` in `/api/status` are all views of these tuples.
+2. Add a worker module `towerpilot/routines/<name>.py` with a `step_work` function.
+3. Import it and add its `WORKERS` entry in `towerpilot/routines/engine.py`. Importing the engine fails if `WORKERS` and the registry ids disagree.
+4. Add the routine's icon rect to `_TASK_ICON_RECTS` in `towerpilot/routines/geometry.py`.
+5. For an auto routine, add its two flat status fields (the auto flag and the interval) to the `Routines` model in `towerpilot/schema/status.py`, because the status model is closed.
+
+Tests and fixtures that pin these by hand and must be updated (9 files):
+
+- `tests/test_routine_tables_snapshot.py` (the `EXPECTED` literal, typed by hand, never imported from the code under test)
+- `tests/test_arch_invariants.py` (worker inventory)
+- `tests/test_api_contract.py`
+- `tests/test_config_models.py`
+- `tests/test_config_contract.py`
+- `tests/test_routine_registry.py`
+- `tests/test_status_contract.py` (catalog length)
+- `tests/fixtures/status.schema.json` (regenerated)
+- `tests/ui/scenarios/base/status.json` (the two scalar keys)
+
+If the routine has a Home path, it also needs hand-written work in `towerpilot/screens.py`: a target finder that re-reads the entry label on the frame, a `validate_target` fence, and the opened screen's header for the post-condition. Without it the path fails closed and nothing is tapped.
+
+`config.py`, `schema/config.py`, `app.py`, the collector and everything under `towerpilot/static/` need no edit. The registry never carries coordinates and never grants a tap capability: every tap still passes the gates in `CLAUDE.md`. The dashboard renders its routine rows from the catalog in `/api/status`, but the UI base scenario and DOM goldens are pinned to the current six rows, so a real new routine row is a look change that needs the user's approval and re-recorded routines goldens.
 
 ## Adding a dashboard panel
 
@@ -122,7 +140,7 @@ python -m pytest -m ui                  # dashboard tests (Playwright)
 
 - The `ui` tests start their own Flask app on an ephemeral port, intercept every `/api` call with synthetic scenarios, and drive Playwright's own bundled Chromium. They never touch the live dashboard, the emulator or ADB, and never close any other browser.
 - Tests use synthetic frames; no game images are stored.
-- DOM goldens live in `tests/ui/golden/`. Regenerate them from the legacy page only, with `TP_UPDATE_GOLDEN=1` (see `tests/ui/test_legacy_dom.py`). Goldens change only together with a look or wording change the user has approved, and the PR states that approval.
+- DOM goldens live in `tests/ui/golden/`. They were recorded from the legacy page and are now the permanent parity reference; `TP_UPDATE_GOLDEN=1` re-records them from the current page (see `tests/ui/test_legacy_dom.py`). They change only together with a look or wording change the user has approved, stated in the PR.
 
 ## Verification
 
