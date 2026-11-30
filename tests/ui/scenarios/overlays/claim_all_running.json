@@ -1,0 +1,30 @@
+{
+  "status": {
+    "battle_menu": {
+      "active": true,
+      "detail": "Claiming Daily Missions (2 of 5)",
+      "phase": "claiming",
+      "task": "daily_quests"
+    },
+    "routines": {
+      "availability": {
+        "daily_quests": {
+          "available": false,
+          "message": "Another routine is running",
+          "reason": "routine_active"
+        },
+        "event_missions": {
+          "available": false,
+          "message": "Another routine is running",
+          "reason": "routine_active"
+        },
+        "guild_rewards": {
+          "available": false,
+          "message": "Another routine is running",
+          "reason": "routine_active"
+        }
+      },
+      "claim_queue": ["guild_rewards", "event_missions"]
+    }
+  }
+}
