@@ -233,7 +233,11 @@ _CLICK_THEN_READ_JS = """async (selector) => {
 
 
 def test_a_running_scan_stays_visible_when_a_stale_idle_account_is_cached(dashboard):
-    _open_with_account_scan(dashboard, "scan_running")
+    dashboard.install("scan_running")
+    dashboard.scenario["account"]["presets"] = ["Preset 1", "Preset 2"]  # the base account lists no presets, so no pill
+    dashboard.scenario["account"]["scan"] = dict(dashboard.scenario["status"]["scan"])
+    dashboard.page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
     page = dashboard.page
     expected = {"cancel": True, "banner": "Scanning Cards · 12/40"}
     for selector in (
@@ -241,6 +245,7 @@ def test_a_running_scan_stays_visible_when_a_stale_idle_account_is_cached(dashbo
         "#loadoutSubTabs button[data-subtab='modules']",
         "#loadoutOwnerFilter button[data-filter='owned']",
         "#loadoutSubTabs button[data-subtab='cards']",
+        "#loadoutPresets .preset-summary-pill",
     ):
         page.evaluate(_STALE_IDLE_JS)  # the cached account document says idle; the status poll says running
         assert page.evaluate(_CLICK_THEN_READ_JS, selector) == expected, selector

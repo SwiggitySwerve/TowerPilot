@@ -5,5 +5,12 @@
       "phase": "queued",
       "queued": true
     }
+  },
+  "account": {
+    "scan": {
+      "detail": "Scan queued: waiting for the next battle boundary",
+      "phase": "queued",
+      "queued": true
+    }
   }
 }

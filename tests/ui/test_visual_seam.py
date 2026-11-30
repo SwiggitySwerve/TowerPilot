@@ -2,7 +2,9 @@
 
 Exception: the panels in visual.LEGACY_DIVERGED ('alerts' and 'routines') are intentionally no longer legacy-identical.
 P7 (user decisions, 2026-11-30) adds the run-state line and controls to the alerts strip and the "Battle History" label
-to the routines card; those two are skipped in the pixel comparison and kept honest by their DOM goldens.
+to the routines card; those two are skipped in the pixel comparison and kept honest by their DOM goldens. Their new
+height would still move every panel below them, so pixel_pair removes both from layout (display: none) on both pages and
+the other ten panels are compared at identical positions.
 """
 from __future__ import annotations
 
@@ -31,6 +33,15 @@ def test_the_helper_reports_a_real_difference(dashboard):
         pair.current.page.evaluate("document.querySelector('header.app-header').style.opacity = '0.5'")
         with pytest.raises(AssertionError, match="pixels differ"):
             pair.assert_same("header.app-header")
+
+
+def test_the_diverged_panels_are_out_of_layout_on_both_pages(dashboard):
+    boxes = "(sel) => { const el = document.querySelector(sel); return el ? el.getClientRects().length : -1; }"
+    with pixel_pair(dashboard, "base") as pair:
+        for page in (pair.current.page, pair.legacy.page):
+            assert page.evaluate(boxes, PANELS["alerts"]) == 0
+            assert page.evaluate(boxes, PANELS["routines"]) == 0
+            assert page.evaluate(boxes, PANELS["master"]) > 0
 
 
 def test_only_alerts_and_routines_are_exempt_from_the_legacy_pixels():
