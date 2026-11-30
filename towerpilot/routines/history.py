@@ -13,6 +13,7 @@ import numpy as np
 
 from towerpilot import detectors, run_rules, storage
 from towerpilot.routines.constants import _MAX_FAILURES, _MAX_SCROLL_PAGES
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _clean_amount
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,7 +237,7 @@ class BattleHistoryStore:
             return {"added": added, "updated": updated, "total": len(data["runs"])}
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     if "HISTORY" not in hdr:
         rt._failures += 1

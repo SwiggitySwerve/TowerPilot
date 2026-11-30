@@ -8,6 +8,7 @@ import numpy as np
 
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
 
@@ -80,7 +81,7 @@ def detect_guild_claimables(
     }
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     if rt._waiting_dismiss and rt.entry == "home":
         # From Home there is no fixed-point dismiss: wait until the Guild screen is identified again
         if screens.identify_rail_overlay(rt._read_header(fresh), rt._read_return_bar(fresh)) != "guild":

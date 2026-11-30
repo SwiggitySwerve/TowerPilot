@@ -9,6 +9,7 @@ import numpy as np
 
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.event import detect_event_claim_button
 from towerpilot.routines.vision import (
     _estimate_token_center_x,
@@ -146,7 +147,7 @@ def detect_daily_missions_claimables(
     }
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     if rt._waiting_dismiss and rt.entry == "home":
         # From Home there is no fixed-point dismiss: wait until Daily Missions is identified again
         if screens.identify_rail_overlay(rt._read_header(fresh), rt._read_return_bar(fresh)) != "daily":
@@ -246,7 +247,7 @@ def _home_daily_claim_labels(fresh: np.ndarray, lines: list[tuple[int, int, str]
 
 
 def _tap_home_daily_claim(
-    rt: Any,
+    rt: WorkerContext,
     fresh: np.ndarray,
     disp: int | None,
     lines: list[tuple[int, int, str]],
