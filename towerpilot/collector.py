@@ -22,7 +22,8 @@ from towerpilot.battle_menu import BattleHistoryStore, BattleMenuRoutine
 from towerpilot.capture import FrameSource
 from towerpilot.input import Tapper
 from towerpilot.loadouts import AccountStore
-from towerpilot.nav import MenuNavigator, VerifiedTapContext
+from towerpilot.enums import NAV_STATE_CONFIRMING_BATTLE, HoldReason
+from towerpilot.nav import MenuNavigator, VerifiedTapContext, _flow_any_enabled as _nav_flow_any_enabled
 from towerpilot.profiles import ProfileStore
 from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import InventoryScanner
@@ -43,7 +44,7 @@ _FLOW_SCAN_INTERVAL_SEC = 3.0
 _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
-_LEGACY_POLICY_HOLDS = frozenset({"finish_and_stop", "max_runs", "no_start_window", "tier_mismatch", "auto_continue_off"})
+_LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
 class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):
@@ -263,14 +264,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
             except Exception:
                 pass
 
-    @staticmethod
-    def _flow_any_enabled(flow_cfg: dict[str, Any]) -> bool:
-        return bool(
-            flow_cfg.get("auto_home")
-            or flow_cfg.get("auto_battle")
-            or flow_cfg.get("auto_retry")
-            or flow_cfg.get("auto_resume")
-        )
+    _flow_any_enabled = staticmethod(_nav_flow_any_enabled)
 
     def _rules_cfg(self) -> dict[str, Any]:
         raw = self._cfg.get("run_rules")
@@ -331,21 +325,19 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
 
             flow_cfg = cfg.get("run_flow", {})
             flow_or_rules_changed = (flow_cfg != old_flow) or (cfg.get("run_rules") != old_rules)
-            is_legacy_hold = self._nav.hold_reason in _LEGACY_POLICY_HOLDS
+            is_legacy_hold = self._nav.hold_reason in HoldReason.POLICY
             is_safety_hold = self._nav.hold_reason is not None and not is_legacy_hold
             if flow_or_rules_changed and not is_safety_hold:
                 self._nav.reset_verification(clear_presets=False, clear_tier=False)
 
             if not self._flow_any_enabled(flow_cfg):
                 if is_legacy_hold:
-                    self._nav.hold_reason = None
-                    self._nav._last_hold_reason = None
+                    self._nav.clear_hold()
                 if not is_safety_hold:
                     self._nav.nav_state = "off"
             elif not self.running:
                 if is_legacy_hold:
-                    self._nav.hold_reason = None
-                    self._nav._last_hold_reason = None
+                    self._nav.clear_hold()
                 if not is_safety_hold:
                     self._nav.nav_state = "stopped"
             elif (flow_cfg.get("auto_battle") or flow_cfg.get("auto_retry")) and not self.battle_live:
@@ -354,12 +346,11 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
                     runs_restarted=self._nav.runs_restarted,
                     rules=self._rules_cfg(),
                     detected_tier=self.current_tier,
-                    check_tier=(self._nav.hold_reason == "tier_mismatch"),
+                    check_tier=(self._nav.hold_reason == HoldReason.TIER_MISMATCH),
                 )
                 if action != "hold":
                     if is_legacy_hold:
-                        self._nav.hold_reason = None
-                        self._nav._last_hold_reason = None
+                        self._nav.clear_hold()
                         self._nav.nav_state = "watching"
                 elif not is_safety_hold:
                     if (
@@ -459,20 +450,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
             return
         self._last_capture_error = None
 
-        if self._setup_tester.active:
-            owned = self._setup_tester.step(frame, now, known_wave=self.current_wave)
-            if not self._setup_tester.active:
-                # Clear stale run-start & wave state so the next run never inherits pre-surrender duration
-                self._run_started_at = None
-                self._run_start_exact = False
-                self.current_wave = None
-                self._reset_live_coins()
-            if owned:
-                return
-
-        if self._battle_menu.active:
-            if self._battle_menu.step(frame, now):
-                return
+        if self._tick_setup_test(frame, now):
+            return
+        if self._tick_routine(frame, now):
+            return
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
         in_battle_hud = self.menu_state in ("closed", "open")
@@ -488,44 +469,12 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
             self.frozen = False
             self._freeze_notified = False
             self._saw_non_battle = True
-            if self._scanner.running:
-                self._scanner.step(frame, now)
+            if self._tick_scanner(frame, now):
                 return
-            if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
-                # nav's GAME STATS -> HOME tap landed on the Home the scan just confirmed (no second read)
-                self._nav.verify_on(self._scanner.started_on, cfg=self._cfg)
-                self._scanner.step(frame, now)
-                return
-            self._nav.current_tier = self.current_tier
-            acted = self._nav.step(
-                frame,
-                now,
-                cfg=self._cfg,
-                profile_store=self._profile_store,
-                on_run_ended_fn=self._record_run_ended,
-                on_battle_started_fn=self._on_battle_started,
-                force_home=self._scanner.queued,
-            )
-            if self._nav.current_tier is not None:
-                self.current_tier = self._nav.current_tier
-            if acted:
+            if self._tick_navigator(frame, now):
                 return
         else:
-            if self._scanner.running:
-                self._scanner.abort_for_battle()
-            flow_cfg = self._cfg.get("run_flow", {})
-            self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
-            self._nav.on_enter_battle(flow_enabled=self._flow_any_enabled(flow_cfg))
-            if self._nav.pending_start_ids:  # the preview HUD alone cannot confirm it
-                self._nav.nav_state = "waiting (confirming BATTLE start)"
-            self._nav.recheck_settled_run(now)  # a fresh verified battle frame means a real new run
-            if not self._nav.settled_run_credited:  # else this HUD is the stale run credited from fresh GAME STATS
-                self._stats_logged_for_run = False
-            if self._run_started_at is None:
-                self._run_started_at = time.time()
-                self._run_start_exact = self._saw_non_battle
-            self._step_wave_watch(frame, now)
-            self._step_hud_meta(frame, now)
+            self._tick_in_battle(frame, now)
 
         # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.
         if not in_battle_hud:
@@ -541,6 +490,69 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
         self._step_ad_gems(frame, now)
         self._step_floating_gems(frame, now)
         self._step_auto_routines(now)
+
+    def _tick_setup_test(self, frame: np.ndarray, now: float) -> bool:
+        """The Setup Test steps first; True when it consumed the tick."""
+        if not self._setup_tester.active:
+            return False
+        owned = self._setup_tester.step(frame, now, known_wave=self.current_wave)
+        if not self._setup_tester.active:
+            # Clear stale run-start & wave state so the next run never inherits pre-surrender duration
+            self._run_started_at = None
+            self._run_start_exact = False
+            self.current_wave = None
+            self._reset_live_coins()
+        return bool(owned)
+
+    def _tick_routine(self, frame: np.ndarray, now: float) -> bool:
+        """An active Battle Menu routine steps next; True when it consumed the tick."""
+        return self._battle_menu.active and bool(self._battle_menu.step(frame, now))
+
+    def _tick_scanner(self, frame: np.ndarray, now: float) -> bool:
+        """Off battle: a running scan steps, a queued one starts on a confirmed Home; True when it consumed the tick."""
+        if self._scanner.running:
+            self._scanner.step(frame, now)
+            return True
+        if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
+            # nav's GAME STATS -> HOME tap landed on the Home the scan just confirmed (no second read)
+            self._nav.verify_on(self._scanner.started_on, cfg=self._cfg)
+            self._scanner.step(frame, now)
+            return True
+        return False
+
+    def _tick_navigator(self, frame: np.ndarray, now: float) -> bool:
+        """Off battle, last owner: the navigator; True when it acted."""
+        self._nav.current_tier = self.current_tier
+        acted = self._nav.step(
+            frame,
+            now,
+            cfg=self._cfg,
+            profile_store=self._profile_store,
+            on_run_ended_fn=self._record_run_ended,
+            on_battle_started_fn=self._on_battle_started,
+            force_home=self._scanner.queued,
+        )
+        if self._nav.current_tier is not None:
+            self.current_tier = self._nav.current_tier
+        return bool(acted)
+
+    def _tick_in_battle(self, frame: np.ndarray, now: float) -> None:
+        """A live battle: no owner may hold the screen; settle the navigator, then watch the wave and HUD."""
+        if self._scanner.running:
+            self._scanner.abort_for_battle()
+        flow_cfg = self._cfg.get("run_flow", {})
+        self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
+        self._nav.on_enter_battle(flow_enabled=self._flow_any_enabled(flow_cfg))
+        if self._nav.pending_start_ids:  # the preview HUD alone cannot confirm it
+            self._nav.nav_state = NAV_STATE_CONFIRMING_BATTLE  # "waiting (confirming BATTLE start)"
+        self._nav.recheck_settled_run(now)  # a fresh verified battle frame means a real new run
+        if not self._nav.settled_run_credited:  # else this HUD is the stale run credited from fresh GAME STATS
+            self._stats_logged_for_run = False
+        if self._run_started_at is None:
+            self._run_started_at = time.time()
+            self._run_start_exact = self._saw_non_battle
+        self._step_wave_watch(frame, now)
+        self._step_hud_meta(frame, now)
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():

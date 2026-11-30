@@ -14,7 +14,7 @@ Built as a clean, zero-bloat foundation.
 - **Optional run continuity (`run_flow`)**: when `auto_home` / `auto_battle` are enabled, OCR-verified taps dismiss the normal `GAME STATS` screen (`RETRY` + `HOME`, rejecting tournaments) and tap `BATTLE` on the main menu to keep farming runs going automatically. Never surrenders or cancels an active run.
 - **Structured event log**: persists trigger events (`harvest_started`, `battle_live`, `ad_gem_spotted`/`collected`/`attempted`, `floating_gem_spotted`/`collected`/`attempted`, `end_stats_home_tapped`, `home_battle_tapped`, skips, errors) to git-ignored `logs/events.jsonl`.
 - **Persistent Windows tray app**: runs windowlessly in the notification area (`towerpilot/tray.py`, supports `--background`), remembers whether harvesting was ON in `config.yaml` across restarts, and sends a tray notification if a live battle is absent for 10+ minutes.
-- **Build-free dashboard** (`towerpilot/static/index.html`, `style.css`, `app.js`): vanilla HTML/CSS/JS served directly by Flask — no Node.js, npm, React, or Vite build step.
+- **Build-free dashboard** (`towerpilot/static/`): Preact, `@preact/signals` and `htm` as vendored ES modules behind an import map, served directly by Flask — no Node.js, npm, bundler, or build step. See Frontend below.
 
 ## Unattended operation
 
@@ -45,24 +45,108 @@ Open `http://127.0.0.1:8620/`. On first launch, `config.yaml` (git-ignored) is c
 
 ## Layout
 
+### Backend
+
 | Path | Role |
 |---|---|
-| `app.py` | Minimal Flask server, MJPEG stream, `/api/status`, `/api/harvest` |
+| `app.py` | Flask factory and routes (MJPEG stream, `/api/status`, `/api/harvest`, routine and profile endpoints); the routine config patch allowlist is derived from the routine registry |
 | `towerpilot/tray.py` | Windowless Windows system-tray launcher hosting `app.create_app()` |
-| `towerpilot/config.py` | Minimal YAML config defaults, validation, legacy seeding, atomic save |
+| `towerpilot/config.py` | `DEFAULT_CONFIG`, deep merge, legacy seeding, load/save; `validate_config` delegates to `towerpilot/schema/config.py` |
 | `towerpilot/adb.py` | Socket-only ADB client (`127.0.0.1:5037`), MuMu display discovery, foreground window check |
 | `towerpilot/capture.py` | Unified `FrameSource` (MuMu native stream + ADB raw screencap fallback) |
 | `towerpilot/mumu_worker.py` | Isolated MuMu renderer DLL helper subprocess |
 | `towerpilot/input.py` | Human-like ADB socket tapper (jitter, press duration, rate cap) |
 | `towerpilot/ocr.py` + `winocr.ps1` | Persistent hidden Windows WinRT OCR reader |
-| `towerpilot/detectors.py` | Zero-template battle HUD guard, Ad Gem OCR detector, Floating Gem vision detector |
-| `towerpilot/collector.py` | Background `GemCollector` loop (OCR/vision vs timer + safety guard) |
-| `towerpilot/static/` | Build-free minimal dark dashboard (`index.html`, `style.css`, `app.js`) |
-| `tests/` | Offline unit and route tests (`python -m pytest`) |
+| `towerpilot/detectors.py`, `towerpilot/screens.py` | Battle HUD guard and vision detectors; off-battle screen identification and tap-target validators |
+| `towerpilot/collector.py` | `GemCollector` facade: `__init__`, start/stop, reconfigure, `step_once`, the run loop; re-exports `ROUTINE_PATHS` |
+| `towerpilot/runtime/tap_gates.py` | Collector tap dispatchers and safety checks (`_dispatch_tap`, `_dispatch_menu_tap`, `_dispatch_menu_swipe`, `_tap_cfg`) |
+| `towerpilot/runtime/harvest.py` | Battle Ad Gem, Floating Gem and Home rail Ad Gem collection |
+| `towerpilot/runtime/routine_scheduler.py` | Routine, scan and Setup Test admission, availability, registry-driven auto schedule |
+| `towerpilot/runtime/run_observer.py` | Wave watch, HUD meta, live coins, run-ended and battle-started bookkeeping |
+| `towerpilot/runtime/status.py` | `status()`, `battle_menu_status()` and flow proxies for `/api/status` |
+| `towerpilot/runtime/memory_stores.py` | In-memory store subclasses |
+| `towerpilot/routines/registry.py` | `RoutineSpec` and the `ROUTINES` tuple: ids, labels, config keys, defaults, priority, per-context path; derived views and the catalog served in `/api/status` |
+| `towerpilot/routines/geometry.py` | Leaf module: every forbidden rect, menu and header geometry, `_TASK_ICON_RECTS`, `_pt_in_rect` |
+| `towerpilot/routines/constants.py`, `towerpilot/routines/vision.py` | Shared limits and delays; pure helpers shared by more than one routine |
+| `towerpilot/routines/engine.py` | `BattleMenuRoutine` core: start/cancel/status/step, open/verify/return, `_safe_tap`, `_home_tap_refusal`, `WORKERS` dispatch |
+| `towerpilot/routines/` `history.py`, `daily.py`, `guild.py`, `event.py`, `cards.py`, `modules.py` | One module per routine: detectors, parsers, store and its `step_work` worker |
+| `towerpilot/battle_menu.py` | Compatibility facade re-exporting the names that tests, collector and app import from `towerpilot/routines/` |
+| `towerpilot/nav.py`, `towerpilot/scanner.py`, `towerpilot/setup_test.py` | Navigator, idle scanner and Setup Test controllers |
+| `towerpilot/owners.py` | `ScreenOwner` protocol and `screen_free()` admission function |
+| `towerpilot/gates.py` | `verified_frame()`: the shared stop check, paired grab and foreground check before a tap |
+| `towerpilot/enums.py` | `StrEnum`s whose values equal the strings used in the status payload |
+| `towerpilot/storage.py` | `atomic_write_text` / `atomic_write_json` shared by the JSON and YAML stores |
+| `towerpilot/schema/` | pydantic models: `config.py` (config validation) and `status.py` (`/api/status` contract, used by tests only) |
+| `towerpilot/profiles.py`, `towerpilot/loadouts.py`, `towerpilot/wiki.py`, `towerpilot/run_rules.py`, `towerpilot/telemetry.py` | Profiles, loadout/account store, wiki cache, run rules, event log |
+
+### Frontend
+
+| Path | Role |
+|---|---|
+| `towerpilot/static/index.html` | Shell: import map, one `data-panel` root per panel, module script |
+| `towerpilot/static/app.js` | Module entry: boots the store and mounts the panels |
+| `towerpilot/static/store.js` | Signals; owns the single 1 s `/api/status` poll and the secondary stores |
+| `towerpilot/static/api.js`, `towerpilot/static/ui.js` | `getJson` / `postJson`; shared components and formatters |
+| `towerpilot/static/panels/` | One file per panel plus `index.js`, the ordered panel list |
+| `towerpilot/static/vendor/` | Vendored Preact, hooks, signals, signals-core and htm, `importmap.json`, licences, `VERSIONS.md` |
+| `towerpilot/static/style.css` | Dashboard styles |
+
+Frontend libraries are vendored (no CDN, no Node). Versions, SHA-256 hashes and the upgrade steps are in `towerpilot/static/vendor/VERSIONS.md`.
+
+`pydantic` (v2) is a runtime dependency (`requirements.txt`): the config models and the routine registry use it.
+
+## Adding a routine
+
+A P6 dry run (a dummy battle-only routine with an auto toggle) needed 14 files: 5 production and 9 tests or fixtures.
+
+Production files:
+
+1. Add a `RoutineSpec` to the `ROUTINES` tuple in `towerpilot/routines/registry.py` (id, label, config keys, defaults, first-run offset, priority, per-context path). For a routine with an auto toggle, also add its id to `AUTO_ORDER` in the same file; the module's order check refuses an auto routine missing from it. Config defaults and validation, the `app.py` patch allowlist, the collector tables and the `routines.catalog` in `/api/status` are all views of these tuples.
+2. Add a worker module `towerpilot/routines/<name>.py` with a `step_work` function.
+3. Import it and add its `WORKERS` entry in `towerpilot/routines/engine.py`. Importing the engine fails if `WORKERS` and the registry ids disagree.
+4. Add the routine's icon rect to `_TASK_ICON_RECTS` in `towerpilot/routines/geometry.py`.
+5. For an auto routine, add its two flat status fields (the auto flag and the interval) to the `Routines` model in `towerpilot/schema/status.py`, because the status model is closed.
+
+Tests and fixtures that pin these by hand and must be updated (9 files):
+
+- `tests/test_routine_tables_snapshot.py` (the `EXPECTED` literal, typed by hand, never imported from the code under test)
+- `tests/test_arch_invariants.py` (worker inventory)
+- `tests/test_api_contract.py`
+- `tests/test_config_models.py`
+- `tests/test_config_contract.py`
+- `tests/test_routine_registry.py`
+- `tests/test_status_contract.py` (catalog length)
+- `tests/fixtures/status.schema.json` (regenerated)
+- `tests/ui/scenarios/base/status.json` (the two scalar keys)
+
+If the routine has a Home path, it also needs hand-written work in `towerpilot/screens.py`: a target finder that re-reads the entry label on the frame, a `validate_target` fence, and the opened screen's header for the post-condition. Without it the path fails closed and nothing is tapped.
+
+`config.py`, `schema/config.py`, `app.py`, the collector and everything under `towerpilot/static/` need no edit. The registry never carries coordinates and never grants a tap capability: every tap still passes the gates in `CLAUDE.md`. The dashboard renders its routine rows from the catalog in `/api/status`, but the UI base scenario and DOM goldens are pinned to the current six rows, so a real new routine row is a look change that needs the user's approval and re-recorded routines goldens.
+
+## Adding a dashboard panel
+
+1. Add one file `towerpilot/static/panels/<name>.js`. Emit the existing ids and class names so `style.css` stays unchanged.
+2. Import it and add an entry to the list in `towerpilot/static/panels/index.js`.
+3. Add a `data-panel="<name>"` root to `towerpilot/static/index.html`.
+4. Add a Playwright test `tests/ui/test_panel_<name>.py` (see the existing panel tests).
+
+## Tests
+
+```powershell
+python -m pytest -m "not ui"            # offline unit and route tests
+python -m playwright install chromium   # once, for the ui tests
+python -m pytest -m ui                  # dashboard tests (Playwright)
+```
+
+- The `ui` tests start their own Flask app on an ephemeral port, intercept every `/api` call with synthetic scenarios, and drive Playwright's own bundled Chromium. They never touch the live dashboard, the emulator or ADB, and never close any other browser.
+- Tests use synthetic frames; no game images are stored.
+- DOM goldens live in `tests/ui/golden/`. They were recorded from the legacy page and are now the permanent parity reference; `TP_UPDATE_GOLDEN=1` re-records them from the current page (see `tests/ui/test_legacy_dom.py`). They change only together with a look or wording change the user has approved, stated in the PR.
 
 ## Verification
 
 ```powershell
-.\.venv\Scripts\python.exe -m py_compile app.py towerpilot\*.py
-.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m py_compile app.py
+Get-ChildItem towerpilot -Recurse -Filter *.py | ForEach-Object { .\.venv\Scripts\python.exe -m py_compile $_.FullName }
+.\.venv\Scripts\python.exe -m pytest -m "not ui"
+.\.venv\Scripts\python.exe -m pytest -m ui   # when the dashboard changes
 ```

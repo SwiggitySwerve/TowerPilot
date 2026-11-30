@@ -14,6 +14,8 @@ from typing import Any, Callable
 import numpy as np
 
 from towerpilot import detectors, loadouts, ocr, screens
+from towerpilot.enums import RoutineEntry, RoutinePhase
+from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines import registry
 from towerpilot.routines import cards, daily, event, guild, history, modules
@@ -114,8 +116,8 @@ class BattleMenuRoutine:
         self._lock = threading.RLock()
         self.active: bool = False
         self.task: str | None = None
-        self.entry: str = "battle"
-        self.phase: str = "idle"
+        self.entry: str = RoutineEntry.BATTLE
+        self.phase: str = RoutinePhase.IDLE
         self.detail: str = ""
         self.error: str | None = None
         self.last_result: dict[str, Any] | None = None
@@ -172,14 +174,14 @@ class BattleMenuRoutine:
                 "last_completed_at": dict(self.last_completed_at),
             }
 
-    def start(self, task: str, *, battle_live: bool, trigger: str = "manual", entry: str = "battle") -> dict[str, Any]:
+    def start(self, task: str, *, battle_live: bool, trigger: str = "manual", entry: str = RoutineEntry.BATTLE) -> dict[str, Any]:
         """`entry="battle"`: open via the live battle side menu. `entry="home"`: open via the Home rail."""
         if task not in VALID_TASKS:
             raise ValueError(f"task must be one of {VALID_TASKS}")
-        if entry == "home":
+        if entry == RoutineEntry.HOME:
             if task not in HOME_ENTRY_TASKS:
                 raise ValueError(f"{_TASK_LABELS[task]} has no Home entry")
-        elif entry != "battle":
+        elif entry != RoutineEntry.BATTLE:
             raise ValueError("entry must be 'battle' or 'home'")
         elif not battle_live:
             raise RuntimeError("Battle Menu routines require a live battle on screen")
@@ -189,11 +191,11 @@ class BattleMenuRoutine:
             self.active = True
             self.task = task
             self.entry = entry
-            if entry == "home":
-                self.phase = "open_home_target"
+            if entry == RoutineEntry.HOME:
+                self.phase = RoutinePhase.OPEN_HOME_TARGET
                 self.detail = f"Opening {_TASK_LABELS[task]} from Home"
             else:
-                self.phase = "open_menu"
+                self.phase = RoutinePhase.OPEN_MENU
                 self.detail = f"Opening Battle Menu for {_TASK_LABELS[task]}"
             self.error = None
             self._next_step_at = 0.0
@@ -211,7 +213,7 @@ class BattleMenuRoutine:
             self._abort_reason_after_return = None
             self._reset_module_cursor()
             self._reset_event_cursor()
-            where = ", from Home" if entry == "home" else ""
+            where = ", from Home" if entry == RoutineEntry.HOME else ""
             self._log(
                 f"Battle Menu routine started: {_TASK_LABELS[task]} ({trigger}{where})",
                 event="battle_menu_started",
@@ -230,7 +232,8 @@ class BattleMenuRoutine:
                 return self.status()
             if (
                 not hard
-                and self.phase in ("work", "return_to_game", "close_menu", "verify_home_target")
+                and self.phase
+                in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME, RoutinePhase.CLOSE_MENU, RoutinePhase.VERIFY_HOME_TARGET)
                 and not self._stop_event.is_set()
             ):
                 self._cancelling = True
@@ -239,17 +242,17 @@ class BattleMenuRoutine:
                 self._return_attempts = 0
                 if not (
                     self.task == "modules"
-                    and self.phase == "work"
+                    and self.phase == RoutinePhase.WORK
                     and self._mod_substate in ("read_slot_detail", "verify_slot_closed", "read_inv_detail", "verify_inv_closed")
                 ):
-                    self.phase = "return_to_game"
+                    self.phase = RoutinePhase.RETURN_TO_GAME
                 self.detail = "Cancelling — returning cleanly to battle"
                 self._next_step_at = 0.0
                 self._log(f"Battle Menu routine cancelling ({task})", event="battle_menu_cancelled", task=task)
                 return self.status()
             self.active = False
             self.task = None
-            self.phase = "idle"
+            self.phase = RoutinePhase.IDLE
             self.detail = ""
             self.error = None
             self._cancelling = False
@@ -283,26 +286,23 @@ class BattleMenuRoutine:
         return (texts[0] if texts else "").upper()
 
     def _verified_grab_and_fg(self) -> tuple[np.ndarray, int | None] | None:
-        if self._stop_event.is_set():
-            self.cancel(hard=True)
+        result = verified_frame(self._grab, self._check_fg, self._stop_event)
+        if isinstance(result, FrameRefusal):
+            if result.kind == "stopped":
+                self.cancel(hard=True)
+            elif result.kind == "capture_failed":
+                self._failures += 1
+                if self._failures >= _MAX_FAILURES:
+                    self._abort(f"capture failed: {result.error}")
+            else:
+                self._abort(f"foreground blocked: {result.detail}")
             return None
-        try:
-            fresh, disp = self._grab()
-        except Exception as exc:
-            self._failures += 1
-            if self._failures >= _MAX_FAILURES:
-                self._abort(f"capture failed: {exc}")
-            return None
-        ok, why = self._check_fg(disp)
-        if not ok:
-            self._abort(f"foreground blocked: {why}")
-            return None
-        return fresh, disp
+        return result.frame, result.input_display
 
     def _abort(self, reason: str) -> bool:
         task = self.task
         self.active = False
-        self.phase = "aborted"
+        self.phase = RoutinePhase.ABORTED
         self.detail = reason
         self.error = reason
         self._cancelling = False
@@ -322,7 +322,7 @@ class BattleMenuRoutine:
         self._waiting_dismiss = False
         self._pending_claim = None
         self._return_attempts = 0
-        self.phase = "return_to_game"
+        self.phase = RoutinePhase.RETURN_TO_GAME
         self.detail = f"Returning to battle ({reason})"
         return True
 
@@ -331,7 +331,7 @@ class BattleMenuRoutine:
         if self._cancelling:
             self.active = False
             self.task = None
-            self.phase = "idle"
+            self.phase = RoutinePhase.IDLE
             self.detail = ""
             self.error = None
             self._cancelling = False
@@ -339,7 +339,7 @@ class BattleMenuRoutine:
         if self._abort_reason_after_return:
             return self._abort(self._abort_reason_after_return)
         self.active = False
-        self.phase = "done"
+        self.phase = RoutinePhase.DONE
         self.detail = summary
         self.error = None
         self.last_result = {"task": task, "summary": summary, **result}
@@ -385,6 +385,7 @@ class BattleMenuRoutine:
                 else:
                     self._abort(f"refused tap inside forbidden zone ({reason})")
                 return None
+        # literal on purpose: this gate's body stays identical to the pre-split battle_menu._safe_tap
         if self.entry == "home":
             why = self._home_tap_refusal(pt, frame, target)
             if why is not None:
@@ -425,7 +426,7 @@ class BattleMenuRoutine:
 
     def _tap_point(self, rect: tuple[int, int, int, int], battle_inset: int) -> tuple[int, int] | None:
         """Battle taps sample as before; Home-entry taps keep the inset plus drift (and capped jitter) or get no point."""
-        if self.entry == "home":
+        if self.entry == RoutineEntry.HOME:
             fit = _home_tap_fit(rect)
             return None if fit is None else detectors.sample_strict_interior_point(rect, margin_px=fit[0])
         return detectors.sample_interior_point(rect, inset_px=battle_inset)
@@ -503,14 +504,14 @@ class BattleMenuRoutine:
             if now < self._next_step_at:
                 return True
 
-            if self.phase == "open_menu":
+            if self.phase == RoutinePhase.OPEN_MENU:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
                 if mstate == "open":
-                    self.phase = "open_target"
+                    self.phase = RoutinePhase.OPEN_TARGET
                     self.detail = f"Opening {_TASK_LABELS[self.task]}"
                     self._failures = 0
                     self._next_step_at = now + 0.3
@@ -520,7 +521,7 @@ class BattleMenuRoutine:
                     pt = detectors.sample_interior_point(rect, inset_px=12)
                     res = self._safe_tap(pt, fresh, reason="battle_menu:open", input_display=disp, allow_close_toggle=True)
                     if res is not None:
-                        self.phase = "open_target"
+                        self.phase = RoutinePhase.OPEN_TARGET
                         self.detail = f"Opening {_TASK_LABELS[self.task]}"
                         self._failures = 0
                         self._next_step_at = now + self._step_delay_sec
@@ -531,14 +532,14 @@ class BattleMenuRoutine:
                 self._next_step_at = now + self._step_delay_sec
                 return True
 
-            if self.phase == "open_target":
+            if self.phase == RoutinePhase.OPEN_TARGET:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
                 if mstate == "closed":
-                    self.phase = "open_menu"
+                    self.phase = RoutinePhase.OPEN_MENU
                     self._next_step_at = now + 0.4
                     return True
                 if mstate != "open":
@@ -548,28 +549,28 @@ class BattleMenuRoutine:
                 pt = detectors.sample_interior_point(scaled_icon, inset_px=12)
                 res = self._safe_tap(pt, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp)
                 if res is not None:
-                    self.phase = "work"
+                    self.phase = RoutinePhase.WORK
                     self.detail = f"Reading {_TASK_LABELS[self.task]}"
                     self._failures = 0
                     self._next_step_at = now + self._step_delay_sec
                 return self.active
 
-            if self.phase == "open_home_target":
+            if self.phase == RoutinePhase.OPEN_HOME_TARGET:
                 return self._step_open_home_target(now)
 
-            if self.phase == "verify_home_target":
+            if self.phase == RoutinePhase.VERIFY_HOME_TARGET:
                 return self._step_verify_home_target(now)
 
-            if self.phase == "work":
+            if self.phase == RoutinePhase.WORK:
                 return self._step_work(now)
 
-            if self.phase == "return_to_game":
+            if self.phase == RoutinePhase.RETURN_TO_GAME:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
-                if self.entry == "home":
+                if self.entry == RoutineEntry.HOME:
                     # Success only on a confirmed Home; a battle HUD here was not this routine's doing
                     if mstate in ("closed", "open"):
                         return self._abort("battle HUD on screen before Home was confirmed")
@@ -585,7 +586,7 @@ class BattleMenuRoutine:
                 if mstate == "closed":
                     return self._complete_current_task()
                 if mstate == "open":
-                    self.phase = "close_menu"
+                    self.phase = RoutinePhase.CLOSE_MENU
                     self._failures = 0
                     self._next_step_at = now + 0.3
                     return True
@@ -599,7 +600,7 @@ class BattleMenuRoutine:
                     self._next_step_at = now + self._step_delay_sec
                 return True
 
-            if self.phase == "close_menu":
+            if self.phase == RoutinePhase.CLOSE_MENU:
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
@@ -617,7 +618,7 @@ class BattleMenuRoutine:
                     self._next_step_at = now + 0.8
                     return self.active
                 # Unexpected overlay popped back -> bounded verified return
-                self.phase = "return_to_game"
+                self.phase = RoutinePhase.RETURN_TO_GAME
                 self._next_step_at = now + 0.5
                 return True
 
@@ -662,7 +663,7 @@ class BattleMenuRoutine:
             if not self.active:
                 return False
             if res is not None:
-                self.phase = "verify_home_target"
+                self.phase = RoutinePhase.VERIFY_HOME_TARGET
                 self.detail = f"Opening {_TASK_LABELS[task]} from Home"
                 self._failures = 0
                 self._next_step_at = now + self._step_delay_sec
@@ -686,7 +687,7 @@ class BattleMenuRoutine:
         hdr = self._read_header(fresh)
         bar = self._read_return_bar(fresh)
         if screens.identify_rail_overlay(hdr, bar) == rail_entry:
-            self.phase = "work"
+            self.phase = RoutinePhase.WORK
             self.detail = f"Reading {_TASK_LABELS[task]}"
             self._failures = 0
             return True
@@ -802,7 +803,7 @@ class BattleMenuRoutine:
         if worker is not None:
             return worker(self, fresh, disp, now)
 
-        self.phase = "return_to_game"
+        self.phase = RoutinePhase.RETURN_TO_GAME
         return True
 
     def owns_screen(self) -> bool:

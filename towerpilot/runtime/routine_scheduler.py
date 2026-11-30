@@ -4,12 +4,13 @@ Moved verbatim from towerpilot/collector.py; every method keeps `self` and its a
 """
 from __future__ import annotations
 
+import dataclasses
 import time
 from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, screens
+from towerpilot import detectors, owners, screens
 from towerpilot.battle_menu import HOME_ENTRY_TASKS
 from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import validate_scope as validate_scan_scope
@@ -35,6 +36,21 @@ _ROUTINE_REFUSALS: dict[str, str] = {
 class RoutineSchedulerMixin:
     """Routine, scan and Setup Test admission, availability and the auto schedule."""
 
+    def _owner_snapshot(self, *, battle_live: bool | None = None) -> owners.OwnerSnapshot:
+        """Who holds the screen and the facts every admission path reads; `battle_live` overrides the tick's own flag."""
+        return owners.OwnerSnapshot(
+            running=self.running,
+            setup_test_active=self._setup_tester.owns_screen(),
+            routine_active=self._battle_menu.owns_screen(),
+            scan_running=self._scanner.owns_screen(),
+            scan_queued=self._scanner.queued,
+            nav_owns_screen=self._nav.owns_screen(),
+            home_ad_pending=self._home_ad_due_at is not None or self._home_ad_verify_at is not None,
+            battle_live=self.battle_live if battle_live is None else battle_live,
+            tournament=self._battle_is_tournament,
+            ad_pending=self.ad_pending_due_at is not None,
+        )
+
     def cancel_battle_menu(self) -> dict[str, Any]:
         with self._lock:
             return self._attach_history_meta(self._battle_menu.cancel())
@@ -59,19 +75,20 @@ class RoutineSchedulerMixin:
             raise ValueError(f"task must be one of {tuple(ROUTINE_PATHS)}")
         context = "battle" if on_battle_hud else "off_battle"
         via = paths.get("battle") if context == "battle" else paths.get("home")
-        reason: str | None = None
-        if not self.running:
-            reason = "harvesting_off"
-        elif self._setup_tester.active:
-            reason = "setup_test_active"
-        elif self._battle_menu.active:
-            reason = "routine_active"
-        elif self._scanner.running:
-            reason = "scan_running"
-        elif via is None:
-            reason = "battle_only"
-        elif via == "home_menu" and on_home is not None and not on_home():
-            reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
+        refusal = owners.screen_free(self._owner_snapshot(), "manual_routine")
+        # Spelled out so every owner refusal stays a literal key of _ROUTINE_REFUSALS (tests/test_enums.py reads these)
+        reason = (
+            "harvesting_off" if refusal == "harvesting_off"
+            else "setup_test_active" if refusal == "setup_test_active"
+            else "routine_active" if refusal == "routine_active"
+            else "scan_running" if refusal == "scan_running"
+            else refusal  # a reason without a branch here still refuses
+        )
+        if reason is None:
+            if via is None:
+                reason = "battle_only"
+            elif via == "home_menu" and on_home is not None and not on_home():
+                reason = "not_home"  # off-battle is not proof of Home (GAME STATS, popups, Cards/Modules)
         message = None
         if reason is not None:
             message = _ROUTINE_REFUSALS[reason].format(label=routine_registry.by_id(task).refusal_label)
@@ -156,8 +173,14 @@ class RoutineSchedulerMixin:
     ) -> dict[str, Any]:
         """`allow_paused_run`: the user opted in to scanning while Home shows RESUME (run left via Go Home)."""
         with self._lock:
-            if require_running and not self.running:
+            snap = self._owner_snapshot()
+            if not require_running:
+                snap = dataclasses.replace(snap, running=True)
+            refusal = owners.screen_free(snap, "scan")
+            if refusal == "harvesting_off":
                 raise RuntimeError("Turn Gem Harvesting ON before starting an inventory scan")
+            if refusal is not None:
+                raise RuntimeError(f"Cannot start an inventory scan now ({refusal})")
             validate_scan_scope(scope)
             frame = self._fresh_frame()
             if frame is not None and detectors.menu_toggle_visible(frame):
@@ -197,12 +220,21 @@ class RoutineSchedulerMixin:
             if action not in ("start", "surrender"):
                 raise ValueError("action must be 'start', 'surrender', or 'cancel'")
             # Validate max_wave & profile_id BEFORE mutating any profile or state
-            self._setup_tester._validate_max_wave(max_wave)
-            if require_running and not self.running:
+            self._setup_tester.validate_max_wave(max_wave)
+            snap = self._owner_snapshot()
+            if not require_running:
+                snap = dataclasses.replace(snap, running=True)
+            refusal = owners.screen_free(snap, "setup_test")
+            if refusal == "harvesting_off":
                 raise RuntimeError("Turn Gem Harvesting ON before running a setup test")
-            if self._battle_menu.active:
+            if refusal == "routine_active":
                 raise RuntimeError("Cannot start a setup test while a Battle Menu routine is active")
             battle_live = self._effective_battle_live()
+            # Decide again on the effective battle state the Setup Test itself will use
+            refusal = owners.screen_free(dataclasses.replace(snap, battle_live=battle_live), "setup_test")
+            # a "tournament" refusal is raised by the Setup Test itself, with its own wave guard
+            if refusal not in (None, "tournament"):
+                raise RuntimeError(f"Cannot start a setup test now ({refusal})")
             if action == "surrender":
                 return self._setup_tester.start_surrender(
                     battle_live=battle_live,
@@ -240,17 +272,7 @@ class RoutineSchedulerMixin:
 
     def _step_home_auto_routines(self, frame: np.ndarray, now: float) -> None:
         """Auto Event / Guild claims while the player sits idle on a confirmed Home and nothing else owns the screen."""
-        if (
-            not self.running
-            or self._battle_menu.active
-            or self._setup_tester.active
-            or self._scanner.running
-            or self._scanner.queued
-            or self._nav.owns_screen()
-            or self._home_ad_due_at is not None
-            or self._home_ad_verify_at is not None
-            or now < self._home_auto_check_at
-        ):
+        if owners.screen_free(self._owner_snapshot(), "auto_routine_home") is not None or now < self._home_auto_check_at:
             return
 
         def on_home() -> bool:
@@ -261,15 +283,7 @@ class RoutineSchedulerMixin:
 
     def _step_auto_routines(self, now: float) -> None:
         """Periodically trigger auto-enabled Battle Menu routines when battle is live and calm."""
-        if (
-            not self.running
-            or not self.battle_live
-            or self._battle_is_tournament
-            or self.ad_pending_due_at is not None
-            or self._battle_menu.active
-            or self._setup_tester.active
-            or self._scanner.running
-        ):
+        if owners.screen_free(self._owner_snapshot(), "auto_routine_battle") is not None:
             return
         self._start_due_auto_routine(now, entry="battle")
 

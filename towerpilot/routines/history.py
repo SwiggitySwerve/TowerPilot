@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -13,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from towerpilot import detectors, run_rules
+from towerpilot import detectors, run_rules, storage
 from towerpilot.routines.constants import _MAX_FAILURES, _MAX_SCROLL_PAGES
 from towerpilot.routines.vision import _clean_amount
 
@@ -185,19 +183,7 @@ class BattleHistoryStore:
         }
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(data, indent=2, sort_keys=False)
-        fd, tmp = tempfile.mkstemp(prefix=".history_", suffix=".tmp", dir=str(self._path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(payload)
-            os.replace(tmp, self._path)
-        except BaseException:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            raise
+        storage.atomic_write_json(self._path, data, prefix=".history_", indent=2, sort_keys=False)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
