@@ -1,0 +1,9 @@
+{
+  "imports": {
+    "preact": "/static/vendor/preact.js",
+    "preact/hooks": "/static/vendor/preact-hooks.js",
+    "@preact/signals-core": "/static/vendor/signals-core.js",
+    "@preact/signals": "/static/vendor/signals.js",
+    "htm": "/static/vendor/htm.js"
+  }
+}

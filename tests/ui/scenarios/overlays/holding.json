@@ -21,9 +21,9 @@
       "status": "Holding: tier mismatch (T9, expected T10)"
     },
     "run_outlook": {
-      "code": "hold",
-      "route": "hold",
-      "text": "HOLD at Home",
+      "code": "next_hold",
+      "route": "none",
+      "text": "No new battle after this run: next run holds (finish_and_stop)",
       "will_start": false
     },
     "run_rules": {

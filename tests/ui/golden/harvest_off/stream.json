@@ -4,7 +4,9 @@
   },
   "children": [
     {
-      "attrs": {},
+      "attrs": {
+        "style": "aspect-ratio: 1080 / 2560;"
+      },
       "children": [
         {
           "attrs": {
