@@ -529,11 +529,39 @@ def test_apply_scan_state_updates_the_scan_signal(running):
     assert page.evaluate("window.__store.scan.value.running") is False
 
 
-def test_redeliver_account_scan_puts_the_account_scan_back(running):
+def test_opening_loadout_keeps_the_live_scan_over_a_cached_idle_account_scan(running):
     page = running.page
-    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'from-account' } }; }")
+    # the Loadout panel's tab and sub-tab effects are what replayed the cached scan, so mount the real panel
+    page.evaluate("() => import('/static/panels/loadout.js').then((m) => m.mount(document.getElementById('root')))")
+    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'idle' } }; }")
     running.serve(scan__running=True, scan__phase="cards")
     running.tick()
+    assert page.evaluate("window.__store.scan.value.running") is True
+    # one evaluate: the tab's /api/account refetch cannot land in between
+    after = page.evaluate("""() => {
+      window.__store.selectSidebarTab('loadout');
+      window.__store.selectLoadoutSubtab('modules');
+      return window.__store.scan.value;
+    }""")
+    assert after['running'] is True and after['phase'] == "cards"
+
+
+def test_the_first_account_response_after_a_status_is_applied_to_the_scan(harness):
+    page = harness.page  # polling not started: no account has been seen yet
+    page.evaluate("(s) => { window.__store.status.value = s; }", harness.serve(scan__running=True, scan__phase="cards"))
     assert page.evaluate("window.__store.scan.value.phase") == "cards"
-    page.evaluate("window.__store.redeliverAccountScan()")
+    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'from-account' } }; }")
     assert page.evaluate("window.__store.scan.value.phase") == "from-account"
+
+
+def test_a_refetched_account_response_replaces_the_scan(running):
+    page = running.page
+    running.serve(scan__running=True, scan__phase="cards")
+    running.tick()
+    page.evaluate("() => { window.__store.account.value = { scan: { running: false, phase: 'refetched' } }; }")
+    assert page.evaluate("window.__store.scan.value.phase") == "refetched"
+    assert page.evaluate("window.__store.scan.value.running") is False
+
+
+def test_the_account_scan_redelivery_export_is_gone(running):
+    assert running.page.evaluate("typeof window.__store.redeliverAccountScan") == "undefined"

@@ -22,32 +22,18 @@ export const wikiOpen = signal(false);
 export const profileDrawer = signal(null); // profile id, "new" or null
 export const scanRequestBusy = signal(false); // an inventory sync request is being sent (routines + loadout panels)
 
-// The last delivered inventory scan state (legacy lastScanState): whichever of the status feed and the account document
-// delivered a scan object last wins, so a poll and a fresh account fetch overwrite each other.
+// The last delivered inventory scan state: whichever of the status feed and a new account response delivered a scan
+// object last wins. Exactly two writers, each applying whatever arrives; nothing replays a cached copy.
 export const scan = signal(null);
 
 effect(() => {
   const s = status.value;
   if (s && s.scan && typeof s.scan === "object") scan.value = s.scan;
 });
-// The boot fetch of the account races the first status; it must not replace a scan the status already delivered
-// (the legacy panels showed the status's scan until a later account refetch or redelivery).
-let firstAccountSeen = false;
 effect(() => {
   const a = account.value;
-  if (!a) return;
-  const first = !firstAccountSeen;
-  firstAccountSeen = true;
-  if (first && scan.peek()) return;
-  if (a.scan && typeof a.scan === "object") scan.value = a.scan;
-});
-
-// Legacy renderAccount re-delivered the account's scan state on every re-render of the catalog, which put it back over
-// the status feed's until the next poll.
-export function redeliverAccountScan() {
-  const a = account.peek();
   if (a && a.scan && typeof a.scan === "object") scan.value = a.scan;
-}
+});
 
 const POLL_MS = 1000;
 const METRICS_STALE_MS = 10000;
