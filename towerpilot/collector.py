@@ -45,6 +45,7 @@ _FLOW_SCAN_INTERVAL_SEC = 3.0
 _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
+_FRAME_MAX_AGE_SEC = 1.2  # a tick may reuse a cached frame this old
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
@@ -451,7 +452,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         """Execute one observation + decision pass (directly unit-testable)."""
         now = time.monotonic()
         try:
-            frame, _backend = self._frames.latest_or_grab(max_age_sec=1.2)
+            frame, _backend = self._frames.latest_or_grab(max_age_sec=_FRAME_MAX_AGE_SEC)
         except Exception as exc:
             self.battle_live = False
             msg = str(exc)
@@ -570,7 +571,11 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         if self._run_started_at is None:
             self._run_started_at = time.time()
             self._run_start_exact = self._saw_non_battle
-        if not (stale_preview or self._nav.settled_run_credited):
+        if stale_preview and not self._nav.settled_run_credited:
+            # Cleared this tick: later ticks may still reuse the cached stale preview, so the next wave scan waits
+            # until that frame has aged out of the cache.
+            self._wave_last_scan = now + max(0.0, _FRAME_MAX_AGE_SEC - self._wave_scan_interval_sec)
+        elif not (stale_preview or self._nav.settled_run_credited):
             self._step_wave_watch(frame, now)
         self._step_hud_meta(frame, now)
 

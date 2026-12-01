@@ -411,9 +411,14 @@ def _parse_labelled_wave(raw: str, *, allow_amount: bool) -> int | None:
 
     A numeric token after it ('Wave 5 758', 'Wave 5 758T', 'Wave 64 .34T') is a split or garbled wave and fails
     closed. With `allow_amount`, a well-formed decimal panel amount after it ('Wave 7951 31.47S') is tolerated; the
-    fail-closed surrender guard never allows it, since 'Wave 5 758.31T' could be a split 5758.
+    fail-closed surrender guard never allows it, since 'Wave 5 758.31T' could be a split 5758. The text must hold
+    exactly one WAVE word and the label must parse right there: a second, cleaner label never stands in for a
+    malformed first one ('Wave 5758___31.47S Wave 64').
     """
-    m_wave = _WAVE_LABEL_RE.search(raw)
+    words = list(_WAVE_WORD_RE.finditer(raw))
+    if len(words) != 1:
+        return None
+    m_wave = _WAVE_LABEL_RE.match(raw, words[0].start())
     if not m_wave:
         return None
     nxt = m_wave.group(2)

@@ -135,6 +135,9 @@ def test_read_wave_rejects_a_wave_number_split_by_an_amount():
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___ 31.47S", "Tier 10 Wave 64"]) is None
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___31.47S", "Tier 10 Wave 64"]) is None
     assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___31.47S", ""]) is None
+    # One crop, two labels: the cleaner second label never stands in for a malformed first one
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___31.47S Wave 64", ""]) is None
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___31.47S Wave 64", ""]) is None
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758", "Tier 10 Wave 64"]) is None
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 64", "Tier 10 Wave 64"]) == 64
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["", "Tier 10 Wave 64"]) == 64
@@ -180,7 +183,13 @@ def test_wave_watch_skips_the_stale_preview_of_a_credited_run(tmp_path: Path, mo
     collector._tick_in_battle(frames.frame, 200.0)
     assert collector.current_wave is None
 
-    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # next tick: a frame of the new run
+    # The next ticks may reuse the same cached preview (up to the frame cache age): still no wave from it
+    monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: None)
+    for t in (200.5, 201.0, 201.2):
+        collector._tick_in_battle(frames.frame, t)
+    assert collector.current_wave is None
+
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # a frame of the new run
     collector._tick_in_battle(frames.frame, 300.0)
     assert collector.current_wave == 3
 
