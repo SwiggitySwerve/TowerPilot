@@ -562,19 +562,41 @@ def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkey
         assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
-def test_repeated_runs_do_not_misplace_a_pending_miss(tmp_path: Path, monkeypatch):
-    # Runs 11-16 repeat runs 0-5 (same day, wave and coins). Aligning on those copies reads the 1,170 px scroll up as
-    # +975 px, so the card that reads whole on the next page would never clear its miss.
+def _pages_with_unplaceable_miss(case: str) -> list:
+    """Reads where a repeated run (same day, wave and coins) makes the scroll uncertain while a bottom miss is pending."""
     base = [(f"11/{10 + i}/2026", 100 + i, "1.00B") for i in range(11)]
-    rows = base + base[:6]
-    first = _without_coins(_history_rows(rows[:11]), 110)  # its bottom card (wave 110) did not read
-    second = _history_rows(rows[6:17])  # six rows on: wave 110 reads whole at y 1110
-    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, second, second, second])
+    last = ("11/30/2026", 999, "1.00B")
+
+    def without_card(lines, row):  # OCR missed the card in this row entirely
+        y = 330 + 195 * row
+        return [ln for ln in lines if not (y - 36 <= ln[0] <= y + 135)]
+
+    if case == "copies_across_views":
+        # Runs 11-16 repeat runs 0-5: matched to their copies they read the 1,170 px scroll up as +975 px
+        rows = base + base[:6]
+        first = _without_coins(_history_rows(rows[:11]), 110)
+        second = _history_rows(rows[6:17])
+        return [first, second, second, second]
+    if case == "other_copy_on_a_still_view":
+        # One still view with run 0 in rows 0 and 9; each frame's OCR sees a different copy: +1,755 px against 0 px
+        view = _history_rows(base[:9] + [base[0], last])
+        frame_1 = _without_coins(without_card(view, 9), 999)
+        frame_2 = without_card(view, 0)
+        return [frame_1, frame_2, frame_2, frame_2]
+    # only_repeats_shared: after the swipe the reads share only runs the first read showed twice
+    repeats = _without_coins(_history_rows(base[:5] + base[:5] + [last]), 999)
+    swiped = _history_rows(base[:5] + [last] + [(f"12/0{i}/2026", 900 + i, "1.00B") for i in range(1, 6)])
+    return [repeats, swiped, swiped]
+
+
+@pytest.mark.parametrize("case", ["copies_across_views", "other_copy_on_a_still_view", "only_repeats_shared"])
+def test_a_pending_miss_that_cannot_be_placed_blocks_the_resync(tmp_path: Path, monkeypatch, case):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, _pages_with_unplaceable_miss(case))
     stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
-    assert "re-synced from the game" in routine.last_result["summary"]
-    assert 110 in [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
 def test_a_last_card_missed_once_then_read_allows_the_resync(tmp_path: Path, monkeypatch):

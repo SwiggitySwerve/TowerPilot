@@ -415,21 +415,24 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     rows: dict[tuple[Any, ...], int | None] = {}
     for k, (ay, *_rest) in zip(keys, page_runs):
         rows[k] = None if k in rows else ay
-    moves = sorted(
-        ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
-    )
-    if moves:
-        # The list moved by what its shared rows moved: a pending miss moves with it, and clears only when this read
-        # shows a whole card where it now is. A row matched to a repeat of itself further down the list (a different
-        # run with the same key) always reads as less of a scroll up than the true one, so the most upward move is it.
-        shift = moves[0]
-        cur.tail_misses = [
-            y for y in sorted({y + shift for y in cur.tail_misses} | set(bottom_misses))
-            if not any(lo <= y <= hi for _ay, lo, hi, _run in page_runs)
-        ]
-    else:
-        # Page 1, or no row to align on: a pending miss's place cannot be checked, so it stays as it is
-        cur.tail_misses = sorted(set(cur.tail_misses) | set(bottom_misses))
+    if cur.tail_misses:
+        # A pending miss moves with the list and clears only where this read shows a whole card. The move must be
+        # certain: at least two rows shown once on both reads, all moved alike. Otherwise (a repeated run matched to
+        # its copy, or no row to align on) the miss cannot be placed, and the read is not whole.
+        moves = sorted(
+            ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
+        )
+        near = int(round(60 * fresh.shape[0] / float(detectors.REF_H)))
+        if len(moves) >= 2 and moves[-1] - moves[0] <= near:
+            shift = moves[len(moves) // 2]
+            cur.tail_misses = [
+                y + shift for y in cur.tail_misses
+                if not any(lo <= y + shift <= hi for _ay, lo, hi, _run in page_runs)
+            ]
+        else:
+            cur.unreadable = True
+            cur.tail_misses = []
+    cur.tail_misses = sorted(set(cur.tail_misses) | set(bottom_misses))
     if keys:
         cur.prev_rows = rows
     rt._page += 1
