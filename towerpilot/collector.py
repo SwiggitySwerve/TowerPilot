@@ -45,7 +45,6 @@ _FLOW_SCAN_INTERVAL_SEC = 3.0
 _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
-_FRAME_MAX_AGE_SEC = 1.2  # a tick may reuse a cached frame this old
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
@@ -122,6 +121,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self.current_wave: int | None = None
         self.current_tier: int | None = recovered["tier"] if recovered else None
         self._wave_last_scan: float = now_mono
+        self._wave_fresh_pending: bool = False  # next wave scan must read an uncached ADB frame
         self._wave_changed_at: float = now_mono
         self._hud_meta_last_scan: float = now_mono
         self._run_start_coins: float | None = None
@@ -452,7 +452,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         """Execute one observation + decision pass (directly unit-testable)."""
         now = time.monotonic()
         try:
-            frame, _backend = self._frames.latest_or_grab(max_age_sec=_FRAME_MAX_AGE_SEC)
+            frame, _backend = self._frames.latest_or_grab(max_age_sec=1.2)
         except Exception as exc:
             self.battle_live = False
             msg = str(exc)
@@ -572,12 +572,20 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self._run_started_at = time.time()
             self._run_start_exact = self._saw_non_battle
         if stale_preview and not self._nav.settled_run_credited:
-            # Cleared this tick: later ticks may still reuse the cached stale preview, so the next wave scan waits a
-            # full frame-cache window measured from the moment the guard cleared (not this tick's start, which
-            # precedes a possibly slow capture): any frame a later tick reads was captured after the clear.
-            self._wave_last_scan = time.monotonic() + _FRAME_MAX_AGE_SEC - self._wave_scan_interval_sec
+            # Cleared this tick: cached stream frames may still hold the stale preview, so the new run's first wave
+            # scan reads an uncached ADB frame, captured after the clear.
+            self._wave_fresh_pending = True
         elif not (stale_preview or self._nav.settled_run_credited):
-            self._step_wave_watch(frame, now)
+            if not self._wave_fresh_pending:
+                self._step_wave_watch(frame, now)
+            elif now - self._wave_last_scan >= self._wave_scan_interval_sec:
+                try:
+                    fresh = self._frames.grab_adb()
+                except Exception:
+                    self._wave_last_scan = now  # retry at the next scan interval
+                else:
+                    self._wave_fresh_pending = False
+                    self._step_wave_watch(fresh, now)
         self._step_hud_meta(frame, now)
 
     def _run_loop(self) -> None:

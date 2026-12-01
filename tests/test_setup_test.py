@@ -178,22 +178,22 @@ def test_wave_watch_skips_the_stale_preview_of_a_credited_run(tmp_path: Path, mo
     collector._tick_in_battle(frames.frame, 100.0)
     assert collector.current_wave is None
 
-    # A fresh verified battle frame clears the guard mid-tick, but this tick's frame is still the old preview.
-    # The clear lands 4.5 s after the tick started (a slow capture).
+    # A fresh verified battle frame clears the guard mid-tick, but this tick's frame is still the old preview
     monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: setattr(collector._nav, "settled_run_credited", False))
-    monkeypatch.setattr(time, "monotonic", lambda: 204.5)
     collector._tick_in_battle(frames.frame, 200.0)
     assert collector.current_wave is None
 
-    # Later ticks may reuse the cached preview until it is a full cache window (1.2 s) past the clear: no wave
+    # Later ticks may still hold the cached stale preview; the first wave scan reads an uncached ADB frame instead
     monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: None)
-    for t in (205.0, 205.5, 205.6):
-        collector._tick_in_battle(frames.frame, t)
-    assert collector.current_wave is None
-
-    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # a frame captured after the clear
-    collector._tick_in_battle(frames.frame, 205.8)
-    assert collector.current_wave == 3
+    fresh = frames.frame.copy()
+    fresh[0, 0] = (7, 7, 7)
+    monkeypatch.setattr(frames, "grab_adb", lambda: fresh.copy())
+    monkeypatch.setattr(
+        detectors, "read_wave_reading", lambda f: (3, False) if int(f[0, 0, 0]) == 7 else (7952, True)
+    )
+    for t in (200.5, 201.0):
+        collector._tick_in_battle(frames.frame, t)  # the tick's own frame is still the stale preview
+        assert collector.current_wave == 3
 
 
 def test_read_battle_hud_meta_parses_tier_coins_and_tournament():
