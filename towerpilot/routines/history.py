@@ -351,14 +351,12 @@ class BattleHistoryStore:
                     raise HistoryBackupError(str(exc)) from exc
             listed = [dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)]
             listed_keys = {history_entry_key(r) for r in listed}
-            listed_undated = {history_entry_key(r)[1:] for r in listed}  # a stored dateless copy of a listed run
             dated = [_date_sort_key(r.get("date")) for r in listed if r.get("date")]
             oldest = min(dated) if dated else None
+            # An undated stored run sorts as oldest and is kept: its stats alone cannot show it is a listed run
             aged_out = [
                 dict(r) for r in stored
-                if history_entry_key(r) not in listed_keys
-                and (oldest is None or _date_sort_key(r.get("date")) <= oldest)
-                and not (not r.get("date") and history_entry_key(r)[1:] in listed_undated)
+                if history_entry_key(r) not in listed_keys and (oldest is None or _date_sort_key(r.get("date")) <= oldest)
             ]
             kept = _retained(listed + aged_out)
             after = {history_entry_key(r) for r in kept}

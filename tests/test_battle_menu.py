@@ -903,12 +903,14 @@ def test_a_card_read_without_its_date_is_never_a_run():
     assert history_mod.history_page_unreadable(interior)[0] == 1  # its date did not read: a miss
 
 
-def test_a_resync_drops_a_stored_undated_copy_of_a_listed_run(tmp_path: Path):
+def test_a_resync_keeps_a_stored_undated_run_even_if_a_listed_run_has_its_stats(tmp_path: Path):
+    # Sol r2 S4 (PR #87): Tier 16, wave 1, zero coins happens more than once; matching stats are no proof that an
+    # undated stored run is the listed one, so it stays (under the store's retention policy)
     store = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
-    row = {"date": "11/27/2026", "tier": 10, "tournament": False, "wave": 8116, "total_coins_raw": "18.34T", "total_coins": 1.8e13}
-    store.merge_runs([dict(row), {**row, "date": None}])
+    row = {"date": "11/30/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins_raw": "0", "total_coins": 0.0}
+    store.merge_runs([{**row, "date": None}])
     store.replace_runs([dict(row)])
-    assert [(r["date"], r["wave"]) for r in store.snapshot()["runs"]] == [("11/27/2026", 8116)]
+    assert sorted((r["date"] or "", r["wave"]) for r in store.snapshot()["runs"]) == [("", 1), ("11/30/2026", 1)]
 
 
 def test_a_wave_read_with_a_letter_for_a_digit_still_parses():
