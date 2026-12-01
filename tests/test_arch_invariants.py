@@ -161,7 +161,8 @@ EXPECTED_TAP_INVENTORY = {
     ("_safe_tap", "_tap"): 2,
     # was _step_work 2 + _step_modules_work 1 + _advance_mod_inv_page 1 + _step_event_work 2: the
     # branches now live in routines/{history,cards,modules,event}.step_work, the page advance stays named
-    ("step_work", "_swipe"): 5,
+    # history's step_work also scrolls the list to its top before reading (+1)
+    ("step_work", "_swipe"): 6,
     ("_advance_mod_inv_page", "_swipe"): 1,
     ("_scroll_chest_row", "_swipe"): 1,  # routines/daily.py: the Weekly Challenge row toward a reached chest
     # scanner
@@ -187,7 +188,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 15, "_swipe": 8, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 15, "_swipe": 9, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
@@ -279,7 +280,7 @@ def test_gated_tap_call_inventory():
 # A new routine adds its module's entry here.
 EXPECTED_WORKER_INVENTORY = {
     "cards": {"_swipe": 1},
-    "history": {"_swipe": 1},
+    "history": {"_swipe": 2},  # scroll to the top, then read down
     "daily": {"_safe_tap": 3, "_tap_point": 2, "_swipe": 1},
     "guild": {"_safe_tap": 1, "_tap_point": 1},
     "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},

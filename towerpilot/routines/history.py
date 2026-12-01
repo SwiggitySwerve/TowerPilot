@@ -177,16 +177,37 @@ def _page_runs(lines: list[tuple[int, int, str]], frame_height: int) -> list[tup
 _LIST_CHANGED_LEVEL = 24  # a pixel whose channels moved more than this changed (below it: capture noise)
 
 
+_SCROLLBAR_X = (1068, 1079)  # the list's scrollbar (ref px): a light track with a dark thumb (live 2026-12-01)
+_SCROLLBAR_Y = (282, 2380)
+_CARDS_RIGHT = 1050  # the cards end left of the scrollbar, which moves on its own when the list scrolls
+
+
+def list_scroll_ends(frame: np.ndarray) -> tuple[bool, bool] | None:
+    """(at the top, at the bottom) of the Battle History list, from where its scrollbar thumb touches the track, or
+    None when no thumb shows. The list opens wherever it was left (live: at its bottom)."""
+    sx, sy = frame.shape[1] / float(detectors.REF_W), frame.shape[0] / float(detectors.REF_H)
+    x0, x1 = int(round(_SCROLLBAR_X[0] * sx)), int(round(_SCROLLBAR_X[1] * sx))
+    top, bottom = int(round(_SCROLLBAR_Y[0] * sy)), int(round(_SCROLLBAR_Y[1] * sy))
+    track = np.median(frame[top:bottom, x0:x1].astype(np.float32).mean(axis=2), axis=1)
+    if track.size == 0 or float(track.max() - track.min()) < 40:
+        return None
+    thumb = np.flatnonzero(track < (float(track.max()) + float(track.min())) / 2)
+    edge = max(2, int(round(6 * sy)))
+    return bool(thumb[0] <= edge), bool(thumb[-1] >= track.size - 1 - edge)
+
+
 def _list_moved_by(a: np.ndarray, b: np.ndarray, shift: int) -> bool:
     """Frame `b` shows frame `a`'s history list moved `shift` px up (0: not moved): every list row still in view on
-    both reads the same pixel for pixel, up to capture noise. A wrong shift misaligns the cards' text."""
+    both reads the same pixel for pixel across the cards, up to capture noise. A wrong shift misaligns the cards' text.
+    The scrollbar is left out: its thumb moves with the list, not by `shift`."""
     if a.shape != b.shape or shift > 0:
         return False
     sy = a.shape[0] / float(detectors.REF_H)
     top, bottom = int(round(230 * sy)), int(round(2390 * sy))
+    right = int(round(_CARDS_RIGHT * a.shape[1] / float(detectors.REF_W)))
     if bottom + shift <= top:
         return False
-    kept_a, kept_b = a[top - shift : bottom], b[top : bottom + shift]
+    kept_a, kept_b = a[top - shift : bottom, :right], b[top : bottom + shift, :right]
     return not bool((np.abs(kept_a.astype(np.int16) - kept_b.astype(np.int16)) > _LIST_CHANGED_LEVEL).any())
 
 
@@ -297,16 +318,27 @@ class BattleHistoryStore:
             return {"added": added, "updated": updated, "total": len(data["runs"])}
 
     def replace_runs(self, runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
-        """Re-sync: the store becomes exactly the game's list (`runs` newest first). The file is first copied byte for
-        byte to `.bak`; if that copy fails (HistoryBackupError) nothing is replaced. The write itself is atomic."""
+        """Re-sync: for every day after the oldest one the game lists, the store becomes exactly the game's list
+        (`runs` newest first). The game keeps only its latest runs, so stored runs from that oldest day (it may list
+        only part of it) and before are kept. The file is first copied byte for byte to `.bak`; if that copy fails
+        (HistoryBackupError) nothing is replaced. The write itself is atomic."""
         with self._lock:
-            before = {history_entry_key(r) for r in self._read_unlocked()["runs"]}
+            stored = self._read_unlocked()["runs"]
+            before = {history_entry_key(r) for r in stored}
             if self._path.is_file():
                 try:
                     shutil.copy2(self._path, self._path.with_name(self._path.name + ".bak"))
                 except OSError as exc:
                     raise HistoryBackupError(str(exc)) from exc
-            kept = _retained([dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)])
+            listed = [dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)]
+            listed_keys = {history_entry_key(r) for r in listed}
+            dated = [_date_sort_key(r.get("date")) for r in listed if r.get("date")]
+            oldest = min(dated) if dated else None
+            aged_out = [
+                dict(r) for r in stored
+                if history_entry_key(r) not in listed_keys and (oldest is None or _date_sort_key(r.get("date")) <= oldest)
+            ]
+            kept = _retained(listed + aged_out)
             after = {history_entry_key(r) for r in kept}
             data = {"version": 1, "synced_at": round(synced_at if synced_at is not None else time.time(), 3), "runs": kept}
             self._write_unlocked(data)
@@ -355,6 +387,13 @@ class HistoryCursor:
     # whole card there
     tail_misses: list[int] = field(default_factory=list)
     prev_frame: np.ndarray | None = None  # the last read's frame: the list's pixels confirm OCR's move
+    # Reading starts at the list's top: it opens wherever it was left (live: its bottom)
+    top_done: bool = False
+    top_seen: bool = False  # the scrollbar showed the top before reading began
+    top_swipes: int = 0
+    top_stills: int = 0
+    top_frame: np.ndarray | None = None
+    end_seen: bool = False  # the scrollbar showed the bottom on the read that ended the list
 
 
 def new_cursor() -> HistoryCursor:
@@ -362,18 +401,26 @@ def new_cursor() -> HistoryCursor:
 
 
 def complete_sync(store: BattleHistoryStore, cur: HistoryCursor, scanned: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
-    """Store what the scan read (game order, oldest first) and say how. A re-sync replaces the store only after a
-    whole, gap-free, fully readable read with its backup written; a partial read merges. A store that could not be
-    read, backed up or written raises HistorySyncError naming the stage; the store is left as it was."""
-    runs = list(reversed(scanned))  # the game lists oldest first (live 2026-12-01: 11/23 at the top)
+    """Store what the scan read (top of the list first) and say how. A re-sync replaces the store only after a whole,
+    gap-free, fully readable read from the list's top to its bottom with its backup written; a partial read merges. A
+    store that could not be read, backed up or written raises HistorySyncError naming the stage; the store is left as
+    it was."""
+    # The game lists newest first (live 2026-12-01: 11/23 at the bottom, older runs aged out); the dates decide when
+    # they differ, so the store is newest first either way
+    dated = [_date_sort_key(r.get("date")) for r in scanned if r.get("date")]
+    runs = list(reversed(scanned)) if dated and dated[0] < dated[-1] else list(scanned)
     if cur.swipe_refused:
         read = "a scroll was refused"
+    elif not cur.top_seen:
+        read = "list top not confirmed"
     elif cur.gap:
         read = "gap in the list"
     elif cur.unreadable:
         read = "a row did not read"
     elif not cur.complete:
         read = "list end not reached"
+    elif not cur.end_seen:
+        read = "list end not confirmed"
     else:
         read = "whole list"
     replace = cur.resync and read == "whole list" and bool(runs)
@@ -418,6 +465,34 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         rt._next_step_at = now + rt._step_delay_sec
         return True
     cur: HistoryCursor = rt.cursor
+    sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
+    if not cur.top_done:
+        # Scroll to the top first, until the scrollbar shows it; with no scrollbar to read, until the list stops moving
+        # (unconfirmed: a re-sync then merges)
+        ends = list_scroll_ends(fresh)
+        still = cur.top_frame is not None and _list_moved_by(cur.top_frame, fresh, 0)
+        cur.top_stills = cur.top_stills + 1 if still else 0
+        if (ends is not None and ends[0]) or cur.top_stills >= 2 or cur.top_swipes >= _MAX_HISTORY_PAGES:
+            cur.top_done, cur.top_seen = True, ends is not None and ends[0]
+        else:
+            sent = rt._swipe(
+                (int(round(540 * sx)), int(round(720 * sy))),
+                (int(round(540 * sx)), int(round(1920 * sy))),
+                fresh,
+                duration_ms=550,
+                reason=f"battle_menu:history_to_top_{cur.top_swipes + 1}",
+                input_display=disp,
+            )
+            if sent is None:
+                cur.swipe_refused = True
+                rt.phase = "return_to_game"
+                rt._next_step_at = now + 0.4
+                return True
+            cur.top_swipes += 1
+            cur.top_frame = fresh
+            rt.detail = "Scrolling Battle History to the top"
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
     lines = rt._read_lines(fresh, scale=1.0)
     interior_bad, bottom_misses = history_page_unreadable(lines, frame_height=fresh.shape[0])
     page_runs = _page_runs(lines, fresh.shape[0])
@@ -484,12 +559,13 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         cur.stalls += 1
         if cur.stalls >= 2:
             cur.complete = True
+            ends = list_scroll_ends(fresh)
+            cur.end_seen = ends is not None and ends[1]  # not a swipe that failed twice mid-list
             if cur.tail_misses:
                 cur.unreadable = True  # the list's last card, which no later page shows, did not read
     else:
         cur.stalls = 0
     if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
-        sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
         sent = rt._swipe(
             (int(round(540 * sx)), int(round(1920 * sy))),
             (int(round(540 * sx)), int(round(720 * sy))),
