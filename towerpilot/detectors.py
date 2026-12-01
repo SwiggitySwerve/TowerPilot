@@ -574,7 +574,8 @@ def detect_exit_battle_button(
 
 _CONFIRM_DECLINE_LABELS = ("NO", "CANCEL", "GO HOME")
 _CONFIRM_ROW_TOL_PX = 40  # reference px: a button row's labels share a baseline within this
-_HUD_TIER_WAVE_RE = re.compile(r"(?:TIER\s*\d+|WAVE\s*[\d,]+)(?:\s+(?:TIER\s*\d+|WAVE\s*[\d,]+))*")
+# Tier / Wave text only; the wave number may trail progress-bar underscores ("WAVE 3___", read_wave_ocr's form)
+_HUD_TIER_WAVE_RE = re.compile(r"(?:TIER\s*\d+|WAVE\s*[\d,]+_*)(?:\s+(?:TIER\s*\d+|WAVE\s*[\d,]+_*))*")
 
 
 def detect_surrender_confirm(
@@ -609,7 +610,7 @@ def detect_surrender_confirm(
     # read below it (the action row closes the dialog) and nothing but button labels inside the row band. Exactly one
     # confirm label may sit on such a row; none or several (an ambiguous read) means no button, so the Setup Test
     # fails closed. The battle wave HUD shows through inside the crop: a line that starts inside the wave panel and
-    # reads only as Tier / Wave text is exempt from the nothing-below rule, and from nothing else.
+    # reads only as Tier / Wave text is exempt from the nothing-below rule and never counts as dialog text above.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     half = bw / 2
     wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
@@ -624,7 +625,7 @@ def detect_surrender_confirm(
         for ly, lx, up in labelled
         if up in ("SURRENDER", "YES")
         and any(abs(dy - ly) <= row_tol and (dx < half) != (lx < half) for dy, dx in declines)
-        and any(oy < ly - row_tol for oy, _, _ in labelled)
+        and any(oy < ly - row_tol and not _wave_hud(oy, ox, up) for oy, ox, up in labelled)
     ]
     if len(candidates) != 1:
         return None

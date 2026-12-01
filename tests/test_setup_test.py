@@ -811,6 +811,10 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(780, 120, "ARE YOU SURE YOU WANT TO"), (850, 500, "SURRENDER"), (850, 120, "NO"), (880, 460, "THIS RUN?")], None),
         # a second confirm label starting inside the panel still makes the row ambiguous
         ([(80, 180, "EXIT BATTLE?"), (880, 120, "NO"), (880, 820, "YES"), (880, 460, "SURRENDER")], None),
+        # the HUD never supplies the dialog text above a row
+        ([(880, 460, "Tier 10 Wave 3"), (930, 120, "NO"), (930, 820, "SURRENDER")], None),
+        # progress-bar underscores after the wave number are still HUD text
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 460, "Tier 10"), (930, 460, "Wave 3___")], "YES"),
         # the HUD exemption is for lines below the row only, never inside the row band
         ([(80, 180, "END ROUND?"), (880, 120, "NO"), (880, 820, "YES"), (900, 460, "Wave 3")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "NO"), (520, 400, "YES"), (520, 700, "SURRENDER")], None),  # ambiguous
