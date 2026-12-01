@@ -400,6 +400,9 @@ def orbit_tap_points(
     return pts
 
 
+_PANEL_AMOUNT_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+[A-Za-z]?|[KMBTQSOND])(?![A-Za-z\d.])", re.IGNORECASE)
+
+
 def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
     """Extract wave integer from OCR text, tolerating progress-bar underscores like '5750___'.
 
@@ -408,7 +411,8 @@ def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
     """
     if not text:
         return None
-    cleaned = text.replace(",", "")
+    # Drop the attack / regen amounts printed beside the wave ('64.34T', '31.47S', '5.758'): never a wave number
+    cleaned = _PANEL_AMOUNT_RE.sub(" ", text.replace(",", ""))
     m_wave = re.search(r"\bWAVE\s*[:#-]?\s*(\d{1,6})(?!\d|\s+\d)", cleaned, flags=re.IGNORECASE)
     if m_wave:
         return int(m_wave.group(1))
@@ -428,8 +432,19 @@ def read_wave_ocr(
     strict: bool = False,
 ) -> int | None:
     """Zero-template wave number read via WinRT OCR (immune to progress-bar underscores)."""
+    return read_wave_reading(frame, ocr_fn=ocr_fn, timeout=timeout, strict=strict)[0]
+
+
+def read_wave_reading(
+    frame: np.ndarray,
+    *,
+    ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
+    timeout: float = 1.5,
+    strict: bool = False,
+) -> tuple[int | None, bool]:
+    """`read_wave_ocr` plus whether the value came from an explicit `WAVE <n>` label (False: bare-number fallback)."""
     if frame is None or frame.ndim != 3:
-        return None
+        return None, False
     crops = []
     # Use the wider wave panel crop first (reads 'Tier 10 Wave 5758' cleanly); fallback to shifted panel
     for shift in (0, REF_ABILITY_ROW_CLOSED_SHIFT):
@@ -439,23 +454,23 @@ def read_wave_ocr(
         )
         crops.append(frame[y : y + h, x : x + w])
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
-        return None
+        return None, False
     reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
         texts = reader(crops)
     except Exception:
-        return None
+        return None, False
     for text in texts:
         val = _parse_wave_from_text(text, strict=True)
         if val is not None:
-            return val
+            return val, True
     if strict:
-        return None
+        return None, False
     for text in texts:
         val = _parse_wave_from_text(text, strict=False)
         if val is not None:
-            return val
-    return None
+            return val, False
+    return None, False
 
 
 def read_wave_strict(

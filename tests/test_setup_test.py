@@ -80,6 +80,44 @@ def test_read_wave_ocr_handles_underscores_and_ignores_tier_only():
     assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10", ""]) is None
 
 
+def test_read_wave_ocr_ignores_attack_and_regen_amounts_in_the_panel():
+    frame = _battle_frame()
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["64 Tier 10 Wave 7962", ""]) == 7962
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 64.34T Wave 7951 31.47S", ""]) == 7951
+    assert detectors.read_wave_reading(frame, ocr_fn=lambda crops: ["Tier 10 64.34T Wave 7951 31.47S", ""]) == (7951, True)
+    # No 'Wave' word: an amount is never a wave
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["64.34T Tier 10 31.47S", ""]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Wave 5 758", ""]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Wave 5.758", ""]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["64.34T 31.47S", "64"]) is None
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Wave 5750___", ""]) == 5750
+    assert detectors.read_wave_reading(frame, ocr_fn=lambda crops: ["64 Tier 10", ""]) == (64, False)
+
+
+def test_wave_watch_ignores_a_lower_unlabelled_wave_within_a_run(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    frames = DummyFrames(_battle_frame())
+    collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    reading = {"val": (7951, True)}
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: reading["val"])
+
+    collector._wave_last_scan = 0.0
+    collector._step_wave_watch(frames.frame, 100.0)
+    assert collector.current_wave == 7951
+
+    reading["val"] = (64, False)  # bare '64' (the attack amount) read without the Wave label
+    collector._step_wave_watch(frames.frame, 200.0)
+    assert collector.current_wave == 7951
+
+    reading["val"] = (7952, False)  # an unlabelled rise is still accepted
+    collector._step_wave_watch(frames.frame, 300.0)
+    assert collector.current_wave == 7952
+
+    reading["val"] = (12, True)  # a labelled lower wave (a new run) is accepted
+    collector._step_wave_watch(frames.frame, 400.0)
+    assert collector.current_wave == 12
+
+
 def test_read_battle_hud_meta_parses_tier_coins_and_tournament():
     frame = _battle_frame()
     meta = detectors.read_battle_hud_meta(
@@ -220,7 +258,7 @@ def test_collector_recovers_open_run_and_computes_live_coins_per_hour(tmp_path: 
         {"tier": 10, "coins": 51.0e12, "coins_raw": "51.00T", "tournament": False},
     ])
     monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda frame: next(samples))
-    monkeypatch.setattr(detectors, "read_wave_ocr", lambda frame: 5760)
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (5760, True))
 
     t0 = 1000.0
     collector._hud_meta_last_scan = 0.0
@@ -605,6 +643,31 @@ def test_s1_live_coins_self_heals_from_bad_initial_baseline(tmp_path: Path, monk
         monkeypatch.setattr(time, "time", lambda w=wall: w)
         c3._step_hud_meta(frames.frame, 1000.0 + idx * 20.0)
     assert c3.live_coins_per_hour is None  # Rebased cleanly instead of publishing ~6500T/hr fake earnings
+
+
+def test_live_coins_never_credits_the_jump_back_from_a_tiny_rebased_balance(tmp_path: Path, monkeypatch):
+    """Three consistent suffix-less reads ('65.7' = 65.7 coins) rebase low; the next real 65.80T must not count as
+    earnings just because the rebased balance sat under the old 1e6 floor of the >1.5x jump guard (live: 120T/hr)."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    frames = DummyFrames(_battle_frame())
+    collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    samples = iter([
+        {"tier": 10, "coins": 65.50e12, "coins_raw": "65.50T", "tournament": False},
+        {"tier": 10, "coins": 65.7, "coins_raw": "65.7", "tournament": False},
+        {"tier": 10, "coins": 65.75, "coins_raw": "65.75", "tournament": False},
+        {"tier": 10, "coins": 65.8, "coins_raw": "65.8", "tournament": False},  # 3rd consistent low read: rebase
+        {"tier": 10, "coins": 65.80e12, "coins_raw": "65.80T", "tournament": False},
+        {"tier": 10, "coins": 65.81e12, "coins_raw": "65.81T", "tournament": False},
+        {"tier": 10, "coins": 65.91e12, "coins_raw": "65.91T", "tournament": False},
+    ])
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda f: next(samples))
+    collector._hud_meta_last_scan = 0.0
+    for idx, wall in enumerate((10000.0, 10015.0, 10030.0, 10045.0, 10060.0, 10075.0, 10435.0)):
+        monkeypatch.setattr(time, "time", lambda w=wall: w)
+        collector._step_hud_meta(frames.frame, 1000.0 + idx * 20.0)
+    assert collector.current_coins_raw == "65.91T"
+    # +0.10T over 360s (0.1h) = 1.00T/hr, not ~600T/hr from a ~0 baseline
+    assert collector.live_coins_per_hour == pytest.approx(1.0e12, rel=1e-2)
 
 
 def test_p3_routine_countdown_is_none_off_battle_and_failed_start_backs_off(tmp_path: Path, monkeypatch):

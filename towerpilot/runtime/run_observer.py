@@ -77,10 +77,13 @@ class RunObserverMixin:
             return
         self._wave_last_scan = now
         try:
-            wave = detectors.read_wave_ocr(frame)
+            wave, labelled = detectors.read_wave_reading(frame)
         except Exception:
             return
         if wave is None:
+            return
+        # A run's wave only rises (a new run resets current_wave): a lower bare number is a misread panel amount
+        if not labelled and self.current_wave is not None and wave < self.current_wave:
             return
 
         if self.current_wave is None or wave != self.current_wave:
@@ -160,8 +163,9 @@ class RunObserverMixin:
                 return
 
             # Upward jump > 1.5x: require 2 consecutive consistent readings before accepting (blocks 1-frame spikes
-            # while allowing a bad low initial baseline like 6.25T -> 66.25T or long-pause growth to recover).
-            if self.current_coins is not None and self.current_coins >= 1e6 and cval > self.current_coins * 1.5:
+            # while allowing a bad low initial baseline like 6.25T -> 66.25T or long-pause growth to recover). No
+            # magnitude floor: a rebase onto tiny suffix-less reads ('65.7') must not let the real 65.8T count as earnings.
+            if self.current_coins is not None and cval > self.current_coins * 1.5:
                 self._low_coins_streak = 0
                 self._high_coins_streak = (self._high_coins_streak + 1) if _consistent_pending(cval) else 1
                 self._pending_coin_val = cval
