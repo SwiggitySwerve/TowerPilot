@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from app import create_app
 from towerpilot import battle_menu, detectors, loadouts, run_rules
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.enums import RoutinePhase
 from towerpilot.routines import modules as routine_modules
 
 
@@ -302,14 +304,144 @@ def test_battle_menu_routine_history_sync_end_to_end(tmp_path: Path, monkeypatch
         "battle_menu:return_history",
         "battle_menu:close",
     ]
-    assert len(swipes) == 1  # scrolled once, saw same page -> stopped early
+    assert len(swipes) == 2  # the page stopped moving twice in a row: the end of the list
     snap = hstore.snapshot()
     assert len(snap["runs"]) == 1
     assert snap["runs"][0]["wave"] == 8186
     assert snap["runs"][0]["coins_per_hour_fmt"] == "1.74T"
 
 
-# --- 4. Flask /api/routines toggles + on-demand run ----------------------
+def _history_rows(rows: list[tuple[str, int, str]]) -> list[tuple[int, int, str]]:
+    """OCR lines for a BATTLE HISTORY page listing (date, wave, coins) rows top to bottom."""
+    lines = [(114, 33, "BATTLE HISTORY")]
+    for i, (date, wave, coins) in enumerate(rows):
+        y = 330 + 195 * i
+        lines += [(y - 4, 784, date), (y, 184, f"Tier 10 Wave {wave}"), (y + 73, 185, f"Coins: {coins} Coins/Hour: 1.00T")]
+    return lines + [(2438, 235, "Tap To Return To Game")]
+
+
+def _history_routine(tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]]):
+    """A routine over the side menu + a Battle History list that shows `pages` in turn, one per swipe."""
+    stage = {"name": "battle_closed", "page": 0}
+    taps: list[str] = []
+    closed_f, open_f = _battle_frame(menu_open=False), _battle_frame(menu_open=True)
+    hist_f = np.zeros((2560, 1080, 3), dtype=np.uint8)
+
+    def current_f():
+        return {"battle_closed": closed_f, "battle_open": open_f, "history": hist_f}[stage["name"]]
+
+    def fake_tap(pt, frame, *, reason="", input_display=None):
+        taps.append(reason)
+        stage["name"] = {
+            "battle_menu:open": "battle_open", "battle_menu:open_history": "history",
+            "battle_menu:return_history": "battle_open", "battle_menu:close": "battle_closed",
+        }.get(reason, stage["name"])
+        return {"x": pt[0], "y": pt[1]}
+
+    def fake_swipe(start, end, frame, *, duration_ms=550, reason="", input_display=None):
+        stage["page"] = min(stage["page"] + 1, len(pages) - 1)
+        return {"start": start, "end": end}
+
+    monkeypatch.setattr(
+        detectors, "side_menu_state",
+        lambda f: "closed" if stage["name"] == "battle_closed" else ("open" if stage["name"] == "battle_open" else "obscured"),
+    )
+
+    def fake_lines(imgs):
+        crop = imgs[0]
+        if crop.shape[0] <= 150:
+            return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
+        return [pages[stage["page"]]]
+
+    hstore = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (current_f(), None), check_foreground=lambda d: (True, "ok"),
+        tap=fake_tap, swipe=fake_swipe, log=lambda *a, **kw: None, history_store=hstore,
+        account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0, lines_fn=fake_lines,
+    )
+
+    def run(**start_kw):
+        routine.start("history", battle_live=True, trigger="manual", **start_kw)
+        now = 100.0
+        for _ in range(40):
+            if not routine.active:
+                break
+            routine.step(current_f(), now)
+            now += 2.0
+        return routine
+
+    return run, hstore, taps
+
+
+# The game lists oldest first; each swipe moves about six rows, so pages overlap
+_PAGE_1 = _history_rows([("11/23/2026", 2, "1.00B"), ("11/23/2026", 8092, "17.45T"), ("11/24/2026", 141, "6.65B")])
+_PAGE_2 = _history_rows([("11/24/2026", 141, "6.65B"), ("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
+
+
+def test_history_reads_past_the_first_pages_to_the_newest_runs(tmp_path: Path, monkeypatch):
+    # Five overlapping pages, oldest first: the newest run sits on the last page (the old reader stopped after three)
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    pages = [_history_rows(rows[2 * p : 2 * p + 3]) for p in range(5)]
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
+    routine = run()
+    assert routine.phase == "done"
+    waves = [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert waves == [110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100]  # every row, newest first
+    assert routine.last_result["read"] == "whole list"
+
+
+def test_history_resync_replaces_the_store_with_the_game_list_and_keeps_a_backup(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    runs = hstore.snapshot()["runs"]
+    assert [r["wave"] for r in runs] == [33, 8100, 141, 8092, 2]  # the stale row the game no longer lists is gone
+    assert "re-synced from the game" in routine.last_result["summary"]
+    backup = json.loads((tmp_path / "battle_history.json.bak").read_text(encoding="utf-8"))
+    assert [r["wave"] for r in backup["runs"]] == [1]
+
+
+def test_history_resync_with_a_gap_in_the_list_merges_instead(tmp_path: Path, monkeypatch):
+    far = _history_rows([("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # no row in common: rows skipped
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]  # nothing dropped
+    assert "re-sync skipped: gap in the list" in routine.last_result["summary"]
+    assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def test_a_second_return_tap_waits_for_the_overlay_to_hold_still(tmp_path: Path, monkeypatch):
+    # Live 2026-12-01: right after a sent return tap a frame mid-transition still read the bar; a second tap then
+    # landed on the battle coming back (its wave panel). A further tap needs the overlay unchanged on two fresh frames.
+    taps: list[str] = []
+    shown = [np.full((2560, 1080, 3), v, dtype=np.uint8) for v in (10, 60, 60)]
+    i = {"n": 0}
+
+    def grab():
+        f = shown[min(i["n"], len(shown) - 1)]
+        i["n"] += 1
+        return f, None
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=grab, check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, fr, *, reason="", input_display=None: taps.append(reason) or {"x": pt[0], "y": pt[1]},
+        swipe=lambda *a, **k: None, log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0,
+        lines_fn=lambda imgs: [[(10, 10, "Tap To Return To Game")]],
+    )
+    routine.start("history", battle_live=True)
+    routine.phase = RoutinePhase.RETURN_TO_GAME
+    routine._return_taps_sent = 1  # one return tap already sent
+    routine.step(shown[0], 100.0)  # first fresh frame after it: remembered, no tap
+    routine.step(shown[1], 101.0)  # changed since: still moving, no tap
+    assert taps == []
+    routine.step(shown[2], 102.0)  # unchanged across two fresh frames: the tap was missed, tap again
+    assert taps == ["battle_menu:return_history"]
 
 
 def test_routines_api_toggles_and_manual_trigger(tmp_path: Path):

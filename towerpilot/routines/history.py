@@ -6,13 +6,14 @@ import json
 import re
 import threading
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from towerpilot import detectors, run_rules, storage
-from towerpilot.routines.constants import _MAX_FAILURES, _MAX_SCROLL_PAGES
+from towerpilot.routines.constants import _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _clean_amount
 
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
+# Pages read per sync: the whole in-game list (about six new rows per swipe), bounded
+_MAX_HISTORY_PAGES = 20
 
 _DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
 
@@ -236,6 +239,48 @@ class BattleHistoryStore:
             self._write_unlocked(data)
             return {"added": added, "updated": updated, "total": len(data["runs"])}
 
+    def replace_runs(self, runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
+        """Re-sync: the store becomes exactly the game's list (newest first). The previous file is kept as `.bak`."""
+        with self._lock:
+            old = self._read_unlocked()
+            if self._path.is_file():
+                storage.atomic_write_json(
+                    self._path.with_name(self._path.name + ".bak"), old, prefix=".history_", indent=2, sort_keys=False
+                )
+            kept = [dict(r) for r in runs if isinstance(r, dict) and (r.get("total_coins") is not None or r.get("coins_per_hour") is not None)]
+            kept.sort(key=lambda r: _date_sort_key(r.get("date")), reverse=True)
+            before = {history_entry_key(r) for r in old["runs"]}
+            after = {history_entry_key(r) for r in kept}
+            data = {
+                "version": 1,
+                "synced_at": round(synced_at if synced_at is not None else time.time(), 3),
+                "runs": kept[:100],
+            }
+            self._write_unlocked(data)
+            return {"added": len(after - before), "removed": len(before - after), "total": len(data["runs"])}
+
+
+@dataclass
+class HistoryCursor:
+    """resync: replace the store with the game's list (only when the whole list was read, gap-free).
+    complete: the list stopped moving (its end); gap: a page shared no row with the one before it."""
+
+    resync: bool = False
+    prev_keys: set[tuple[Any, ...]] = field(default_factory=set)
+    stalls: int = 0
+    complete: bool = False
+    gap: bool = False
+
+
+def new_cursor() -> HistoryCursor:
+    return HistoryCursor()
+
+
+def newest_first(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The game lists Battle History oldest first (live 2026-12-01: 11/23 at the top); store order is newest first."""
+    keys = [_date_sort_key(r.get("date")) for r in runs if r.get("date")]
+    return list(reversed(runs)) if keys and keys[0] < keys[-1] else list(runs)
+
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
@@ -245,19 +290,31 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return rt._abort_via_return(f"expected BATTLE HISTORY, saw '{hdr[:32]}'")
         rt._next_step_at = now + rt._step_delay_sec
         return True
+    cur: HistoryCursor = rt.cursor
     lines = rt._read_lines(fresh, scale=1.0)
     parsed = parse_battle_history_page(lines, frame_height=fresh.shape[0])
+    keys = [history_entry_key(item) for item in parsed]
     new_on_page = 0
-    for item in parsed:
-        k = history_entry_key(item)
+    for item, k in zip(parsed, keys):
         if k not in rt._seen_keys:
             rt._seen_keys.add(k)
             rt._accumulated_runs.append(item)
             new_on_page += 1
+    if rt._page > 0 and keys and not (set(keys) & cur.prev_keys):
+        cur.gap = True  # the swipe moved past rows this read never saw
+    if keys:
+        cur.prev_keys = set(keys)
     rt._page += 1
     rt._failures = 0
     rt.detail = f"Battle History page {rt._page} ({len(rt._accumulated_runs)} runs)"
-    if rt._page < _MAX_SCROLL_PAGES and new_on_page > 0:
+    if rt._page > 1 and new_on_page == 0:
+        # Nothing new: the end of the list, or a swipe that did not take. Two in a row is the end.
+        cur.stalls += 1
+        if cur.stalls >= 2:
+            cur.complete = True
+    else:
+        cur.stalls = 0
+    if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
         sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
         rt._swipe(
             (int(round(540 * sx)), int(round(1920 * sy))),

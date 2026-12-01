@@ -93,8 +93,11 @@ class RoutineSchedulerMixin:
             message = _ROUTINE_REFUSALS[reason].format(label=routine_registry.by_id(task).label)
         return {"context": context, "via": via, "available": reason is None, "reason": reason, "message": message}
 
-    def request_routine(self, task: str, *, trigger: str = "manual") -> dict[str, Any]:
-        """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere."""
+    def request_routine(self, task: str, *, trigger: str = "manual", resync: bool = False) -> dict[str, Any]:
+        """Run `task` by the path that fits where the game is now; never leave a live run to get elsewhere.
+        `resync` (Battle History only) replaces the stored history with the game's whole list."""
+        if resync and task != "history":
+            raise ValueError("resync applies to Battle History only")
         with self._lock:
             frame = self._fresh_frame()
             on_hud = frame is not None and detectors.menu_toggle_visible(frame)
@@ -104,7 +107,7 @@ class RoutineSchedulerMixin:
             if dec["reason"] is not None:
                 return {**dec, "outcome": "refused"}
             if dec["via"] == "battle_menu":
-                self._battle_menu.start(task, battle_live=True, trigger=trigger)
+                self._battle_menu.start(task, battle_live=True, trigger=trigger, resync=resync)
                 return {**dec, "outcome": "started", "message": f"Started {label} (battle side menu)"}
             if dec["via"] == "home_menu":
                 self._battle_menu.start(task, battle_live=False, trigger=trigger, entry="home")
