@@ -679,12 +679,24 @@ def test_a_text_only_change_is_not_a_still_list(tmp_path: Path, monkeypatch):
     later = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "12/02/2026", 214)
     f1 = np.full((2560, 1080, 3), 40, dtype=np.uint8)
     f2 = f1.copy()
-    f2[400:2300:10, 50:1050:10] = 200  # new card text: sparse pixels all over the list
+    f2[400:2300:80, 50:1050:30] = 200  # new card text: 816 sparse pixels (Sol r12), far under any tile's limit
     from towerpilot import frame_compare
     assert frame_compare.same_tiles(f1, f2)  # the tile averages call it the same frame
     routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [first, (later, later, later)], frames=[f1, f2])
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_short_last_swipe_that_shows_the_clipped_card_allows_the_resync(tmp_path: Path, monkeypatch):
+    # Sol r12 S20: the last swipe moves the list 45 px up and the clipped bottom card reads whole: that is a move
+    # (the pixels changed), so the miss is placed on it and cleared
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    whole = _history_rows(rows)
+    clipped = _without_coins(whole, 110)
+    shown = [(y - 45, x, t) for y, x, t in whole]
+    routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [clipped, (shown, shown, shown)])
+    assert "re-synced from the game" in routine.last_result["summary"]
+    assert 110 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
 def test_a_move_down_never_places_a_miss(tmp_path: Path, monkeypatch):

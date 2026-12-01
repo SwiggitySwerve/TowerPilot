@@ -173,19 +173,18 @@ def _page_runs(lines: list[tuple[int, int, str]], frame_height: int) -> list[tup
     return [(ay, lo, hi, run) for ay, lo, hi, joined in cards if (run := _parse_card(joined)) is not None]
 
 
-_LIST_CHANGED_LEVEL = 24  # a pixel whose channels moved more than this changed
-_LIST_CHANGED_SHARE = 0.0005  # more than this share of the list's pixels changed: the list is not the same
+_LIST_CHANGED_LEVEL = 24  # a pixel whose channels moved more than this changed (below it: capture noise)
 
 
 def _list_unchanged(a: np.ndarray, b: np.ndarray) -> bool:
-    """The history list area is pixel for pixel the same on both frames (allowing capture noise). A tile average can
-    miss a scroll where only card text changed; a share of changed pixels cannot."""
+    """The history list area is pixel for pixel the same on both frames, up to capture noise. A tile average can miss
+    a scroll where only card text changed; not one changed pixel cannot."""
     if a.shape != b.shape:
         return False
     sy = a.shape[0] / float(detectors.REF_H)
     top, bottom = int(round(230 * sy)), int(round(2390 * sy))
-    diff = np.abs(a[top:bottom].astype(np.int16) - b[top:bottom].astype(np.int16)).max(axis=2)
-    return float((diff > _LIST_CHANGED_LEVEL).mean()) <= _LIST_CHANGED_SHARE
+    diff = np.abs(a[top:bottom].astype(np.int16) - b[top:bottom].astype(np.int16))
+    return not bool((diff > _LIST_CHANGED_LEVEL).any())
 
 
 def history_page_unreadable(
@@ -439,12 +438,13 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         moves = sorted(
             ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
         )
-        near = int(round(60 * fresh.shape[0] / float(detectors.REF_H)))
+        sy = fresh.shape[0] / float(detectors.REF_H)
+        near, jitter = int(round(60 * sy)), int(round(12 * sy))  # rows' agreement; OCR's own y wobble
         shift: int | None = None
         if len(moves) >= 2 and moves[-1] - moves[0] <= near:
             shift = moves[len(moves) // 2]
             unchanged = cur.prev_frame is not None and _list_unchanged(cur.prev_frame, fresh)
-            if shift > near or (abs(shift) <= near) != unchanged:
+            if shift > jitter or (abs(shift) <= jitter) != unchanged:
                 shift = None
             elif unchanged:
                 shift = 0
