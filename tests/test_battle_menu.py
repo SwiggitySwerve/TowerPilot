@@ -353,7 +353,12 @@ def _history_routine(tmp_path: Path, monkeypatch, pages: list[list[tuple[int, in
         crop = imgs[0]
         if crop.shape[0] <= 150:
             return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
-        return [pages[stage["page"]]]
+        page = pages[stage["page"]]
+        if isinstance(page, tuple):  # successive reads of the same page; the last read repeats
+            if len(page) > 1:
+                pages[stage["page"]] = page[1:]
+            return [page[0]]
+        return [page]
 
     hstore = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
     routine = battle_menu.BattleMenuRoutine(
@@ -423,6 +428,61 @@ def test_history_resync_with_refused_swipes_merges_instead(tmp_path: Path, monke
     assert "re-sync skipped: a scroll was refused" in routine.last_result["summary"]
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
     assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def _without_coins(lines, wave):
+    """The page with one card's metrics line missing (OCR did not read it)."""
+    y = next(ly for ly, _x, t in lines if t == f"Tier 10 Wave {wave}")
+    return [ln for ln in lines if not (ln[0] == y + 73 and ln[2].startswith("Coins"))]
+
+
+def test_a_row_that_never_reads_blocks_the_resync(tmp_path: Path, monkeypatch):
+    bad_1 = _without_coins(_PAGE_1, 8092)  # an interior card on the first page
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [bad_1, _PAGE_2])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_row_that_reads_on_a_reread_allows_the_resync(tmp_path: Path, monkeypatch):
+    flaky_1 = (_without_coins(_PAGE_1, 8092), _PAGE_1)  # unreadable once, then whole
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [flaky_1, _PAGE_2])
+    routine = run(resync=True)
+    assert "re-synced from the game" in routine.last_result["summary"]
+    assert 8092 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_clipped_bottom_card_is_not_counted_unreadable():
+    from towerpilot.routines import history as history_mod
+
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]  # the 11th card sits at the list's bottom edge
+    page = _history_rows(rows)
+    assert history_mod.history_page_unreadable(page) == 0
+    assert history_mod.history_page_unreadable(_without_coins(page, 110)) == 0  # the bottom card, clipped
+    assert history_mod.history_page_unreadable(_without_coins(page, 103)) == 1  # an interior card
+    date_only = _history_rows(rows[:3]) + [(330 + 195 * 3 - 4, 784, "11/30/2026")]  # a date with no Tier line beside it
+    assert history_mod.history_page_unreadable(date_only) == 1
+
+
+def test_a_failed_resync_write_leaves_the_store_and_says_which_stage(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
+    path = tmp_path / "battle_history.json"
+    original = b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode()
+    path.write_bytes(original)
+    monkeypatch.setattr("shutil.copy2", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    routine = run(resync=True)
+    assert "re-sync aborted: backup failed" in routine.last_result["summary"]
+    assert path.read_bytes() == original  # no merge over a store the reader could not parse
+
+    monkeypatch.undo()
+    run2, hstore2, _ = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
+    from towerpilot import storage
+    monkeypatch.setattr(storage, "atomic_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    routine2 = run2(resync=True)
+    assert "re-sync aborted: store write failed" in routine2.last_result["summary"]
+    assert path.read_bytes() == original
 
 
 def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):

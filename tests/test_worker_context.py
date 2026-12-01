@@ -89,6 +89,7 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     assert dataclasses.is_dataclass(history.HistoryCursor)
     assert dataclasses.asdict(history.new_cursor()) == {
         "resync": False, "prev_keys": set(), "stalls": 0, "complete": False, "gap": False, "swipe_refused": False,
+        "rereads": 0, "unreadable": False,
     }
 
     assert dataclasses.is_dataclass(modules.ModuleCursor)
