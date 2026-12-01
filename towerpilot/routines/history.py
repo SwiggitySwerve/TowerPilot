@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from towerpilot import detectors, run_rules, storage
+from towerpilot import detectors, ocr, run_rules, storage
 from towerpilot.routines.constants import _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _clean_amount
@@ -399,6 +399,16 @@ def complete_sync(store: BattleHistoryStore, cur: HistoryCursor, scanned: list[d
     return {**stats, "read": read}, f"Battle History synced ({stats['added']} new, {stats['total']} total runs){note}"
 
 
+def _keys_at(rt: WorkerContext, fresh: np.ndarray, scale: float) -> list[tuple[Any, ...]] | None:
+    """The page's run keys read by OCR at `scale`, or None when that pass failed (a large frame scaled up can pass the
+    OCR engine's image size limit)."""
+    try:
+        lines = rt._read_lines(fresh, scale=scale)
+    except ocr.ERRORS:
+        return None
+    return [history_entry_key(r) for r in parse_battle_history_page(lines, frame_height=fresh.shape[0])]
+
+
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     if "HISTORY" not in hdr:
@@ -415,11 +425,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     # A re-sync drops stored runs the read does not show, so one misread must not stand: an OCR pass at another scale
     # has to read the same runs, in the same order (one scale can miss a card another reads, so two are tried)
     keys_read = [history_entry_key(r) for r in parsed]
-    passes_differ = cur.resync and not any(
-        [history_entry_key(r) for r in parse_battle_history_page(rt._read_lines(fresh, scale=s), frame_height=fresh.shape[0])]
-        == keys_read
-        for s in _CONFIRM_SCALES
-    )
+    passes_differ = cur.resync and not any(_keys_at(rt, fresh, s) == keys_read for s in _CONFIRM_SCALES)
     if interior_bad or not parsed or passes_differ:
         # A card on the page did not read in full or the two passes disagree, or no row read at all: read this page
         # again, then note it

@@ -392,7 +392,10 @@ def _history_routine(
             if isinstance(page, tuple) and len(page) > 1:
                 pages[stage["page"]] = page[1:]
         read = stage["read"]
-        return read.at(scale) if isinstance(read, _ByScale) else read
+        lines = read.at(scale) if isinstance(read, _ByScale) else read
+        if isinstance(lines, BaseException):
+            raise lines
+        return lines
 
     hstore = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
     routine = battle_menu.BattleMenuRoutine(
@@ -765,7 +768,11 @@ def test_a_move_down_never_places_a_miss(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "case", ["misread_once", "misread_every_read", "two_x_misreads_one_and_a_half_confirms", "one_and_a_half_misses_a_card"]
+    "case",
+    [
+        "misread_once", "misread_every_read", "two_x_misreads_one_and_a_half_confirms", "one_and_a_half_misses_a_card",
+        "two_x_fails_one_and_a_half_confirms",
+    ],
 )
 def test_a_resync_needs_two_ocr_scales_to_agree(tmp_path: Path, monkeypatch, case):
     # Sol r15 S23: wave 516 shows on the middle page only; the 1.0 pass misreads it as 518. A re-sync must neither drop
@@ -786,6 +793,8 @@ def test_a_resync_needs_two_ocr_scales_to_agree(tmp_path: Path, monkeypatch, cas
         "misread_every_read": (misread_at_1,),
         "two_x_misreads_one_and_a_half_confirms": (_ByScale(middle, {2.0: misread}),),
         "one_and_a_half_misses_a_card": (_ByScale(middle, {1.5: no_516}),),
+        # Sol r17 S26: on a large frame the 2.0 pass passes the OCR engine's image size limit and raises
+        "two_x_fails_one_and_a_half_confirms": (_ByScale(middle, {2.0: OSError("image too large")}),),
     }[case]
     misread_reads = 3 if case == "misread_every_read" else 1
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, reads, last])
