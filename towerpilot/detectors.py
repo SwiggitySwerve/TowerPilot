@@ -400,20 +400,48 @@ def orbit_tap_points(
     return pts
 
 
+_PANEL_AMOUNT_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+[A-Za-z]?|[KMBTQSOND])(?![A-Za-z\d.])", re.IGNORECASE)
+_DECIMAL_AMOUNT_RE = re.compile(r"\d+\.\d+[A-Za-z]?", re.IGNORECASE)
+_WAVE_WORD_RE = re.compile(r"\bWAVE", re.IGNORECASE)
+_WAVE_LABEL_RE = re.compile(r"\bWAVE\s*[:#-]?\s*(\d{1,6})_*(?=\s|$)(?:\s+([\d.]\S*))?", re.IGNORECASE)
+
+
+def _parse_labelled_wave(raw: str, *, allow_amount: bool) -> int | None:
+    """The whole integer token right after WAVE (progress underscores allowed), or None.
+
+    A numeric token after it ('Wave 5 758', 'Wave 5 758T', 'Wave 64 .34T') is a split or garbled wave and fails
+    closed. With `allow_amount`, a well-formed decimal panel amount after it ('Wave 7951 31.47S') is tolerated; the
+    fail-closed surrender guard never allows it, since 'Wave 5 758.31T' could be a split 5758. The text must hold
+    exactly one WAVE word and the label must parse right there: a second, cleaner label never stands in for a
+    malformed first one ('Wave 5758___31.47S Wave 64').
+    """
+    words = list(_WAVE_WORD_RE.finditer(raw))
+    if len(words) != 1:
+        return None
+    m_wave = _WAVE_LABEL_RE.match(raw, words[0].start())
+    if not m_wave:
+        return None
+    nxt = m_wave.group(2)
+    if nxt is None or (allow_amount and _DECIMAL_AMOUNT_RE.fullmatch(nxt)):
+        return int(m_wave.group(1))
+    return None
+
+
 def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
     """Extract wave integer from OCR text, tolerating progress-bar underscores like '5750___'.
 
-    When `strict=True`, requires an explicit `WAVE <n>` label and rejects split digits
-    (e.g. 'Wave 5 758') or bare numbers so fail-closed safety guards never misread noise.
+    When `strict=True`, requires an explicit `WAVE <n>` label with no number after it and rejects bare numbers,
+    so fail-closed safety guards never misread noise.
     """
     if not text:
         return None
-    cleaned = text.replace(",", "")
-    m_wave = re.search(r"\bWAVE\s*[:#-]?\s*(\d{1,6})(?!\d|\s+\d)", cleaned, flags=re.IGNORECASE)
-    if m_wave:
-        return int(m_wave.group(1))
+    raw = text.replace(",", "")
+    if _WAVE_WORD_RE.search(raw):  # labelled text: a malformed label ('Wave 5758___31.47S') fails closed
+        return _parse_labelled_wave(raw, allow_amount=not strict)
     if strict:
         return None
+    # Drop the attack / regen amounts printed beside the wave ('64.34T', '31.47S'): never a wave number
+    cleaned = _PANEL_AMOUNT_RE.sub(" ", raw)
     # Strip any 'Tier <n>' token so a partial read never reports Tier as Wave.
     cleaned_no_tier = re.sub(r"\bTIER\s*[:#-]?\s*\d{1,3}\+?(?!\d)", "", cleaned, flags=re.IGNORECASE)
     m_num = re.search(r"(?<!\d)(\d{1,6})(?!\d)", cleaned_no_tier)
@@ -428,8 +456,19 @@ def read_wave_ocr(
     strict: bool = False,
 ) -> int | None:
     """Zero-template wave number read via WinRT OCR (immune to progress-bar underscores)."""
+    return read_wave_reading(frame, ocr_fn=ocr_fn, timeout=timeout, strict=strict)[0]
+
+
+def read_wave_reading(
+    frame: np.ndarray,
+    *,
+    ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
+    timeout: float = 1.5,
+    strict: bool = False,
+) -> tuple[int | None, bool]:
+    """`read_wave_ocr` plus whether the value came from an explicit `WAVE <n>` label (False: bare-number fallback)."""
     if frame is None or frame.ndim != 3:
-        return None
+        return None, False
     crops = []
     # Use the wider wave panel crop first (reads 'Tier 10 Wave 5758' cleanly); fallback to shifted panel
     for shift in (0, REF_ABILITY_ROW_CLOSED_SHIFT):
@@ -439,23 +478,30 @@ def read_wave_ocr(
         )
         crops.append(frame[y : y + h, x : x + w])
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
-        return None
+        return None, False
     reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
         texts = reader(crops)
     except Exception:
-        return None
-    for text in texts:
-        val = _parse_wave_from_text(text, strict=True)
-        if val is not None:
-            return val
+        return None, False
     if strict:
-        return None
+        # Fail closed: every crop that shows a WAVE label must pass and all must agree; a rejected label in one crop
+        # never lets another crop's reading through (the surrender guard trusts no fallback).
+        raws = [(text or "").replace(",", "") for text in texts]
+        labelled = [raw for raw in raws if _WAVE_WORD_RE.search(raw)]
+        vals = {_parse_labelled_wave(raw, allow_amount=False) for raw in labelled}
+        if len(vals) == 1 and None not in vals:
+            return vals.pop(), True
+        return None, False
+    for text in texts:
+        val = _parse_labelled_wave((text or "").replace(",", ""), allow_amount=True)
+        if val is not None:
+            return val, True
     for text in texts:
         val = _parse_wave_from_text(text, strict=False)
         if val is not None:
-            return val
-    return None
+            return val, False
+    return None, False
 
 
 def read_wave_strict(
