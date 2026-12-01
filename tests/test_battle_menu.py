@@ -332,11 +332,14 @@ def _list_view(offset: int) -> np.ndarray:
 
 
 @dataclass
-class _TwoPass:
-    """One read of a page whose two OCR passes (a re-sync reads each frame twice) saw different text."""
+class _ByScale:
+    """One read of a page whose OCR passes saw different text by scale (a re-sync reads a frame at more than one)."""
 
-    first: list
-    second: list
+    base: list  # the 1.0 pass, and any scale not listed
+    others: dict
+
+    def at(self, scale: float) -> list:
+        return self.others.get(scale, self.base)
 
 
 def _history_routine(
@@ -378,17 +381,18 @@ def _history_routine(
         crop = imgs[0]
         if crop.shape[0] <= 150:
             return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
-        page = pages[stage["page"]]
-        first_pass = True
-        if stage.get("two_pass") and stage["name"] == "history":  # a re-sync reads each frame twice (two OCR scales)
-            first_pass = stage.get("pass", 0) == 0
-            stage["pass"] = 1 - stage.get("pass", 0)
-        read = page[0] if isinstance(page, tuple) else page
-        if isinstance(page, tuple) and len(page) > 1 and not (stage.get("two_pass") and first_pass):
-            pages[stage["page"]] = page[1:]  # successive reads of the same page; the last read repeats
-        if isinstance(read, _TwoPass):
-            read = read.first if first_pass else read.second
-        return [read]
+        return [list_read(1.0)]
+
+    def list_read(scale: float) -> list:
+        """The page's lines at an OCR scale. A read starts with its 1.0 pass, which takes the page's next queued read
+        (successive reads of one page; the last repeats); other scales re-read that same read."""
+        if scale == 1.0:
+            page = pages[stage["page"]]
+            stage["read"] = page[0] if isinstance(page, tuple) else page
+            if isinstance(page, tuple) and len(page) > 1:
+                pages[stage["page"]] = page[1:]
+        read = stage["read"]
+        return read.at(scale) if isinstance(read, _ByScale) else read
 
     hstore = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
     routine = battle_menu.BattleMenuRoutine(
@@ -397,8 +401,16 @@ def _history_routine(
         account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0, lines_fn=fake_lines,
     )
 
+    real_read_lines = routine._read_lines
+
+    def read_lines(img, *, scale=1.0):
+        if img.shape[0] <= 150:
+            return real_read_lines(img, scale=scale)
+        return list_read(scale)
+
+    routine._read_lines = read_lines
+
     def run(**start_kw):
-        stage["two_pass"] = bool(start_kw.get("resync"))
         routine.start("history", battle_live=True, trigger="manual", **start_kw)
         now = 100.0
         for _ in range(40):
@@ -752,18 +764,30 @@ def test_a_move_down_never_places_a_miss(tmp_path: Path, monkeypatch):
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
-@pytest.mark.parametrize("misread_reads", [1, 3])
-def test_a_resync_needs_both_ocr_passes_to_agree(tmp_path: Path, monkeypatch, misread_reads):
-    # Sol r15 S23: wave 516 shows on the middle page only; one OCR pass misreads it as 518. A re-sync must neither drop
-    # the stored 516 nor store 518: the page is read again until both passes agree, else the re-sync merges.
+@pytest.mark.parametrize(
+    "case", ["misread_once", "misread_every_read", "two_x_misreads_one_and_a_half_confirms", "one_and_a_half_misses_a_card"]
+)
+def test_a_resync_needs_two_ocr_scales_to_agree(tmp_path: Path, monkeypatch, case):
+    # Sol r15 S23: wave 516 shows on the middle page only; the 1.0 pass misreads it as 518. A re-sync must neither drop
+    # the stored 516 nor store 518: the page is read again until another scale agrees, else the re-sync merges.
+    # Sol r16 S24: a scale that misses a card on every read must not block a page another scale confirms.
     a = ("11/20/2026", 300, "1.00B")
     x = ("11/21/2026", 516, "1.00B")
     b = ("11/22/2026", 301, "1.00B")
     first = _history_rows([("11/19/2026", 299, "1.00B"), a])
     middle = _history_rows([a, x, b])
     misread = [(y, xx, t.replace("Wave 516", "Wave 518")) for y, xx, t in middle]
+    y516 = 330 + 195
+    no_516 = [ln for ln in middle if not y516 - 36 <= ln[0] <= y516 + 135]
     last = _history_rows([b, ("11/23/2026", 302, "1.00B")])
-    reads = tuple([_TwoPass(misread, middle)] * misread_reads + [middle])
+    misread_at_1 = _ByScale(misread, {2.0: middle, 1.5: middle})  # only the 1.0 pass misread
+    reads = {
+        "misread_once": (misread_at_1, middle),
+        "misread_every_read": (misread_at_1,),
+        "two_x_misreads_one_and_a_half_confirms": (_ByScale(middle, {2.0: misread}),),
+        "one_and_a_half_misses_a_card": (_ByScale(middle, {1.5: no_516}),),
+    }[case]
+    misread_reads = 3 if case == "misread_every_read" else 1
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, reads, last])
     hstore.merge_runs([
         {"date": "11/21/2026", "tier": 10, "tournament": False, "wave": 516, "total_coins_raw": "1.00B", "total_coins": 1e9},

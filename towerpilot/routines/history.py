@@ -26,6 +26,7 @@ DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
 # Pages read per sync: the whole in-game list (about six new rows per swipe), bounded
 _MAX_HISTORY_PAGES = 20
 _MAX_PAGE_REREADS = 2  # extra reads of a page with a card that did not read in full
+_CONFIRM_SCALES = (2.0, 1.5)  # OCR scales a re-sync tries, in turn, to confirm the 1.0 pass of a page
 
 _DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
 
@@ -411,11 +412,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     interior_bad, bottom_misses = history_page_unreadable(lines, frame_height=fresh.shape[0])
     page_runs = _page_runs(lines, fresh.shape[0])
     parsed = [run for *_band, run in page_runs]
-    # A re-sync drops stored runs the read does not show, so one misread must not stand: a second OCR pass at another
-    # scale has to read the same runs, in the same order
-    passes_differ = cur.resync and [history_entry_key(r) for r in parsed] != [
-        history_entry_key(r) for r in parse_battle_history_page(rt._read_lines(fresh, scale=1.5), frame_height=fresh.shape[0])
-    ]
+    # A re-sync drops stored runs the read does not show, so one misread must not stand: an OCR pass at another scale
+    # has to read the same runs, in the same order (one scale can miss a card another reads, so two are tried)
+    keys_read = [history_entry_key(r) for r in parsed]
+    passes_differ = cur.resync and not any(
+        [history_entry_key(r) for r in parse_battle_history_page(rt._read_lines(fresh, scale=s), frame_height=fresh.shape[0])]
+        == keys_read
+        for s in _CONFIRM_SCALES
+    )
     if interior_bad or not parsed or passes_differ:
         # A card on the page did not read in full or the two passes disagree, or no row read at all: read this page
         # again, then note it
