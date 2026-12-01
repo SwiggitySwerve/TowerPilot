@@ -467,10 +467,12 @@ class BattleMenuRoutine:
 
     def _frame_has_forbidden_overlay(self, frame: np.ndarray) -> str | None:
         """Check header & return bar for promo/purchase/game-stats/forbidden text (Rule 2)."""
-        hdr = self._read_header(frame)
+        return self._forbidden_overlay_text(self._read_header(frame), self._read_return_bar(frame))
+
+    @staticmethod
+    def _forbidden_overlay_text(hdr: str, bar: str) -> str | None:
         if _has_dangerous_overlay_text(hdr) or screens.is_forbidden_label(hdr):
             return f"forbidden or purchase overlay detected ({hdr[:48]})"
-        bar = self._read_return_bar(frame)
         if _has_dangerous_overlay_text(bar) or screens.is_forbidden_label(bar):
             return f"forbidden or purchase prompt in bottom bar ({bar[:48]})"
         return None
@@ -509,6 +511,10 @@ class BattleMenuRoutine:
             hdr, bar = self._read_header(frame), self._read_return_bar(frame)
         except ocr.ERRORS as exc:
             return self._wait_reward_screen(now, f"OCR failed: {exc}")
+        danger = self._forbidden_overlay_text(hdr, bar)
+        if danger:
+            self._abort(danger)
+            return True
         if self._is_reward_reveal(frame, lines):
             return self._tap_reward_skip(frame, disp, now, lines, overlay)
         if self.entry == RoutineEntry.HOME:
@@ -892,12 +898,14 @@ class BattleMenuRoutine:
             self._next_step_at = now + self._step_delay_sec
             return True
 
-        danger = self._frame_has_forbidden_overlay(fresh)
-        if danger:
-            return self._abort(danger)
-
-        if self._waiting_dismiss and self._step_reward_screen(fresh, disp, now):
-            return self.active
+        # After a claim the post-claim step runs the same header / bar safety check on its own bounded reads
+        if self._waiting_dismiss:
+            if self._step_reward_screen(fresh, disp, now):
+                return self.active
+        else:
+            danger = self._frame_has_forbidden_overlay(fresh)
+            if danger:
+                return self._abort(danger)
         worker = WORKERS.get(task)
         if worker is not None:
             return worker(self, fresh, disp, now)

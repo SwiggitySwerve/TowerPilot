@@ -556,6 +556,26 @@ def test_a_reveal_wins_over_a_readable_overlay_header(tmp_path, monkeypatch, bat
     assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
 
 
+@pytest.mark.parametrize("battle", [False, True])
+@pytest.mark.parametrize("read", ["_read_header", "_read_return_bar"])
+def test_header_or_bar_ocr_timeouts_after_a_claim_count_as_waits_and_end_in_an_abort(tmp_path, monkeypatch, battle, read):
+    """Sol r2 S4 on PR #78: the header / bar safety read timing out after a claim must stay inside the bounded wait."""
+    from towerpilot import ocr
+
+    ctrl, taps, frame, _task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["anim"])
+    real = getattr(ctrl, read)
+
+    def flaky(f):
+        if ctrl._waiting_dismiss:
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return real(f)
+
+    monkeypatch.setattr(ctrl, read, flaky)
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim]
+    assert ctrl.active is False and ctrl.phase == "aborted" and "OCR failed" in (ctrl.error or "")
+
+
 def test_every_skip_attempt_counts_against_the_cap_even_when_the_send_fails(tmp_path, monkeypatch):
     """Sol r1 S3: a send that failed after reaching ADB returns None; it still counts."""
     ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["reveal_stuck"])
