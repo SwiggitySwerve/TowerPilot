@@ -434,7 +434,7 @@ def test_r1_s1_text_other_than_milestones_in_the_chest_row_refuses_a_home_chest_
     reasons = [r for _pt, r in taps]
     assert not any("claim" in r for r in reasons)
     assert reasons == ["battle_menu:home_open_daily_quests", "battle_menu:return_daily_quests"]
-    assert ctrl.phase == "aborted" and state["screen"] == "home"
+    assert state["screen"] == "home"  # the line is no milestone at all (r1 S3 on PR #77): no chest, no swipe
     assert screens.daily_chest_row_clean([(447, 130, "15 20 25 30 35")], _SHAPE)
 
 
@@ -1020,3 +1020,39 @@ def test_battle_auto_routines_still_use_the_side_menu(monkeypatch, tmp_path):
     assert len(started) == 1
     task, kw = started[0]
     assert kw.get("battle_live") is True and kw.get("entry", "battle") == "battle"
+
+
+_ROW_AT_RIGHT_END = [(196, 803, "completed 7/35"), (447, 130, "15"), (447, 324, "20"), (447, 521, "25"), (447, 718, "30"), (447, 917, "35"), (523, 30, "0/8 Missions")]
+_ROW_AT_LEFT_END = [(196, 803, "completed 7/35"), (448, 137, "5"), (447, 323, "10"), (447, 521, "15"), (447, 714, "20"), (447, 912, "25"), (523, 30, "0/8 Missions")]
+_ROW_LEFT_DONE = [line for line in _ROW_AT_LEFT_END if line[2] != "5"]
+
+
+def test_r1_s5_the_routine_swipes_to_an_off_screen_chest_claims_it_and_a_new_run_swipes_again(tmp_path, monkeypatch):
+    """Sol r1 S5: the row sits at its right end; one swipe brings chest 5 in, it is claimed, the run returns. The
+    glow is drawn at the left-end positions, where chest 5's box sits after the swipe."""
+    ctrl, state, taps, _logs, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[_ROW_AT_RIGHT_END, _ROW_AT_LEFT_END, _ROW_LEFT_DONE], chest_art=False
+    )
+    _draw_unlocked_chest(frame, 137 + 22, 448 - 78)
+    swipes: list[str] = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append(kw.get("reason", ""))
+        if kw.get("reason", "").startswith("battle_menu:scroll_weekly_"):
+            state["daily_page"] = 1
+        return {"x1": start[0], "y1": start[1], "x2": end[0], "y2": end[1]}
+
+    ctrl._swipe = swipe
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert swipes == ["battle_menu:scroll_weekly_1"]
+    assert reasons == ["battle_menu:home_open_daily_quests", "battle_menu:claim_weekly_5", "battle_menu:return_daily_quests"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+
+    # A second run starts from a fresh cursor: the row is back at its right end and it swipes again
+    state["daily_page"] = 0
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+    assert swipes == ["battle_menu:scroll_weekly_1", "battle_menu:scroll_weekly_1"]
