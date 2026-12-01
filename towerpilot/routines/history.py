@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from towerpilot import detectors, frame_compare, run_rules, storage
+from towerpilot import detectors, run_rules, storage
 from towerpilot.routines.constants import _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _clean_amount
@@ -171,6 +171,21 @@ def _page_runs(lines: list[tuple[int, int, str]], frame_height: int) -> list[tup
         return []
     _sy, _max_y, _body, cards = _page_cards(lines, frame_height)
     return [(ay, lo, hi, run) for ay, lo, hi, joined in cards if (run := _parse_card(joined)) is not None]
+
+
+_LIST_CHANGED_LEVEL = 24  # a pixel whose channels moved more than this changed
+_LIST_CHANGED_SHARE = 0.0005  # more than this share of the list's pixels changed: the list is not the same
+
+
+def _list_unchanged(a: np.ndarray, b: np.ndarray) -> bool:
+    """The history list area is pixel for pixel the same on both frames (allowing capture noise). A tile average can
+    miss a scroll where only card text changed; a share of changed pixels cannot."""
+    if a.shape != b.shape:
+        return False
+    sy = a.shape[0] / float(detectors.REF_H)
+    top, bottom = int(round(230 * sy)), int(round(2390 * sy))
+    diff = np.abs(a[top:bottom].astype(np.int16) - b[top:bottom].astype(np.int16)).max(axis=2)
+    return float((diff > _LIST_CHANGED_LEVEL).mean()) <= _LIST_CHANGED_SHARE
 
 
 def history_page_unreadable(
@@ -337,7 +352,7 @@ class HistoryCursor:
     # y of each bottom card that did not read, moved with the list on each scroll; it stays until a read shows a
     # whole card there
     tail_misses: list[int] = field(default_factory=list)
-    prev_frame: np.ndarray | None = None  # the last read's frame: unchanged pixels mean the list did not move
+    prev_frame: np.ndarray | None = None  # the last read's frame: whether the list's pixels changed confirms a move
 
 
 def new_cursor() -> HistoryCursor:
@@ -418,9 +433,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         rows[k] = None if k in rows else ay
     if cur.tail_misses:
         # A pending miss moves with the list and clears only where this read shows a whole card. The move must be
-        # certain: at least two rows shown once on both reads, all moved alike. A frame unchanged since the last read
-        # vetoes any such move that is not nil (a repeated run read as its copy elsewhere on a still list); a changed
-        # frame cannot confirm one (text alone may change). Otherwise the miss cannot be placed: the read is not whole.
+        # certain: at least two rows shown once on both reads, all moved alike (a repeated run can match its copy),
+        # and the pixels must agree: no move only on an unchanged list, a move up only on a changed one. The list
+        # never scrolls down. Otherwise the miss cannot be placed: the read is not whole.
         moves = sorted(
             ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
         )
@@ -428,9 +443,11 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         shift: int | None = None
         if len(moves) >= 2 and moves[-1] - moves[0] <= near:
             shift = moves[len(moves) // 2]
-            still = cur.prev_frame is not None and frame_compare.same_tiles(cur.prev_frame, fresh)
-            if still and abs(shift) > near:
+            unchanged = cur.prev_frame is not None and _list_unchanged(cur.prev_frame, fresh)
+            if shift > near or (abs(shift) <= near) != unchanged:
                 shift = None
+            elif unchanged:
+                shift = 0
         if shift is not None:
             cur.tail_misses = [
                 y + shift for y in cur.tail_misses
