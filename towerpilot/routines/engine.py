@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, loadouts, ocr, screens
+from towerpilot import detectors, frame_compare, loadouts, ocr, screens
 from towerpilot.enums import RoutineEntry, RoutinePhase
 from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
@@ -525,7 +525,7 @@ class BattleMenuRoutine:
     def _overlay_held_still(self, fresh: np.ndarray) -> bool:
         """True when `fresh` matches the previous fresh frame tile by tile; otherwise remember it and wait."""
         prev, self._return_prev = self._return_prev, fresh
-        return prev is not None and detectors.same_tiles(prev, fresh)
+        return prev is not None and frame_compare.same_tiles(prev, fresh)
 
     def _tap_verified_return_to_game(self, frame: np.ndarray, disp: int | None, *, reason: str) -> bool:
         """Tap the bottom return bar ONLY after fresh OCR confirms `RETURN TO GAME` and zero danger text."""
@@ -545,6 +545,9 @@ class BattleMenuRoutine:
             self._abort("return bar too small for an inset tap")
             return False
         target = screens.Target("return", scaled, bar_text, ("home",))
+        # Armed before the send: a tap whose reply is lost may still have reached the device
+        self._return_taps_sent += 1
+        self._return_prev = None
         return self._safe_tap(pt, frame, reason=reason, input_display=disp, target=target) is not None
 
     def _step_reward_screen(self, frame: np.ndarray, disp: int | None, now: float) -> bool:
@@ -764,8 +767,6 @@ class BattleMenuRoutine:
                 if not self.active:
                     return False
                 if ok:
-                    self._return_taps_sent += 1
-                    self._return_prev = None
                     self._next_step_at = now + self._step_delay_sec
                 return True
 
@@ -884,22 +885,7 @@ class BattleMenuRoutine:
             return self._finish({}, "")
         task = self.task
         if task == "history":
-            cur: history.HistoryCursor = self.cursor
-            runs = history.newest_first(self._accumulated_runs)
-            read = "whole list" if cur.complete and not cur.gap else ("gap in the list" if cur.gap else "list end not reached")
-            if cur.resync and cur.complete and not cur.gap and runs:
-                stats = self._history_store.replace_runs(runs)
-                return self._finish(
-                    {**stats, "read": read},
-                    f"Battle History re-synced from the game ({stats['total']} runs, {stats['added']} new, "
-                    f"{stats['removed']} dropped)",
-                )
-            stats = self._history_store.merge_runs(runs)
-            note = f"; re-sync skipped: {read}" if cur.resync else ("" if read == "whole list" else f"; {read}")
-            return self._finish(
-                {**stats, "read": read},
-                f"Battle History synced ({stats['added']} new, {stats['total']} total runs){note}",
-            )
+            return self._finish(*history.complete_sync(self._history_store, self.cursor, self._accumulated_runs))
         if task == "cards":
             return self._finish(
                 {"cards_seen": len(self._seen_items)},

@@ -320,7 +320,7 @@ def _history_rows(rows: list[tuple[str, int, str]]) -> list[tuple[int, int, str]
     return lines + [(2438, 235, "Tap To Return To Game")]
 
 
-def _history_routine(tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]]):
+def _history_routine(tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]], *, refuse_swipes: bool = False):
     """A routine over the side menu + a Battle History list that shows `pages` in turn, one per swipe."""
     stage = {"name": "battle_closed", "page": 0}
     taps: list[str] = []
@@ -339,6 +339,8 @@ def _history_routine(tmp_path: Path, monkeypatch, pages: list[list[tuple[int, in
         return {"x": pt[0], "y": pt[1]}
 
     def fake_swipe(start, end, frame, *, duration_ms=550, reason="", input_display=None):
+        if refuse_swipes:
+            return None
         stage["page"] = min(stage["page"] + 1, len(pages) - 1)
         return {"start": start, "end": end}
 
@@ -411,6 +413,65 @@ def test_history_resync_with_a_gap_in_the_list_merges_instead(tmp_path: Path, mo
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]  # nothing dropped
     assert "re-sync skipped: gap in the list" in routine.last_result["summary"]
     assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def test_history_resync_with_refused_swipes_merges_instead(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2], refuse_swipes=True)
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a scroll was refused" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
+    page = _history_rows([("12/01/2026", 10, "1.00B"), ("12/01/2026", 20, "2.00B"), ("12/01/2026", 30, "3.00B")])
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [page])
+    run()
+    assert [r["wave"] for r in hstore.snapshot()["runs"]] == [30, 20, 10]  # the game lists the oldest first
+
+
+def test_resync_backup_is_a_byte_copy_and_a_failed_copy_replaces_nothing(tmp_path: Path, monkeypatch):
+    path = tmp_path / "battle_history.json"
+    original = b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode()
+    path.write_bytes(original)  # a BOM the JSON reader rejects: the backup must still hold the original bytes
+    store = battle_menu.BattleHistoryStore(path)
+    new = [{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}]
+    store.replace_runs(new)
+    assert (tmp_path / "battle_history.json.bak").read_bytes() == original
+
+    path.write_bytes(original)
+    monkeypatch.setattr("shutil.copy2", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        store.replace_runs(new)
+    assert path.read_bytes() == original
+
+
+def test_a_return_tap_whose_reply_was_lost_still_arms_the_hold_still_guard(tmp_path: Path, monkeypatch):
+    taps: list[str] = []
+    shown = [np.full((2560, 1080, 3), v, dtype=np.uint8) for v in (10, 60)]
+    i = {"n": 0}
+
+    def grab():
+        f = shown[min(i["n"], len(shown) - 1)]
+        i["n"] += 1
+        return f, None
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=grab, check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, fr, *, reason="", input_display=None: taps.append(reason),  # sent, reply lost: None
+        swipe=lambda *a, **k: None, log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0,
+        lines_fn=lambda imgs: [[(10, 10, "Tap To Return To Game")]],
+    )
+    routine.start("history", battle_live=True)
+    routine.phase = RoutinePhase.RETURN_TO_GAME
+    routine.step(shown[0], 100.0)  # the first return tap goes out; its reply is lost
+    routine.step(shown[1], 101.0)  # the next frame differs (the battle coming back): no second tap
+    assert taps == ["battle_menu:return_history"]
 
 
 def test_a_second_return_tap_waits_for_the_overlay_to_hold_still(tmp_path: Path, monkeypatch):

@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass, field
@@ -232,54 +233,81 @@ class BattleHistoryStore:
                 if k not in ordered_keys:
                     ordered_keys.append(k)
 
-            merged_list = [by_key[k] for k in ordered_keys]
-            merged_list.sort(key=lambda r: _date_sort_key(r.get("date")), reverse=True)
-            data["runs"] = merged_list[:100]
+            data["runs"] = _retained([by_key[k] for k in ordered_keys])
             data["synced_at"] = round(synced_at if synced_at is not None else time.time(), 3)
             self._write_unlocked(data)
             return {"added": added, "updated": updated, "total": len(data["runs"])}
 
     def replace_runs(self, runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
-        """Re-sync: the store becomes exactly the game's list (newest first). The previous file is kept as `.bak`."""
+        """Re-sync: the store becomes exactly the game's list (`runs` newest first). The file is first copied byte for
+        byte to `.bak`; if that copy fails (OSError) nothing is replaced."""
         with self._lock:
-            old = self._read_unlocked()
             if self._path.is_file():
-                storage.atomic_write_json(
-                    self._path.with_name(self._path.name + ".bak"), old, prefix=".history_", indent=2, sort_keys=False
-                )
-            kept = [dict(r) for r in runs if isinstance(r, dict) and (r.get("total_coins") is not None or r.get("coins_per_hour") is not None)]
-            kept.sort(key=lambda r: _date_sort_key(r.get("date")), reverse=True)
-            before = {history_entry_key(r) for r in old["runs"]}
+                shutil.copy2(self._path, self._path.with_name(self._path.name + ".bak"))
+            before = {history_entry_key(r) for r in self._read_unlocked()["runs"]}
+            kept = _retained([dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)])
             after = {history_entry_key(r) for r in kept}
-            data = {
-                "version": 1,
-                "synced_at": round(synced_at if synced_at is not None else time.time(), 3),
-                "runs": kept[:100],
-            }
+            data = {"version": 1, "synced_at": round(synced_at if synced_at is not None else time.time(), 3), "runs": kept}
             self._write_unlocked(data)
-            return {"added": len(after - before), "removed": len(before - after), "total": len(data["runs"])}
+            return {"added": len(after - before), "removed": len(before - after), "total": len(kept)}
+
+
+_MAX_STORED_RUNS = 100
+
+
+def _has_coins(run: dict[str, Any]) -> bool:
+    return run.get("total_coins") is not None or run.get("coins_per_hour") is not None
+
+
+def _retained(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Newest date first (stable: same-day rows keep their newest-first order), capped."""
+    return sorted(runs, key=lambda r: _date_sort_key(r.get("date")), reverse=True)[:_MAX_STORED_RUNS]
 
 
 @dataclass
 class HistoryCursor:
     """resync: replace the store with the game's list (only when the whole list was read, gap-free).
-    complete: the list stopped moving (its end); gap: a page shared no row with the one before it."""
+    complete: the list stopped moving after real swipes (its end); gap: a page shared no row with the one before it;
+    swipe_refused: a scroll was never sent, so the read is partial."""
 
     resync: bool = False
     prev_keys: set[tuple[Any, ...]] = field(default_factory=set)
     stalls: int = 0
     complete: bool = False
     gap: bool = False
+    swipe_refused: bool = False
 
 
 def new_cursor() -> HistoryCursor:
     return HistoryCursor()
 
 
-def newest_first(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The game lists Battle History oldest first (live 2026-12-01: 11/23 at the top); store order is newest first."""
-    keys = [_date_sort_key(r.get("date")) for r in runs if r.get("date")]
-    return list(reversed(runs)) if keys and keys[0] < keys[-1] else list(runs)
+def complete_sync(store: BattleHistoryStore, cur: HistoryCursor, scanned: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
+    """Store what the scan read (game order, oldest first) and say how. A re-sync replaces the store only after a
+    whole, gap-free read with its backup written; anything else merges."""
+    runs = list(reversed(scanned))  # the game lists oldest first (live 2026-12-01: 11/23 at the top)
+    if cur.swipe_refused:
+        read = "a scroll was refused"
+    elif cur.gap:
+        read = "gap in the list"
+    elif not cur.complete:
+        read = "list end not reached"
+    else:
+        read = "whole list"
+    if cur.resync and read == "whole list" and runs:
+        try:
+            stats = store.replace_runs(runs)
+        except OSError as exc:
+            read = f"backup failed ({exc})"
+        else:
+            summary = (
+                f"Battle History re-synced from the game ({stats['total']} runs, {stats['added']} new, "
+                f"{stats['removed']} dropped)"
+            )
+            return {**stats, "read": read}, summary
+    stats = store.merge_runs(runs)
+    note = f"; re-sync skipped: {read}" if cur.resync else ("" if read == "whole list" else f"; {read}")
+    return {**stats, "read": read}, f"Battle History synced ({stats['added']} new, {stats['total']} total runs){note}"
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
@@ -316,7 +344,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         cur.stalls = 0
     if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
         sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
-        rt._swipe(
+        sent = rt._swipe(
             (int(round(540 * sx)), int(round(1920 * sy))),
             (int(round(540 * sx)), int(round(720 * sy))),
             fresh,
@@ -324,8 +352,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             reason=f"battle_menu:scroll_history_{rt._page}",
             input_display=disp,
         )
-        rt._next_step_at = now + rt._step_delay_sec
-        return True
+        if sent is not None:
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
+        cur.swipe_refused = True  # an unchanged next page would prove nothing: stop with a partial read
     rt.phase = "return_to_game"
     rt._next_step_at = now + 0.4
     return True

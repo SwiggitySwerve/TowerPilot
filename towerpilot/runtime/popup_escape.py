@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from towerpilot import detectors, gates, ocr, screens
+from towerpilot import detectors, frame_compare, gates, ocr, screens
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
@@ -46,8 +46,8 @@ class _Found(NamedTuple):
     action: str  # what the log says the tap does
 
 
-_same_region = detectors.same_region
-_same_tiles = detectors.same_tiles
+_same_region = frame_compare.same_region
+_same_tiles = frame_compare.same_tiles
 
 
 class PopupEscapeMixin:
