@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from towerpilot import detectors, gates, ocr, screens
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
@@ -20,6 +21,9 @@ _POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this is not a stray po
 _POPUP_MAX_TAPS = 3
 _POPUP_TITLE_MAX_DIFF = 12.0  # mean absolute grey-level change of the title box between the two frames
 _MENU_TAP_INSET_PX = 16
+# The patch around the tap point rechecked on its own (a small change there barely moves the whole spot's mean):
+# the furthest jitter and drift move the tap, plus margin
+_TAP_RECHECK_HALF_PX = TAP_JITTER_PX + TAP_DRIFT_PX + 16
 _KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {"game_stats"}  # screens nav recognises: not a popup over the battle
 
 
@@ -84,15 +88,17 @@ class PopupEscapeMixin:
             return False
         if detectors.side_menu_state(again.frame) in ("closed", "open"):
             return False
-        if not (_same_region(fresh, again.frame, popup.facts["title_box"]) and _same_region(fresh, again.frame, target.rect)):
-            return False  # the popup or the battlefield spot changed since the read
+        pt = detectors.sample_interior_point(target.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)
+        r = _TAP_RECHECK_HALF_PX
+        around_pt = (max(0, pt[0] - r), max(0, pt[1] - r), 2 * r, 2 * r)
+        if not all(_same_region(fresh, again.frame, rect) for rect in (popup.facts["title_box"], target.rect, around_pt)):
+            return False  # the popup, the battlefield spot or the patch the tap lands in changed since the read
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
             self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
             self._notify(f"A '{title}' popup over the battle did not close after {self._popup_taps} taps; harvesting waits")
             return False
         self._popup_taps += 1  # every attempt counts, even one whose ADB send fails after it may have landed
-        pt = detectors.sample_interior_point(target.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)
         self.log(
             f"Stray '{title}' popup over the battle: tapping empty battlefield (try {self._popup_taps}/{_POPUP_MAX_TAPS})",
             event="info_popup_tap",

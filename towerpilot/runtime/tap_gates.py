@@ -224,15 +224,10 @@ class TapGatesMixin:
     def _log_unconfirmed_send(
         self, exc: TapRefused, reason: str, gate: str, pt: tuple[int, int], *, end: tuple[int, int] | None = None
     ) -> None:
-        """A refusal whose cause is a transport error came after the ADB command went out: the input may have landed.
-        Log it as sent (unconfirmed, at the requested point: the jittered one never came back)."""
-        if exc.__cause__ is None:
-            return
-        kind = "swipe" if end is not None else "tap"
-        where = f"({pt[0]},{pt[1]})" + (f"->({end[0]},{end[1]})" if end is not None else "")
-        fields: dict[str, Any] = {"start": list(pt), "end": list(end)} if end is not None else {"x": pt[0], "y": pt[1]}
-        self.log(f"[{kind}][{reason}] {where} -> sent (unconfirmed: {exc.__cause__})", event="tap_sent", kind=kind,
-                 gate=gate, reason=reason, delivery="unconfirmed", **fields)
+        """A refusal after the input command reached the device (`exc.sent`): the input may have landed. Log it as
+        sent, unconfirmed, at the requested point (the jittered one never came back)."""
+        if exc.sent:
+            self._log_send(reason, gate, pt, end, unconfirmed=str(exc))
 
     def _log_tap_sent(self, res: dict[str, Any] | None, reason: str, gate: str, *, kind: str = "tap") -> None:
         """One line per tap or swipe that reached ADB: who sent it (the reason's prefix), where it actually landed
@@ -240,9 +235,16 @@ class TapGatesMixin:
         if res is None or not res.get("dispatched", True) or res.get("dry_run"):
             return
         if kind == "swipe":
-            a, b = (res.get("x1"), res.get("y1")), (res.get("x2"), res.get("y2"))
-            self.log(f"[swipe][{reason}] ({a[0]},{a[1]})->({b[0]},{b[1]}) -> sent", event="tap_sent", kind=kind,
-                     gate=gate, reason=reason, start=list(a), end=list(b))
-            return
-        x, y = res.get("x"), res.get("y")
-        self.log(f"[tap][{reason}] ({x},{y}) -> sent", event="tap_sent", kind=kind, gate=gate, reason=reason, x=x, y=y)
+            self._log_send(reason, gate, (res.get("x1"), res.get("y1")), (res.get("x2"), res.get("y2")))
+        else:
+            self._log_send(reason, gate, (res.get("x"), res.get("y")))
+
+    def _log_send(self, reason: str, gate: str, start: tuple, end: tuple | None = None, *, unconfirmed: str = "") -> None:
+        """The one `tap_sent` line: `[tap|swipe][reason] (x,y)[->(x,y)] -> sent`, plus the error when unconfirmed."""
+        kind = "swipe" if end is not None else "tap"
+        where = f"({start[0]},{start[1]})" + (f"->({end[0]},{end[1]})" if end is not None else "")
+        fields: dict[str, Any] = {"start": list(start), "end": list(end)} if end is not None else {"x": start[0], "y": start[1]}
+        if unconfirmed:
+            fields["delivery"] = "unconfirmed"
+        note = f" (unconfirmed: {unconfirmed})" if unconfirmed else ""
+        self.log(f"[{kind}][{reason}] {where} -> sent{note}", event="tap_sent", kind=kind, gate=gate, reason=reason, **fields)

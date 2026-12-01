@@ -13,7 +13,12 @@ TAP_JITTER_PX = 5  # the collector's jitter_px; with drift, the furthest a dispa
 
 
 class TapRefused(RuntimeError):
-    """Raised when a safety rail refuses to dispatch a tap."""
+    """Raised when a safety rail refuses to dispatch a tap. `sent` is True when the input command reached the
+    device before the failure, so the tap may have landed."""
+
+    def __init__(self, message: str, *, sent: bool = False) -> None:
+        super().__init__(message)
+        self.sent = sent
 
 
 class Tapper:
@@ -88,10 +93,10 @@ class Tapper:
             try:
                 raw = adb.shell(serial, cmd, timeout=8.0)
             except (OSError, adb.AdbError) as exc:
-                raise TapRefused(f"ADB tap failed: {exc}") from exc
+                raise TapRefused(f"ADB tap failed: {exc}", sent=getattr(exc, "command_sent", False)) from exc
             output = raw.decode("utf-8", errors="replace").strip() if raw else ""
             if output:
-                raise TapRefused(f"ADB input error: {output}")
+                raise TapRefused(f"ADB input error: {output}", sent=True)
             self._last_tap = time.monotonic()
 
         result["dispatched"] = True
@@ -170,10 +175,10 @@ class Tapper:
             try:
                 raw = adb.shell(serial, cmd, timeout=timeout)
             except (OSError, adb.AdbError) as exc:
-                raise TapRefused(f"ADB swipe failed: {exc}") from exc
+                raise TapRefused(f"ADB swipe failed: {exc}", sent=getattr(exc, "command_sent", False)) from exc
             output = raw.decode("utf-8", errors="replace").strip() if raw else ""
             if output:
-                raise TapRefused(f"ADB input error: {output}")
+                raise TapRefused(f"ADB input error: {output}", sent=True)
             self._last_tap = time.monotonic()
 
         result["dispatched"] = True

@@ -363,12 +363,12 @@ def identify_battle_info_popup(lines: Sequence[tuple[int, int, str]], frame_shap
     body = []
     for y, x, t in norm:
         up = t.upper()
-        if hx <= x < hx + hw and hy <= y < hy + hh:
-            continue  # HUD counters through the dim
         if up in _SIDE_MENU_CAPTIONS:
             if mx <= x < mx + mw and my <= y < my + mh:
                 continue  # the open side menu's caption behind the dialog
-            return Screen("unknown", {}, {})  # an exit caption (or a piece of one) anywhere else
+            return Screen("unknown", {}, {})  # an exit caption (or a piece of one) anywhere else, the HUD included
+        if hx <= x < hx + hw and hy <= y < hy + hh:
+            continue  # HUD counters through the dim
         if up not in _COIN_BONUSES_INFO_ROWS and (is_forbidden_label(t) or _has_promo_text(t)):
             return Screen("unknown", {}, {})
         if _COMPETING_SCREEN_RE.search(t) or up in _COMPETING_BUTTONS:

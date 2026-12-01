@@ -50,7 +50,10 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
 
 
 def _status(sock: socket.socket, what: str) -> None:
-    resp = _recv_exact(sock, 4)
+    _check_status(sock, _recv_exact(sock, 4), what)
+
+
+def _check_status(sock: socket.socket, resp: bytes, what: str) -> None:
     if resp == b"OKAY":
         return
     if resp == b"FAIL":
@@ -70,7 +73,11 @@ def _host_reply(payload: str, what: str, timeout: float = 10.0) -> str:
 
 
 def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:
-    """Run a binary-safe command on `serial` via the ADB server socket."""
+    """Run a binary-safe command on `serial` via the ADB server socket.
+
+    An error raised once the command was written (no reply to it, or a failure reading its output) carries
+    `command_sent = True`: the command may have run on the device.
+    """
     if not serial:
         raise ConnectionError("No ADB serial configured")
     with socket.create_connection(HOST, timeout=timeout) as sock:
@@ -78,14 +85,23 @@ def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> byt
         _send(sock, f"host:transport:{serial}")
         _status(sock, "transport")
         _send(sock, f"exec:{command}")
-        _status(sock, "exec")
+        try:
+            resp = _recv_exact(sock, 4)
+        except (OSError, AdbError) as exc:  # no reply: the command may have run (a FAIL reply below never ran)
+            exc.command_sent = True  # type: ignore[attr-defined]
+            raise
+        _check_status(sock, resp, "exec")
         _offline_since.pop((HOST, serial), None)
         chunks: list[bytes] = []
-        while True:
-            chunk = sock.recv(1 << 20)
-            if not chunk:
-                break
-            chunks.append(chunk)
+        try:
+            while True:
+                chunk = sock.recv(1 << 20)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        except OSError as exc:
+            exc.command_sent = True  # type: ignore[attr-defined]
+            raise
         return b"".join(chunks)
 
 

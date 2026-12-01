@@ -366,7 +366,7 @@ def test_a_send_whose_reply_failed_is_logged_as_sent_unconfirmed(col, monkeypatc
         try:
             raise TimeoutError("adb reply timed out")
         except TimeoutError as exc:
-            raise TapRefused("ADB tap failed: adb reply timed out") from exc
+            raise TapRefused("ADB tap failed: adb reply timed out", sent=True) from exc
 
     def refused_before_send(*a, **kw):
         raise TapRefused("rate limit")
@@ -380,3 +380,117 @@ def test_a_send_whose_reply_failed_is_logged_as_sent_unconfirmed(col, monkeypatc
     monkeypatch.setattr(col._tapper, "tap", refused_before_send)
     col._dispatch_tap((540, 1200), battle_frame(), "ad_gem:ocr", display_resolved=True)
     assert not any(kw.get("event") == "tap_sent" for _m, kw in col._events)
+
+
+def test_a_small_change_under_the_tap_point_during_ocr_gets_no_tap(col, monkeypatch):
+    """Sol r3 S1: a 40x40 patch under the sampled point barely moves the whole spot's mean (here ~8 of 12)."""
+    _obscure(col)
+    x, y, w, h = FIELD
+    pt = (x + w // 2, y + h // 2)
+    monkeypatch.setattr(detectors, "sample_interior_point", lambda rect, **kw: pt)
+    changed = blank_frame()
+    changed[pt[1] - 20 : pt[1] + 20, pt[0] - 20 : pt[0] + 20] = changed[pt[1], pt[0]].astype(int) + 100
+    assert popup_escape._same_region(blank_frame(), changed, FIELD)  # the whole spot alone would pass
+
+    def ocr_then_change(crops, **kw):
+        col._frames_obj.set_frame(changed)
+        return [list(COIN_LINES)]
+
+    monkeypatch.setattr(ocr, "read_lines", ocr_then_change)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+
+
+@pytest.mark.parametrize("fragment", ["TLE", "TTLE", "ATTLE", "EXIT BATTLE", "END ROUND"])
+def test_exit_caption_pieces_refuse_inside_the_hud_counters_too(fragment):
+    assert screens.identify_battle_info_popup(COIN_LINES + [(50, 50, fragment)], SHAPE).name == "unknown"
+    assert screens.identify_battle_info_popup(UW_LINES + [(50, 50, fragment)], SHAPE).name == "unknown"
+
+
+class _FakeAdbSocket:
+    """Scripted ADB server: replies in order; an Exception item is raised by recv."""
+
+    def __init__(self, replies):
+        self.replies, self.sent = list(replies), []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def settimeout(self, t):
+        pass
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def recv(self, n):
+        if not self.replies:
+            return b""
+        item = self.replies[0]
+        if isinstance(item, Exception):
+            raise item
+        out, rest = item[:n], item[n:]
+        if rest:
+            self.replies[0] = rest
+        else:
+            self.replies.pop(0)
+        return out
+
+
+def _adb_error(monkeypatch, sock_or_exc):
+    from towerpilot import adb
+
+    def connect(*a, **kw):
+        if isinstance(sock_or_exc, Exception):
+            raise sock_or_exc
+        return sock_or_exc
+
+    monkeypatch.setattr(adb.socket, "create_connection", connect)
+    with pytest.raises(Exception) as ei:
+        adb.exec_out("127.0.0.1:16384", "input swipe 1 2 3 4 90")
+    return ei.value
+
+
+def test_adb_marks_an_error_as_sent_only_once_the_command_was_written(monkeypatch):
+    """Sol r3 S6: a refused connection never wrote the input; a lost reply after the exec write may have run."""
+    assert not getattr(_adb_error(monkeypatch, ConnectionRefusedError("refused")), "command_sent", False)
+    fail = b"FAIL" + b"%04x" % 14 + b"device offline"
+    assert not getattr(_adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", fail])), "command_sent", False)
+    assert _adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", TimeoutError("no reply")])).command_sent is True
+    assert _adb_error(monkeypatch, _FakeAdbSocket([b"OKAY"])).command_sent is True  # closed before the exec reply
+    assert _adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", b"OKAY", TimeoutError("output")])).command_sent is True
+
+
+@pytest.mark.parametrize(
+    "shell_result,logged",
+    [
+        (ConnectionRefusedError("refused"), False),  # nothing reached the device
+        (b"Error: bad display", True),  # the device ran the input command and answered with an error
+        ("sent-timeout", True),  # the exec went out, its reply never came
+    ],
+)
+def test_every_dispatcher_logs_tap_sent_exactly_when_the_input_reached_the_device(col, monkeypatch, shell_result, logged):
+    from towerpilot import adb
+    from towerpilot.input import Tapper
+
+    def shell(serial, cmd, **kw):
+        if shell_result == "sent-timeout":
+            exc = TimeoutError("no reply")
+            exc.command_sent = True
+            raise exc
+        if isinstance(shell_result, Exception):
+            raise shell_result
+        return shell_result
+
+    monkeypatch.setattr(adb, "shell", shell)
+    col._tapper = Tapper()
+    col._max_taps_per_sec = 1000.0
+    frame = battle_frame()
+    col._dispatch_tap((540, 1200), frame, "floating_gem:vision", display_resolved=True)
+    col._dispatch_menu_tap((540, 1200), frame, reason="nav:home")
+    col._dispatch_menu_swipe((900, 420), (250, 420), frame, reason="scroll")
+    sent = [kw for _m, kw in col._events if kw.get("event") == "tap_sent"]
+    assert len(sent) == (3 if logged else 0)
+    assert all(kw["delivery"] == "unconfirmed" for kw in sent)
