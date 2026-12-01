@@ -392,9 +392,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
-            # A screen a stop left open over the battle (a cancelled routine's overlay) is watched afresh
+            # A screen a stop left open over the battle (a cancelled routine's overlay) is watched afresh. The
+            # last-HUD flag is kept: a routine's ticks never update it, so it still says the battle HUD was on
+            # screen before that routine opened its overlay; a restart over a Home-opened screen does not arm.
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
-            self._popup_last_hud = True
             self._unidentified_since, self._unidentified_notified = None, False
             self._wave_last_scan = now_mono
             self._wave_changed_at = now_mono

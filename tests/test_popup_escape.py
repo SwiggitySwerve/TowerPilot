@@ -642,12 +642,31 @@ def test_start_rearms_the_popup_watch(col, monkeypatch):
 
     monkeypatch.setattr(collector_mod.threading, "Thread", _NoThread)
     col.running = False
-    col._popup_watch_from, col._popup_taps, col._popup_notified, col._popup_last_hud = 1.0, 3, True, False
+    # Stopped mid-routine: the routine's ticks left the last-HUD flag as the battle HUD before its overlay opened,
+    # and the expired watch from before the stop must not keep the restart from arming
+    col._popup_watch_from, col._popup_taps, col._popup_notified, col._popup_last_hud = 1.0, 3, True, True
     assert col.start()
     assert col._popup_watch_from is None and col._popup_taps == 0 and col._popup_notified is False
-    assert col._popup_last_hud is True
     col._track_popup_watch(False, 5000.0)  # the first HUD-less tick after the restart arms the watch
     assert col._popup_watch_from == 5000.0
+
+
+def test_start_over_a_screen_not_left_from_the_battle_does_not_arm(col, monkeypatch):
+    import towerpilot.collector as collector_mod
+
+    class _NoThread:
+        def __init__(self, *a, **kw):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(collector_mod.threading, "Thread", _NoThread)
+    col.running = False
+    col._popup_watch_from, col._popup_last_hud = None, False  # last seen off the battle (e.g. an overlay over Home)
+    assert col.start()
+    col._track_popup_watch(False, 5000.0)
+    assert col._popup_watch_from is None
 
 
 # ---- an unidentified screen while harvesting is on --------------------------------------------------------------
