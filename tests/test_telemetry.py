@@ -376,6 +376,28 @@ def test_recent_ring_buffer_maxlen_40(tmp_path, monkeypatch):
     assert recent[-1]["msg"] == "Event 15"
 
 
+def test_tap_sent_is_never_exported_over_otlp(tmp_path, monkeypatch):
+    pushed: list[str] = []
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    tel = Telemetry(tmp_path / "events.jsonl", session_id="otlp0tap")
+    monkeypatch.setattr(tel, "_maybe_push_otlp", lambda entry: pushed.append(entry["event"]))
+    tel.log("[tap][nav:home] (1,2) -> sent", event="tap_sent", x=1, y=2)
+    tel.log("Ad Gem collected", event="ad_gem_collected", trigger="ocr")
+    assert pushed == ["ad_gem_collected"]
+
+
+def test_tap_sent_goes_to_the_file_but_not_the_dashboard_feed(tmp_path, monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    path = tmp_path / "events.jsonl"
+    tel = Telemetry(path, session_id="tap00001")
+    tel.log("Ad Gem collected", event="info")
+    for idx in range(50):
+        tel.log(f"[tap][floating_gem:vision] ({idx},1) -> sent", event="tap_sent", x=idx, y=1)
+    assert [r["msg"] for r in tel.recent()] == ["Ad Gem collected"]
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert sum(1 for r in rows if r["event"] == "tap_sent") == 50
+
+
 def test_nav_taps_no_double_count_and_legacy_fallback(tmp_path, monkeypatch):
     """Fable #6a: schema_version>=1 counts only nav_step; legacy pre-OTEL *_tapped still counts."""
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)

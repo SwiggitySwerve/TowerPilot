@@ -321,8 +321,10 @@ def test_collector_persists_structured_trigger_events_to_jsonl(tmp_path, monkeyp
     assert events == [
         "battle_live",
         "ad_gem_spotted",
+        "tap_sent",
         "ad_gem_collected",
         "floating_gem_spotted",
+        "tap_sent",
         "floating_gem_collected",
         "battle_waiting",
     ]

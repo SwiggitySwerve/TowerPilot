@@ -30,6 +30,7 @@ from towerpilot.scanner import InventoryScanner
 from towerpilot.setup_test import SetupTester
 from towerpilot.telemetry import Telemetry, recover_open_run
 from towerpilot.runtime.harvest import HarvestMixin
+from towerpilot.runtime.popup_escape import PopupEscapeMixin
 from towerpilot.runtime.memory_stores import _MemoryAccountStore, _MemoryBattleHistoryStore, _MemoryProfileStore
 from towerpilot.runtime.routine_scheduler import ROUTINE_PATHS, RoutineSchedulerMixin, _ROUTINE_REFUSALS  # noqa: F401  (re-exported)
 from towerpilot.runtime.run_observer import RunObserverMixin
@@ -47,7 +48,7 @@ _WAVE_SCAN_INTERVAL_SEC = 5.0
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
-class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):
+class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):
     """Owns the background gem-collection thread, timers, detection state, and telemetry."""
 
     def __init__(
@@ -111,6 +112,12 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
         if recovered and recovered.get("iteration_id"):
             self._telemetry.resume_iteration(recovered["iteration_id"])
         self._saw_non_battle: bool = False
+        # A known info popup a stray tap opened over the battle (runtime/popup_escape.py)
+        self._popup_watch_from: float | None = None
+        self._popup_next_check_at: float = 0.0
+        self._popup_taps: int = 0
+        self._popup_last_hud: bool = False
+        self._popup_notified: bool = False
         self.current_wave: int | None = None
         self.current_tier: int | None = recovered["tier"] if recovered else None
         self._wave_last_scan: float = now_mono
@@ -460,6 +467,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
         in_battle_hud = self.menu_state in ("closed", "open")
+        self._track_popup_watch(in_battle_hud, now)
         battle_state = (ok, why)
         if battle_state != self._last_battle_state:
             self._last_battle_state = battle_state
@@ -473,6 +481,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, RoutineSchedulerMixin, RunObserv
             self._freeze_notified = False
             self._saw_non_battle = True
             if self._tick_scanner(frame, now):
+                return
+            if self._tick_info_popup(frame, now):
                 return
             if self._tick_navigator(frame, now):
                 return
