@@ -25,13 +25,14 @@ from towerpilot.config import DEFAULT_CONFIG
 from tests.support.fakes import make_collector
 
 EXPECTED = {
-    "valid_tasks": ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions"),
+    "valid_tasks": ("history", "cards", "modules", "daily_quests", "guild_rewards", "event_missions", "store_gift"),
     "home_rail_entry": {
         "event_missions": ("event", "EVENT"),
         "guild_rewards": ("guild", "GUILD"),
         "daily_quests": ("daily", "DAILY"),
+        "store_gift": ("store", "STORE"),
     },
-    "home_entry_tasks": ("event_missions", "guild_rewards", "daily_quests"),
+    "home_entry_tasks": ("event_missions", "guild_rewards", "daily_quests", "store_gift"),
     "task_labels": {
         "history": "Battle History",
         "cards": "Cards",
@@ -39,6 +40,7 @@ EXPECTED = {
         "daily_quests": "Daily Quests",
         "guild_rewards": "Guild Rewards",
         "event_missions": "Event Missions",
+        "store_gift": "Store Gift",
     },
     "task_icon_rects": {
         "history": (864, 544, 92, 92),
@@ -47,6 +49,7 @@ EXPECTED = {
         "daily_quests": (864, 124, 92, 92),
         "guild_rewards": (969, 544, 92, 92),
         "event_missions": (864, 439, 92, 92),
+        "store_gift": (872, 22, 76, 82),
     },
     "routine_paths": {
         "history": {"battle": "battle_menu"},
@@ -55,6 +58,7 @@ EXPECTED = {
         "daily_quests": {"battle": "battle_menu", "home": "home_menu"},
         "guild_rewards": {"battle": "battle_menu", "home": "home_menu"},
         "event_missions": {"battle": "battle_menu", "home": "home_menu"},
+        "store_gift": {"battle": "battle_menu", "home": "home_menu"},
     },
     "routine_refusals": {
         "harvesting_off": "Turn Gem Harvesting ON before running a routine",
@@ -107,52 +111,67 @@ EXPECTED = {
             "scan_running": "An inventory scan is already running",
             "not_home": "Event Missions runs off-battle only from the Home screen; open Home and try again",
         },
+        "store_gift": {
+            "harvesting_off": "Turn Gem Harvesting ON before running a routine",
+            "setup_test_active": "Cannot run a routine while a Setup Test is active",
+            "routine_active": "Another Battle Menu routine is already running",
+            "scan_running": "An inventory scan is already running",
+            "not_home": "Store Gift runs off-battle only from the Home screen; open Home and try again",
+        },
     },
     # first-run auto offsets in seconds after construction
-    "auto_next_at_offsets": {"history": 60.0, "daily_quests": 90.0, "guild_rewards": 120.0, "event_missions": 150.0},
+    "auto_next_at_offsets": {"history": 60.0, "daily_quests": 90.0, "guild_rewards": 120.0, "event_missions": 150.0, "store_gift": 180.0},
     # (task, enabled, interval sec) in priority order
     "auto_schedule_default": (
         ("history", False, 3600.0),
         ("daily_quests", False, 1800.0),
         ("guild_rewards", False, 3600.0),
         ("event_missions", False, 1800.0),
+        ("store_gift", False, 3600.0),
     ),
     "auto_schedule_min_interval": (
         ("history", True, 300.0),
         ("daily_quests", True, 300.0),
         ("guild_rewards", True, 300.0),
         ("event_missions", True, 300.0),
+        ("store_gift", True, 300.0),
     ),
-    "next_auto_sec_keys": {"history", "daily_quests", "guild_rewards", "event_missions"},
+    "next_auto_sec_keys": {"history", "daily_quests", "guild_rewards", "event_missions", "store_gift"},
     "status_routines_scalars": {
         "auto_sync_history": False,
         "auto_claim_daily": False,
         "auto_claim_guild": False,
         "auto_claim_event": False,
+        "auto_claim_store": False,
         "history_interval_min": 60,
         "daily_interval_min": 30,
         "guild_interval_min": 60,
         "event_interval_min": 30,
+        "store_interval_min": 60,
     },
     "default_config_routines": {
         "auto_sync_history": False,
         "auto_claim_daily": False,
         "auto_claim_guild": False,
         "auto_claim_event": False,
+        "auto_claim_store": False,
         "history_interval_min": 60,
         "daily_interval_min": 30,
         "guild_interval_min": 60,
         "event_interval_min": 30,
+        "store_interval_min": 60,
     },
     "app_routines_keys": {
         "auto_sync_history",
         "auto_claim_daily",
         "auto_claim_guild",
         "auto_claim_event",
+        "auto_claim_store",
         "history_interval_min",
         "daily_interval_min",
         "guild_interval_min",
         "event_interval_min",
+        "store_interval_min",
     },
 }
 
@@ -162,10 +181,12 @@ _MIN_INTERVAL_CFG = {
         "auto_claim_daily": True,
         "auto_claim_guild": True,
         "auto_claim_event": True,
+        "auto_claim_store": True,
         "history_interval_min": 5,
         "daily_interval_min": 5,
         "guild_interval_min": 5,
         "event_interval_min": 5,
+        "store_interval_min": 5,
     }
 }
 
@@ -217,7 +238,7 @@ def test_refusal_message_for_every_task_and_reason():
             assert dec["reason"] == reason, (task, reason)
             assert dec["message"] == message, (task, reason)
             seen += 1
-    assert seen == 28
+    assert seen == 33
 
 
 def test_auto_routine_offsets_relative_to_construction():

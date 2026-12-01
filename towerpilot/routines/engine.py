@@ -19,7 +19,7 @@ from towerpilot.enums import RoutineEntry, RoutinePhase
 from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines import registry
-from towerpilot.routines import cards, daily, event, guild, history, modules
+from towerpilot.routines import cards, daily, event, guild, history, modules, store
 from towerpilot.routines.constants import (
     _MAX_FAILURES,
     _MAX_RETURN_ATTEMPTS,
@@ -41,7 +41,7 @@ from towerpilot.routines.geometry import (
     _pt_in_rect,
 )
 from towerpilot.routines.history import BattleHistoryStore
-from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit
+from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
 
 
 VALID_TASKS = registry.task_ids()
@@ -71,13 +71,20 @@ WORKERS = {
     "daily_quests": daily.step_work,
     "guild_rewards": guild.step_work,
     "event_missions": event.step_work,
+    store.TASK: store.step_work,
 }
 # Per-routine scan cursor factories: start() gives the task a fresh cursor (None for stateless workers)
 WORKER_CURSORS = {
     "modules": modules.new_cursor,
     "event_missions": event.new_cursor,
     "daily_quests": daily.new_cursor,
+    store.TASK: store.new_cursor,
 }
+# Store Gift taps that are not on the Store (the side menu toggle, the cart icon, the Home cart tab); every other tap
+# the routine makes, its way back included, must carry a store_* target that passes store.tap_refusal
+_STORE_NON_STORE_REASONS = frozenset({
+    "battle_menu:open", "battle_menu:close", f"battle_menu:open_{store.TASK}", f"battle_menu:home_open_{store.TASK}",
+})
 
 if set(WORKERS) != set(VALID_TASKS):
     raise RuntimeError(
@@ -150,7 +157,7 @@ class BattleMenuRoutine:
         self._reward_taps: int = 0
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
-        # The overlay ('event' / 'guild' / 'daily') a routine opened from the battle may have left open when it aborted
+        # The overlay ('event' / 'guild' / 'daily' / 'store') a routine opened from the battle may have left open when it aborted
         # past opening it. The collector's popup escape may return from that one screen only while this names it
         # (cleared on the next start, the battle HUD back, a known screen, the episode's end, or a stop).
         self.left_overlay: str | None = None
@@ -397,17 +404,26 @@ class BattleMenuRoutine:
         guild_guard: bool = False,
         allow_guild_750_chest: bool = False,
         target: screens.Target | None = None,
+        allow_store_icon: bool = False,
     ) -> dict[str, Any] | None:
         """Single point-level safety fence enforced on EVERY Battle Menu routine tap.
 
-        Home-entry taps are menu taps (CLAUDE.md rule 3): they also need `target`, validated on this frame.
+        Home-entry taps are menu taps (CLAUDE.md rule 3): they also need `target`, validated on this frame. Every
+        Store Gift tap on the Store itself, from either entry, needs a store_* target that passes _store_tap_refusal.
         """
         menu_state = detectors.side_menu_state(frame)
         forbidden: list[tuple[int, int, int, int]] = []
         # Keep EXIT BATTLE & STORE fences unconditional; exempt only header-verified Guild 750 chest
         if not (allow_guild_750_chest and guild_guard and menu_state == "obscured"):
             forbidden.append(REF_FORBIDDEN_EXIT)
-        if not allow_close_toggle:
+        # The cart icon sits inside the Store fence: exempt only for the Store Gift routine's own battle open tap
+        store_icon = (
+            allow_store_icon
+            and self.task == store.TASK
+            and self.entry == RoutineEntry.BATTLE
+            and reason == f"battle_menu:open_{store.TASK}"
+        )
+        if not allow_close_toggle and not store_icon:
             forbidden.append(REF_FORBIDDEN_STORE)
         if guild_guard:
             forbidden.extend((REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE))
@@ -418,11 +434,17 @@ class BattleMenuRoutine:
                 else:
                     self._abort(f"refused tap inside forbidden zone ({reason})")
                 return None
-        # literal on purpose: this gate's body stays identical to the pre-split battle_menu._safe_tap
-        if self.entry == "home":
-            why = self._home_tap_refusal(pt, frame, target)
+        # A Store Gift tap on the Store itself, from either entry, is a menu tap gated by store.tap_refusal
+        store_tap = self.task == store.TASK and (
+            reason not in _STORE_NON_STORE_REASONS or (target is not None and target.name.startswith("store_"))
+        )
+        if self.entry == "home" or store_tap:
+            if store_tap:
+                why, where = store.tap_refusal(self, pt, frame, target), "Store"
+            else:
+                why, where = self._home_tap_refusal(pt, frame, target), "Home"
             if why is not None:
-                msg = f"refused Home tap ({reason}): {why}"
+                msg = f"refused {where} tap ({reason}): {why}"
                 if reason.startswith(("battle_menu:return_", "battle_menu:home_open_")):
                     self._abort(msg)  # nothing to leave, or leaving is the refused tap
                 else:
@@ -437,12 +459,9 @@ class BattleMenuRoutine:
         """Rule 3 menu-tap gate for a Home-entry tap: why it is refused on this frame, or None."""
         if target is None:
             return "no validated target"
-        fit = _home_tap_fit(target.rect)
-        x, y, w, h = target.rect
-        if fit is None or not (
-            x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]
-        ):
-            return "tap point inside the inset margin"
+        why = _inset_refusal(pt, target.rect)
+        if why is not None:
+            return why
         if target.name == "reward_skip":
             # A claim's reward reveal covers the overlay: SKIP in its button and NEXT re-read on this frame, no
             # spend text, and the target is exactly the SKIP button
@@ -456,8 +475,8 @@ class BattleMenuRoutine:
                 return "forbidden or purchase text on the reward reveal"
             skip = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
             return None if target.rect == skip else "target reward_skip is not the SKIP button"
-        if target.name.startswith("rail_") or target.name == "home_missions":
-            # Home identified and the entry label re-read on this frame by the open step
+        if target.name.startswith("rail_") or target.name in ("home_missions", "nav_store"):
+            # Home identified and the entry label (or, for the Store tab, the allowlisted rect) checked by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
         # Inside an overlay: name the actual screen on this frame, then validate the target against it
         overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
@@ -662,9 +681,14 @@ class BattleMenuRoutine:
                 if mstate != "open":
                     # Never treat an unexpected obscured screen (run ended / promo popup) as our target overlay
                     return self._abort("battle HUD obscured before target icon was tapped")
+                is_store = self.task == store.TASK
+                if is_store and not store.cart_icon_visible(fresh):
+                    return self._abort("Store icon not identified in the side menu")
                 scaled_icon = detectors.scale_rect(_TASK_ICON_RECTS[self.task], fresh.shape)
                 pt = detectors.sample_interior_point(scaled_icon, inset_px=12)
-                res = self._safe_tap(pt, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp)
+                res = self._safe_tap(
+                    pt, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp, allow_store_icon=is_store
+                )
                 if res is not None:
                     self.phase = RoutinePhase.WORK
                     self.detail = f"Reading {_TASK_LABELS[self.task]}"
@@ -693,6 +717,8 @@ class BattleMenuRoutine:
                         return self._abort("battle HUD on screen before Home was confirmed")
                     if screens.identify(fresh).name == "home":
                         return self._complete_current_task()
+                    if self.task == store.TASK:
+                        return store.step_leave(self, fresh, disp, now)
                     if not screens.is_return_bar_label(self._read_return_bar(fresh)):
                         # Mid-transition or an unexpected screen: wait, never tap blind
                         self._return_attempts += 1
@@ -707,6 +733,8 @@ class BattleMenuRoutine:
                     self._failures = 0
                     self._next_step_at = now + 0.3
                     return True
+                if self.task == store.TASK:
+                    return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
                     return self._abort("could not return to battle from overlay")
@@ -764,7 +792,12 @@ class BattleMenuRoutine:
         scr = screens.identify(fresh)
         target = pt = None
         why = f"screen is {scr.name}"
-        if scr.name == "home" and rail_entry == "daily":
+        if scr.name == "home" and rail_entry == "store":
+            # A bottom-bar tab like nav_cards / nav_modules: an icon with no label, so Home identified on this frame
+            # and the one allowlisted rect
+            target = screens.Target("nav_store", detectors.scale_rect(screens.REF_NAV_STORE, fresh.shape), "STORE", ("store",))
+            why = "Store tab not allowed"
+        elif scr.name == "home" and rail_entry == "daily":
             target = screens.home_missions_target(self._read_missions_lines(fresh), fresh.shape)
             why = "MISSIONS button label not found unambiguously"
         elif scr.name == "home":
@@ -803,7 +836,11 @@ class BattleMenuRoutine:
         rail_entry, token = _HOME_RAIL_ENTRY[task]
         hdr = self._read_header(fresh)
         bar = self._read_return_bar(fresh)
-        if screens.identify_rail_overlay(hdr, bar) == rail_entry:
+        if rail_entry == "store":
+            opened = screens.identify_store_screen(hdr, bar, battle=False)
+        else:
+            opened = screens.identify_rail_overlay(hdr, bar) == rail_entry
+        if opened:
             self.phase = RoutinePhase.WORK
             self.detail = f"Reading {_TASK_LABELS[task]}"
             self._failures = 0
@@ -852,6 +889,11 @@ class BattleMenuRoutine:
             return self._finish(
                 {"claimed": self._claims_done},
                 f"Event Missions checked ({self._claims_done} claimed)",
+            )
+        if task == store.TASK:
+            return self._finish(
+                {"claimed": self._claims_done},
+                f"Store Gift checked ({self._claims_done} claimed)",
             )
         return self._finish({}, "Routine finished")
 

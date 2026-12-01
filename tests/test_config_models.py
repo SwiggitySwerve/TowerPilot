@@ -60,10 +60,12 @@ _LEGACY_DEFAULTS: dict[str, Any] = {
         "auto_claim_daily": False,
         "auto_claim_guild": False,
         "auto_claim_event": False,
+        "auto_claim_store": False,
         "history_interval_min": 60,
         "daily_interval_min": 30,
         "guild_interval_min": 60,
         "event_interval_min": 30,
+        "store_interval_min": 60,
     },
     "safety": {
         "battle_only": True,
@@ -255,6 +257,10 @@ def legacy_validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
                 routines_raw.get("auto_claim_event", _LEGACY_DEFAULTS["routines"]["auto_claim_event"]),
                 "routines.auto_claim_event",
             ),
+            "auto_claim_store": _require_bool(
+                routines_raw.get("auto_claim_store", _LEGACY_DEFAULTS["routines"]["auto_claim_store"]),
+                "routines.auto_claim_store",
+            ),
             "history_interval_min": _require_int(
                 routines_raw.get("history_interval_min", _LEGACY_DEFAULTS["routines"]["history_interval_min"]),
                 "routines.history_interval_min",
@@ -276,6 +282,12 @@ def legacy_validate_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "event_interval_min": _require_int(
                 routines_raw.get("event_interval_min", _LEGACY_DEFAULTS["routines"]["event_interval_min"]),
                 "routines.event_interval_min",
+                5,
+                1440,
+            ),
+            "store_interval_min": _require_int(
+                routines_raw.get("store_interval_min", _LEGACY_DEFAULTS["routines"]["store_interval_min"]),
+                "routines.store_interval_min",
                 5,
                 1440,
             ),

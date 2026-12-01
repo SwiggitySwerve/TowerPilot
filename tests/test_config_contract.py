@@ -70,10 +70,12 @@ _OK_LEAVES: list[tuple[str, Any, Any]] = [
     ("routines.auto_claim_daily", True, True),
     ("routines.auto_claim_guild", True, True),
     ("routines.auto_claim_event", True, True),
+    ("routines.auto_claim_store", True, True),
     ("routines.history_interval_min", 5, 5),
     ("routines.daily_interval_min", 1440, 1440),
     ("routines.guild_interval_min", 15, 15),
     ("routines.event_interval_min", 90, 90),
+    ("routines.store_interval_min", 480, 480),
     ("safety.battle_only", False, False),
     ("adb.serial", "  emulator-5554 ", "emulator-5554"),
     ("adb.exe", " C:\\adb\\adb.exe ", "C:\\adb\\adb.exe"),
@@ -140,6 +142,7 @@ _BOOL_KEYS = [
     "routines.auto_claim_daily",
     "routines.auto_claim_guild",
     "routines.auto_claim_event",
+    "routines.auto_claim_store",
     "safety.battle_only",
 ]
 _NUMBER_KEYS = [
@@ -155,6 +158,7 @@ _INT_KEYS = [
     ("routines.daily_interval_min", 5, 1440),
     ("routines.guild_interval_min", 5, 1440),
     ("routines.event_interval_min", 5, 1440),
+    ("routines.store_interval_min", 5, 1440),
     ("stream.quality", 30, 95),
     ("stream.mumu_index", -1, 1024),
     ("screen.width", 200, 8192),

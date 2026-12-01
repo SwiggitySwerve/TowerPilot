@@ -238,8 +238,9 @@ def home_missions_target(lines: Sequence[tuple[int, int, str]], frame_shape: tup
 
 
 # Overlays opened from Home (Event / Guild from the left rail, Daily Missions from the MISSIONS button): the
-# header names the screen, the bottom bar reads exactly "Tap To Return To Game".
-RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD", "daily": r"DAILY\s+MISSIONS"}
+# header names the screen, the bottom bar reads exactly "Tap To Return To Game". The Store opened from the battle side
+# menu carries the same bar (header "STORE USD"); from Home it is a bottom-bar tab with no bar (identify_store_screen).
+RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD", "daily": r"DAILY\s+MISSIONS", "store": "STORE"}
 _DAILY_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
 _DAILY_CHEST_LABELS = frozenset({"5", "10", "15", "20", "25", "30", "35"})
 _REF_DAILY_CHEST_ROW_Y = (390, 500)  # milestone number band (battle_menu.detect_daily_missions_claimables)
@@ -319,6 +320,73 @@ def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
         return None
     hits = [name for name, tok in RAIL_OVERLAY_HEADERS.items() if re.search(rf"\b{tok}\b", header_text or "", re.IGNORECASE)]
     return hits[0] if len(hits) == 1 else None
+
+
+# --- Store: the free daily gem gift (Rule 2 carve-out; the only Store taps) -------------------------------------
+# The Store Gift routine's detectors live in routines/store.py; these are the validators its taps must pass.
+# Live 1080x2560 (2026-12-01): the gift's CLAIM REWARDS button spans x 205-445, y 1663-1786 (it moves only vertically
+# with its tile); the reveal's CLAIM button about x 265-815, y 1882-2048.
+REF_NAV_STORE = (935, 2420, 140, 100)  # Home bottom-bar Store (cart) tab, the mirror of REF_NAV_HOME
+REF_STORE_GIFT_BUTTON = (205, 1663, 240, 123)
+REF_STORE_REVEAL_CLAIM = (265, 1882, 550, 166)
+REF_STORE_CONTENT_Y = (300, 2390)  # below the STORE header, above the bottom bar
+_STORE_HEADER_RE = re.compile(r"^\s*STORE\b", re.IGNORECASE)
+STORE_CLAIM_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
+STORE_CLAIM_REWARDS_RE = re.compile(r"^\s*CLAIM\s+REWARDS\s*$", re.IGNORECASE)
+
+
+# OCR gives a line's top-left only and ocr_label_box assumes a 40px line, so text taller than that could reach the
+# bar from above unseen: the bar is checked this much higher too, i.e. any line topping within 80px of it counts
+# (live Store: the nearest text above the bar, '$4.99', tops at y 2293, 97px above the bar's 2390)
+_REF_BAR_TEXT_REACH = 40
+
+
+def return_bar_clear(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> bool:
+    """True when the only full-frame OCR text touching the battle return bar is its exact label: a price or BUY read
+    across the bar (a pack or dialog over it) refuses the Store's way back, though the bar crop alone reads clean."""
+    bx, by, bw, bh = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+    reach = int(round(_REF_BAR_TEXT_REACH * frame_shape[0] / REF_H))
+    bar = (bx, by - reach, bw, bh + reach)
+    return all(is_return_bar_label(str(t)) for y, x, t in lines if str(t).strip() and text_in_rect([(y, x, t)], bar, frame_shape))
+
+
+def identify_store_screen(header_text: str, bar_text: str, *, battle: bool) -> bool:
+    """The Store, by its header crop ("STORE USD"). From the battle it is a rail-style overlay (the full return bar);
+    from Home it is a bottom-bar tab with no return bar."""
+    if battle:
+        return identify_rail_overlay(header_text, bar_text) == "store"
+    head = header_text or ""
+    if not _STORE_HEADER_RE.match(head) or is_forbidden_label(head) or _has_promo_text(head):
+        return False
+    return not _RETURN_TO_GAME_RE.search(bar_text or "")
+
+
+def _validate_store_target(screen_name: str, target: Target, frame_shape: tuple[int, ...]) -> bool:
+    """The only Store taps: the gift's CLAIM REWARDS, the reveal's CLAIM, and the way back (the battle Store's return
+    bar, the Home Store's Battle tab)."""
+    sy = frame_shape[0] / REF_H
+    x, y, w, h = target.rect
+    label = (target.label or "").strip()
+    if screen_name == "store" and target.name == "store_gift":
+        bx, _by, bw, bh = detectors.scale_rect(REF_STORE_GIFT_BUTTON, frame_shape)
+        return (
+            bool(STORE_CLAIM_REWARDS_RE.match(label))
+            and box_inside(target.label_box, target.rect)
+            and (x, w, h) == (bx, bw, bh)
+            and int(round(REF_STORE_CONTENT_Y[0] * sy)) <= y
+            and y + h <= int(round(REF_STORE_CONTENT_Y[1] * sy))
+        )
+    if screen_name == "store" and target.name == "store_return":
+        return target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape) and is_return_bar_label(label)
+    if screen_name == "store" and target.name == "store_nav_battle":
+        return target.rect == detectors.scale_rect(REF_NAV_HOME, frame_shape) and label.upper() == "BATTLE"
+    if screen_name == "store_reveal" and target.name == "store_reveal_claim":
+        return (
+            bool(STORE_CLAIM_RE.match(label))
+            and target.rect == detectors.scale_rect(REF_STORE_REVEAL_CLAIM, frame_shape)
+            and box_inside(target.label_box, target.rect)
+        )
+    return False
 
 
 # Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
@@ -468,6 +536,8 @@ def validate_target(
         return False
     if target.inset_px < 0:
         return False
+    if screen_name == "store_reveal" or target.name.startswith("store_"):
+        return _validate_store_target(screen_name, target, frame_shape)
     if screen_name in RAIL_OVERLAY_HEADERS:
         return _validate_rail_overlay_target(screen_name, target, frame_shape)
     if screen_name in BATTLE_INFO_POPUPS:
@@ -491,6 +561,9 @@ def validate_target(
                 and int(round(140 * sy)) <= y
                 and y + h <= int(round(330 * sy))
             )
+        if target.name == "nav_store":
+            # Store Gift entry only (never in the Home screen's own targets, so nav cannot route to the Store)
+            return target.rect == detectors.scale_rect(REF_NAV_STORE, frame_shape)
         return target.name in ("nav_cards", "nav_modules") and y >= int(round(2400 * sy))
     if screen_name == "modules":
         if target.name.startswith("preset_"):

@@ -261,6 +261,10 @@ EXPECTED_GATED_INVENTORY = {
     ("step_work", "_tap_point"): 4,
     ("_tap_home_daily_claim", "_tap_point"): 1,
     ("_tap_home_daily_claim", "_safe_tap"): 1,
+    # Store Gift (routines/store.py): the gift tile, the reveal CLAIM, and the verified way back off the Store
+    ("_tap_gift", "_safe_tap"): 1,
+    ("tap_reveal_claim", "_safe_tap"): 1,
+    ("step_leave", "_safe_tap"): 1,
 }
 
 
@@ -269,7 +273,7 @@ def test_gated_tap_call_inventory():
         {"_safe_tap", "_tap_verified_return_to_game", "_step_reward_screen", "_tap_point"}
     )
     assert inventory == EXPECTED_GATED_INVENTORY
-    assert sum(inventory.values()) == 27
+    assert sum(inventory.values()) == 30
 
 
 # A new routine adds its module's entry here.
@@ -280,6 +284,7 @@ EXPECTED_WORKER_INVENTORY = {
     "guild": {"_safe_tap": 1, "_tap_point": 1},
     "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
     "modules": {"_safe_tap": 6, "_swipe": 2},
+    "store": {"_safe_tap": 3},
 }
 
 

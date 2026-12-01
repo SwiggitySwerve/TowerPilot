@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 from towerpilot import loadouts
-from towerpilot.routines import daily, engine, event, modules
+from towerpilot.routines import daily, engine, event, modules, store
 from towerpilot.routines.context import WorkerContext
 
 ROUTINES = Path(__file__).resolve().parents[1] / "towerpilot" / "routines"
-WORKER_MODULES = ("history", "cards", "modules", "daily", "guild", "event")
+WORKER_MODULES = ("history", "cards", "modules", "daily", "guild", "event", "store")
 
 
 def _declared() -> set[str]:
@@ -85,7 +85,7 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     tree = ast.parse((ROUTINES / "engine.py").read_text(encoding="utf-8"))
     names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert not [n for n in names if n.startswith(("_mod_", "_evt_", "_chest_"))]
-    assert set(engine.WORKER_CURSORS) == {"modules", "event_missions", "daily_quests"}
+    assert set(engine.WORKER_CURSORS) == {"modules", "event_missions", "daily_quests", "store_gift"}
 
     assert dataclasses.is_dataclass(modules.ModuleCursor)
     assert dataclasses.asdict(modules.new_cursor()) == {
@@ -115,6 +115,8 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     }
     assert dataclasses.is_dataclass(daily.DailyCursor)
     assert dataclasses.asdict(daily.new_cursor()) == {"chest_swipes": 0, "chest_seen": set(), "chest_last_visible": None}
+    assert dataclasses.is_dataclass(store.StoreCursor)
+    assert dataclasses.asdict(store.new_cursor()) == {"stage": "tile"}
 
 
 # 5

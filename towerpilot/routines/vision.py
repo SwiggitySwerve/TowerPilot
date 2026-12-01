@@ -115,3 +115,12 @@ def _home_tap_fit(rect: tuple[int, int, int, int]) -> tuple[int, int] | None:
         return None
     jitter = min(TAP_JITTER_PX, room)
     return 16 + TAP_DRIFT_PX + jitter, jitter
+
+
+def _inset_refusal(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> str | None:
+    """Why a menu tap at `pt` breaks the `_home_tap_fit` inset of `rect`, or None when it keeps it."""
+    fit = _home_tap_fit(rect)
+    x, y, w, h = rect
+    if fit is None or not (x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]):
+        return "tap point inside the inset margin"
+    return None
