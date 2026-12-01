@@ -70,6 +70,7 @@ class ButtonHit:
     screen: str
     tier: int | None = None
     retry_rect: tuple[int, int, int, int] | None = None
+    decline_rect: tuple[int, int, int, int] | None = None  # surrender confirm: its verified NO / CANCEL partner
 
 
 def scale_rect(rect: tuple[int, int, int, int], frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
@@ -715,7 +716,23 @@ def detect_surrender_confirm(
     cy = by + ly + int(round(16 * sy))
     cx = max(bx + rw // 2, min(bx + bw - rw // 2, cx))
     cy = max(by + rh // 2, min(by + bh - rh // 2, cy))
-    return ButtonHit(rect=(cx - rw // 2, cy - rh // 2, rw, rh), center=(cx, cy), label=label, screen="surrender_confirm")
+    # The row's lone NO / CANCEL partner, for a Setup Test that aborts on this dialog to back out without ending the
+    # run. GO HOME is never offered: it may leave the battle.
+    partners = [(oy, ox, up) for oy, ox, up in labelled if abs(oy - ly) <= row_tol and up in _CONFIRM_DECLINE_LABELS]
+    decline_rect = None
+    if len(partners) == 1 and partners[0][2] in ("NO", "CANCEL"):
+        dly, dlx, _ = partners[0]
+        dw, dh = int(round(100 * sx)), int(round(60 * sy))
+        dcx = bx + dlx + int(round(30 * sx))
+        dcy = by + dly + int(round(16 * sy))
+        decline_rect = (dcx - dw // 2, dcy - dh // 2, dw, dh)
+    return ButtonHit(
+        rect=(cx - rw // 2, cy - rh // 2, rw, rh),
+        center=(cx, cy),
+        label=label,
+        screen="surrender_confirm",
+        decline_rect=decline_rect,
+    )
 
 
 # --- End-of-run GAME STATS -> HOME and Home -> BATTLE detectors ----------

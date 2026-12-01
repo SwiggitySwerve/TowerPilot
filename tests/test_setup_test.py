@@ -963,6 +963,52 @@ def test_confirm_guard_refuses_unexpected_hit_label(monkeypatch):
     _assert_refused(tester, taps, notes)
 
 
+_DECLINE_HIT = detectors.ButtonHit(
+    rect=(627, 1375, 260, 90), center=(757, 1420), label="YES", screen="surrender_confirm", decline_rect=(304, 1391, 100, 60)
+)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"wave": 5758}, {"meta": dict(_GOOD_META, tournament=True)}, {"wave": None}],
+)
+def test_a_refused_confirm_backs_out_through_no_and_never_taps_yes(monkeypatch, kw):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, phase=SetupPhase.CONFIRM_SURRENDER, **kw)
+    tester.step(frame, 100.0)
+    assert taps == ["setup_test:decline"]
+    assert tester.phase == SetupPhase.ABORTED
+    assert "tapped NO to keep the run" in notes[0]
+    for now in (105.0, 110.0):  # aborted: nothing further
+        tester.step(frame, now)
+    assert taps == ["setup_test:decline"]
+
+
+def test_a_refused_confirm_without_a_verified_decline_taps_nothing(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+@pytest.mark.parametrize(
+    "lines,has_decline",
+    [
+        # live END ROUND dialog: the NO partner, tapped inside the button left of the dialog centre
+        ([(296, 280, "END ROUND"), (393, 104, "Are you sure you want to end the"), (446, 370, "round?"),
+          (644, 587, "Yes"), (645, 224, "No")], True),
+        ([(80, 180, "EXIT BATTLE?"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], True),
+        ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], False),  # may leave the battle
+        ([(80, 180, "EXIT BATTLE?"), (520, 60, "NO"), (520, 200, "CANCEL"), (520, 500, "SURRENDER")], False),  # ambiguous
+    ],
+)
+def test_surrender_confirm_offers_only_a_lone_no_or_cancel_partner(lines, has_decline):
+    hit = detectors.detect_surrender_confirm(_confirm_dialog_frame(), lines_fn=lambda c: [lines])
+    assert hit is not None
+    assert (hit.decline_rect is not None) == has_decline
+    if lines[-1][2] == "No":
+        x, y, w, h = hit.decline_rect
+        assert 205 <= x and x + w <= 498 and 1365 <= y and y + h <= 1475  # the live No button's extent
+
+
 def test_confirm_guard_happy_path_taps_once_on_the_fresh_frame(monkeypatch):
     tester, frame, taps, notes = _confirm_rig(monkeypatch, phase=SetupPhase.CONFIRM_SURRENDER)
     fresh = frame.copy()  # distinct object from the frame step() is handed

@@ -368,6 +368,12 @@ class SetupTester:
                 if hit is not None:
                     ok, info = self._confirm_guard(fresh, hit)
                     if not ok:
+                        # Back out of the dialog through its verified NO / CANCEL so the run is not left paused behind
+                        # it; never the confirm button.
+                        if hit.decline_rect is not None:
+                            pt = detectors.sample_interior_point(hit.decline_rect, inset_px=12)
+                            if self._tap(pt, fresh, reason="setup_test:decline", input_display=input_display) is not None:
+                                info += "; tapped NO to keep the run"
                         return self._abort(f"confirm-surrender guard refused: {info}")
                     pt = detectors.sample_interior_point(hit.rect, inset_px=12)
                     res = self._tap(pt, fresh, reason=f"setup_test:confirm_{hit.label.lower()}", input_display=input_display)
