@@ -98,7 +98,7 @@ def _page_cards(
 
 
 def _parse_card(joined: str) -> dict[str, Any] | None:
-    """One card's run record, or None when its Tier, Wave or Coins metrics did not read."""
+    """One card's run record, or None when its date, Tier, Wave or Coins metrics did not read."""
     m_tier = _TIER_RE.search(joined)
     m_wave = _WAVE_RE.search(joined)
     if not m_tier or not m_wave:
@@ -117,7 +117,9 @@ def _parse_card(joined: str) -> dict[str, Any] | None:
     tournament = bool(m_tier.group(2))
     wave = int(wave_digits)
     m_date = _DATE_RE.search(joined)
-    date_str = m_date.group(1) if m_date else None
+    if not m_date:
+        return None  # a run without its date is a different key: stored, it duplicates the dated read of it
+    date_str = m_date.group(1)
 
     m_cells = _CELLS_RE.search(joined)
 
@@ -201,25 +203,26 @@ def list_scroll_ends(frame: np.ndarray) -> tuple[bool, bool] | None:
     return bool(thumb[0] <= edge), bool(thumb[-1] >= track.size - 1 - edge)
 
 
-def _list_mismatch(a: np.ndarray, b: np.ndarray, shift: int) -> float | None:
-    """Mean grey difference between the list rows still in view on both frames when frame `b` shows frame `a`'s list
-    moved `shift` px up (0: not moved), or None for a shift the list cannot make (down, or a whole screen). The
-    scrollbar is left out: its thumb moves with the list, not by `shift`."""
-    if a.shape != b.shape or shift > 0:
-        return None
-    sy = a.shape[0] / float(detectors.REF_H)
+def _list_grey(frame: np.ndarray) -> np.ndarray:
+    """The list's cards in grey (the scrollbar left out: its thumb moves with the list, not with the cards)."""
+    sy = frame.shape[0] / float(detectors.REF_H)
     top, bottom = int(round(230 * sy)), int(round(2390 * sy))
-    right = int(round(_CARDS_RIGHT * a.shape[1] / float(detectors.REF_W)))
-    if bottom + shift <= top:
+    right = int(round(_CARDS_RIGHT * frame.shape[1] / float(detectors.REF_W)))
+    return frame[top:bottom, :right].astype(np.float32).mean(axis=2)
+
+
+def _grey_mismatch(ga: np.ndarray, gb: np.ndarray, shift: int) -> float | None:
+    """Mean grey difference between the list rows still in view on both crops when `gb` shows `ga`'s list moved
+    `shift` px up (0: not moved), or None for a shift the list cannot make (down, or a whole screen)."""
+    if ga.shape != gb.shape or shift > 0 or ga.shape[0] + shift <= 0:
         return None
-    kept_a, kept_b = a[top - shift : bottom, :right], b[top : bottom + shift, :right]
-    return float(np.abs(kept_a.astype(np.float32).mean(axis=2) - kept_b.astype(np.float32).mean(axis=2)).mean())
+    return float(np.abs(ga[-shift:] - gb[: ga.shape[0] + shift]).mean())
 
 
 def _list_moved_by(a: np.ndarray, b: np.ndarray, shift: int) -> bool:
     """Frame `b` shows frame `a`'s history list moved `shift` px up (0: not moved): the cards line up to within their
     animation. A wrong shift, even by one card, misaligns their text."""
-    mismatch = _list_mismatch(a, b, shift)
+    mismatch = _grey_mismatch(_list_grey(a), _list_grey(b), shift)
     return mismatch is not None and mismatch <= _LIST_ALIGNED_MAX
 
 
@@ -230,14 +233,18 @@ def history_page_unreadable(
     card whose metrics did not read, a date with no Tier / Wave line beside it, or a Coins line outside every card.
     The bottom card may be clipped by the list edge (the next page shows it whole), so it is reported apart. A Coins
     line alone at the very top is the card above, its date and Tier cut off by the list edge after a scroll (the page
-    before read it)."""
+    before read it); so is a card at the very top without its date."""
     if not lines:
         return 0, []
     sy, max_y, body, cards = _page_cards(lines, frame_height)
     bottom = max_y - int(round(200 * sy))
     clipped_top = int(round(340 * sy))  # the first card's Coins line sits near 403
+    date_hidden = int(round(320 * sy))  # above this a card's date can be under the list's top edge (first card: 327)
     near = int(round(60 * sy))
-    misses = [ay for ay, _lo, _hi, joined in cards if _parse_card(joined) is None]
+    misses = [
+        ay for ay, _lo, _hi, joined in cards
+        if _parse_card(joined) is None and not (ay < date_hidden and not _DATE_RE.search(joined))
+    ]
     for y, _x, text in body:
         if _DATE_RE.search(text) and not any(abs(y - ay) <= near for ay, *_rest in cards):
             misses.append(y)
@@ -344,11 +351,14 @@ class BattleHistoryStore:
                     raise HistoryBackupError(str(exc)) from exc
             listed = [dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)]
             listed_keys = {history_entry_key(r) for r in listed}
+            listed_undated = {history_entry_key(r)[1:] for r in listed}  # a stored dateless copy of a listed run
             dated = [_date_sort_key(r.get("date")) for r in listed if r.get("date")]
             oldest = min(dated) if dated else None
             aged_out = [
                 dict(r) for r in stored
-                if history_entry_key(r) not in listed_keys and (oldest is None or _date_sort_key(r.get("date")) <= oldest)
+                if history_entry_key(r) not in listed_keys
+                and (oldest is None or _date_sort_key(r.get("date")) <= oldest)
+                and not (not r.get("date") and history_entry_key(r)[1:] in listed_undated)
             ]
             kept = _retained(listed + aged_out)
             after = {history_entry_key(r) for r in kept}
@@ -548,9 +558,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         shift: int | None = None
         if len(moves) >= 2 and moves[-1] - moves[0] <= near and cur.prev_frame is not None:
             est = moves[len(moves) // 2]
+            ga, gb = _list_grey(cur.prev_frame), _list_grey(fresh)  # once, then each shift is a slice
             fits = [
                 (m, s) for s in range(est - jitter, min(est + jitter, 0) + 1)
-                if (m := _list_mismatch(cur.prev_frame, fresh, s)) is not None
+                if (m := _grey_mismatch(ga, gb, s)) is not None
             ]
             best = min(fits, default=None)
             shift = best[1] if best is not None and best[0] <= _LIST_ALIGNED_MAX else None

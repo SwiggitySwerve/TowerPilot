@@ -890,6 +890,27 @@ def test_the_list_lines_up_through_its_animation_but_not_one_card_off():
     assert not history_mod._list_moved_by(_list_view(0), moved, 0)
 
 
+def test_a_card_read_without_its_date_is_never_a_run():
+    # Sol r1 S2 (PR #87): a card at the top, its date under the list's edge, read as an undated copy of a dated run
+    from towerpilot.routines import history as history_mod
+
+    top_clipped = _HEADER + [(300, 184, "Tier 10 Wave 8116"), (373, 185, "Coins: 18.34T Coins/Hour: 1.70T")]
+    top_clipped += _card(1, "11/26/2026", 8069, dy=-30) + _card(2, "11/25/2026", 8182, dy=-30)  # the dated cards below
+    runs = battle_menu.parse_battle_history_page(top_clipped, frame_height=2560)
+    assert [r["wave"] for r in runs] == [8069, 8182]  # no undated 8116
+    assert history_mod.history_page_unreadable(top_clipped) == (0, [])  # cut off at the top: not a miss
+    interior = [(y + 600, x, t) for y, x, t in top_clipped if t != "BATTLE HISTORY"]  # the same card lower down
+    assert history_mod.history_page_unreadable(interior)[0] == 1  # its date did not read: a miss
+
+
+def test_a_resync_drops_a_stored_undated_copy_of_a_listed_run(tmp_path: Path):
+    store = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
+    row = {"date": "11/27/2026", "tier": 10, "tournament": False, "wave": 8116, "total_coins_raw": "18.34T", "total_coins": 1.8e13}
+    store.merge_runs([dict(row), {**row, "date": None}])
+    store.replace_runs([dict(row)])
+    assert [(r["date"], r["wave"]) for r in store.snapshot()["runs"]] == [("11/27/2026", 8116)]
+
+
 def test_a_wave_read_with_a_letter_for_a_digit_still_parses():
     # Live 2026-12-01: the list's newest run, "Tier 10 Wave 1", read as "Tier IO Wavel"; the card counted as
     # unreadable and blocked the re-sync
@@ -1181,8 +1202,10 @@ def test_p2_2_in_battle_cards_and_modules_persist_to_account_store(tmp_path: Pat
 def test_p2_5_battle_history_skips_clipped_coinless_card_and_parses_zero_o():
     """P2-5: Clipped bottom card without Coins line is skipped; 'Coins: O' parses as 0."""
     lines = [
+        (323, 784, "11/27/2026"),
         (327, 184, "Tier 10 Wave 8186"),
         (400, 185, "Coins: O Coins/Hour: O Cells: O"),
+        (2291, 784, "11/26/2026"),
         (2295, 184, "Tier 10 Wave 9999"),  # Clipped at bottom — no Coins line!
     ]
     rows = battle_menu.parse_battle_history_page(lines, frame_height=2560)
