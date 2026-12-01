@@ -77,6 +77,8 @@ class RunObserverMixin:
         if now - self._wave_last_scan < self._wave_scan_interval_sec:
             return
         self._wave_last_scan = now
+        if self._nav.settled_run_credited:  # the HUD is the stale preview of the run already credited at settlement
+            return
         try:
             wave, labelled = detectors.read_wave_reading(frame)
         except Exception:
@@ -153,7 +155,7 @@ class RunObserverMixin:
                 self._low_coins_streak = (self._low_coins_streak + 1) if _consistent_pending(cval) else 1
                 self._pending_coin_val = cval
                 if self._low_coins_streak >= 3:
-                    self._coins_rebased_low = True  # possibly onto suffix-less misreads: guard the next jump back
+                    self._coins_rebased_low = True  # possibly onto suffix-less misreads: guard jumps for the rest of the run
                     self._run_start_coins = cval
                     self._run_start_coins_at = now_wall
                     self._low_coins_streak = 0
@@ -181,7 +183,6 @@ class RunObserverMixin:
                     return
                 self._high_coins_streak = 0
                 self._pending_coin_val = None
-                self._coins_rebased_low = False
                 # Confirmed upward jump (>1.5x): always rebase cleanly so a decimal-drop misread
                 # (e.g. 6.62T -> 662T twice) never inflates Coins/hr as fake earnings.
                 self._run_start_coins = cval

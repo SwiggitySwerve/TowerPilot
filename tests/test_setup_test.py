@@ -131,6 +131,11 @@ def test_read_wave_rejects_a_wave_number_split_by_an_amount():
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 64.34T Wave 12", ""]) == 12
     # The passive wave watch tolerates a decimal panel amount after the wave
     assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 64.34T Wave 7951 31.47S", ""]) == 7951
+    # A rejected label in one crop never lets another crop's low wave through; crops that disagree fail closed
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___ 31.47S", "Tier 10 Wave 64"]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758", "Tier 10 Wave 64"]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 64", "Tier 10 Wave 64"]) == 64
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["", "Tier 10 Wave 64"]) == 64
 
 
 def test_a_recorded_run_end_lets_the_next_run_start_low_without_the_label(tmp_path: Path, monkeypatch):
@@ -152,6 +157,22 @@ def test_a_recorded_run_end_lets_the_next_run_start_low_without_the_label(tmp_pa
     assert collector.current_wave is None
 
     monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # new run, label not read
+    collector._step_wave_watch(frames.frame, 200.0)
+    assert collector.current_wave == 3
+
+
+def test_wave_watch_skips_the_stale_preview_of_a_credited_run(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    frames = DummyFrames(_battle_frame())
+    collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    collector._nav.settled_run_credited = True  # the run was credited at settlement; the HUD is its stale preview
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (7952, True))
+    collector._wave_last_scan = 0.0
+    collector._step_wave_watch(frames.frame, 100.0)
+    assert collector.current_wave is None
+
+    collector._nav.settled_run_credited = False  # a fresh verified battle frame: a real new run
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))
     collector._step_wave_watch(frames.frame, 200.0)
     assert collector.current_wave == 3
 
@@ -725,6 +746,26 @@ def test_live_coins_guards_the_jump_back_after_a_low_rebase_below_1e6(tmp_path: 
         collector._step_hud_meta(frames.frame, 1000.0 + idx * 20.0)
     assert collector.current_coins == 850.0e3
     assert collector.live_coins_per_hour is None  # flat balance: no earnings, not ~51M/hr
+
+
+def test_live_coins_stays_guarded_through_intermediate_misreads_after_a_low_rebase(tmp_path: Path, monkeypatch):
+    """850.00K read as '850.00' x3 (rebase low), then '85000' x2 (a confirmed jump), then the real 850.00K again."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    frames = DummyFrames(_battle_frame())
+    collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    samples = iter(
+        [{"tier": 1, "coins": 850.0e3, "coins_raw": "850.00K", "tournament": False}]
+        + [{"tier": 1, "coins": 850.0, "coins_raw": "850.00", "tournament": False}] * 3
+        + [{"tier": 1, "coins": 85000.0, "coins_raw": "85000", "tournament": False}] * 2
+        + [{"tier": 1, "coins": 850.0e3, "coins_raw": "850.00K", "tournament": False}] * 4
+    )
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda f: next(samples))
+    collector._hud_meta_last_scan = 0.0
+    for idx in range(10):
+        monkeypatch.setattr(time, "time", lambda w=10000.0 + idx * 60.0: w)
+        collector._step_hud_meta(frames.frame, 1000.0 + idx * 20.0)
+    assert collector.current_coins == 850.0e3
+    assert collector.live_coins_per_hour is None  # flat balance: not ~46M/hr
 
 
 def test_live_coins_counts_ordinary_growth_from_a_small_balance(tmp_path: Path, monkeypatch):

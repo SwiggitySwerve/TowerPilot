@@ -478,12 +478,19 @@ def read_wave_reading(
         texts = reader(crops)
     except Exception:
         return None, False
+    if strict:
+        # Fail closed: every crop that shows a WAVE label must pass and all must agree; a rejected label in one crop
+        # never lets another crop's reading through (the surrender guard trusts no fallback).
+        raws = [(text or "").replace(",", "") for text in texts]
+        labelled = [raw for raw in raws if _WAVE_LABEL_RE.search(raw)]
+        vals = {_parse_labelled_wave(raw, allow_amount=False) for raw in labelled}
+        if len(vals) == 1 and None not in vals:
+            return vals.pop(), True
+        return None, False
     for text in texts:
-        val = _parse_labelled_wave((text or "").replace(",", ""), allow_amount=not strict)
+        val = _parse_labelled_wave((text or "").replace(",", ""), allow_amount=True)
         if val is not None:
             return val, True
-    if strict:
-        return None, False
     for text in texts:
         val = _parse_wave_from_text(text, strict=False)
         if val is not None:
