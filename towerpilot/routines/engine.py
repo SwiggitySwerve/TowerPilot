@@ -885,7 +885,10 @@ class BattleMenuRoutine:
             return self._finish({}, "")
         task = self.task
         if task == "history":
-            return self._finish(*history.complete_sync(self._history_store, self.cursor, self._accumulated_runs))
+            try:
+                return self._finish(*history.complete_sync(self._history_store, self.cursor, self._accumulated_runs))
+            except history.HistorySyncError as exc:
+                return self._abort(str(exc))
         if task == "cards":
             return self._finish(
                 {"cards_seen": len(self._seen_items)},

@@ -459,30 +459,79 @@ def test_a_clipped_bottom_card_is_not_counted_unreadable():
 
     rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]  # the 11th card sits at the list's bottom edge
     page = _history_rows(rows)
-    assert history_mod.history_page_unreadable(page) == 0
-    assert history_mod.history_page_unreadable(_without_coins(page, 110)) == 0  # the bottom card, clipped
-    assert history_mod.history_page_unreadable(_without_coins(page, 103)) == 1  # an interior card
+    unreadable = history_mod.history_page_unreadable
+    assert unreadable(page) == (0, 0)
+    assert unreadable(_without_coins(page, 110)) == (0, 1)  # the bottom card, counted apart (clipped, or the list's last)
+    assert unreadable(_without_coins(page, 103)) == (1, 0)  # an interior card
     date_only = _history_rows(rows[:3]) + [(330 + 195 * 3 - 4, 784, "11/30/2026")]  # a date with no Tier line beside it
-    assert history_mod.history_page_unreadable(date_only) == 1
+    assert unreadable(date_only) == (1, 0)
+    y103 = 330 + 195 * 3
+    metrics_only = [ln for ln in page if ln[0] not in (y103 - 4, y103)]  # its date and Tier did not read; Coins did
+    assert unreadable(metrics_only) == (1, 0)
+    clipped_top = [(250, 185, "Coins: 1.00B Coins/Hour: 1.00T")] + _history_rows(rows[1:4])[1:]  # the card above, cut off
+    assert unreadable(clipped_top) == (0, 0)
 
 
-def test_a_failed_resync_write_leaves_the_store_and_says_which_stage(tmp_path: Path, monkeypatch):
+def test_a_failed_resync_write_aborts_the_routine_and_leaves_the_store(tmp_path: Path, monkeypatch):
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
     path = tmp_path / "battle_history.json"
     original = b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode()
     path.write_bytes(original)
     monkeypatch.setattr("shutil.copy2", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
     routine = run(resync=True)
-    assert "re-sync aborted: backup failed" in routine.last_result["summary"]
-    assert path.read_bytes() == original  # no merge over a store the reader could not parse
+    assert routine.phase == "aborted"
+    result = routine.last_results["history"]
+    assert result["ok"] is False and "re-sync aborted: backup failed" in result["summary"]
+    assert path.read_bytes() == original
 
     monkeypatch.undo()
     run2, hstore2, _ = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
     from towerpilot import storage
     monkeypatch.setattr(storage, "atomic_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
     routine2 = run2(resync=True)
-    assert "re-sync aborted: store write failed" in routine2.last_result["summary"]
+    assert routine2.phase == "aborted"
+    assert "re-sync aborted: store write failed" in routine2.last_results["history"]["summary"]
     assert path.read_bytes() == original
+
+
+def test_a_store_with_a_bom_reads_and_an_unreadable_store_is_never_written_over(tmp_path: Path, monkeypatch):
+    path = tmp_path / "battle_history.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode())
+    store = battle_menu.BattleHistoryStore(path)
+    store.merge_runs([{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}])
+    assert [r["wave"] for r in store.snapshot()["runs"]] == [5, 1]  # the BOM store's row survives the merge
+
+    broken = b'{"version": 1, "runs": [{"date": "11/19/2026", "wave": 1'  # cut off mid-write
+    path.write_bytes(broken)
+    far = _history_rows([("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
+    run, _hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # a gap: the re-sync falls back
+    routine = run(resync=True)
+    assert routine.phase == "aborted"
+    assert "sync aborted: store unreadable" in routine.last_results["history"]["summary"]
+    assert path.read_bytes() == broken
+    assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def test_an_empty_read_after_an_unchanged_page_is_not_the_list_end(tmp_path: Path, monkeypatch):
+    empty = [(114, 33, "BATTLE HISTORY"), (2438, 235, "Tap To Return To Game")]  # OCR read no row
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2, _PAGE_2, empty])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert routine.last_result["read"] != "whole list"
+    assert "re-sync skipped" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkeypatch):
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    last_bad = _without_coins(_history_rows(rows), 110)  # the list's end: its last card never shows on a later page
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [last_bad, last_bad, last_bad])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
 def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
@@ -495,7 +544,7 @@ def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
 def test_resync_backup_is_a_byte_copy_and_a_failed_copy_replaces_nothing(tmp_path: Path, monkeypatch):
     path = tmp_path / "battle_history.json"
     original = b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode()
-    path.write_bytes(original)  # a BOM the JSON reader rejects: the backup must still hold the original bytes
+    path.write_bytes(original)  # the backup holds the original bytes, BOM and all
     store = battle_menu.BattleHistoryStore(path)
     new = [{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}]
     store.replace_runs(new)

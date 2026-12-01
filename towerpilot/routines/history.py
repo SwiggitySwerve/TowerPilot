@@ -66,8 +66,11 @@ def history_entry_key(entry: dict[str, Any]) -> tuple[Any, ...]:
 
 
 
-def _page_cards(lines: list[tuple[int, int, str]], frame_height: int) -> tuple[float, int, list[tuple[int, int, str]], list[tuple[int, str]]]:
-    """(y scale, body bottom, body lines, cards as (anchor_y, joined text)) for one BATTLE HISTORY page."""
+def _page_cards(
+    lines: list[tuple[int, int, str]], frame_height: int
+) -> tuple[float, int, list[tuple[int, int, str]], list[tuple[int, int, int, str]]]:
+    """(y scale, body bottom, body lines, cards as (anchor_y, band top, band bottom, joined text)) for one BATTLE
+    HISTORY page."""
     sy = frame_height / float(detectors.REF_H)
     row_band = max(45, int(round(135 * sy)))
     min_y = int(round(230 * sy))
@@ -82,12 +85,12 @@ def _page_cards(lines: list[tuple[int, int, str]], frame_height: int) -> tuple[f
             if not anchors or (y - anchors[-1]) > int(round(90 * sy)):
                 anchors.append(y)
 
-    cards: list[tuple[int, str]] = []
+    cards: list[tuple[int, int, int, str]] = []
     for idx, ay in enumerate(anchors):
         next_ay = anchors[idx + 1] if idx + 1 < len(anchors) else max_y
         lo_y = ay - int(round(36 * sy))
         hi_y = min(ay + row_band, next_ay - int(round(30 * sy)))
-        cards.append((ay, " ".join(t for y, _x, t in body if lo_y <= y <= hi_y)))
+        cards.append((ay, lo_y, hi_y, " ".join(t for y, _x, t in body if lo_y <= y <= hi_y)))
     return sy, max_y, body, cards
 
 
@@ -162,24 +165,31 @@ def parse_battle_history_page(
     if not lines:
         return []
     _sy, _max_y, _body, cards = _page_cards(lines, frame_height)
-    return [run for run in (_parse_card(joined) for _ay, joined in cards) if run is not None]
+    return [run for run in (_parse_card(joined) for *_band, joined in cards) if run is not None]
 
 
-def history_page_unreadable(lines: list[tuple[int, int, str]], *, frame_height: int = detectors.REF_H) -> int:
-    """Cards above the bottom one that are on the page but did not read in full: a card whose metrics did not read,
-    or a date with no Tier / Wave line beside it. The bottom card may be clipped by the list edge; the next page
-    shows it whole."""
+def history_page_unreadable(lines: list[tuple[int, int, str]], *, frame_height: int = detectors.REF_H) -> tuple[int, int]:
+    """(cards above the bottom band, cards in it) that are on the page but did not read in full: a card whose metrics
+    did not read, a date with no Tier / Wave line beside it, or a Coins line outside every card. The bottom card may
+    be clipped by the list edge (the next page shows it whole), so it is counted apart. A Coins line alone at the very
+    top is the card above, its date and Tier cut off by the list edge after a scroll (the page before read it)."""
     if not lines:
-        return 0
+        return 0, 0
     sy, max_y, body, cards = _page_cards(lines, frame_height)
     bottom = max_y - int(round(200 * sy))
+    clipped_top = int(round(340 * sy))  # the first card's Coins line sits near 403
     near = int(round(60 * sy))
-    bad = sum(1 for ay, joined in cards if ay < bottom and _parse_card(joined) is None)
-    bad += sum(
-        1 for y, _x, text in body
-        if y < bottom and _DATE_RE.search(text) and not any(abs(y - ay) <= near for ay, _j in cards)
-    )
-    return bad
+    misses = [ay for ay, _lo, _hi, joined in cards if _parse_card(joined) is None]
+    for y, _x, text in body:
+        if _DATE_RE.search(text) and not any(abs(y - ay) <= near for ay, *_rest in cards):
+            misses.append(y)
+        elif (
+            y >= clipped_top
+            and (_COINS_RE.search(text) or _CPH_RE.search(text))
+            and not any(lo <= y <= hi for _ay, lo, hi, _j in cards)
+        ):
+            misses.append(y)
+    return sum(1 for y in misses if y < bottom), sum(1 for y in misses if y >= bottom)
 
 
 
@@ -194,14 +204,20 @@ class BattleHistoryStore:
     def _empty() -> dict[str, Any]:
         return {"version": 1, "synced_at": None, "runs": []}
 
-    def _read_unlocked(self) -> dict[str, Any]:
+    def _read_unlocked(self, *, strict: bool = False) -> dict[str, Any]:
+        """The stored runs. A missing file is empty; an unreadable one reads as empty, or with `strict` (before any
+        write) raises HistoryStoreUnreadable so a write never overwrites a store it could not read."""
         if not self._path.is_file():
             return self._empty()
         try:
-            raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except Exception:
+            raw = json.loads(self._path.read_text(encoding="utf-8-sig"))
+        except Exception as exc:
+            if strict:
+                raise HistoryStoreUnreadable(f"{self._path.name} did not parse ({exc})") from exc
             return self._empty()
         if not isinstance(raw, dict):
+            if strict:
+                raise HistoryStoreUnreadable(f"{self._path.name} is not a run store")
             return self._empty()
         runs = raw.get("runs")
         return {
@@ -220,7 +236,7 @@ class BattleHistoryStore:
     def merge_runs(self, new_runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
         """Merge newly scraped Battle History entries, preserving newest-first order."""
         with self._lock:
-            data = self._read_unlocked()
+            data = self._read_unlocked(strict=True)
             existing: list[dict[str, Any]] = data["runs"]
             by_key: dict[tuple[Any, ...], dict[str, Any]] = {
                 history_entry_key(r): dict(r) for r in existing
@@ -265,12 +281,12 @@ class BattleHistoryStore:
         """Re-sync: the store becomes exactly the game's list (`runs` newest first). The file is first copied byte for
         byte to `.bak`; if that copy fails (HistoryBackupError) nothing is replaced. The write itself is atomic."""
         with self._lock:
+            before = {history_entry_key(r) for r in self._read_unlocked(strict=True)["runs"]}
             if self._path.is_file():
                 try:
                     shutil.copy2(self._path, self._path.with_name(self._path.name + ".bak"))
                 except OSError as exc:
                     raise HistoryBackupError(str(exc)) from exc
-            before = {history_entry_key(r) for r in self._read_unlocked()["runs"]}
             kept = _retained([dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)])
             after = {history_entry_key(r) for r in kept}
             data = {"version": 1, "synced_at": round(synced_at if synced_at is not None else time.time(), 3), "runs": kept}
@@ -280,6 +296,14 @@ class BattleHistoryStore:
 
 class HistoryBackupError(OSError):
     """The re-sync backup could not be written; the store was not touched."""
+
+
+class HistoryStoreUnreadable(ValueError):
+    """The store file exists but did not parse as a run store; nothing was written over it."""
+
+
+class HistorySyncError(RuntimeError):
+    """The sync read the game but could not store it; the message names the stage. The store is unchanged."""
 
 
 _MAX_STORED_RUNS = 100
@@ -316,8 +340,8 @@ def new_cursor() -> HistoryCursor:
 
 def complete_sync(store: BattleHistoryStore, cur: HistoryCursor, scanned: list[dict[str, Any]]) -> tuple[dict[str, Any], str]:
     """Store what the scan read (game order, oldest first) and say how. A re-sync replaces the store only after a
-    whole, gap-free, fully readable read with its backup written; a partial read merges; a failed re-sync write
-    leaves the store as it was."""
+    whole, gap-free, fully readable read with its backup written; a partial read merges. A store that could not be
+    read, backed up or written raises HistorySyncError naming the stage; the store is left as it was."""
     runs = list(reversed(scanned))  # the game lists oldest first (live 2026-12-01: 11/23 at the top)
     if cur.swipe_refused:
         read = "a scroll was refused"
@@ -329,18 +353,25 @@ def complete_sync(store: BattleHistoryStore, cur: HistoryCursor, scanned: list[d
         read = "list end not reached"
     else:
         read = "whole list"
-    if cur.resync and read == "whole list" and runs:
-        try:
-            stats = store.replace_runs(runs)
-        except OSError as exc:
-            stage = "backup failed" if isinstance(exc, HistoryBackupError) else "store write failed"
-            return {"added": 0, "removed": 0, "read": stage}, f"Battle History re-sync aborted: {stage} ({exc}); store unchanged"
+    replace = cur.resync and read == "whole list" and bool(runs)
+    try:
+        stats = store.replace_runs(runs) if replace else store.merge_runs(runs)
+    except (OSError, HistoryStoreUnreadable) as exc:
+        if isinstance(exc, HistoryBackupError):
+            stage = "backup failed"
+        elif isinstance(exc, HistoryStoreUnreadable):
+            stage = "store unreadable"
+        else:
+            stage = "store write failed"
+        raise HistorySyncError(
+            f"Battle History {'re-sync' if replace else 'sync'} aborted: {stage} ({exc}); store unchanged"
+        ) from exc
+    if replace:
         summary = (
             f"Battle History re-synced from the game ({stats['total']} runs, {stats['added']} new, "
             f"{stats['removed']} dropped)"
         )
         return {**stats, "read": read}, summary
-    stats = store.merge_runs(runs)
     note = f"; re-sync skipped: {read}" if cur.resync else ("" if read == "whole list" else f"; {read}")
     return {**stats, "read": read}, f"Battle History synced ({stats['added']} new, {stats['total']} total runs){note}"
 
@@ -355,15 +386,16 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         return True
     cur: HistoryCursor = rt.cursor
     lines = rt._read_lines(fresh, scale=1.0)
-    if history_page_unreadable(lines, frame_height=fresh.shape[0]):
-        # A card on the page did not read in full: read this page again before moving on, then note it
+    interior_bad, bottom_bad = history_page_unreadable(lines, frame_height=fresh.shape[0])
+    parsed = parse_battle_history_page(lines, frame_height=fresh.shape[0])
+    if interior_bad or not parsed:
+        # A card on the page did not read in full, or no row read at all: read this page again, then note it
         if cur.rereads < _MAX_PAGE_REREADS:
             cur.rereads += 1
             rt._next_step_at = now + rt._step_delay_sec
             return True
         cur.unreadable = True
     cur.rereads = 0
-    parsed = parse_battle_history_page(lines, frame_height=fresh.shape[0])
     keys = [history_entry_key(item) for item in parsed]
     new_on_page = 0
     for item, k in zip(parsed, keys):
@@ -378,11 +410,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     rt._page += 1
     rt._failures = 0
     rt.detail = f"Battle History page {rt._page} ({len(rt._accumulated_runs)} runs)"
-    if rt._page > 1 and new_on_page == 0:
-        # Nothing new: the end of the list, or a swipe that did not take. Two in a row is the end.
+    if rt._page > 1 and keys and new_on_page == 0:
+        # Rows read, none new: the end of the list, or a swipe that did not take. Two in a row is the end. A read
+        # with no rows is no evidence either way (it stopped the scan above as unreadable).
         cur.stalls += 1
         if cur.stalls >= 2:
             cur.complete = True
+            if bottom_bad:
+                cur.unreadable = True  # the list's last card, which no later page shows, did not read
     else:
         cur.stalls = 0
     if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
