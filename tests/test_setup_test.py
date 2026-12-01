@@ -1086,6 +1086,25 @@ def test_lines_below_the_hud_top_are_exempt_only_while_that_area_is_dimmed(brigh
     assert (hit.label if hit else None) == label
 
 
+def test_an_action_row_read_from_the_dimmed_hud_area_is_never_tapped(monkeypatch):
+    # Lines in the verified-dim area are background behind the modal: they never form the YES / NO row
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, phase=SetupPhase.CONFIRM_SURRENDER)
+    dx, dy, dw, dh = detectors.REF_CONFIRM_DIALOG
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    frame[wy : dy + dh, dx : dx + dw] = 20
+    frame[wy + 60 : wy + 90, wx + 40 : wx + 400] = 45
+    monkeypatch.setattr(detectors, "detect_surrender_confirm", _REAL_DETECT_SURRENDER_CONFIRM)
+    lines = [(80, 180, "END ROUND?"), (900, 150, "NO"), (900, 500, "YES")]
+    assert detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [lines]) is None
+    monkeypatch.setattr(detectors.ocr, "read_lines", lambda items, **kw: [lines])
+    now = 100.0
+    for _ in range(10):
+        tester.step(frame, now)
+        now += 5.0
+    assert taps == []
+    assert tester.phase == SetupPhase.ABORTED
+
+
 def test_a_wave_crop_too_dark_to_hold_text_is_not_stretched():
     # A crop peaking at 6 holds no readable text; a bright pixel elsewhere must not let it be amplified into one
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)

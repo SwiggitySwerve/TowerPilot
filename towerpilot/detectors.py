@@ -676,18 +676,18 @@ def detect_surrender_confirm(
     # fails closed. The battle wave HUD shows through inside the crop: a line that starts inside the wave panel and
     # reads only as Tier / Wave text is exempt from the nothing-below rule and never counts as dialog text above.
     # When everything in the crop from the HUD row down is dimmed (the modal's own text is bright; live peak ~45 vs
-    # 255), any line starting there is HUD behind the modal and is exempt the same way.
+    # 255), every line starting there is HUD behind the modal and is dropped: it is never a button, a partner, dialog
+    # text or a veto.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     half = bw / 2
     wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
     hx, hy = wx - bx, wy - by  # the wave panel in crop coordinates
     labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
     below_hud_top = crop[max(0, hy) :]
-    hud_dimmed = hy >= 0 and below_hud_top.size > 0 and int(below_hud_top.max()) < _DIM_PEAK
+    if hy >= 0 and below_hud_top.size > 0 and int(below_hud_top.max()) < _DIM_PEAK:
+        labelled = [line for line in labelled if line[0] < hy]
 
     def _wave_hud(oy: int, ox: int, up: str) -> bool:
-        if hud_dimmed and oy >= hy:
-            return True
         return hx <= ox < hx + ww and hy <= oy < hy + wh and _HUD_TIER_WAVE_RE.fullmatch(up) is not None
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     candidates = [
