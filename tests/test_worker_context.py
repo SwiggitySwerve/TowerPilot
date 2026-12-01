@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from towerpilot import loadouts
-from towerpilot.routines import engine, event, modules
+from towerpilot.routines import daily, engine, event, modules
 from towerpilot.routines.context import WorkerContext
 
 ROUTINES = Path(__file__).resolve().parents[1] / "towerpilot" / "routines"
@@ -84,8 +84,8 @@ def test_routine_has_every_declared_member(tmp_path):
 def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     tree = ast.parse((ROUTINES / "engine.py").read_text(encoding="utf-8"))
     names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    assert not [n for n in names if n.startswith(("_mod_", "_evt_"))]
-    assert set(engine.WORKER_CURSORS) == {"modules", "event_missions"}
+    assert not [n for n in names if n.startswith(("_mod_", "_evt_", "_chest_"))]
+    assert set(engine.WORKER_CURSORS) == {"modules", "event_missions", "daily_quests"}
 
     assert dataclasses.is_dataclass(modules.ModuleCursor)
     assert dataclasses.asdict(modules.new_cursor()) == {
@@ -113,6 +113,8 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
         "prev_medals": None,
         "settle_waits": 0,
     }
+    assert dataclasses.is_dataclass(daily.DailyCursor)
+    assert dataclasses.asdict(daily.new_cursor()) == {"chest_swipes": 0, "chest_seen": set(), "chest_last_visible": None}
 
 
 # 5

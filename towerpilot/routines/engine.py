@@ -71,6 +71,7 @@ WORKERS = {
 WORKER_CURSORS = {
     "modules": modules.new_cursor,
     "event_missions": event.new_cursor,
+    "daily_quests": daily.new_cursor,
 }
 
 if set(WORKERS) != set(VALID_TASKS):
