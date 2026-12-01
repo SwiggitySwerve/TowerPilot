@@ -603,22 +603,28 @@ def detect_surrender_confirm(
         return None
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
-    # A confirm button counts only on a verified button row: a bare SURRENDER / YES label with its decline partner
-    # (NO, CANCEL or GO HOME) on the same row, and dialog text above that row. Exactly one label may qualify; none
-    # or several (an ambiguous read) means no button, so the Setup Test fails closed.
+    # A confirm button counts only on the dialog's action row: a bare SURRENDER / YES label whose decline partner
+    # (NO, CANCEL or GO HOME) shares its row on the other half of the dialog, with dialog text above the row and
+    # nothing read below it (the action row closes the dialog). Exactly one label may sit on such a row; none or
+    # several (an ambiguous read) means no button, so the Setup Test fails closed.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
+    half = bw / 2
     labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     candidates = [
         (ly, lx, up)
         for ly, lx, up in labelled
         if up in ("SURRENDER", "YES")
-        and any(abs(dy - ly) <= row_tol and dx != lx for dy, dx in declines)
+        and any(abs(dy - ly) <= row_tol and (dx < half) != (lx < half) for dy, dx in declines)
         and any(oy < ly - row_tol for oy, _, _ in labelled)
     ]
     if len(candidates) != 1:
         return None
     ly, lx, label = candidates[0]
+    if any(oy > ly + row_tol for oy, _, _ in labelled):
+        return None
+    if sum(1 for oy, _, up in labelled if up in ("SURRENDER", "YES") and abs(oy - ly) <= row_tol) != 1:
+        return None
     rw = int(round(260 * sx))
     rh = int(round(90 * sy))
     cx = bx + lx + int(round(70 * sx))
