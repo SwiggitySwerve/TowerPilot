@@ -157,6 +157,9 @@ _POPUP_LINES = {
     "reveal": _REVEAL,
     "reveal_stuck": _REVEAL,  # a reveal that a SKIP tap does not clear
     "reveal_buy": _REVEAL + [(1600, 300, "BUY $4.99")],
+    "reveal_gems": [(358, 850, "SKIP"), (1439, 400, "50 GEMS"), (1945, 451, "NEXT"), (2420, 960, "1/3")],
+    "reveal_buy_gems": [(358, 850, "SKIP"), (1439, 300, "BUY 50 GEMS"), (1945, 451, "NEXT")],
+    "reveal_gems_on_skip_row": [(358, 850, "SKIP"), (360, 100, "50 GEMS"), (1945, 451, "NEXT")],
     "unknown": [(900, 300, "LUCKY WHEEL"), (1200, 300, "SPIN NOW")],
     "rewards_popup": [(1200, 400, "250K COINS")],
 }
@@ -496,6 +499,20 @@ def test_spend_text_on_a_reward_reveal_gets_no_tap(tmp_path, monkeypatch, battle
 
     assert [r for _pt, r in taps] == [claim]
     assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_gem_prize_on_a_reveal_is_skipped_but_gem_text_anywhere_else_is_not(tmp_path, monkeypatch, battle):
+    """A chest can award gems: "50 GEMS" as the item between SKIP and NEXT is a prize, not a price. The same words
+    with BUY, or outside the item band, still refuse the tap."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["anim", "reveal_gems"])
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
+    for bad in ("reveal_buy_gems", "reveal_gems_on_skip_row"):
+        ctrl, taps, frame, _task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["anim", bad])
+        _run(ctrl, frame)
+        assert [r for _pt, r in taps] == [claim], bad
+        assert ctrl.phase == "aborted", bad
 
 
 @pytest.mark.parametrize("battle", [False, True])

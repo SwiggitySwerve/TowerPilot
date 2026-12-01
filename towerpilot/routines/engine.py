@@ -7,6 +7,7 @@ Import graph, one way: geometry / constants / vision <- workers <- engine <- bat
 from __future__ import annotations
 
 import copy
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -44,6 +45,8 @@ from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fi
 
 
 VALID_TASKS = registry.task_ids()
+# A gem prize as a reveal shows it ("50 GEMS", "+1,000 Gems"): a number and the word alone, nothing else on the line
+_REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNORECASE)
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button): task -> (Home entry / overlay name, header token on the opened screen)
@@ -437,7 +440,7 @@ class BattleMenuRoutine:
                 return f"reward reveal not re-read ({exc})"
             if not self._is_reward_reveal(frame, lines):
                 return "screen not identified as a reward reveal"
-            if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+            if self._reward_screen_has_spend_text(frame, lines, reveal=True):
                 return "forbidden or purchase text on the reward reveal"
             skip = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
             return None if target.rect == skip else "target reward_skip is not the SKIP button"
@@ -528,7 +531,7 @@ class BattleMenuRoutine:
         if not (reveal or popup):
             seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
             return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
-        if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+        if self._reward_screen_has_spend_text(frame, lines, reveal=reveal):
             self._abort("forbidden or purchase text on a reward screen — refusing tap")
             return True
         if self._reward_taps >= _MAX_REWARD_TAPS:
@@ -574,6 +577,21 @@ class BattleMenuRoutine:
         skip = any(t.strip().upper() == "SKIP" and _pt_in_rect((lx, ly), rect) for ly, lx, t in lines)
         below = any(t.strip().upper() == "NEXT" and ly > rect[1] + rect[3] for ly, _lx, t in lines)
         return skip and below
+
+    @staticmethod
+    def _reward_screen_has_spend_text(frame: np.ndarray, lines: list[tuple[int, int, str]], *, reveal: bool) -> bool:
+        """Spend, promo or danger text anywhere refuses the tap. On a verified reveal one exception: a bare gem prize
+        ("50 GEMS") between the SKIP button and NEXT is the item won, not a price (only SKIP is ever tapped)."""
+        sb = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
+        next_y = min((ly for ly, _lx, t in lines if t.strip().upper() == "NEXT"), default=-1)
+        for ly, _lx, t in lines:
+            if _has_dangerous_overlay_text(t):
+                return True
+            if screens.is_forbidden_label(t):
+                prize = reveal and sb[1] + sb[3] < ly < next_y and _REVEAL_GEM_PRIZE_RE.fullmatch(t.strip())
+                if not prize:
+                    return True
+        return False
 
     @staticmethod
     def _reward_reveal_skip_point(frame: np.ndarray) -> tuple[int, int] | None:
