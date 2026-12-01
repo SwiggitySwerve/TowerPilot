@@ -761,16 +761,12 @@ def _resync_over_stale(tmp_path, monkeypatch, pages, frames=None):
     return run(resync=True), hstore
 
 
-def test_a_text_only_change_is_not_a_still_list(tmp_path: Path, monkeypatch):
-    # Sol r11 S18: a six-row scroll changes only card text (tile averages unchanged), and OCR matches repeated runs A
-    # and B at their old rows: a nil move. The list's pixels changed, so it is not still: the miss is not placed.
+def test_a_scrolled_list_is_not_a_still_list(tmp_path: Path, monkeypatch):
+    # Sol r11 S18: after a six-row scroll OCR matches repeated runs A and B at their old rows: a nil move. The list's
+    # cards moved 1,170 px, so the nil move does not line them up: the miss is not placed.
     first = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "11/30/2026", 110, coins=False)
     later = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "12/02/2026", 214)
-    f1 = np.full((2560, 1080, 3), 40, dtype=np.uint8)  # flat, so the tile check below can be shown fooled
-    f2 = f1.copy()
-    f2[400:2300:80, 50:1050:30] = 200  # new card text: 816 sparse pixels (Sol r12), far under any tile's limit
-    from towerpilot import frame_compare
-    assert frame_compare.same_tiles(f1, f2)  # the tile averages call it the same frame
+    f1, f2 = _list_view(0), _list_view(1170)
     routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [first, (later, later, later)], frames=[f1, f2])
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
@@ -880,6 +876,18 @@ def test_a_resync_without_a_scrollbar_to_read_merges(tmp_path: Path, monkeypatch
     routine = run(resync=True)
     assert "re-sync skipped: list top not confirmed" in routine.last_result["summary"]
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_the_list_lines_up_through_its_animation_but_not_one_card_off():
+    # Live 2026-12-01 the cards' art animates: even an unmoved list differs by a few grey levels, and the true shift
+    # between two pages measured 0.6-3.9 while a shift one card (195 px) off measured 9-12
+    from towerpilot.routines import history as history_mod
+
+    noise = np.random.default_rng(3).integers(-6, 7, (2560, 1080, 3))
+    moved = np.clip(_list_view(900).astype(np.int16) + noise, 0, 255).astype(np.uint8)  # 900 px on, art animating
+    assert history_mod._list_moved_by(_list_view(0), moved, -900)
+    assert not history_mod._list_moved_by(_list_view(0), moved, -900 - 195)
+    assert not history_mod._list_moved_by(_list_view(0), moved, 0)
 
 
 def test_a_wave_read_with_a_letter_for_a_digit_still_parses():

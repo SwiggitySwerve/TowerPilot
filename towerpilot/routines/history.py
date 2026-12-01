@@ -177,7 +177,9 @@ def _page_runs(lines: list[tuple[int, int, str]], frame_height: int) -> list[tup
     return [(ay, lo, hi, run) for ay, lo, hi, joined in cards if (run := _parse_card(joined)) is not None]
 
 
-_LIST_CHANGED_LEVEL = 24  # a pixel whose channels moved more than this changed (below it: capture noise)
+# Mean grey difference of the list's cards between two frames aligned by a shift (live 2026-12-01): 0.6-3.9 at the
+# true shift (the cards' art animates), 4.5-10 a pixel off, 9-12 a card (195 px) off, 30-45 for any other shift
+_LIST_ALIGNED_MAX = 6.0
 
 
 _SCROLLBAR_X = (1068, 1079)  # the list's scrollbar (ref px): a light track with a dark thumb (live 2026-12-01)
@@ -199,19 +201,26 @@ def list_scroll_ends(frame: np.ndarray) -> tuple[bool, bool] | None:
     return bool(thumb[0] <= edge), bool(thumb[-1] >= track.size - 1 - edge)
 
 
-def _list_moved_by(a: np.ndarray, b: np.ndarray, shift: int) -> bool:
-    """Frame `b` shows frame `a`'s history list moved `shift` px up (0: not moved): every list row still in view on
-    both reads the same pixel for pixel across the cards, up to capture noise. A wrong shift misaligns the cards' text.
-    The scrollbar is left out: its thumb moves with the list, not by `shift`."""
+def _list_mismatch(a: np.ndarray, b: np.ndarray, shift: int) -> float | None:
+    """Mean grey difference between the list rows still in view on both frames when frame `b` shows frame `a`'s list
+    moved `shift` px up (0: not moved), or None for a shift the list cannot make (down, or a whole screen). The
+    scrollbar is left out: its thumb moves with the list, not by `shift`."""
     if a.shape != b.shape or shift > 0:
-        return False
+        return None
     sy = a.shape[0] / float(detectors.REF_H)
     top, bottom = int(round(230 * sy)), int(round(2390 * sy))
     right = int(round(_CARDS_RIGHT * a.shape[1] / float(detectors.REF_W)))
     if bottom + shift <= top:
-        return False
+        return None
     kept_a, kept_b = a[top - shift : bottom, :right], b[top : bottom + shift, :right]
-    return not bool((np.abs(kept_a.astype(np.int16) - kept_b.astype(np.int16)) > _LIST_CHANGED_LEVEL).any())
+    return float(np.abs(kept_a.astype(np.float32).mean(axis=2) - kept_b.astype(np.float32).mean(axis=2)).mean())
+
+
+def _list_moved_by(a: np.ndarray, b: np.ndarray, shift: int) -> bool:
+    """Frame `b` shows frame `a`'s history list moved `shift` px up (0: not moved): the cards line up to within their
+    animation. A wrong shift, even by one card, misaligns their text."""
+    mismatch = _list_mismatch(a, b, shift)
+    return mismatch is not None and mismatch <= _LIST_ALIGNED_MAX
 
 
 def history_page_unreadable(
@@ -539,8 +548,12 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         shift: int | None = None
         if len(moves) >= 2 and moves[-1] - moves[0] <= near and cur.prev_frame is not None:
             est = moves[len(moves) // 2]
-            near_est = sorted(range(est - jitter, min(est + jitter, 0) + 1), key=lambda s: abs(s - est))
-            shift = next((s for s in near_est if _list_moved_by(cur.prev_frame, fresh, s)), None)
+            fits = [
+                (m, s) for s in range(est - jitter, min(est + jitter, 0) + 1)
+                if (m := _list_mismatch(cur.prev_frame, fresh, s)) is not None
+            ]
+            best = min(fits, default=None)
+            shift = best[1] if best is not None and best[0] <= _LIST_ALIGNED_MAX else None
         if shift is not None:
             cur.tail_misses = [
                 y + shift for y in cur.tail_misses
