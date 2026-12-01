@@ -143,6 +143,14 @@ def test_read_wave_rejects_a_wave_number_split_by_an_amount():
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["", "Tier 10 Wave 64"]) == 64
 
 
+def test_wave_panel_crop_stops_short_of_the_hud_right_column():
+    # Live 1080x2560 battle frames: the wave text ends by x~783 and the attack/HP column starts at x>=838. A crop that
+    # reached the column read 'Tier 10 325 Wave 33 4', which the strict guard refuses, so the Setup Test never ran.
+    x, _y, w, _h = detectors.REF_WAVE_PANEL
+    assert x + w <= 835
+    assert x + w >= 820  # left-aligned 'Wave 5758' ends near x~810 (~26 px per glyph from x=574)
+
+
 def test_a_recorded_run_end_lets_the_next_run_start_low_without_the_label(tmp_path: Path, monkeypatch):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     frames = DummyFrames(_battle_frame())

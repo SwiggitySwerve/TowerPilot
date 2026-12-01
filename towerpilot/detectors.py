@@ -31,7 +31,9 @@ REF_FIELD = (0, 300, 1080, 1330)
 REF_ABILITY_ROW = (10, 1495, 420, 120)
 REF_ABILITY_ROW_CLOSED_SHIFT = 679
 REF_WAVE_BOX = (690, 1678, 170, 45)
-REF_WAVE_PANEL = (540, 1630, 360, 100)
+# Ends left of the HUD's right-hand attack/HP column (from x~838 on 1080-wide frames): a wider crop read that column's
+# values into the wave text ('Tier 10 325 Wave 33 4'), which the strict surrender guard rightly refuses.
+REF_WAVE_PANEL = (540, 1630, 290, 100)
 REF_HUD_COINS = (0, 80, 420, 120)
 REF_EXIT_MENU_BAND = (820, 540, 260, 280)
 REF_CONFIRM_DIALOG = (100, 760, 880, 1040)
