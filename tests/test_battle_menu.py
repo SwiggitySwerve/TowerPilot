@@ -180,9 +180,10 @@ def test_reconcile_inexact_ledger_run_from_battle_history():
 
 def test_detect_daily_missions_claimables_excludes_reroll_and_checked_chests():
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    # Draw green checkmark inside chest 15 (claimed) at x~140, y~350; leave chest 20 clean (unclaimed)
+    # Draw green checkmark inside chest 15 (claimed) at x~140, y~350; chest 20 glows magenta (reached, unclaimed)
     cv2.rectangle(frame, (110, 310), (190, 390), (40, 230, 50), -1)  # bright green BGR
-    # Draw white padlock inside chest 25 at x~510
+    cv2.rectangle(frame, (287, 307), (377, 397), (230, 60, 230), -1)
+    # Draw white padlock inside chest 25 at x~510 (locked: no glow)
     cv2.rectangle(frame, (485, 325), (535, 375), (250, 250, 250), -1)
 
     lines = [
@@ -1353,3 +1354,147 @@ def test_a_garbled_ocr_batch_reply_is_an_ocr_error():
     with pytest.raises(ocr.OCRReplyError):
         ocr._parse_batch_rows(["TP_OCR_IMAGE\tx"], 1)
     assert issubclass(ocr.OCRReplyError, ValueError)
+
+
+# --- Weekly Challenge row: reached chests off-screen (live 2026-11-30) -----------------------------------------
+
+_ROW_RIGHT_END = [(196, 803, "completed 7/35"), (447, 130, "15"), (447, 324, "20"), (447, 521, "25"), (447, 718, "30"), (447, 917, "35")]
+_ROW_LEFT_END = [(196, 803, "completed 7/35"), (448, 137, "5"), (447, 323, "10"), (447, 521, "15"), (447, 714, "20"), (447, 912, "25")]
+
+
+def test_visible_milestones_are_reported_and_a_locked_row_gives_no_chest():
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    res = battle_menu.detect_daily_missions_claimables(frame, _ROW_RIGHT_END)
+    assert res["visible_milestones"] == [15, 20, 25, 30, 35] and res["chest_claims"] == []
+
+
+def test_the_glowing_reached_chest_is_claimable_once_visible():
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    cv2.rectangle(frame, (114, 324), (204, 414), (230, 60, 230), -1)  # chest 5 glows (box centre ~(159, 370))
+    res = battle_menu.detect_daily_missions_claimables(frame, _ROW_LEFT_END)
+    assert [ms for ms, _ in res["chest_claims"]] == [5]
+
+
+class _RowRoutine:
+    """Just the attributes daily._scroll_chest_row reads and writes."""
+
+    def __init__(self):
+        self.swipes = []
+        self._chest_swipes = 0
+        self._chest_seen = set()
+        self._chest_last_visible = None
+        self._step_delay_sec = 0.5
+        self._next_step_at = 0.0
+        self.detail = ""
+
+    def _swipe(self, start, end, frame, **kw):
+        self.swipes.append((start, end, kw["reason"]))
+        return {"x1": start[0]}
+
+
+def _found(visible, completed=7):
+    return {"visible_milestones": visible, "completed": completed}
+
+
+def test_a_reached_chest_off_the_left_end_scrolls_the_row_right_once():
+    from towerpilot.routines import daily
+
+    rt, frame = _RowRoutine(), np.zeros((2560, 1080, 3), dtype=np.uint8)
+    assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", _found([15, 20, 25, 30, 35]), 100.0) is True
+    (start, end, reason), = rt.swipes
+    assert start[0] < end[0] and start[1] == end[1] == 465 and reason == "battle_menu:scroll_weekly_1"
+    # chest 5 now seen: nothing more to look for
+    assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", _found([5, 10, 15, 20, 25]), 101.0) is False
+    assert len(rt.swipes) == 1
+
+
+def test_a_reached_chest_off_the_right_end_scrolls_left():
+    from towerpilot.routines import daily
+
+    rt, frame = _RowRoutine(), np.zeros((2560, 1080, 3), dtype=np.uint8)
+    assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", _found([5, 10, 15, 20, 25], completed=35), 100.0) is True
+    (start, end, _r), = rt.swipes
+    assert start[0] > end[0]
+
+
+def test_the_row_scroll_stops_when_nothing_moves_or_the_budget_is_spent():
+    from towerpilot.routines import daily
+
+    rt, frame = _RowRoutine(), np.zeros((2560, 1080, 3), dtype=np.uint8)
+    row = _found([15, 20, 25, 30, 35])
+    assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", row, 100.0) is True
+    assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", row, 101.0) is False  # the swipe moved nothing: at the end
+    rt2 = _RowRoutine()
+    rt2._chest_swipes = daily._MAX_CHEST_SWIPES
+    assert daily._scroll_chest_row(rt2, frame, None, "DAILY MISSIONS", row, 100.0) is False
+    rt3 = _RowRoutine()
+    assert daily._scroll_chest_row(rt3, frame, None, "DAILY MISSIONS", _found([15, 20, 25, 30, 35], completed=4), 100.0) is False  # none reached
+    assert daily._scroll_chest_row(rt3, frame, None, "DAILY MISSIONS", _found([]), 100.0) is False  # the row was not read
+
+
+def test_r1_s3_a_priced_line_in_the_number_band_is_no_milestone_and_gives_no_swipe():
+    """Sol r1 S3: "BUY 10 GEMS" in the band read as visible milestone 10 and steered a swipe."""
+    from towerpilot.routines import daily
+
+    page = [(196, 803, "completed 7/35"), (447, 300, "BUY 10 GEMS")]
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    res = battle_menu.detect_daily_missions_claimables(frame, page)
+    assert res["visible_milestones"] == [] and res["chest_claims"] == []
+    rt = _RowRoutine()
+    mixed = battle_menu.detect_daily_missions_claimables(frame, _ROW_RIGHT_END + [(470, 600, "BUY 10 GEMS")])
+    assert mixed["visible_milestones"] == []  # one stray line in the band: the whole row reads as nothing
+    assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", mixed, 100.0) is False
+    assert daily._scroll_chest_row(rt, frame, None, "GUILD", _found([15, 20, 25, 30, 35]), 100.0) is False
+    assert rt.swipes == []
+
+
+def test_r1_s2_a_magenta_strip_along_one_edge_of_the_box_is_not_a_reached_chest():
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    # chest 5's box is (99, 310, 120, 120): a 48px strip down its left edge covers 0.40 of the box, none of its centre
+    cv2.rectangle(frame, (99, 310), (146, 429), (230, 60, 230), -1)
+    assert battle_menu._unlocked_glow_ratio(frame[310:430, 99:219]) > battle_menu._CHEST_UNLOCKED_GLOW_MIN
+    assert battle_menu.detect_daily_missions_claimables(frame, _ROW_LEFT_END)["chest_claims"] == []
+    # Sol r2 S2: a 51px strip scores 0.425 of the box and 0.35 of its central half; its far quadrants stay dark
+    wide = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    cv2.rectangle(wide, (99, 310), (149, 429), (230, 60, 230), -1)
+    assert battle_menu.detect_daily_missions_claimables(wide, _ROW_LEFT_END)["chest_claims"] == []
+
+
+@pytest.mark.parametrize(
+    "row,glow,extra",
+    [
+        (_ROW_LEFT_END, ((114, 324), (204, 414)), (340, 100, "BUY")),  # a price label over chest 5's box
+        # Sol r2 S1: chest 5's number at the top of the band (y=390); its box ends at 372, "BUY" sits in the gap
+        ([(196, 803, "completed 7/35"), (390, 137, "5"), (390, 323, "10")], ((114, 267), (204, 357)), (377, 100, "BUY")),
+    ],
+)
+def test_r1_s1_text_in_the_chest_box_refuses_a_battle_entry_chest_tap(tmp_path: Path, monkeypatch, row, glow, extra):
+    """Sol r1 S1: the row and box text checks only guarded the Home entry."""
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    cv2.rectangle(frame, glow[0], glow[1], (230, 60, 230), -1)  # chest 5 glows
+    assert [ms for ms, _r in battle_menu.detect_daily_missions_claimables(frame, row)["chest_claims"]] == [5]
+    page = row + [extra]
+    taps: list = []
+
+    def lines_fn(imgs):
+        img_h = imgs[0].shape[0]
+        if img_h == 2560:
+            return [list(page)]
+        return [[(30, 33, "DAILY MISSIONS")] if img_h == round(140) else []]
+
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (frame, None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, f, **kw: taps.append((pt, kw.get("reason", ""))) or {"x": pt[0], "y": pt[1]},
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "a.json"),
+        step_delay_sec=0.0,
+        lines_fn=lines_fn,
+    )
+    routine.start("daily_quests", battle_live=True)
+    routine.phase = "work"
+    routine.step(frame, 100.0)
+    assert not any("claim_weekly" in r for _pt, r in taps)

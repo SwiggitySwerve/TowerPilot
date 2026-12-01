@@ -39,11 +39,10 @@ from __future__ import annotations
 # flake8: noqa: F401
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.daily import (
-    _CHEST_ART_GREY_MIN,
     _CHEST_CLAIMED_GREEN_MIN,
+    _CHEST_UNLOCKED_GLOW_MIN,
     _COMPLETED_RE,
-    _chest_artwork_ratio,
-    _white_lock_ratio,
+    _unlocked_glow_ratio,
     detect_daily_missions_claimables,
 )
 from towerpilot.routines.event import (
