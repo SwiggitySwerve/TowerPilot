@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -961,6 +962,100 @@ def test_confirm_guard_refuses_unexpected_hit_label(monkeypatch):
     tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=other, phase=SetupPhase.CONFIRM_SURRENDER)
     tester.step(frame, 100.0)
     _assert_refused(tester, taps, notes)
+
+
+_DECLINE_HIT = detectors.ButtonHit(
+    rect=(627, 1375, 260, 90), center=(757, 1420), label="YES", screen="surrender_confirm", decline_rect=(324, 1405, 34, 28)
+)
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [{"wave": 5758}, {"meta": dict(_GOOD_META, tournament=True)}, {"wave": None}],
+)
+def test_a_refused_confirm_backs_out_through_no_and_never_taps_yes(monkeypatch, kw):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, phase=SetupPhase.CONFIRM_SURRENDER, **kw)
+    points = []
+    record = tester._tap
+    tester._tap = lambda pt, fr, **k: (points.append(pt), record(pt, fr, **k))[1]
+    tester.step(frame, 100.0)
+    assert taps == ["setup_test:decline"]
+    assert tester.phase == SetupPhase.VERIFY_DECLINE
+    # the whole dispatched press (point + jitter + drift) stays inside the label area
+    reach = detectors.TAP_JITTER_PX + detectors.TAP_DRIFT_PX
+    x, y, w, h = _DECLINE_HIT.decline_rect
+    (px, py), = points
+    assert x <= px - reach and px + reach < x + w and y <= py - reach and py + reach < y + h
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)  # the battle HUD is back
+    tester.step(frame, 101.0)
+    assert tester.phase == SetupPhase.ABORTED
+    assert "battle HUD visible after the decline attempt" in notes[0]
+    tester.step(frame, 110.0)
+    assert taps == ["setup_test:decline"]
+
+
+def test_a_decline_that_leaves_the_dialog_open_is_reported_and_never_repeated(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    now = 100.0
+    for _ in range(10):
+        tester.step(frame, now)
+        now += 5.0
+    assert taps == ["setup_test:decline"]
+    assert tester.phase == SetupPhase.ABORTED
+    assert len(notes) == 1 and "could not verify the dialog closed after the decline tap" in notes[0]
+
+
+def test_a_decline_whose_reply_was_lost_is_still_verified_and_never_repeated(monkeypatch):
+    # The dispatcher returns None when the send went out but its reply was lost: verify anyway, never resend
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    record = tester._tap
+    tester._tap = lambda pt, fr, **k: (record(pt, fr, **k), None)[1]
+    tester.step(frame, 100.0)
+    assert tester.phase == SetupPhase.VERIFY_DECLINE
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)
+    tester.step(frame, 101.0)
+    assert taps == ["setup_test:decline"]
+    assert "battle HUD visible after the decline attempt" in notes[0]
+
+
+def test_a_decline_label_area_too_small_for_the_press_gets_no_tap(monkeypatch):
+    # Half-resolution frame: the 34x28 reference area shrinks to 17x14, too small to keep jitter + drift on the label
+    small = dataclasses.replace(_DECLINE_HIT, decline_rect=(162, 702, 17, 14))
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=small, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+def test_a_refused_confirm_without_a_verified_decline_taps_nothing(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
+
+
+@pytest.mark.parametrize(
+    "lines,has_decline",
+    [
+        # live END ROUND dialog: the NO partner, tapped inside the button left of the dialog centre
+        ([(296, 280, "END ROUND"), (393, 104, "Are you sure you want to end the"), (446, 370, "round?"),
+          (644, 587, "Yes"), (645, 224, "No")], True),
+        ([(80, 180, "EXIT BATTLE?"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], True),
+        ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], False),  # may leave the battle
+        ([(80, 180, "EXIT BATTLE?"), (520, 60, "NO"), (520, 200, "CANCEL"), (520, 500, "SURRENDER")], False),  # ambiguous
+        # a NO label starting so near the dialog centre that a press on it could reach the other half
+        ([(80, 180, "END ROUND?"), (520, 420, "NO"), (520, 480, "YES")], False),
+        # a NO label at the crop's right edge: the press could run past the area OCR read
+        ([(80, 180, "END ROUND?"), (520, 100, "YES"), (520, 860, "NO")], False),
+    ],
+)
+def test_surrender_confirm_offers_only_a_lone_no_or_cancel_partner(lines, has_decline):
+    hit = detectors.detect_surrender_confirm(_confirm_dialog_frame(), lines_fn=lambda c: [lines])
+    assert hit is not None
+    assert (hit.decline_rect is not None) == has_decline
+    if lines[-1][2] == "No":
+        # every press (sampled 12 px in, then up to jitter + drift) lands on the live 'No' glyphs (x 322-380, y 1404-1440)
+        x, y, w, h = hit.decline_rect
+        reach = 12 - detectors.TAP_JITTER_PX - detectors.TAP_DRIFT_PX
+        assert 322 <= x + reach and x + w - reach <= 380 and 1404 <= y + reach and y + h - reach <= 1440
 
 
 def test_confirm_guard_happy_path_taps_once_on_the_fresh_frame(monkeypatch):

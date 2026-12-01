@@ -17,6 +17,7 @@ import numpy as np
 
 from towerpilot import detectors, gates, screens
 from towerpilot.enums import SetupPhase
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 MAX_ALLOWED_WAVE_CAP = 100
 DEFAULT_MAX_WAVE = 50
@@ -49,13 +50,14 @@ class SetupTester:
         self._lock = threading.RLock()
         self.active: bool = False
         self.mode: str = "idle"  # idle | iteration | surrender_only
-        self.phase: str = SetupPhase.IDLE  # idle | enter_battle | wait_battle | open_menu | tap_exit | confirm_surrender | tap_home | done | aborted
+        self.phase: str = SetupPhase.IDLE  # idle | enter_battle | wait_battle | open_menu | tap_exit | confirm_surrender | verify_decline | tap_home | done | aborted
         self.max_wave: int = DEFAULT_MAX_WAVE
         self.detail: str = ""
         self.error: str | None = None
         self.iterations_completed: int = 0
         self._next_step_at: float = 0.0
         self._failures: int = 0
+        self._decline_reason: str = ""
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -368,7 +370,26 @@ class SetupTester:
                 if hit is not None:
                     ok, info = self._confirm_guard(fresh, hit)
                     if not ok:
-                        return self._abort(f"confirm-surrender guard refused: {info}")
+                        # Back out of the dialog through its verified NO / CANCEL so the run is not left paused behind
+                        # it; never the confirm button. The point keeps the whole dispatched press (jitter + drift)
+                        # inside the label area, or there is no tap.
+                        reason = f"confirm-surrender guard refused: {info}"
+                        pt = None
+                        if hit.decline_rect is not None:
+                            pt = detectors.sample_strict_interior_point(
+                                hit.decline_rect, margin_px=TAP_JITTER_PX + TAP_DRIFT_PX
+                            )
+                        if pt is not None:
+                            # Verify on fresh frames whatever the dispatch reported: a send whose reply was lost
+                            # still reached the device. Never a second decline tap.
+                            self._tap(pt, fresh, reason="setup_test:decline", input_display=input_display)
+                            self.phase = SetupPhase.VERIFY_DECLINE
+                            self.detail = "Guard refused; tried the decline tap, verifying the dialog closed"
+                            self._decline_reason = reason
+                            self._failures = 0
+                            self._next_step_at = now + 1.0
+                            return True
+                        return self._abort(reason)
                     pt = detectors.sample_interior_point(hit.rect, inset_px=12)
                     res = self._tap(pt, fresh, reason=f"setup_test:confirm_{hit.label.lower()}", input_display=input_display)
                     if res is not None:
@@ -386,6 +407,23 @@ class SetupTester:
                 self._failures += 1
                 if self._failures >= _MAX_FAILURES:
                     return self._abort("Surrender confirmation dialog not found")
+                self._next_step_at = now + self._cooldown_sec
+                return True
+
+            if self.phase == SetupPhase.VERIFY_DECLINE:
+                # One decline tap per refusal: only check on a fresh frame that the battle HUD came back
+                grabbed = self._verified_grab_and_fg()
+                if grabbed is None:
+                    return True
+                fresh, _ = grabbed
+                if detectors.menu_toggle_visible(fresh):
+                    return self._abort(f"{self._decline_reason}; battle HUD visible after the decline attempt")
+                self._failures += 1
+                if self._failures >= _MAX_FAILURES:
+                    return self._abort(
+                        f"{self._decline_reason}; could not verify the dialog closed after the decline tap "
+                        "(no battle HUD on fresh frames)"
+                    )
                 self._next_step_at = now + self._cooldown_sec
                 return True
 

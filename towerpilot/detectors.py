@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from towerpilot import ocr
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 REF_W = 1080
 REF_H = 2560
@@ -70,6 +71,7 @@ class ButtonHit:
     screen: str
     tier: int | None = None
     retry_rect: tuple[int, int, int, int] | None = None
+    decline_rect: tuple[int, int, int, int] | None = None  # surrender confirm: its verified NO / CANCEL partner
 
 
 def scale_rect(rect: tuple[int, int, int, int], frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
@@ -704,9 +706,9 @@ def detect_surrender_confirm(
     ly, lx, label = candidates[0]
     if any(oy > ly + row_tol and not _wave_hud(oy, ox, up) for oy, ox, up in labelled):
         return None
-    row = [up for oy, _, up in labelled if abs(oy - ly) <= row_tol]
-    if sum(1 for up in row if up in ("SURRENDER", "YES")) != 1 or any(
-        up not in ("SURRENDER", "YES") + _CONFIRM_DECLINE_LABELS for up in row
+    row = [(oy, ox, up) for oy, ox, up in labelled if abs(oy - ly) <= row_tol]
+    if sum(1 for _, _, up in row if up in ("SURRENDER", "YES")) != 1 or any(
+        up not in ("SURRENDER", "YES") + _CONFIRM_DECLINE_LABELS for _, _, up in row
     ):
         return None
     rw = int(round(260 * sx))
@@ -715,7 +717,43 @@ def detect_surrender_confirm(
     cy = by + ly + int(round(16 * sy))
     cx = max(bx + rw // 2, min(bx + bw - rw // 2, cx))
     cy = max(by + rh // 2, min(by + bh - rh // 2, cy))
-    return ButtonHit(rect=(cx - rw // 2, cy - rh // 2, rw, rh), center=(cx, cy), label=label, screen="surrender_confirm")
+    confirm_rect = (cx - rw // 2, cy - rh // 2, rw, rh)
+    return ButtonHit(
+        rect=confirm_rect,
+        center=(cx, cy),
+        label=label,
+        screen="surrender_confirm",
+        decline_rect=_confirm_decline_rect(row, (bx, by, bw, bh), half, sx, sy),
+    )
+
+
+_DECLINE_PRESS_REF = (34, 28)  # reference px from the label's top-left: inside the glyphs of a NO / CANCEL label
+
+
+def _confirm_decline_rect(
+    row: list[tuple[int, int, str]],
+    crop_rect: tuple[int, int, int, int],
+    half: float,
+    sx: float,
+    sy: float,
+) -> tuple[int, int, int, int] | None:
+    """The action row's lone NO / CANCEL partner (`row` in crop coordinates), for a Setup Test that aborts on the
+    dialog to back out without ending the run. GO HOME is never offered: it may leave the battle. The rect starts at
+    the label's OCR top-left and stays within its first glyphs, which are drawn on the button itself (live 'No':
+    label at (324, 1405), glyphs to x~380, y~1440); sampled 12 px in, every press with jitter and drift lands on the
+    label. None unless that press reach also stays on the partner's half of the dialog and inside the OCR crop."""
+    partners = [(oy, ox, up) for oy, ox, up in row if up in _CONFIRM_DECLINE_LABELS]
+    if len(partners) != 1 or partners[0][2] not in ("NO", "CANCEL"):
+        return None
+    oy, ox, _ = partners[0]
+    bx, by, bw, bh = crop_rect
+    x, y = bx + ox, by + oy
+    w, h = int(round(_DECLINE_PRESS_REF[0] * sx)), int(round(_DECLINE_PRESS_REF[1] * sy))
+    reach = TAP_JITTER_PX + TAP_DRIFT_PX
+    centre = bx + half
+    on_own_half = x + w + reach <= centre if ox < half else x - reach >= centre
+    in_crop = bx <= x - reach and x + w + reach <= bx + bw and by <= y - reach and y + h + reach <= by + bh
+    return (x, y, w, h) if on_own_half and in_crop else None
 
 
 # --- End-of-run GAME STATS -> HOME and Home -> BATTLE detectors ----------

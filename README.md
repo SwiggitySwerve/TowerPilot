@@ -71,7 +71,7 @@ Admission only covers the owner-related checks. Path-specific checks (no input d
 
 ## Setup Test confirm guard
 
-The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is re-checked on the confirm dialog frame before the confirm tap. In the `confirm_surrender` phase the controller grabs a fresh frame and `_confirm_guard` requires, fail closed: the button label reads `SURRENDER` or `YES`; the button lies inside the confirmation dialog (`detectors.REF_CONFIRM_DIALOG`); and the same wave and tournament check that gates the first tap passes again on that frame (HUD tier readable, not a tournament, wave readable, `1 <= wave <= max_wave`). On any mismatch the Setup Test aborts with a notification and sends no tap.
+The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is re-checked on the confirm dialog frame before the confirm tap. In the `confirm_surrender` phase the controller grabs a fresh frame and `_confirm_guard` requires, fail closed: the button label reads `SURRENDER` or `YES`; the button lies inside the confirmation dialog (`detectors.REF_CONFIRM_DIALOG`); and the same wave and tournament check that gates the first tap passes again on that frame (HUD tier readable, not a tournament, wave readable, `1 <= wave <= max_wave`). On any mismatch the Setup Test never taps the confirm button. When the detector verified the action row's lone `NO` / `CANCEL` partner (never `GO HOME`) with room for the whole press on its label, the Setup Test sends one decline tap, checks a fresh frame for the battle HUD in the `verify_decline` phase, and aborts with a notification saying whether the dialog closed; otherwise it aborts with a notification and no tap.
 
 ## Layout
 

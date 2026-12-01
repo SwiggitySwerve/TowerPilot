@@ -171,7 +171,7 @@ EXPECTED_TAP_INVENTORY = {
     ("_step_module_inv_read", "_tap"): 1,
     ("_step_module_read_detail", "_tap"): 1,
     # setup_test
-    ("step", "_tap"): 6,
+    ("step", "_tap"): 7,  # includes the verified NO / CANCEL decline on a refused confirm
     # collector dispatchers (Tapper) and nav's verified-tap context
     ("_dispatch_tap", "tap"): 1,
     ("_dispatch_menu_tap", "tap"): 1,
@@ -187,7 +187,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 14, "_swipe": 8, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 15, "_swipe": 8, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()

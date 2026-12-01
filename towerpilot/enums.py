@@ -102,6 +102,7 @@ class SetupPhase(StrEnum):
     OPEN_MENU = "open_menu"
     TAP_EXIT = "tap_exit"
     CONFIRM_SURRENDER = "confirm_surrender"
+    VERIFY_DECLINE = "verify_decline"
     TAP_HOME = "tap_home"
     DONE = "done"
     ABORTED = "aborted"
