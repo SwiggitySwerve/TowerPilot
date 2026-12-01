@@ -77,8 +77,6 @@ class RunObserverMixin:
         if now - self._wave_last_scan < self._wave_scan_interval_sec:
             return
         self._wave_last_scan = now
-        if self._nav.settled_run_credited:  # the HUD is the stale preview of the run already credited at settlement
-            return
         try:
             wave, labelled = detectors.read_wave_reading(frame)
         except Exception:

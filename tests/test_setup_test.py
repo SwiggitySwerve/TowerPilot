@@ -133,6 +133,8 @@ def test_read_wave_rejects_a_wave_number_split_by_an_amount():
     assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 64.34T Wave 7951 31.47S", ""]) == 7951
     # A rejected label in one crop never lets another crop's low wave through; crops that disagree fail closed
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___ 31.47S", "Tier 10 Wave 64"]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___31.47S", "Tier 10 Wave 64"]) is None
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758___31.47S", ""]) is None
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5758", "Tier 10 Wave 64"]) is None
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 64", "Tier 10 Wave 64"]) == 64
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["", "Tier 10 Wave 64"]) == 64
@@ -165,15 +167,21 @@ def test_wave_watch_skips_the_stale_preview_of_a_credited_run(tmp_path: Path, mo
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     frames = DummyFrames(_battle_frame())
     collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda f: {})
     collector._nav.settled_run_credited = True  # the run was credited at settlement; the HUD is its stale preview
     monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (7952, True))
+    monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: None)
     collector._wave_last_scan = 0.0
-    collector._step_wave_watch(frames.frame, 100.0)
+    collector._tick_in_battle(frames.frame, 100.0)
     assert collector.current_wave is None
 
-    collector._nav.settled_run_credited = False  # a fresh verified battle frame: a real new run
-    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))
-    collector._step_wave_watch(frames.frame, 200.0)
+    # A fresh verified battle frame clears the guard mid-tick, but this tick's frame is still the old preview
+    monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: setattr(collector._nav, "settled_run_credited", False))
+    collector._tick_in_battle(frames.frame, 200.0)
+    assert collector.current_wave is None
+
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # next tick: a frame of the new run
+    collector._tick_in_battle(frames.frame, 300.0)
     assert collector.current_wave == 3
 
 

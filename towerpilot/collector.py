@@ -557,6 +557,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         if self._scanner.running:
             self._scanner.abort_for_battle()
         flow_cfg = self._cfg.get("run_flow", {})
+        # This tick's frame was captured before any settle/recheck below: if the run was credited then, the frame is
+        # the stale preview even when a fresh verified frame clears the guard during this tick.
+        stale_preview = self._nav.settled_run_credited
         self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
         self._nav.on_enter_battle(flow_enabled=self._flow_any_enabled(flow_cfg))
         if self._nav.pending_start_ids:  # the preview HUD alone cannot confirm it
@@ -567,7 +570,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         if self._run_started_at is None:
             self._run_started_at = time.time()
             self._run_start_exact = self._saw_non_battle
-        self._step_wave_watch(frame, now)
+        if not (stale_preview or self._nav.settled_run_credited):
+            self._step_wave_watch(frame, now)
         self._step_hud_meta(frame, now)
 
     def _run_loop(self) -> None:

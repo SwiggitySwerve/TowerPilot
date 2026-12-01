@@ -402,6 +402,7 @@ def orbit_tap_points(
 
 _PANEL_AMOUNT_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+[A-Za-z]?|[KMBTQSOND])(?![A-Za-z\d.])", re.IGNORECASE)
 _DECIMAL_AMOUNT_RE = re.compile(r"\d+\.\d+[A-Za-z]?", re.IGNORECASE)
+_WAVE_WORD_RE = re.compile(r"\bWAVE", re.IGNORECASE)
 _WAVE_LABEL_RE = re.compile(r"\bWAVE\s*[:#-]?\s*(\d{1,6})_*(?=\s|$)(?:\s+([\d.]\S*))?", re.IGNORECASE)
 
 
@@ -430,7 +431,7 @@ def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
     if not text:
         return None
     raw = text.replace(",", "")
-    if _WAVE_LABEL_RE.search(raw):
+    if _WAVE_WORD_RE.search(raw):  # labelled text: a malformed label ('Wave 5758___31.47S') fails closed
         return _parse_labelled_wave(raw, allow_amount=not strict)
     if strict:
         return None
@@ -482,7 +483,7 @@ def read_wave_reading(
         # Fail closed: every crop that shows a WAVE label must pass and all must agree; a rejected label in one crop
         # never lets another crop's reading through (the surrender guard trusts no fallback).
         raws = [(text or "").replace(",", "") for text in texts]
-        labelled = [raw for raw in raws if _WAVE_LABEL_RE.search(raw)]
+        labelled = [raw for raw in raws if _WAVE_WORD_RE.search(raw)]
         vals = {_parse_labelled_wave(raw, allow_amount=False) for raw in labelled}
         if len(vals) == 1 and None not in vals:
             return vals.pop(), True
