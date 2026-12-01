@@ -166,6 +166,15 @@ def _draw_event_claim_button(frame: np.ndarray, label_y: int, k: float = 1.0) ->
         frame[label_y : label_y + s(36), gx : gx + s(20)] = (255, 255, 255)
 
 
+# A reached, unclaimed Weekly Challenge chest glows bright magenta (live 2026-11-30: 0.385 of its box)
+_UNLOCKED_CHEST_BGR = (230, 60, 230)
+
+
+def _draw_unlocked_chest(frame: np.ndarray, cx: int, cy: int, k: float = 1.0) -> None:
+    r = round(45 * k)
+    frame[cy - r : cy + r, cx - r : cx + r] = _UNLOCKED_CHEST_BGR
+
+
 def _home_routine(
     tmp_path: Path,
     monkeypatch,
@@ -212,9 +221,7 @@ def _home_routine(
         if t == "CLAIM":
             _draw_event_claim_button(frame, y, k)  # the Daily CLAIM is the same dark, magenta-bordered button
         if chest_art and t in screens._DAILY_CHEST_LABELS:
-            cx, cy = x + round(22 * k), y - round(78 * k)  # the detector's chest box centre
-            frame[cy - round(50 * k) : cy + round(50 * k), cx - round(50 * k) : cx + round(50 * k)] = (150, 150, 150)
-            frame[cy - round(35 * k) : cy + round(35 * k), cx - round(35 * k) : cx + round(35 * k)] = _CARD_BGR
+            _draw_unlocked_chest(frame, x + round(22 * k), y - round(78 * k), k)  # the detector's chest box centre
     state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
@@ -420,6 +427,7 @@ def test_r1_s1_text_other_than_milestones_in_the_chest_row_refuses_a_home_chest_
     """Sol S1: "BUY 5 GEMS" in the chest-number band used to pass as milestone 5."""
     page = [(196, 782, "completed 5/35"), (447, 130, "BUY 5 GEMS"), (523, 30, "0/8 Missions")]
     ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, daily_pages=[page])
+    _draw_unlocked_chest(frame, 130 + 22, 447 - 78)  # a glowing box behind the bad label: only the row fence stops it
     ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
     _run(ctrl, frame)
 
@@ -474,8 +482,9 @@ def test_r2_s1_text_inside_the_chest_box_refuses_a_home_chest_tap(tmp_path, monk
     assert ctrl.phase == "aborted" and state["screen"] == "home"
 
 
-def test_r3_s1_a_home_chest_tap_needs_chest_artwork_in_the_box(tmp_path, monkeypatch):
-    """Sol r3 S1: a clean milestone row over a blank box used to give a chest tap."""
+def test_r3_s1_a_chest_tap_needs_the_unlocked_glow_in_the_box(tmp_path, monkeypatch):
+    """Sol r3 S1: a clean milestone row over a blank box used to give a chest tap. Now positive evidence is required:
+    the reached chest's magenta glow."""
     ctrl, state, taps, _logs, frame = _home_routine(
         tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, _DAILY_CHEST_DONE], chest_art=False
     )
@@ -483,15 +492,18 @@ def test_r3_s1_a_home_chest_tap_needs_chest_artwork_in_the_box(tmp_path, monkeyp
     _run(ctrl, frame)
 
     assert not any("claim" in r for _pt, r in taps)
-    assert ctrl.phase == "aborted" and "artwork" in (ctrl.error or "") and state["screen"] == "home"
+    assert state["screen"] == "home"
 
 
-def test_r3_s1_artwork_threshold_sits_between_live_box_and_gap_ratios_and_a_blank_box_reads_zero():
-    """The threshold sits between ratios measured on the live d1_missions capture (claimed chests): ~0.29 in the
-    chest boxes, ~0.18 between them. Game images stay out of git, so the bounds are hard-coded."""
-    assert 0.18 < battle_menu._CHEST_ART_GREY_MIN < 0.29
+def test_the_glow_threshold_sits_between_the_live_locked_and_unlocked_chests_and_a_blank_box_reads_zero():
+    """Live 2026-11-30 (1080x2560, 120px boxes): locked chests 0.108-0.111, the unlocked chest 0.385. Game images
+    stay out of git, so the bounds are hard-coded."""
+    assert 0.111 < battle_menu._CHEST_UNLOCKED_GLOW_MIN < 0.385
     blank = np.full((120, 120, 3), _CARD_BGR, dtype=np.uint8)
-    assert battle_menu._chest_artwork_ratio(blank) == 0.0
+    assert battle_menu._unlocked_glow_ratio(blank) == 0.0
+    box = np.full((120, 120, 3), _CARD_BGR, dtype=np.uint8)
+    _draw_unlocked_chest(box, 60, 60)
+    assert battle_menu._unlocked_glow_ratio(box) > battle_menu._CHEST_UNLOCKED_GLOW_MIN
 
 
 def test_r2_s5_the_chest_row_accepts_only_whole_milestone_tokens():

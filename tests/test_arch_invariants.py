@@ -163,6 +163,7 @@ EXPECTED_TAP_INVENTORY = {
     # branches now live in routines/{history,cards,modules,event}.step_work, the page advance stays named
     ("step_work", "_swipe"): 5,
     ("_advance_mod_inv_page", "_swipe"): 1,
+    ("_scroll_chest_row", "_swipe"): 1,  # routines/daily.py: the Weekly Challenge row toward a reached chest
     # scanner
     ("_tap_validated_target", "_tap"): 1,
     ("_swipe_inventory", "_swipe"): 1,
@@ -186,7 +187,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 14, "_swipe": 7, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 14, "_swipe": 8, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
@@ -274,7 +275,7 @@ def test_gated_tap_call_inventory():
 EXPECTED_WORKER_INVENTORY = {
     "cards": {"_swipe": 1},
     "history": {"_swipe": 1},
-    "daily": {"_safe_tap": 3, "_tap_point": 2, "_tap_verified_reward_dismiss": 1},
+    "daily": {"_safe_tap": 3, "_tap_point": 2, "_tap_verified_reward_dismiss": 1, "_swipe": 1},
     "guild": {"_safe_tap": 1, "_tap_point": 1, "_tap_verified_reward_dismiss": 1},
     "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
     "modules": {"_safe_tap": 6, "_swipe": 2},
@@ -396,14 +397,14 @@ EXPECTED_IMPORT_SURFACE = {
         "REF_OVERLAY_HEADER",
         "TAP_DRIFT_PX",
         "VALID_TASKS",
-        "_CHEST_ART_GREY_MIN",
+        "_CHEST_UNLOCKED_GLOW_MIN",
         "_HOME_RAIL_ENTRY",
         "_HOME_TAP_MARGIN_PX",
         "_MAX_FAILURES",
         "_TASK_ICON_RECTS",
         "_TASK_LABELS",
-        "_chest_artwork_ratio",
         "_home_tap_fit",
+        "_unlocked_glow_ratio",
         "detect_daily_missions_claimables",
         "detect_event_claim_button",
         "detect_event_mission_claims",

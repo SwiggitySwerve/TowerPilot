@@ -23,33 +23,22 @@ _COMPLETED_RE = re.compile(r"completed\s*(\d{1,2})\s*/\s*(\d{1,2})", re.IGNORECA
 
 _CHEST_CLAIMED_GREEN_MIN = 0.035  # live claimed Weekly Challenge chests read ~0.15
 
-# Grey cube outline of a Weekly Challenge chest: live chest boxes read ~0.29, the banner between chests ~0.18,
-# a blank box 0. Calibrated on claimed chests only, so a Home chest claim fails safe (no tap) if unclaimed
-# chests look different; the battle entry still claims them.
-_CHEST_ART_GREY_MIN = 0.22
+# A reached, unclaimed Weekly Challenge chest glows bright magenta; a locked one is a dim purple cube with a padlock.
+# Live 2026-11-30 (120px boxes, 1080x2560): unlocked chest 5 read 0.385, locked chests 10-35 read 0.108-0.111.
+# (The old padlock test read ~0.42 on both, so no chest was ever claimable.)
+_CHEST_UNLOCKED_GLOW_MIN = 0.25
+_CHEST_MILESTONES = (5, 10, 15, 20, 25, 30, 35)
+_MAX_CHEST_SWIPES = 3  # the row holds five chests of seven: one swipe reaches either end
+_REF_CHEST_SWIPE_Y = 465  # the milestone-number band: part of the scrolling row, not a chest button
+_REF_CHEST_SWIPE_X = (200, 850)
 
 
-
-def _chest_artwork_ratio(crop: np.ndarray) -> float:
-    """Fraction of light-grey pixels (the chest's cube outline) inside a chest box."""
+def _unlocked_glow_ratio(crop: np.ndarray) -> float:
+    """Fraction of bright magenta pixels in a chest box: the glow of a reached, unclaimed chest."""
     if crop is None or crop.size == 0:
         return 0.0
-    grey = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV), (0, 0, 100), (180, 50, 200))
-    return float(np.count_nonzero(grey)) / float(crop.shape[0] * crop.shape[1])
-
-
-
-def _white_lock_ratio(crop: np.ndarray) -> float:
-    """Detect the bright white padlock icon centered inside a locked chest box."""
-    if crop is None or crop.size == 0:
-        return 0.0
-    h, w = crop.shape[:2]
-    inner = crop[int(h * 0.28) : int(h * 0.78), int(w * 0.28) : int(w * 0.72)]
-    if inner.size == 0:
-        return 0.0
-    hsv = cv2.cvtColor(inner, cv2.COLOR_BGR2HSV)
-    white = cv2.inRange(hsv, (0, 0, 215), (180, 45, 255))
-    return float(np.count_nonzero(white)) / float(inner.shape[0] * inner.shape[1])
+    glow = cv2.inRange(cv2.cvtColor(crop, cv2.COLOR_BGR2HSV), (135, 90, 150), (175, 255, 255))
+    return float(np.count_nonzero(glow)) / float(crop.shape[0] * crop.shape[1])
 
 
 
@@ -102,6 +91,7 @@ def detect_daily_missions_claimables(
 
     # 2. Weekly Challenge milestone chests (numbers 5..35 along y ~ 390..500)
     chest_claims: list[tuple[int, tuple[int, int, int, int]]] = []
+    visible_milestones: set[int] = set()
     if completed is not None and completed >= 5:
         num_y_lo, num_y_hi = int(round(390 * sy)), int(round(500 * sy))
         chest_w = int(round(120 * sx))
@@ -125,6 +115,7 @@ def detect_daily_missions_claimables(
                     cx = min(w - chest_w // 2, base_x + idx * step_x)
                     raw_hits.append((int(m.group(1)), ly, cx))
 
+        visible_milestones = {ms for ms, _ly, _cx in raw_hits}
         for ms, ly, cx in raw_hits:
             if ms > completed or ms in seen_milestones:
                 continue
@@ -134,8 +125,8 @@ def detect_daily_missions_claimables(
             crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
             if _green_checkmark_ratio(crop) >= _CHEST_CLAIMED_GREEN_MIN:
                 continue
-            if _white_lock_ratio(crop) >= 0.14:
-                continue
+            if _unlocked_glow_ratio(crop) < _CHEST_UNLOCKED_GLOW_MIN:
+                continue  # locked, or not positively a reached chest: never tapped
             chest_claims.append((ms, rect))
 
     return {
@@ -143,6 +134,7 @@ def detect_daily_missions_claimables(
         "goal": goal,
         "mission_claims": mission_claims,
         "chest_claims": chest_claims,
+        "visible_milestones": sorted(visible_milestones),
     }
 
 
@@ -208,9 +200,6 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                 not screens.daily_chest_row_clean(lines, fresh.shape) or screens.text_in_rect(lines, rect, fresh.shape)
             ):
                 return rt._abort_via_return("unexpected text in the Weekly Challenge row; not tapping a chest")
-            x, y, w, h = rect
-            if rt.entry == "home" and _chest_artwork_ratio(fresh[y : y + h, x : x + w]) < _CHEST_ART_GREY_MIN:
-                return rt._abort_via_return(f"no chest artwork at Weekly chest ({ms}); not tapping")
             pt = rt._tap_point(rect, 14)
             if pt is None:
                 return rt._abort_via_return(f"Weekly chest ({ms}) too small for an inset tap")
@@ -229,9 +218,39 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                 rt.detail = f"Claiming weekly chest ({ms})"
                 rt._next_step_at = now + rt._step_delay_sec
             return rt.active
+    if _scroll_chest_row(rt, fresh, disp, found, now):
+        return True
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4
+    return True
+
+
+def _scroll_chest_row(rt: Any, fresh: np.ndarray, disp: int | None, found: dict[str, Any], now: float) -> bool:
+    """Swipe the Weekly Challenge row toward a reached milestone this run has not seen yet; True when it swiped.
+
+    The row shows five of its seven chests and keeps its scroll position between visits, so a reached chest can
+    sit off-screen at either end. Bounded: at most _MAX_CHEST_SWIPES per run, and none once a swipe left the
+    visible milestones unchanged (the row is at its end).
+    """
+    visible = set(found.get("visible_milestones") or [])
+    completed = found.get("completed") or 0
+    rt._chest_seen |= visible
+    missing = [m for m in _CHEST_MILESTONES if m <= completed and m not in rt._chest_seen]
+    if not missing or not visible or rt._chest_swipes >= _MAX_CHEST_SWIPES:
+        return False
+    if rt._chest_swipes and rt._chest_last_visible == visible:
+        return False
+    rt._chest_last_visible = visible
+    sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
+    y = int(round(_REF_CHEST_SWIPE_Y * sy))
+    left, right = (int(round(v * sx)) for v in _REF_CHEST_SWIPE_X)
+    # A finger moving right brings the low milestones in from the left, and the reverse
+    start, end = ((left, y), (right, y)) if min(missing) < min(visible) else ((right, y), (left, y))
+    rt._chest_swipes += 1
+    rt._swipe(start, end, fresh, duration_ms=700, reason=f"battle_menu:scroll_weekly_{rt._chest_swipes}", input_display=disp)
+    rt.detail = f"Scrolling Weekly Challenge toward chest {min(missing)}"
+    rt._next_step_at = now + rt._step_delay_sec
     return True
 
 
