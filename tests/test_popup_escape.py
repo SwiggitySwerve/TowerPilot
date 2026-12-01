@@ -553,7 +553,9 @@ def ovl(col, monkeypatch):
     return col
 
 
-@pytest.mark.parametrize("header,name", [(LIVE_EVENT_HEADER, "event"), ("GUILD", "guild"), ("DAILY MISSIONS", "daily")])
+@pytest.mark.parametrize(
+    "header,name", [(LIVE_EVENT_HEADER, "event"), ("GUILD", "guild"), ("DAILY MISSIONS", "daily"), ("STORE USD", "store")]
+)
 def test_an_overlay_left_over_the_battle_gets_one_return_bar_tap(ovl, header, name):
     ovl._texts["header"] = header
     ovl._battle_menu.left_overlay = name
@@ -586,6 +588,18 @@ def test_no_overlay_tap_without_one_allowlisted_header_and_the_full_bar_label(ov
     _obscure(ovl)
     for i in range(5):
         ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
+@pytest.mark.parametrize("when", ["first_read", "dispatch_frame"])
+def test_no_store_recovery_tap_with_a_price_across_its_bar(ovl, monkeypatch, when):
+    """The bar crop reads clean, but the first or the dispatch frame's full read has a price 41px above the bar."""
+    ovl._texts["header"], ovl._battle_menu.left_overlay = "STORE USD", "store"
+    clean = [(114, 31, "STORE USD"), (2293, 262, "$4.99"), (2438, 235, LIVE_BAR)]
+    reads = iter([clean] if when == "dispatch_frame" else [])  # then the price 41px above the bar
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [list(next(reads, clean + [(2349, 300, "BUY $4.99")]))])
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)  # the clean frame would tap here
     assert ovl._tapper.calls == []
 
 
@@ -666,18 +680,20 @@ def test_a_dialog_opening_during_the_bar_reread_gets_no_tap(ovl, monkeypatch):
     assert ovl._tapper.calls == []
 
 
-def test_the_game_leaving_the_front_during_the_bar_reread_gets_no_tap(ovl, monkeypatch):
-    front = {"ok": True}
+@pytest.mark.parametrize("left", ["event", "store"])  # the Store's dispatch-frame read is the last OCR (Sol r4 S10)
+def test_the_game_leaving_the_front_during_the_bar_reread_gets_no_tap(ovl, monkeypatch, left):
+    front = {"ok": True, "texts": 0, "lines": 0}
     monkeypatch.setattr(ovl, "_check_foreground", lambda disp: (front["ok"], "ok" if front["ok"] else "systemui"))
-    calls = {"n": 0}
+    ovl._texts["header"], ovl._battle_menu.left_overlay = ("STORE USD" if left == "store" else LIVE_EVENT_HEADER), left
+    leave_on = "lines" if left == "store" else "texts"  # the 2nd read of this kind: Store dispatch frame / bar re-read
 
-    def reread_then_leave(crops, **kw):
-        calls["n"] += 1
-        if calls["n"] == 2:
-            front["ok"] = False
-        return [LIVE_EVENT_HEADER, LIVE_BAR]
+    def read(kind, crops):
+        front[kind] += 1
+        front["ok"] = front["ok"] and (kind, front[kind]) != (leave_on, 2)
+        return [ovl._texts["header"], LIVE_BAR] if kind == "texts" else [[]]
 
-    monkeypatch.setattr(ocr, "read_texts", reread_then_leave)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: read("texts", crops))
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: read("lines", crops))
     _obscure(ovl)
     ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
     assert ovl._tapper.calls == []

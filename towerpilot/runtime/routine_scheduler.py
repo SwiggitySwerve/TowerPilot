@@ -20,7 +20,8 @@ _HOME_AUTO_CHECK_SEC = 5.0
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
 # run (end round / pause / surrender) to reach another context. Event and Guild open from the Home
-# rail and Daily Quests from the Home MISSIONS n/8 button ("home_menu"); History is not mapped yet.
+# rail, Daily Quests from the Home MISSIONS n/8 button and Store Gift from the bottom-bar Store tab
+# ("home_menu"); History is not mapped yet.
 ROUTINE_PATHS: dict[str, dict[str, str]] = routine_registry.routine_paths()
 
 _ROUTINE_REFUSALS: dict[str, str] = {

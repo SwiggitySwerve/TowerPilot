@@ -187,6 +187,7 @@
     "auto_claim_daily": true,
     "auto_claim_event": false,
     "auto_claim_guild": true,
+    "auto_claim_store": false,
     "auto_sync_history": true,
     "claim_queue": [],
     "claim_all_active": false,
@@ -299,7 +300,8 @@
     "daily_interval_min": 30,
     "event_interval_min": 30,
     "guild_interval_min": 60,
-    "history_interval_min": 60
+    "history_interval_min": 60,
+    "store_interval_min": 60
   },
   "run_flow": {
     "auto_battle": true,

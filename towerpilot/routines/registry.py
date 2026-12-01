@@ -113,12 +113,23 @@ ROUTINES: tuple[RoutineSpec, ...] = (
         home_entry=("event", "EVENT"),
         auto=AutoSpec(flag_key="auto_claim_event", interval_key="event_interval_min", default_interval_min=30, first_delay_sec=150.0),
     ),
+    RoutineSpec(
+        id="store_gift",
+        label="Store Gift",
+        group="rewards",
+        row_name="Store Gift",
+        row_hint="Claim the Store's free gem gift",
+        battle_path="battle_menu",
+        home_path="home_menu",
+        home_entry=("store", "STORE"),
+        auto=AutoSpec(flag_key="auto_claim_store", interval_key="store_interval_min", default_interval_min=60, first_delay_sec=180.0),
+    ),
 )
 
 # The collector's _auto_schedule priority order (differs from ROUTINES order only by skipping non-auto routines)
-AUTO_ORDER: tuple[str, ...] = ("history", "daily_quests", "guild_rewards", "event_missions")
+AUTO_ORDER: tuple[str, ...] = ("history", "daily_quests", "guild_rewards", "event_missions", "store_gift")
 # Order of battle_menu._HOME_RAIL_ENTRY (differs from ROUTINES order)
-_HOME_ENTRY_ORDER: tuple[str, ...] = ("event_missions", "guild_rewards", "daily_quests")
+_HOME_ENTRY_ORDER: tuple[str, ...] = ("event_missions", "guild_rewards", "daily_quests", "store_gift")
 
 RoutineRegistry(routines=ROUTINES)  # fail at import time on a duplicate id or config key
 

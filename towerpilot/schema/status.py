@@ -157,10 +157,12 @@ class Routines(_Closed):  # GemCollector.status "routines"
     auto_claim_daily: bool
     auto_claim_guild: bool
     auto_claim_event: bool
+    auto_claim_store: bool
     history_interval_min: int
     daily_interval_min: int
     guild_interval_min: int
     event_interval_min: int
+    store_interval_min: int
     availability: dict[str, RoutineAvailability]  # keyed by routine task id
     catalog: list[RoutineCatalogEntry]
     claim_queue: list[str]  # routine ids still waiting in the claim-all queue

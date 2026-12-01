@@ -100,7 +100,7 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 | `towerpilot/routines/constants.py`, `towerpilot/routines/vision.py` | Shared limits and delays; pure helpers shared by more than one routine |
 | `towerpilot/routines/engine.py` | `BattleMenuRoutine` core: start/cancel/status/step, open/verify/return, `_safe_tap`, `_home_tap_refusal`, `WORKERS` dispatch, per-routine cursor factories (`WORKER_CURSORS`) and `last_results` |
 | `towerpilot/routines/context.py` | `WorkerContext` protocol: the only surface a worker may touch (state, parsers, gated `_safe_tap` / `_swipe` / `_tap_point`); the raw tap, frame and foreground callbacks, lock, stop event and notifier are absent |
-| `towerpilot/routines/` `history.py`, `daily.py`, `guild.py`, `event.py`, `cards.py`, `modules.py` | One module per routine: detectors, parsers, store and its `step_work` worker |
+| `towerpilot/routines/` `history.py`, `daily.py`, `guild.py`, `event.py`, `store.py`, `cards.py`, `modules.py` | One module per routine: detectors, parsers, store and its `step_work` worker |
 | `towerpilot/battle_menu.py` | Compatibility facade re-exporting the names that tests, collector and app import from `towerpilot/routines/` |
 | `towerpilot/nav.py`, `towerpilot/scanner.py`, `towerpilot/setup_test.py` | Navigator, idle scanner and Setup Test controllers |
 | `towerpilot/owners.py` | `ScreenOwner` protocol and `screen_free()` admission function |

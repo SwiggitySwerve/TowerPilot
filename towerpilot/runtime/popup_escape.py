@@ -7,8 +7,8 @@ second fresh frame (game still in front, HUD still dimmed, the popup's title unc
 16px inset. The post-condition is the battle HUD coming back; a popup still showing gets another bounded try, and
 one still showing after the last try is reported once.
 
-The same episode also returns from an Event / Guild / Daily Missions screen a Side Menu routine opened from the battle
-left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
+The same episode also returns from an Event / Guild / Daily Missions / Store screen a Side Menu routine opened from the
+battle left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
 screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To Game" bar is tapped, never anything
 else on that screen.
 
@@ -148,8 +148,12 @@ class PopupEscapeMixin:
                 return False
             # That OCR took time too: one more verified frame (game still in front, no battle HUD), unchanged since
             # the first read tile by tile (no dialog opened anywhere since the offer check) and at the header and bar,
-            # is the one acted on
-            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
+            # is the one acted on. A small offer or price button can hide inside a tile's mean, so the Store's frame is
+            # read too, between its capture and the foreground check (the game is still in front after that OCR).
+            store_read = None
+            if popup.name == "overlay_store":
+                store_read = lambda f: None if self._store_frame_clear(f, None) else "store frame not clear"  # noqa: E731
+            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event, store_read)
             if isinstance(final, gates.FrameRefusal) or final.frame.shape != fresh.shape:
                 return False
             if detectors.side_menu_state(final.frame) in ("closed", "open"):
@@ -195,7 +199,7 @@ class PopupEscapeMixin:
         return _Found(popup.name, popup.facts["title"], popup.facts["title_box"], target, "empty battlefield")
 
     def _read_battle_overlay(self, fresh: np.ndarray, lines: list[tuple[int, int, str]] | None) -> _Found | None:
-        """An Event / Guild / Daily Missions screen with its validated return bar, from the header and bar crops.
+        """An Event / Guild / Daily Missions / Store screen with its validated return bar, from the header and bar crops.
 
         `lines` (the full-frame read, when there is one) must show no promo or offer dialog over the screen.
         """
@@ -214,10 +218,23 @@ class PopupEscapeMixin:
         name = screens.identify_rail_overlay(header, bar)
         if name is None:
             return None
+        if name == "store" and lines is not None and not self._store_frame_clear(fresh, lines):
+            return None  # first read; the re-read compares to this, and the dispatch frame is read again
         target = screens.Target("return", bar_rect, bar, ("battle",))
         if not screens.validate_target(name, target, fresh.shape):
             return None
         return _Found(f"overlay_{name}", header, hdr_rect, target, "the return bar")
+
+    @staticmethod
+    def _store_frame_clear(frame: np.ndarray, lines: list[tuple[int, int, str]] | None) -> bool:
+        """The Store's prices sit near its return bar: no offer dialog on the frame and nothing but the bar's label
+        across it (full-frame OCR, read here when `lines` is None)."""
+        if lines is None:
+            try:
+                lines = ocr.read_lines([frame], scale=1.0, timeout=8.0)[0]
+            except ocr.ERRORS:
+                return False
+        return not screens.has_modal_offer_text([t for _y, _x, t in lines]) and screens.return_bar_clear(lines, frame.shape)
 
     def _track_unidentified_screen(self, in_battle_hud: bool, now: float) -> None:
         """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.

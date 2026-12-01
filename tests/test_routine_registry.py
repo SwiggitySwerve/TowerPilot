@@ -72,7 +72,7 @@ def test_first_delays_match_collector_offsets():
 
 
 def test_group_assignment():
-    assert {s.id for s in reg.ROUTINES if s.group == "rewards"} == {"daily_quests", "guild_rewards", "event_missions"}
+    assert {s.id for s in reg.ROUTINES if s.group == "rewards"} == {"daily_quests", "guild_rewards", "event_missions", "store_gift"}
     assert {s.id for s in reg.ROUTINES if s.group == "data"} == {"history", "cards", "modules"}
 
 

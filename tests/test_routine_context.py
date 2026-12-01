@@ -72,6 +72,7 @@ def test_every_battle_menu_task_has_a_path_and_home_paths_are_mapped_per_goal():
     home = {
         "cards": "scan", "modules": "scan",
         "event_missions": "home_menu", "guild_rewards": "home_menu", "daily_quests": "home_menu",
+        "store_gift": "home_menu",
     }
     for task, paths in ROUTINE_PATHS.items():
         assert paths.get("battle") == "battle_menu"
