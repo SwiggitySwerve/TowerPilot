@@ -52,6 +52,7 @@ class RunObserverMixin:
         self._low_coins_streak = 0
         self._high_coins_streak = 0
         self._pending_coin_val = None
+        self._coins_rebased_low = False
         self.current_coins = None
         self.current_coins_raw = None
         self.live_coins_per_hour = None
@@ -77,10 +78,13 @@ class RunObserverMixin:
             return
         self._wave_last_scan = now
         try:
-            wave = detectors.read_wave_ocr(frame)
+            wave, labelled = detectors.read_wave_reading(frame)
         except Exception:
             return
         if wave is None:
+            return
+        # A run's wave only rises (a new run resets current_wave): a lower bare number is a misread panel amount
+        if not labelled and self.current_wave is not None and wave < self.current_wave:
             return
 
         if self.current_wave is None or wave != self.current_wave:
@@ -149,6 +153,7 @@ class RunObserverMixin:
                 self._low_coins_streak = (self._low_coins_streak + 1) if _consistent_pending(cval) else 1
                 self._pending_coin_val = cval
                 if self._low_coins_streak >= 3:
+                    self._coins_rebased_low = True  # possibly onto suffix-less misreads: guard jumps for the rest of the run
                     self._run_start_coins = cval
                     self._run_start_coins_at = now_wall
                     self._low_coins_streak = 0
@@ -160,8 +165,15 @@ class RunObserverMixin:
                 return
 
             # Upward jump > 1.5x: require 2 consecutive consistent readings before accepting (blocks 1-frame spikes
-            # while allowing a bad low initial baseline like 6.25T -> 66.25T or long-pause growth to recover).
-            if self.current_coins is not None and self.current_coins >= 1e6 and cval > self.current_coins * 1.5:
+            # while allowing a bad low initial baseline like 6.25T -> 66.25T or long-pause growth to recover). Guarded
+            # whenever the reading passes 1e6 or the balance was rebased downward, so a rebase onto suffix-less reads
+            # ('65.7', '850.00') never lets the real 65.8T / 850K count as earnings, while ordinary early growth below
+            # 1e6 is not held back.
+            if (
+                self.current_coins is not None
+                and cval > self.current_coins * 1.5
+                and (cval > 1e6 or self._coins_rebased_low)
+            ):
                 self._low_coins_streak = 0
                 self._high_coins_streak = (self._high_coins_streak + 1) if _consistent_pending(cval) else 1
                 self._pending_coin_val = cval
@@ -215,6 +227,7 @@ class RunObserverMixin:
 
         tier = parsed["tier"] if parsed.get("tier") is not None else self.current_tier
         wave = parsed["wave"] if parsed.get("wave") is not None else self.current_wave
+        self.current_wave = None  # recorded: the next run (however it starts) begins from no wave, not this one's
         if tier is not None:
             self.current_tier = tier
 

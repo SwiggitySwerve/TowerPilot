@@ -277,7 +277,7 @@ def test_freeze_detection_alerts_once_and_clears_on_wave_advance(tmp_path: Path,
 
     frames = FakeFrames(_battle_frame())
     wave_state = {"val": 420}
-    monkeypatch.setattr(detectors, "read_wave_ocr", lambda frame: wave_state["val"])
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (wave_state["val"], True))
     toasts: list[str] = []
 
     collector = GemCollector(
