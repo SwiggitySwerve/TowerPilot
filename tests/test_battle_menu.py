@@ -1228,7 +1228,7 @@ def test_guild_chest_reward_reveal_is_skipped_on_its_skip_button(tmp_path: Path,
     assert routine.active is True
     assert len(taps) == 1
     (x, y), reason = taps[0]
-    assert reason == "battle_menu:dismiss_guild_reward"
+    assert reason == "battle_menu:skip_reward_guild_rewards"
     sx, sy, sw, sh = battle_menu.REF_REWARD_SKIP_BUTTON
     assert sx < x < sx + sw and sy < y < sy + sh
     gx, gy, gw, gh = battle_menu.REF_FORBIDDEN_GUILD_STORE
@@ -1299,7 +1299,7 @@ def test_reward_reveal_ocr_timeout_keeps_the_dismiss_pending_then_skips(tmp_path
     routine.step(frame, 100.0)
     assert taps == [] and routine.active is True and routine._waiting_dismiss is True
     routine.step(frame, 101.0)
-    assert len(taps) == 1 and taps[0][1] == "battle_menu:dismiss_guild_reward"
+    assert len(taps) == 1 and taps[0][1] == "battle_menu:skip_reward_guild_rewards"
 
 
 def test_reward_reveal_ocr_that_keeps_failing_aborts_with_the_ocr_error(tmp_path: Path, monkeypatch):

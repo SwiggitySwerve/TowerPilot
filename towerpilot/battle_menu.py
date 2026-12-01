@@ -83,7 +83,6 @@ from towerpilot.routines.geometry import (
     REF_MENU_MODULES,
     REF_OVERLAY_HEADER,
     REF_RETURN_BAR,
-    REF_REWARD_DISMISS_PT,
     REF_REWARD_SKIP_BUTTON,
     _pt_in_rect,
 )

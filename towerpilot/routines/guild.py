@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
@@ -82,23 +82,6 @@ def detect_guild_claimables(
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
-    if rt._waiting_dismiss and rt.entry == "home":
-        # From Home there is no fixed-point dismiss: wait until the Guild screen is identified again
-        if screens.identify_rail_overlay(rt._read_header(fresh), rt._read_return_bar(fresh)) != "guild":
-            rt._failures += 1
-            if rt._failures >= _MAX_FAILURES:
-                return rt._abort("Guild reward popup did not clear; not tapping an unidentified popup")
-            rt._next_step_at = now + rt._step_delay_sec
-            return True
-        rt._waiting_dismiss = False
-        rt._failures = 0
-    if rt._waiting_dismiss:
-        rt._waiting_dismiss = False
-        rt._tap_verified_reward_dismiss(fresh, disp, reason="battle_menu:dismiss_guild_reward")
-        if not rt.active:
-            return False
-        rt._next_step_at = now + rt._step_delay_sec
-        return True
     hdr = rt._read_header(fresh)
     if "GUILD" not in hdr:
         return rt._abort_via_return(f"expected GUILD, saw '{hdr[:32]}'")

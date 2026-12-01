@@ -69,7 +69,7 @@ def test_context_leaves_out_raw_inputs_and_engine_internals():
     declared = _declared()
     for banned in ("_tap", "_grab", "_check_fg", "_lock", "_stop_event", "_notify", "_history_store"):
         assert banned not in declared
-    for needed in ("_safe_tap", "_swipe", "_tap_point", "_tap_verified_reward_dismiss", "cursor"):
+    for needed in ("_safe_tap", "_swipe", "_tap_point", "cursor"):
         assert needed in declared
 
 

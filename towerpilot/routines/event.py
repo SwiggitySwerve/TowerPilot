@@ -335,6 +335,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             if res is not None:
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
+                rt._waiting_dismiss = True
                 rt.detail = f"Claiming event mission ({rt._claim_attempts})"
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
             return rt.active

@@ -26,10 +26,11 @@ REF_RETURN_BAR = screens.REF_BATTLE_RETURN_BAR
 
 REF_OVERLAY_HEADER = (0, 80, 820, 140)
 
-REF_REWARD_DISMISS_PT = (540, 2220)
 
 # SKIP on the multi-item reward reveal a chest can open (SKIP top right, NEXT below, "1/4" counter)
 REF_REWARD_SKIP_BUTTON = (780, 330, 236, 86)
+# The item text on that reveal (live: "5 TOKENS" read at (337, 1439)), well clear of SKIP and NEXT
+REF_REWARD_PRIZE_BAND = (60, 1150, 960, 600)
 
 # Strictly forbidden rects (Store, Exit Battle, Guild Leave, Guild Store tab)
 REF_FORBIDDEN_STORE = (850, 0, 114, 120)
