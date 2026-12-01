@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -974,13 +975,42 @@ _DECLINE_HIT = detectors.ButtonHit(
 )
 def test_a_refused_confirm_backs_out_through_no_and_never_taps_yes(monkeypatch, kw):
     tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, phase=SetupPhase.CONFIRM_SURRENDER, **kw)
+    points = []
+    record = tester._tap
+    tester._tap = lambda pt, fr, **k: (points.append(pt), record(pt, fr, **k))[1]
     tester.step(frame, 100.0)
     assert taps == ["setup_test:decline"]
+    assert tester.phase == SetupPhase.VERIFY_DECLINE
+    # the whole dispatched press (point + jitter + drift) stays inside the label area
+    reach = detectors.TAP_JITTER_PX + detectors.TAP_DRIFT_PX
+    x, y, w, h = _DECLINE_HIT.decline_rect
+    (px, py), = points
+    assert x <= px - reach and px + reach < x + w and y <= py - reach and py + reach < y + h
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)  # the battle HUD is back
+    tester.step(frame, 101.0)
     assert tester.phase == SetupPhase.ABORTED
-    assert "sent the decline tap" in notes[0]
-    for now in (105.0, 110.0):  # aborted: nothing further
-        tester.step(frame, now)
+    assert "the decline tap closed the dialog" in notes[0]
+    tester.step(frame, 110.0)
     assert taps == ["setup_test:decline"]
+
+
+def test_a_decline_that_leaves_the_dialog_open_is_reported_and_never_repeated(monkeypatch):
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    now = 100.0
+    for _ in range(10):
+        tester.step(frame, now)
+        now += 5.0
+    assert taps == ["setup_test:decline"]
+    assert tester.phase == SetupPhase.ABORTED
+    assert len(notes) == 1 and "the dialog is still open after the decline tap" in notes[0]
+
+
+def test_a_decline_label_area_too_small_for_the_press_gets_no_tap(monkeypatch):
+    # Half-resolution frame: the 34x28 reference area shrinks to 17x14, too small to keep jitter + drift on the label
+    small = dataclasses.replace(_DECLINE_HIT, decline_rect=(162, 702, 17, 14))
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=small, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    tester.step(frame, 100.0)
+    _assert_refused(tester, taps, notes)
 
 
 def test_a_refused_confirm_without_a_verified_decline_taps_nothing(monkeypatch):
