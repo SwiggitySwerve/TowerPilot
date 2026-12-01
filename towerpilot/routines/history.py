@@ -327,7 +327,7 @@ class HistoryCursor:
     swipe_refused: a scroll was never sent, so the read is partial."""
 
     resync: bool = False
-    prev_rows: dict[tuple[Any, ...], int] = field(default_factory=dict)  # last read's rows: key -> card y
+    prev_rows: dict[tuple[Any, ...], int | None] = field(default_factory=dict)  # last read: key -> card y (None: repeated)
     stalls: int = 0
     complete: bool = False
     gap: bool = False
@@ -411,18 +411,25 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             new_on_page += 1
     if rt._page > 0 and keys and not (set(keys) & cur.prev_rows.keys()):
         cur.gap = True  # the swipe moved past rows this read never saw
-    rows = {k: ay for k, (ay, *_rest) in zip(keys, page_runs)}
-    moves = sorted(ay - cur.prev_rows[k] for k, ay in rows.items() if k in cur.prev_rows)
+    # Each row's y, or None for a key the page shows more than once (same day, wave and coins): no place to match on
+    rows: dict[tuple[Any, ...], int | None] = {}
+    for k, (ay, *_rest) in zip(keys, page_runs):
+        rows[k] = None if k in rows else ay
+    moves = sorted(
+        ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
+    )
     if moves:
-        # The list moved by what its shared rows moved: a pending miss moves with it
-        shift = moves[len(moves) // 2]
-        cur.tail_misses = [y + shift for y in cur.tail_misses]
-    # With no shared row the miss's place cannot be checked: it stays (and the gap above already blocks a re-sync).
-    # A miss clears only when a read shows a whole card where it now is.
-    cur.tail_misses = [
-        y for y in sorted(set(cur.tail_misses + bottom_misses))
-        if not any(lo <= y <= hi for _ay, lo, hi, _run in page_runs)
-    ]
+        # The list moved by what its shared rows moved: a pending miss moves with it, and clears only when this read
+        # shows a whole card where it now is. A row matched to a repeat of itself further down the list (a different
+        # run with the same key) always reads as less of a scroll up than the true one, so the most upward move is it.
+        shift = moves[0]
+        cur.tail_misses = [
+            y for y in sorted({y + shift for y in cur.tail_misses} | set(bottom_misses))
+            if not any(lo <= y <= hi for _ay, lo, hi, _run in page_runs)
+        ]
+    else:
+        # Page 1, or no row to align on: a pending miss's place cannot be checked, so it stays as it is
+        cur.tail_misses = sorted(set(cur.tail_misses) | set(bottom_misses))
     if keys:
         cur.prev_rows = rows
     rt._page += 1

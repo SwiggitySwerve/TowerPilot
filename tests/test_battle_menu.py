@@ -562,6 +562,21 @@ def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkey
         assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
+def test_repeated_runs_do_not_misplace_a_pending_miss(tmp_path: Path, monkeypatch):
+    # Runs 11-16 repeat runs 0-5 (same day, wave and coins). Aligning on those copies reads the 1,170 px scroll up as
+    # +975 px, so the card that reads whole on the next page would never clear its miss.
+    base = [(f"11/{10 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    rows = base + base[:6]
+    first = _without_coins(_history_rows(rows[:11]), 110)  # its bottom card (wave 110) did not read
+    second = _history_rows(rows[6:17])  # six rows on: wave 110 reads whole at y 1110
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, second, second, second])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-synced from the game" in routine.last_result["summary"]
+    assert 110 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
 def test_a_last_card_missed_once_then_read_allows_the_resync(tmp_path: Path, monkeypatch):
     rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
     whole = _history_rows(rows)
