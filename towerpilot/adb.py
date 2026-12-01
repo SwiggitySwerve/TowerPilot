@@ -34,6 +34,10 @@ class AdbError(RuntimeError):
     """Error returned by the ADB server protocol."""
 
 
+class AdbCommandUnconfirmed(AdbError):
+    """The command was written to the device, then the exchange failed: it may have run."""
+
+
 def _send(sock: socket.socket, payload: str) -> None:
     msg = payload.encode("utf-8")
     sock.sendall(b"%04x" % len(msg) + msg)
@@ -75,8 +79,8 @@ def _host_reply(payload: str, what: str, timeout: float = 10.0) -> str:
 def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:
     """Run a binary-safe command on `serial` via the ADB server socket.
 
-    An error raised once the command was written (no reply to it, or a failure reading its output) carries
-    `command_sent = True`: the command may have run on the device.
+    A failure once the command was written (no reply to it, or a failed output read) raises
+    AdbCommandUnconfirmed: the command may have run on the device.
     """
     if not serial:
         raise ConnectionError("No ADB serial configured")
@@ -88,8 +92,7 @@ def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> byt
         try:
             resp = _recv_exact(sock, 4)
         except (OSError, AdbError) as exc:  # no reply: the command may have run (a FAIL reply below never ran)
-            exc.command_sent = True  # type: ignore[attr-defined]
-            raise
+            raise AdbCommandUnconfirmed(f"no reply after the command was sent: {exc}") from exc
         _check_status(sock, resp, "exec")
         _offline_since.pop((HOST, serial), None)
         chunks: list[bytes] = []
@@ -100,8 +103,7 @@ def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> byt
                     break
                 chunks.append(chunk)
         except OSError as exc:
-            exc.command_sent = True  # type: ignore[attr-defined]
-            raise
+            raise AdbCommandUnconfirmed(f"reading the output failed after the command was sent: {exc}") from exc
         return b"".join(chunks)
 
 

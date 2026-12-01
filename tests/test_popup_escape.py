@@ -455,12 +455,14 @@ def _adb_error(monkeypatch, sock_or_exc):
 
 def test_adb_marks_an_error_as_sent_only_once_the_command_was_written(monkeypatch):
     """Sol r3 S6: a refused connection never wrote the input; a lost reply after the exec write may have run."""
-    assert not getattr(_adb_error(monkeypatch, ConnectionRefusedError("refused")), "command_sent", False)
+    from towerpilot.adb import AdbCommandUnconfirmed as Unconfirmed
+
+    assert not isinstance(_adb_error(monkeypatch, ConnectionRefusedError("refused")), Unconfirmed)
     fail = b"FAIL" + b"%04x" % 14 + b"device offline"
-    assert not getattr(_adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", fail])), "command_sent", False)
-    assert _adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", TimeoutError("no reply")])).command_sent is True
-    assert _adb_error(monkeypatch, _FakeAdbSocket([b"OKAY"])).command_sent is True  # closed before the exec reply
-    assert _adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", b"OKAY", TimeoutError("output")])).command_sent is True
+    assert not isinstance(_adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", fail])), Unconfirmed)
+    assert isinstance(_adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", TimeoutError("no reply")])), Unconfirmed)
+    assert isinstance(_adb_error(monkeypatch, _FakeAdbSocket([b"OKAY"])), Unconfirmed)  # closed before the exec reply
+    assert isinstance(_adb_error(monkeypatch, _FakeAdbSocket([b"OKAY", b"OKAY", TimeoutError("output")])), Unconfirmed)
 
 
 @pytest.mark.parametrize(
@@ -477,9 +479,7 @@ def test_every_dispatcher_logs_tap_sent_exactly_when_the_input_reached_the_devic
 
     def shell(serial, cmd, **kw):
         if shell_result == "sent-timeout":
-            exc = TimeoutError("no reply")
-            exc.command_sent = True
-            raise exc
+            raise adb.AdbCommandUnconfirmed("no reply after the command was sent")
         if isinstance(shell_result, Exception):
             raise shell_result
         return shell_result
@@ -494,3 +494,39 @@ def test_every_dispatcher_logs_tap_sent_exactly_when_the_input_reached_the_devic
     sent = [kw for _m, kw in col._events if kw.get("event") == "tap_sent"]
     assert len(sent) == (3 if logged else 0)
     assert all(kw["delivery"] == "unconfirmed" for kw in sent)
+
+
+def _change_around_sampled_point(col, monkeypatch, half, delta):
+    """OCR returns the popup, then the frame changes by `delta` in a (2*half+1)^2 square on the sampled point."""
+    x, y, w, h = FIELD
+    pt = (x + w // 2, y + h // 2)
+    monkeypatch.setattr(detectors, "sample_interior_point", lambda rect, **kw: pt)
+    changed = blank_frame()
+    changed[pt[1] - half : pt[1] + half + 1, pt[0] - half : pt[0] + half + 1] = changed[pt[1], pt[0]].astype(int) + delta
+
+    def ocr_then_change(crops, **kw):
+        col._frames_obj.set_frame(changed)
+        return [list(COIN_LINES)]
+
+    monkeypatch.setattr(ocr, "read_lines", ocr_then_change)
+    return pt, changed
+
+
+def test_a_change_over_every_press_coordinate_gets_no_tap(col, monkeypatch):
+    """Sol r4 S1: a 15x15 change exactly over the jitter-and-drift footprint passed the wider patch's mean."""
+    _obscure(col)
+    reach = popup_escape._TAP_REACH_PX
+    pt, changed = _change_around_sampled_point(col, monkeypatch, reach, 100)
+    r = reach + 16
+    assert popup_escape._same_region(blank_frame(), changed, (pt[0] - r, pt[1] - r, 2 * r + 1, 2 * r + 1))
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+
+
+def test_the_stuck_notice_comes_before_the_tap_point_checks(col, monkeypatch):
+    """Sol r4 S9: changes under every sampled point kept the notice from ever firing after the last try."""
+    _obscure(col)
+    col._popup_taps = popup_escape._POPUP_MAX_TAPS
+    _change_around_sampled_point(col, monkeypatch, popup_escape._TAP_REACH_PX, 100)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert len(col._notes) == 1 and col._tapper.calls == []

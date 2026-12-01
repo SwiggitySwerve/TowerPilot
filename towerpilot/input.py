@@ -93,7 +93,7 @@ class Tapper:
             try:
                 raw = adb.shell(serial, cmd, timeout=8.0)
             except (OSError, adb.AdbError) as exc:
-                raise TapRefused(f"ADB tap failed: {exc}", sent=getattr(exc, "command_sent", False)) from exc
+                raise TapRefused(f"ADB tap failed: {exc}", sent=isinstance(exc, adb.AdbCommandUnconfirmed)) from exc
             output = raw.decode("utf-8", errors="replace").strip() if raw else ""
             if output:
                 raise TapRefused(f"ADB input error: {output}", sent=True)
@@ -175,7 +175,7 @@ class Tapper:
             try:
                 raw = adb.shell(serial, cmd, timeout=timeout)
             except (OSError, adb.AdbError) as exc:
-                raise TapRefused(f"ADB swipe failed: {exc}", sent=getattr(exc, "command_sent", False)) from exc
+                raise TapRefused(f"ADB swipe failed: {exc}", sent=isinstance(exc, adb.AdbCommandUnconfirmed)) from exc
             output = raw.decode("utf-8", errors="replace").strip() if raw else ""
             if output:
                 raise TapRefused(f"ADB input error: {output}", sent=True)

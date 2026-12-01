@@ -21,9 +21,7 @@ _POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this is not a stray po
 _POPUP_MAX_TAPS = 3
 _POPUP_TITLE_MAX_DIFF = 12.0  # mean absolute grey-level change of the title box between the two frames
 _MENU_TAP_INSET_PX = 16
-# The patch around the tap point rechecked on its own (a small change there barely moves the whole spot's mean):
-# the furthest jitter and drift move the tap, plus margin
-_TAP_RECHECK_HALF_PX = TAP_JITTER_PX + TAP_DRIFT_PX + 16
+_TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
 _KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {"game_stats"}  # screens nav recognises: not a popup over the battle
 
 
@@ -88,16 +86,21 @@ class PopupEscapeMixin:
             return False
         if detectors.side_menu_state(again.frame) in ("closed", "open"):
             return False
-        pt = detectors.sample_interior_point(target.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)
-        r = _TAP_RECHECK_HALF_PX
-        around_pt = (max(0, pt[0] - r), max(0, pt[1] - r), 2 * r, 2 * r)
-        if not all(_same_region(fresh, again.frame, rect) for rect in (popup.facts["title_box"], target.rect, around_pt)):
-            return False  # the popup, the battlefield spot or the patch the tap lands in changed since the read
+        if not (_same_region(fresh, again.frame, popup.facts["title_box"]) and _same_region(fresh, again.frame, target.rect)):
+            return False  # the popup or the battlefield spot changed since the read
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
             self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
             self._notify(f"A '{title}' popup over the battle did not close after {self._popup_taps} taps; harvesting waits")
             return False
+        pt = detectors.sample_interior_point(target.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)
+        # Where the press can land (jitter plus drift), and a margin around it: a small change there barely moves
+        # the whole spot's mean
+        reach, r = _TAP_REACH_PX, _TAP_REACH_PX + 16
+        footprint = (pt[0] - reach, pt[1] - reach, 2 * reach + 1, 2 * reach + 1)
+        around_pt = (max(0, pt[0] - r), max(0, pt[1] - r), 2 * r + 1, 2 * r + 1)
+        if not (_same_region(fresh, again.frame, footprint) and _same_region(fresh, again.frame, around_pt)):
+            return False  # the patch the tap lands in changed since the read
         self._popup_taps += 1  # every attempt counts, even one whose ADB send fails after it may have landed
         self.log(
             f"Stray '{title}' popup over the battle: tapping empty battlefield (try {self._popup_taps}/{_POPUP_MAX_TAPS})",
