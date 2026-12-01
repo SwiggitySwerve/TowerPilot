@@ -882,6 +882,15 @@ def test_a_resync_without_a_scrollbar_to_read_merges(tmp_path: Path, monkeypatch
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
+def test_a_wave_read_with_a_letter_for_a_digit_still_parses():
+    # Live 2026-12-01: the list's newest run, "Tier 10 Wave 1", read as "Tier IO Wavel"; the card counted as
+    # unreadable and blocked the re-sync
+    lines = [(114, 33, "BATTLE HISTORY"), (324, 817, "12/1/2026"), (327, 184, "Tier IO Wavel"),
+             (401, 185, "Coins: 87.23K Coins/Hour: 90.15M")]
+    runs = battle_menu.parse_battle_history_page(lines, frame_height=2560)
+    assert [(r["date"], r["tier"], r["wave"], r["total_coins_raw"]) for r in runs] == [("12/1/2026", 10, 1, "87.23K")]
+
+
 def test_the_scrollbar_thumb_tells_the_lists_ends():
     from towerpilot.routines import history as history_mod
 

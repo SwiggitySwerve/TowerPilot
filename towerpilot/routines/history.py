@@ -32,7 +32,9 @@ _DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
 
 _TIER_RE = re.compile(r"\bTier\s*[:#-]?\s*([0-9IliOo]{1,2})\s*(\+)?", re.IGNORECASE)
 
-_WAVE_RE = re.compile(r"\bWave\s*[:#-]?\s*([\d,]{1,7})\b", re.IGNORECASE)
+# OCR can read a digit as a letter, as for the tier (live 2026-12-01: "Wave 1" read as "Wavel")
+_WAVE_RE = re.compile(r"\bWave\s*[:#-]?\s*([\dIlOo][\d,IlOo]{0,6})\b", re.IGNORECASE)
+_DIGIT_LOOKALIKES = str.maketrans("IliOo", "11100")
 
 _COINS_RE = re.compile(r"\bCoins\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
 
@@ -107,12 +109,13 @@ def _parse_card(joined: str) -> dict[str, Any] | None:
     if not m_coins and not m_cph:
         return None
 
-    tier_digits = m_tier.group(1).translate(str.maketrans("IliOo", "11100"))
-    if not tier_digits.isdigit():
+    tier_digits = m_tier.group(1).translate(_DIGIT_LOOKALIKES)
+    wave_digits = m_wave.group(1).replace(",", "").translate(_DIGIT_LOOKALIKES)
+    if not tier_digits.isdigit() or not wave_digits.isdigit():
         return None
     tier = int(tier_digits)
     tournament = bool(m_tier.group(2))
-    wave = int(m_wave.group(1).replace(",", ""))
+    wave = int(wave_digits)
     m_date = _DATE_RE.search(joined)
     date_str = m_date.group(1) if m_date else None
 
