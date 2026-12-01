@@ -22,6 +22,8 @@ from towerpilot.routines import cards, daily, event, guild, history, modules
 from towerpilot.routines.constants import (
     _MAX_FAILURES,
     _MAX_RETURN_ATTEMPTS,
+    _MAX_REWARD_TAPS,
+    _REWARD_WAIT_TICKS,
     _STEP_DELAY_SEC,
 )
 from towerpilot.routines.geometry import (
@@ -141,6 +143,8 @@ class BattleMenuRoutine:
         self._seen_keys: set[tuple[Any, ...]] = set()
         self._seen_items: set[str] = set()
         self._waiting_dismiss: bool = False
+        self._reward_waits: int = 0
+        self._reward_taps: int = 0
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
         self.cursor: Any = None
@@ -203,6 +207,8 @@ class BattleMenuRoutine:
             self._seen_keys = set()
             self._seen_items = set()
             self._waiting_dismiss = False
+            self._reward_waits = 0
+            self._reward_taps = 0
             self._cancelling = False
             self._abort_reason_after_return = None
             cursor_factory = WORKER_CURSORS.get(task)
@@ -422,6 +428,19 @@ class BattleMenuRoutine:
             x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]
         ):
             return "tap point inside the inset margin"
+        if target.name == "reward_skip":
+            # A claim's reward reveal covers the overlay: SKIP in its button and NEXT re-read on this frame, no
+            # spend text, and the target is exactly the SKIP button
+            try:
+                lines = self._read_lines(frame)
+            except ocr.ERRORS as exc:
+                return f"reward reveal not re-read ({exc})"
+            if not self._is_reward_reveal(frame, lines):
+                return "screen not identified as a reward reveal"
+            if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+                return "forbidden or purchase text on the reward reveal"
+            skip = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
+            return None if target.rect == skip else "target reward_skip is not the SKIP button"
         if target.name.startswith("rail_") or target.name == "home_missions":
             # Home identified and the entry label re-read on this frame by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
@@ -473,60 +492,80 @@ class BattleMenuRoutine:
         target = screens.Target("return", scaled, bar_text, ("home",))
         return self._safe_tap(pt, frame, reason=reason, input_display=disp, target=target) is not None
 
-    def _tap_verified_reward_dismiss(self, frame: np.ndarray, disp: int | None, *, reason: str) -> bool:
-        """Dismiss a reward modal ONLY when battle HUD is obscured and zero promo/spend/stats text is shown."""
+    def _step_reward_screen(
+        self, frame: np.ndarray, disp: int | None, now: float, *, overlay: str, header_tokens: tuple[str, ...]
+    ) -> bool:
+        """After a claim tap, own the tick until the worker's overlay is back; True while it does.
+
+        A chest first animates open with nothing to tap (wait), then a multi-item reveal shows SKIP (one verified
+        tap skips every item). The overlay identified again ends the wait and the worker carries on this tick.
+        Never a blind tap: anything unrecognized is waited on, bounded, then the routine aborts naming what it saw.
+        """
+        if not self._waiting_dismiss:
+            return False
+        hdr = self._read_header(frame)
+        bar = self._read_return_bar(frame)
+        if self.entry == RoutineEntry.HOME:
+            back = screens.identify_rail_overlay(hdr, bar) == overlay
+        else:
+            # A reward popup may name its overlay ("GUILD REWARDS"): only the overlay's own header ends the wait
+            back = any(t in hdr for t in header_tokens) and "REWARD" not in hdr and "CLAIMED" not in hdr
+        if back:
+            self._waiting_dismiss = False
+            self._reward_waits = self._reward_taps = 0
+            self._failures = 0
+            return False
         if detectors.side_menu_state(frame) in ("closed", "open"):
-            return False
-        danger = self._frame_has_forbidden_overlay(frame)
-        if danger:
-            self._abort(danger)
-            return False
+            return self._wait_reward_screen(now, "the battle HUD")
         try:
             lines = self._read_lines(frame)
         except ocr.ERRORS as exc:
-            # An OCR hiccup decides nothing: keep the dismissal pending and look again on the next fresh frame
-            self._failures += 1
-            if self._failures >= _MAX_FAILURES:
-                self._abort(f"reward screen OCR failed: {exc}")
-                return False
-            self._waiting_dismiss = True
-            return False
-        if self._is_reward_reveal(frame, lines):
-            if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
-                self._abort("forbidden or purchase text on a reward reveal — refusing tap")
-                return False
+            # An OCR hiccup decides nothing: look again on the next fresh frame
+            return self._wait_reward_screen(now, f"reward screen OCR failed: {exc}")
+        reveal = self._is_reward_reveal(frame, lines)
+        # The fixed dismiss point only for a positively read reward popup, and never from Home
+        popup = self.entry != RoutineEntry.HOME and ("REWARD" in hdr or "CLAIMED" in hdr or "CONTINUE" in bar)
+        if not (reveal or popup):
+            seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
+            return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
+        if any(_has_dangerous_overlay_text(t) or screens.is_forbidden_label(t) for _, _, t in lines):
+            self._abort("forbidden or purchase text on a reward screen — refusing tap")
+            return True
+        if self._reward_taps >= _MAX_REWARD_TAPS:
+            self._abort(f"reward screen still showing after {self._reward_taps} SKIP / dismiss taps — refusing more taps")
+            return True
+        target = None
+        if reveal:
             pt = self._reward_reveal_skip_point(frame)
             if pt is None:
                 self._abort("reward reveal SKIP too close to a forbidden zone at this frame size — refusing tap")
-                return False
+                return True
+            reason = f"battle_menu:skip_reward_{self.task}"
+            if self.entry == RoutineEntry.HOME:
+                target = screens.Target("reward_skip", detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape), "SKIP", (overlay,))
         else:
-            # Require either verified RETURN TO GAME bar or explicit reward-popup text (never blind on unknown modal)
-            bar_text = self._read_return_bar(frame)
-            hdr = self._read_header(frame)
-            safe_context = (
-                "RETURN TO GAME" in bar_text
-                or "CONTINUE" in bar_text
-                or "DAILY" in hdr
-                or "MISSION" in hdr
-                or "GUILD" in hdr
-                or "REWARD" in hdr
-                or "CLAIMED" in hdr
-            )
-            if not safe_context:
-                self._abort("unidentified overlay during reward dismiss — refusing blind tap")
-                return False
             scaled = detectors.scale_point(REF_REWARD_DISMISS_PT, frame.shape)
             pt = (int(round(scaled[0])), int(round(scaled[1])))
-        return (
-            self._safe_tap(
-                pt,
-                frame,
-                reason=reason,
-                input_display=disp,
-                guild_guard=(self.task == "guild_rewards"),
-            )
-            is not None
+            reason = f"battle_menu:dismiss_{overlay}_reward"
+        res = self._safe_tap(
+            pt, frame, reason=reason, input_display=disp, guild_guard=(self.task == "guild_rewards"), target=target
         )
+        if res is None:
+            # The gate aborted (nothing left to wait for), or the tap was refused before it went out (look again)
+            return self._wait_reward_screen(now, f"{reason} refused") if self.active and self._waiting_dismiss else True
+        self._reward_taps += 1
+        self._reward_waits = 0
+        self._next_step_at = now + self._step_delay_sec
+        return True
+
+    def _wait_reward_screen(self, now: float, seen: str) -> bool:
+        """A post-claim tick with nothing to tap: look again next step, abort once the wait runs out."""
+        self._reward_waits += 1
+        if self._reward_waits >= _REWARD_WAIT_TICKS:
+            self._abort(f"reward screen did not clear after a claim ({seen}) — not tapping an unidentified screen")
+            return True
+        self._next_step_at = now + self._step_delay_sec
+        return True
 
     @staticmethod
     def _is_reward_reveal(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:

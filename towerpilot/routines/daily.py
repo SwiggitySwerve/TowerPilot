@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.event import detect_event_claim_button
 from towerpilot.routines.vision import (
@@ -177,23 +177,8 @@ def detect_daily_missions_claimables(
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
-    if rt._waiting_dismiss and rt.entry == "home":
-        # From Home there is no fixed-point dismiss: wait until Daily Missions is identified again
-        if screens.identify_rail_overlay(rt._read_header(fresh), rt._read_return_bar(fresh)) != "daily":
-            rt._failures += 1
-            if rt._failures >= _MAX_FAILURES:
-                return rt._abort("Weekly chest reward popup did not clear; not tapping an unidentified popup")
-            rt._next_step_at = now + rt._step_delay_sec
-            return True
-        rt._waiting_dismiss = False
-        rt._failures = 0
-    if rt._waiting_dismiss:
-        rt._waiting_dismiss = False
-        rt._tap_verified_reward_dismiss(fresh, disp, reason="battle_menu:dismiss_daily_reward")
-        if not rt.active:
-            return False
-        rt._next_step_at = now + rt._step_delay_sec
-        return True
+    if rt._step_reward_screen(fresh, disp, now, overlay="daily", header_tokens=("DAILY", "MISSION")):
+        return rt.active
     hdr = rt._read_header(fresh)
     if "DAILY" not in hdr and "MISSION" not in hdr:
         return rt._abort_via_return(f"expected DAILY MISSIONS, saw '{hdr[:32]}'")
@@ -228,6 +213,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             if res is not None:
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_quest", "prev_count": len(found["mission_claims"])}
+                rt._waiting_dismiss = True
                 rt._failures = 0
                 rt.detail = f"Claiming daily quest ({rt._claim_attempts})"
                 rt._next_step_at = now + rt._step_delay_sec
@@ -341,6 +327,7 @@ def _tap_home_daily_claim(
     if res is not None:
         rt._claim_attempts += 1
         rt._pending_claim = {"kind": "daily_quest", "prev_count": len(labels)}
+        rt._waiting_dismiss = True
         rt._failures = 0
         rt.detail = f"Claiming daily quest ({rt._claim_attempts})"
         rt._next_step_at = now + rt._step_delay_sec

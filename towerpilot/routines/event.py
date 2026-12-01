@@ -218,6 +218,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     next frame. Claimed cards advance in place to their next stage (which may already be
     met), so the same page is re-read after every claim before scrolling on.
     """
+    if rt._step_reward_screen(fresh, disp, now, overlay="event", header_tokens=("EVENT",)):
+        return rt.active
     hdr = rt._read_header(fresh)
     if "EVENT" not in hdr:
         rt._failures += 1
@@ -335,6 +337,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             if res is not None:
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
+                rt._waiting_dismiss = True
                 rt.detail = f"Claiming event mission ({rt._claim_attempts})"
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
             return rt.active

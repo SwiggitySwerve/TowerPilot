@@ -12,10 +12,12 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from towerpilot import adb, battle_menu, detectors, loadouts, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.routines.constants import _MAX_REWARD_TAPS
 
 from tests.test_battle_menu import _EVENT_TOP_LINES
 from tests.test_collector import FakeFrames, _battle_frame
@@ -146,6 +148,22 @@ _DAILY_CHEST_PAGE = [(196, 782, "completed 5/35"), (447, 130, "5"), (523, 30, "0
 _DAILY_CHEST_DONE = [(196, 782, "completed 5/35"), (523, 30, "0/8 Missions")]
 
 
+# What covers the overlay after a claim tap (live 2026-11-30, 1080x2560): the chest opening with no text yet, then
+# the multi-item reveal (SKIP top right in its button, the item, NEXT, "1/3" bottom right). One SKIP tap skipped
+# all three items and went straight back to the overlay.
+_REVEAL = [(358, 850, "SKIP"), (1439, 400, "5 TOKENS"), (1945, 451, "NEXT"), (2420, 960, "1/3")]
+_POPUP_LINES = {
+    "anim": [],
+    "reveal": _REVEAL,
+    "reveal_stuck": _REVEAL,  # a reveal that a SKIP tap does not clear
+    "reveal_buy": _REVEAL + [(1600, 300, "BUY $4.99")],
+    "unknown": [(900, 300, "LUCKY WHEEL"), (1200, 300, "SPIN NOW")],
+    "rewards_popup": [(1200, 400, "250K COINS")],
+}
+_POPUP_HEADERS = {"rewards_popup": "GUILD REWARDS"}
+_LIVE_REVEAL = ["anim", "anim", "reveal"]
+
+
 # Event CLAIM button, measured on the live h1_event capture (1080x2560; label "CLAIM 20 A" OCR top-left (395,1944)):
 # dark fill (19,6,6) with dark-magenta stripe rows (~(35,7,25)) spanning (166,1955,728,42), i.e. 11px below the label
 # top; a magenta glow border (~(169,39,113)) with a white core ~22px outside the fill; mission card behind (83,32,33).
@@ -191,13 +209,17 @@ def _home_routine(
     missions_lines=None,
     chest_checkmark: bool = True,
     chest_art: bool = True,
+    popups: list[str] | None = None,
+    battle: bool = False,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
     `opens` maps the task's rail entry to the screen the tap really opens (to fake a wrong pick); `bar` is what
     the overlay's bottom bar reads; `header` overrides the overlay header; `refuse_open` makes the tapper refuse
     the rail tap. Event / Guild page lines are given at 1080x2560 and scaled to `shape`. Each tap's keyword
-    arguments are kept in `state["tap_kw"]`.
+    arguments are kept in `state["tap_kw"]`. `popups` names the screens (keys of `_POPUP_LINES`) shown over the
+    overlay on the frames after each claim tap, one per frame, the last one staying until a SKIP tap. `battle`
+    fakes the battle HUD instead of Home once the overlay is left.
     """
     rail = list(_RAIL_LINES if rail_lines is None else rail_lines)
     k = shape[1] / 1080
@@ -222,13 +244,18 @@ def _home_routine(
             _draw_event_claim_button(frame, y, k)  # the Daily CLAIM is the same dark, magenta-bordered button
         if chest_art and t in screens._DAILY_CHEST_LABELS:
             _draw_unlocked_chest(frame, x + round(22 * k), y - round(78 * k), k)  # the detector's chest box centre
-    state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": []}
+    state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": [], "popup": None, "popup_queue": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
 
     def fake_lines(imgs):
         w = imgs[0].shape[1]
         scr = state["screen"]
+        if state["popup"] is not None:
+            # A reward screen covers the overlay: no return bar, only its own text (and a header, if it has one)
+            if w == hdr_w and state["popup"] in _POPUP_HEADERS:
+                return [[(30, 33, _POPUP_HEADERS[state["popup"]])]]
+            return [_scaled(_POPUP_LINES[state["popup"]])] if w == shape[1] else [[]]
         if w == rw:  # left rail crop
             return [[(y - ry, x - rx, t) for y, x, t in rail]] if scr == "home" else [[]]
         if w == mw:  # top-right MISSIONS button crop
@@ -252,6 +279,12 @@ def _home_routine(
         reason = kw.get("reason", "")
         taps.append((pt, reason))
         state["tap_kw"].append((reason, kw))
+        if popups and reason.startswith("battle_menu:claim_"):
+            state["popup_queue"] = list(popups)
+        if reason.startswith(("battle_menu:skip_reward_", "battle_menu:dismiss_")):
+            if state["popup"] != "reveal_stuck":
+                state["popup"], state["popup_queue"] = None, []
+            return {"x": pt[0], "y": pt[1]}
         if reason.startswith("battle_menu:home_open_"):
             if refuse_open:
                 return None  # TapRefused inside the collector's dispatcher
@@ -271,16 +304,23 @@ def _home_routine(
             state["screen"] = "home"
         return {"x": pt[0], "y": pt[1]}
 
-    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    monkeypatch.setattr(
+        detectors, "side_menu_state", lambda f: "closed" if battle and state["screen"] == "home" else "obscured"
+    )
     def fake_identify(f, *a, **kw):
         if state["screen"] == "home":
             return screens.Screen("home", {"trophy_rect": trophy})
         return screens.Screen("unknown")
 
+    def grab():
+        if state["popup_queue"]:
+            state["popup"] = state["popup_queue"].pop(0) if len(state["popup_queue"]) > 1 else state["popup_queue"][0]
+        return frame, None
+
     monkeypatch.setattr(screens, "identify", fake_identify)
     logs: list[dict] = []
     ctrl = battle_menu.BattleMenuRoutine(
-        grab_verified_frame=lambda: (frame, None),
+        grab_verified_frame=grab,
         check_foreground=lambda d: (True, "ok"),
         tap=tap,
         swipe=lambda *a, **kw: {"ok": True},
@@ -378,6 +418,118 @@ def test_home_daily_claims_a_weekly_chest_without_a_blind_dismiss_tap(tmp_path, 
     ]
     assert ctrl.last_result["claimed"] == 1
     assert any(e.get("event") == "daily_reward_claimed" for e in logs)
+
+
+# --- Post-claim reward screen: wait out the chest opening, SKIP a verified reveal, carry on -----------------
+
+_OVERLAY = {"daily_quests": "daily", "guild_rewards": "guild", "event_missions": "event"}
+_CLAIM_CASES = {
+    # case: (task, daily pages, claim tap reason)
+    "weekly": ("daily_quests", [_DAILY_CHEST_PAGE, _DAILY_CHEST_DONE], "battle_menu:claim_weekly_5"),
+    "guild": ("guild_rewards", None, "battle_menu:claim_guild_100"),
+    "mission": ("daily_quests", None, "battle_menu:claim_daily_quest"),
+    "event": ("event_missions", None, "battle_menu:claim_event_mission"),
+}
+
+
+def _claim_routine(tmp_path, monkeypatch, case: str, *, battle: bool, popups=None):
+    """A routine already on the overlay with one claim showing, opened from Home or from the battle side menu."""
+    task, pages, claim = _CLAIM_CASES[case]
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, daily_pages=pages, popups=popups, battle=battle)
+    if battle:
+        ctrl.start(task, battle_live=True)
+    else:
+        ctrl.start(task, battle_live=False, trigger="manual", entry="home")
+    state["screen"], ctrl.phase = _OVERLAY[task], "work"
+    return ctrl, taps, frame, task, claim
+
+
+@pytest.mark.parametrize(
+    "case,battle",
+    [("weekly", False), ("weekly", True), ("guild", False), ("guild", True), ("mission", False), ("event", False), ("event", True)],
+)
+def test_a_reward_reveal_after_a_claim_is_skipped_once_and_the_run_carries_on(tmp_path, monkeypatch, case, battle):
+    """Live 2026-11-30: claim_weekly_5, then the chest opening (no text) for a while, then the reveal; one SKIP
+    tap went straight back to Daily Missions. The old one-shot dismiss gave up on the opening frame."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, case, battle=battle, popups=_LIVE_REVEAL)
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.active is False
+    assert ctrl.last_result["claimed"] == 1
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
+    (x, y), _r = taps[1]
+    sx, sy, sw, sh = battle_menu.REF_REWARD_SKIP_BUTTON
+    assert sx + _MARGIN <= x <= sx + sw - _MARGIN and sy + _MARGIN <= y <= sy + sh - _MARGIN
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_an_unknown_screen_after_a_claim_gets_no_tap_and_aborts_naming_what_it_saw(tmp_path, monkeypatch, battle):
+    ctrl, taps, frame, _task, claim = _claim_routine(
+        tmp_path, monkeypatch, "weekly", battle=battle, popups=["anim", "unknown"]
+    )
+    _run(ctrl, frame)
+
+    assert [r for _pt, r in taps] == [claim]
+    assert ctrl.active is False and ctrl.phase == "aborted"
+    assert "LUCKY WHEEL" in (ctrl.error or "")
+
+
+def test_the_chest_opening_is_waited_out_for_several_seconds_before_giving_up(tmp_path, monkeypatch):
+    ctrl, taps, frame, _task, _claim = _claim_routine(tmp_path, monkeypatch, "weekly", battle=False, popups=["anim"])
+    ctrl._step_delay_sec = 1.0
+    now = 100.0
+    ctrl.step(frame, now)  # the claim tap
+    for _ in range(6):
+        now += 1.0
+        ctrl.step(frame, now)
+    assert ctrl.active is True and len(taps) == 1  # ~6 s of opening animation is still waited out
+    _run(ctrl, frame)
+    assert ctrl.phase == "aborted" and len(taps) == 1
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_spend_text_on_a_reward_reveal_gets_no_tap(tmp_path, monkeypatch, battle):
+    ctrl, taps, frame, _task, claim = _claim_routine(
+        tmp_path, monkeypatch, "guild", battle=battle, popups=["anim", "reveal_buy"]
+    )
+    _run(ctrl, frame)
+
+    assert [r for _pt, r in taps] == [claim]
+    assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_reveal_that_survives_its_skip_taps_aborts(tmp_path, monkeypatch, battle):
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["reveal_stuck"])
+    _run(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons == [claim] + [f"battle_menu:skip_reward_{task}"] * _MAX_REWARD_TAPS
+    assert ctrl.phase == "aborted" and "SKIP" in (ctrl.error or "")
+
+
+@pytest.mark.parametrize("case", ["weekly", "guild"])
+def test_no_fixed_point_dismiss_when_the_overlay_itself_is_back(tmp_path, monkeypatch, case):
+    """The old battle dismiss tapped (540,2220) on the overlay's own header; with the overlay closed that spot
+    is the battle HUD's Ultimate Weapon panel. The overlay being back now just ends the wait."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, case, battle=True)
+    _run(ctrl, frame)
+
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:return_{task}"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+
+
+def test_a_reward_popup_header_gets_the_fixed_point_dismiss_only_from_the_battle_entry(tmp_path, monkeypatch):
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=True, popups=["rewards_popup"])
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim, "battle_menu:dismiss_guild_reward", f"battle_menu:return_{task}"]
+    assert taps[1][0] == (540, 2220)
+    assert ctrl.error is None
+
+    ctrl, taps, frame, _task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["rewards_popup"])
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim]
+    assert ctrl.phase == "aborted"
 
 
 def test_home_daily_does_not_tap_without_an_unambiguous_missions_label(tmp_path, monkeypatch):

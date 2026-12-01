@@ -249,14 +249,14 @@ def test_adb_shell_calls_only_in_input_module():
 EXPECTED_GATED_INVENTORY = {
     ("_tap_verified_return_to_game", "_tap_point"): 1,
     ("_tap_verified_return_to_game", "_safe_tap"): 1,
-    ("_tap_verified_reward_dismiss", "_safe_tap"): 1,
+    ("_step_reward_screen", "_safe_tap"): 1,
     ("step", "_safe_tap"): 3,
     ("step", "_tap_verified_return_to_game"): 1,
     ("_step_open_home_target", "_tap_point"): 1,
     ("_step_open_home_target", "_safe_tap"): 1,
     # was _step_work (reward_dismiss 2, safe_tap 3, tap_point 2) + _step_modules_work (safe_tap 6)
     # + _step_event_work (tap_point 2, safe_tap 2), now all named step_work in routines/*
-    ("step_work", "_tap_verified_reward_dismiss"): 2,
+    ("step_work", "_step_reward_screen"): 3,
     ("step_work", "_safe_tap"): 11,
     ("step_work", "_tap_point"): 4,
     ("_tap_home_daily_claim", "_tap_point"): 1,
@@ -266,19 +266,19 @@ EXPECTED_GATED_INVENTORY = {
 
 def test_gated_tap_call_inventory():
     inventory = _call_inventory(
-        {"_safe_tap", "_tap_verified_return_to_game", "_tap_verified_reward_dismiss", "_tap_point"}
+        {"_safe_tap", "_tap_verified_return_to_game", "_step_reward_screen", "_tap_point"}
     )
     assert inventory == EXPECTED_GATED_INVENTORY
-    assert sum(inventory.values()) == 28
+    assert sum(inventory.values()) == 29
 
 
 # A new routine adds its module's entry here.
 EXPECTED_WORKER_INVENTORY = {
     "cards": {"_swipe": 1},
     "history": {"_swipe": 1},
-    "daily": {"_safe_tap": 3, "_tap_point": 2, "_tap_verified_reward_dismiss": 1, "_swipe": 1},
-    "guild": {"_safe_tap": 1, "_tap_point": 1, "_tap_verified_reward_dismiss": 1},
-    "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
+    "daily": {"_safe_tap": 3, "_tap_point": 2, "_step_reward_screen": 1, "_swipe": 1},
+    "guild": {"_safe_tap": 1, "_tap_point": 1, "_step_reward_screen": 1},
+    "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2, "_step_reward_screen": 1},
     "modules": {"_safe_tap": 6, "_swipe": 2},
 }
 
@@ -291,7 +291,7 @@ def test_routine_worker_gated_call_inventory_per_module():
         "_swipe",
         "_safe_tap",
         "_tap_point",
-        "_tap_verified_reward_dismiss",
+        "_step_reward_screen",
         "_tap_verified_return_to_game",
     }
     worker_modules = {fn.__module__.rsplit(".", 1)[-1] for fn in engine.WORKERS.values()}
