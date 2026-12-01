@@ -310,7 +310,8 @@ class BattleMenuRoutine:
 
     def _abort(self, reason: str) -> bool:
         task = self.task
-        opened = self.phase in (RoutinePhase.OPEN_TARGET, RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
+        # Only phases entered after the overlay was verified open (OPEN_TARGET can abort before its tap is sent)
+        opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
         self.left_overlay = (
             _HOME_RAIL_ENTRY[task][0]
             if task in _HOME_RAIL_ENTRY and self.entry == RoutineEntry.BATTLE and opened and not self._stop_event.is_set()

@@ -729,7 +729,13 @@ def test_no_tap_on_a_different_overlay_than_the_routine_opened(ovl):
 
 @pytest.mark.parametrize(
     "entry,phase,left",
-    [("battle", "work", "event"), ("battle", "open_target", "event"), ("battle", "open_menu", None), ("home", "work", None)],
+    [
+        ("battle", "work", "event"),
+        ("battle", "return_to_game", "event"),
+        ("battle", "open_target", None),  # may abort before its opening tap is sent
+        ("battle", "open_menu", None),
+        ("home", "work", None),
+    ],
 )
 def test_only_a_battle_routine_aborting_past_its_open_leaves_that_overlay(col, entry, phase, left):
     from towerpilot.enums import RoutinePhase
