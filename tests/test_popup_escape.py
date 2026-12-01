@@ -387,7 +387,7 @@ def test_a_small_change_under_the_tap_point_during_ocr_gets_no_tap(col, monkeypa
     _obscure(col)
     x, y, w, h = FIELD
     pt = (x + w // 2, y + h // 2)
-    monkeypatch.setattr(detectors, "sample_interior_point", lambda rect, **kw: pt)
+    monkeypatch.setattr(detectors, "sample_strict_interior_point", lambda rect, **kw: pt)
     changed = blank_frame()
     changed[pt[1] - 20 : pt[1] + 20, pt[0] - 20 : pt[0] + 20] = changed[pt[1], pt[0]].astype(int) + 100
     assert popup_escape._same_region(blank_frame(), changed, FIELD)  # the whole spot alone would pass
@@ -500,7 +500,7 @@ def _change_around_sampled_point(col, monkeypatch, half, delta):
     """OCR returns the popup, then the frame changes by `delta` in a (2*half+1)^2 square on the sampled point."""
     x, y, w, h = FIELD
     pt = (x + w // 2, y + h // 2)
-    monkeypatch.setattr(detectors, "sample_interior_point", lambda rect, **kw: pt)
+    monkeypatch.setattr(detectors, "sample_strict_interior_point", lambda rect, **kw: pt)
     changed = blank_frame()
     changed[pt[1] - half : pt[1] + half + 1, pt[0] - half : pt[0] + half + 1] = changed[pt[1], pt[0]].astype(int) + delta
 
@@ -643,6 +643,67 @@ def test_an_offer_dialog_over_the_overlay_gets_no_tap(ovl):
     assert ovl._tapper.calls == []
 
 
+def test_a_dialog_opening_during_the_bar_reread_gets_no_tap(ovl, monkeypatch):
+    calls = {"n": 0}
+
+    def reread_then_dialog(crops, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:  # while the dispatch-frame bar was re-read, a dialog opened mid-screen
+            dialog = blank_frame()
+            dialog[900:1600, 100:980] = 200
+            ovl._frames_obj.set_frame(dialog)
+        return [LIVE_EVENT_HEADER, LIVE_BAR]
+
+    monkeypatch.setattr(ocr, "read_texts", reread_then_dialog)
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_the_game_leaving_the_front_during_the_bar_reread_gets_no_tap(ovl, monkeypatch):
+    front = {"ok": True}
+    monkeypatch.setattr(ovl, "_check_foreground", lambda disp: (front["ok"], "ok" if front["ok"] else "systemui"))
+    calls = {"n": 0}
+
+    def reread_then_leave(crops, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            front["ok"] = False
+        return [LIVE_EVENT_HEADER, LIVE_BAR]
+
+    monkeypatch.setattr(ocr, "read_texts", reread_then_leave)
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_every_press_keeps_the_16px_inset_after_jitter_and_drift(ovl):
+    _obscure(ovl)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(popup_escape._POPUP_MAX_TAPS):
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    x, y, w, h = BAR
+    m = 16 + popup_escape._TAP_REACH_PX
+    for tap in ovl._tapper.calls:
+        assert x + m <= tap["x"] <= x + w - 1 - m and y + m <= tap["y"] <= y + h - 1 - m
+
+
+def test_a_target_too_small_for_the_inset_gets_no_tap(ovl, monkeypatch):
+    monkeypatch.setattr(detectors, "sample_strict_interior_point", lambda rect, **kw: None)  # e.g. a half-size frame
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_a_known_screen_ends_the_episode_and_its_notice(ovl):
+    _obscure(ovl)
+    ovl._popup_taps, ovl._popup_notified, ovl._popup_seen = 3, True, True
+    ovl._nav.current_screen = "home"
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert (ovl._popup_watch_from, ovl._popup_taps, ovl._popup_notified, ovl._popup_seen) == (None, 0, False, False)
+
+
 def test_the_event_screens_own_boost_panel_does_not_block_the_return(ovl):
     # Live full-frame OCR of the battle-opened Event screen: its panel shows the boost offer and its price
     ovl._reads["lines"] = [(130, 340, LIVE_EVENT_HEADER), (920, 380, "EVENT BOOST + GEMS + RELICS"), (1135, 908, "$14.99")]
@@ -693,9 +754,9 @@ def test_start_over_a_screen_not_left_from_the_battle_does_not_arm(col, monkeypa
     assert col._popup_watch_from is None
 
 
-@pytest.mark.parametrize("routine_active,armed", [(True, True), (False, False)])
-def test_only_a_stop_mid_routine_leaves_the_restart_armed(col, monkeypatch, routine_active, armed):
-    """Stopped on the battle HUD with no routine, the person may then open a screen from Home: never tapped."""
+@pytest.mark.parametrize("routine_active", [True, False])
+def test_a_restart_never_arms_the_watch_on_its_own(col, monkeypatch, routine_active):
+    """After a stop the person may open the same screens from Home before restarting: those are never tapped."""
     import towerpilot.collector as collector_mod
 
     class _NoThread:
@@ -711,7 +772,7 @@ def test_only_a_stop_mid_routine_leaves_the_restart_armed(col, monkeypatch, rout
     assert col.stop()
     assert col.start()
     col._track_popup_watch(False, 5000.0)
-    assert (col._popup_watch_from is not None) is armed
+    assert col._popup_watch_from is None
 
 
 # ---- an unidentified screen while harvesting is on --------------------------------------------------------------

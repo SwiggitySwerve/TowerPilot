@@ -392,9 +392,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
-            # A screen a stop left open over the battle (a cancelled routine's overlay) is watched afresh. The
-            # last-HUD flag is kept: a routine's ticks never update it, so it still says the battle HUD was on
-            # screen before that routine opened its overlay; a restart over a Home-opened screen does not arm.
+            # A fresh start: no episode or notice carries over from before the stop
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             self._unidentified_since, self._unidentified_notified = None, False
             self._wave_last_scan = now_mono
@@ -434,9 +432,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
-            # Only a routine stopped mid-way from the battle leaves an overlay the restart should watch for; any
-            # other stop may be followed by the person opening a screen from Home, which must never be tapped
-            self._popup_last_hud = self._popup_last_hud and self._battle_menu.active
+            # After a stop the person is in control and may open the same screens from Home: a restart never arms
+            # the popup watch on its own; only the battle HUD seen again with harvesting on does
+            self._popup_last_hud = False
             if self._scanner.running or self._scanner.queued:
                 self._scanner.cancel(hard=True)
             if self._setup_tester.active:

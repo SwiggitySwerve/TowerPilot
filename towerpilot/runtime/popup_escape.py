@@ -81,7 +81,8 @@ class PopupEscapeMixin:
         _ = frame  # the decision is made on fresh ADB frames, never on the preview
         start = self._popup_watch_from
         if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
-            self._popup_watch_from = None  # the run ended or the game is on a menu: not a popup over the battle
+            # The run ended or the game is on a menu: not a popup over the battle; the episode is over
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             return False
         if not self.running or start is None or now < self._popup_next_check_at:
             return False
@@ -116,12 +117,24 @@ class PopupEscapeMixin:
             reread = self._read_battle_overlay(again.frame, None)
             if reread is None or (reread.name, reread.target.label) != (popup.name, target.label):
                 return False
+            # That OCR took time too: one more verified frame (game still in front), unchanged since the first read
+            # as a whole (no dialog opened over it since the offer check) and at the header and bar, is the one acted on
+            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
+            if isinstance(final, gates.FrameRefusal) or final.frame.shape != fresh.shape:
+                return False
+            whole = (0, 0, fresh.shape[1], fresh.shape[0])
+            if not all(_same_region(fresh, final.frame, rect) for rect in (whole, popup.title_box, target.rect)):
+                return False
+            again = final
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
             self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
             self._notify(f"A '{title}' popup over the battle did not close after {self._popup_taps} taps; harvesting waits")
             return False
-        pt = detectors.sample_interior_point(target.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)
+        # The 16px inset holds wherever the press lands: the margin covers jitter and drift; too small a target: no tap
+        pt = detectors.sample_strict_interior_point(target.rect, margin_px=_MENU_TAP_INSET_PX + _TAP_REACH_PX, rng=self._rng)
+        if pt is None:
+            return False
         # Where the press can land (jitter plus drift), and a margin around it: a small change there barely moves
         # the whole spot's mean
         reach, r = _TAP_REACH_PX, _TAP_REACH_PX + 16
