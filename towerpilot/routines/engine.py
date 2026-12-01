@@ -80,11 +80,10 @@ WORKER_CURSORS = {
     "daily_quests": daily.new_cursor,
     store.TASK: store.new_cursor,
 }
-# Store Gift taps that are not on the Store itself (side menu toggle, cart icon, return bar); every other tap the
-# routine makes must carry a store_* target that passes _store_tap_refusal
+# Store Gift taps that are not on the Store (the side menu toggle, the cart icon, the Home cart tab); every other tap
+# the routine makes, its way back included, must carry a store_* target that passes store.tap_refusal
 _STORE_NON_STORE_REASONS = frozenset({
-    "battle_menu:open", "battle_menu:close", f"battle_menu:open_{store.TASK}", f"battle_menu:return_{store.TASK}",
-    f"battle_menu:home_open_{store.TASK}",
+    "battle_menu:open", "battle_menu:close", f"battle_menu:open_{store.TASK}", f"battle_menu:home_open_{store.TASK}",
 })
 
 if set(WORKERS) != set(VALID_TASKS):

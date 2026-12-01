@@ -171,6 +171,8 @@ def tap_refusal(rt: WorkerContext, pt: tuple[int, int], frame: np.ndarray, targe
             return f"{target.name} is not this entry's way back"
         if target.name == "store_nav_battle" and screens.text_in_rect(lines, target.rect, frame.shape):
             return "text on the Battle tab (an icon): something covers it"
+        if target.name == "store_return" and not screens.return_bar_clear(lines, frame.shape):
+            return "other text across the return bar"
     else:
         return f"target {target.name} not allowed on the Store"
     return None if screens.validate_target("store", target, frame.shape) else f"target {target.name} not allowed on the Store"

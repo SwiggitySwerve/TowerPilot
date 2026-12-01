@@ -335,6 +335,13 @@ STORE_CLAIM_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
 STORE_CLAIM_REWARDS_RE = re.compile(r"^\s*CLAIM\s+REWARDS\s*$", re.IGNORECASE)
 
 
+def return_bar_clear(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> bool:
+    """True when the only full-frame OCR text touching the battle return bar is its exact label: a price or BUY read
+    across the bar (a pack or dialog over it) refuses the Store's way back, though the bar crop alone reads clean."""
+    bar = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+    return all(is_return_bar_label(str(t)) for y, x, t in lines if str(t).strip() and text_in_rect([(y, x, t)], bar, frame_shape))
+
+
 def identify_store_screen(header_text: str, bar_text: str, *, battle: bool) -> bool:
     """The Store, by its header crop ("STORE USD"). From the battle it is a rail-style overlay (the full return bar);
     from Home it is a bottom-bar tab with no return bar."""

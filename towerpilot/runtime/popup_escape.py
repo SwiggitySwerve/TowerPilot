@@ -214,6 +214,8 @@ class PopupEscapeMixin:
         name = screens.identify_rail_overlay(header, bar)
         if name is None:
             return None
+        if name == "store" and lines is not None and not screens.return_bar_clear(lines, fresh.shape):
+            return None  # the Store's prices sit near its bar: nothing but the label may touch it (re-reads compare to this)
         target = screens.Target("return", bar_rect, bar, ("battle",))
         if not screens.validate_target(name, target, fresh.shape):
             return None

@@ -456,12 +456,34 @@ def test_a_reveal_this_run_did_not_open_is_never_claimed(monkeypatch, tmp_path, 
 
 @pytest.mark.parametrize("battle", [False, True])
 def test_a_refused_gift_tap_keeps_the_gate_reason(monkeypatch, tmp_path, battle):
-    """Sol S4: the gate's refusal (an offer dialog) is what the routine reports, not a generic 'not sent'."""
+    """Sol S4: the gate's refusal (an offer dialog) is what the routine leaves with, not a generic 'not sent'."""
     offer = _STORE_CLAIMABLE + [(600, 300, "SPECIAL OFFER")]
-    ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, store_lines=offer)
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, store_lines=offer)
+    state["screen"], ctrl.phase = "store", "work"
+    ctrl.step(frame, 100.0)  # one gift attempt, checked before the way back runs
+    assert taps == [] and ctrl.phase == "return_to_game"
+    assert "offer dialog" in (ctrl._abort_reason_after_return or "")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_store_gift_return_tap_needs_a_verified_store_target(monkeypatch, tmp_path, battle):
+    """Sol r2 S1: the return reason is no longer exempt from the Store gate."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle)
+    state["screen"], state["other"] = "other", ("SETTINGS", _BAR, [])
+    ctrl.phase = "return_to_game"
+    bar = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, _SHAPE)
+    assert ctrl._safe_tap(store.menu_tap_point(bar), frame, reason="battle_menu:return_store_gift", input_display=None) is None
+    assert taps == []
+
+
+def test_battle_leave_refuses_a_price_across_the_return_bar(monkeypatch, tmp_path):
+    """Sol r2 S6: the bar crop reads the exact label, but the full-frame read has BUY $4.99 across the bar."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=True, gift="cooldown")
+    page = _STORE_COOLDOWN + [(2440, 300, "BUY $4.99")]
+    state["screen"], state["other"] = "other", ("STORE USD", _BAR, page)
+    ctrl.phase = "return_to_game"
     _run(ctrl, frame)
-    assert "battle_menu:claim_store_gift" not in [r for _pt, r in taps]
-    assert "offer dialog" in (ctrl.error or "") and "not sent" not in (ctrl.error or "")
+    assert taps == [] and "other text across the return bar" in (ctrl.error or "")
 
 
 def test_the_reveal_claim_is_re_read_on_its_frame(monkeypatch, tmp_path):

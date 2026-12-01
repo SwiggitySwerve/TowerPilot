@@ -589,6 +589,28 @@ def test_no_overlay_tap_without_one_allowlisted_header_and_the_full_bar_label(ov
     assert ovl._tapper.calls == []
 
 
+def test_a_store_left_over_the_battle_gets_one_return_bar_tap(ovl):
+    """Store Gift: the battle Store (header "STORE USD", live) is recovered like the other overlays."""
+    ovl._texts["header"] = "STORE USD"
+    ovl._battle_menu.left_overlay = "store"
+    ovl._reads["lines"] = [(114, 31, "STORE USD"), (2293, 262, "$4.99"), (2438, 235, LIVE_BAR)]
+    _obscure(ovl)
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    (tap,) = ovl._tapper.calls
+    assert tap["reason"] == "popup_escape:overlay_store"
+
+
+def test_no_store_recovery_tap_with_other_text_across_its_bar(ovl):
+    """Sol r2 S6: the bar crop reads clean, but the full-frame read has a price across the bar."""
+    ovl._texts["header"] = "STORE USD"
+    ovl._battle_menu.left_overlay = "store"
+    ovl._reads["lines"] = [(114, 31, "STORE USD"), (2440, 300, "BUY $4.99"), (2438, 235, LIVE_BAR)]
+    _obscure(ovl)
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
 def test_no_overlay_tap_while_the_battle_hud_shows(ovl):
     _obscure(ovl)
     ovl._frames_obj.set_frame(battle_frame())
