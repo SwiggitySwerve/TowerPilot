@@ -88,8 +88,8 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     assert set(engine.WORKER_CURSORS) == {"history", "modules", "event_missions", "daily_quests", "store_gift"}
     assert dataclasses.is_dataclass(history.HistoryCursor)
     assert dataclasses.asdict(history.new_cursor()) == {
-        "resync": False, "prev_keys": set(), "stalls": 0, "complete": False, "gap": False, "swipe_refused": False,
-        "rereads": 0, "unreadable": False, "tail_unread": False,
+        "resync": False, "prev_rows": {}, "stalls": 0, "complete": False, "gap": False, "swipe_refused": False,
+        "rereads": 0, "unreadable": False, "tail_misses": [],
     }
 
     assert dataclasses.is_dataclass(modules.ModuleCursor)

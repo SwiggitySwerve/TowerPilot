@@ -162,19 +162,27 @@ def parse_battle_history_page(
     Skips cards whose Tier, Wave or Coins metrics did not read (a partly clipped bottom card among them) so
     incomplete rows never pollute deduplication or ledger reconciliation.
     """
+    return [run for *_band, run in _page_runs(lines, frame_height)]
+
+
+def _page_runs(lines: list[tuple[int, int, str]], frame_height: int) -> list[tuple[int, int, int, dict[str, Any]]]:
+    """The cards that read in full, as (anchor_y, band top, band bottom, run)."""
     if not lines:
         return []
     _sy, _max_y, _body, cards = _page_cards(lines, frame_height)
-    return [run for run in (_parse_card(joined) for *_band, joined in cards) if run is not None]
+    return [(ay, lo, hi, run) for ay, lo, hi, joined in cards if (run := _parse_card(joined)) is not None]
 
 
-def history_page_unreadable(lines: list[tuple[int, int, str]], *, frame_height: int = detectors.REF_H) -> tuple[int, int]:
-    """(cards above the bottom band, cards in it) that are on the page but did not read in full: a card whose metrics
-    did not read, a date with no Tier / Wave line beside it, or a Coins line outside every card. The bottom card may
-    be clipped by the list edge (the next page shows it whole), so it is counted apart. A Coins line alone at the very
-    top is the card above, its date and Tier cut off by the list edge after a scroll (the page before read it)."""
+def history_page_unreadable(
+    lines: list[tuple[int, int, str]], *, frame_height: int = detectors.REF_H
+) -> tuple[int, list[int]]:
+    """(count of cards above the bottom band, y of each one in it) that are on the page but did not read in full: a
+    card whose metrics did not read, a date with no Tier / Wave line beside it, or a Coins line outside every card.
+    The bottom card may be clipped by the list edge (the next page shows it whole), so it is reported apart. A Coins
+    line alone at the very top is the card above, its date and Tier cut off by the list edge after a scroll (the page
+    before read it)."""
     if not lines:
-        return 0, 0
+        return 0, []
     sy, max_y, body, cards = _page_cards(lines, frame_height)
     bottom = max_y - int(round(200 * sy))
     clipped_top = int(round(340 * sy))  # the first card's Coins line sits near 403
@@ -189,7 +197,7 @@ def history_page_unreadable(lines: list[tuple[int, int, str]], *, frame_height: 
             and not any(lo <= y <= hi for _ay, lo, hi, _j in cards)
         ):
             misses.append(y)
-    return sum(1 for y in misses if y < bottom), sum(1 for y in misses if y >= bottom)
+    return sum(1 for y in misses if y < bottom), sorted(y for y in misses if y >= bottom)
 
 
 
@@ -319,14 +327,16 @@ class HistoryCursor:
     swipe_refused: a scroll was never sent, so the read is partial."""
 
     resync: bool = False
-    prev_keys: set[tuple[Any, ...]] = field(default_factory=set)
+    prev_rows: dict[tuple[Any, ...], int] = field(default_factory=dict)  # last read's rows: key -> card y
     stalls: int = 0
     complete: bool = False
     gap: bool = False
     swipe_refused: bool = False
     rereads: int = 0
     unreadable: bool = False  # a card stayed unreadable after the page's re-reads
-    tail_unread: bool = False  # the bottom card of the view the scan is stalled on did not read on some read of it
+    # y of each bottom card in the current view that did not read; it stays until a read of the same view shows a
+    # whole card there, and a scroll to a new view replaces the list
+    tail_misses: list[int] = field(default_factory=list)
 
 
 def new_cursor() -> HistoryCursor:
@@ -381,8 +391,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         return True
     cur: HistoryCursor = rt.cursor
     lines = rt._read_lines(fresh, scale=1.0)
-    interior_bad, bottom_bad = history_page_unreadable(lines, frame_height=fresh.shape[0])
-    parsed = parse_battle_history_page(lines, frame_height=fresh.shape[0])
+    interior_bad, bottom_misses = history_page_unreadable(lines, frame_height=fresh.shape[0])
+    page_runs = _page_runs(lines, fresh.shape[0])
+    parsed = [run for *_band, run in page_runs]
     if interior_bad or not parsed:
         # A card on the page did not read in full, or no row read at all: read this page again, then note it
         if cur.rereads < _MAX_PAGE_REREADS:
@@ -398,10 +409,21 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt._seen_keys.add(k)
             rt._accumulated_runs.append(item)
             new_on_page += 1
-    if rt._page > 0 and keys and not (set(keys) & cur.prev_keys):
+    if rt._page > 0 and keys and not (set(keys) & cur.prev_rows.keys()):
         cur.gap = True  # the swipe moved past rows this read never saw
+    rows = {k: ay for k, (ay, *_rest) in zip(keys, page_runs)}
+    near = int(round(60 * fresh.shape[0] / float(detectors.REF_H)))
+    same_view = any(k in cur.prev_rows and abs(cur.prev_rows[k] - ay) <= near for k, ay in rows.items())
+    if same_view:
+        # A miss stays until a read of this view shows a whole card where it was
+        cur.tail_misses = [
+            y for y in sorted(set(cur.tail_misses + bottom_misses))
+            if not any(lo <= y <= hi for _ay, lo, hi, _run in page_runs)
+        ]
+    else:
+        cur.tail_misses = bottom_misses  # a new view: the old bottom card is now interior and checked as such
     if keys:
-        cur.prev_keys = set(keys)
+        cur.prev_rows = rows
     rt._page += 1
     rt._failures = 0
     rt.detail = f"Battle History page {rt._page} ({len(rt._accumulated_runs)} runs)"
@@ -409,14 +431,12 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         # Rows read, none new: the end of the list, or a swipe that did not take. Two in a row is the end. A read
         # with no rows is no evidence either way (it stopped the scan above as unreadable).
         cur.stalls += 1
-        cur.tail_unread = cur.tail_unread or bool(bottom_bad)
         if cur.stalls >= 2:
             cur.complete = True
-            if cur.tail_unread:
+            if cur.tail_misses:
                 cur.unreadable = True  # the list's last card, which no later page shows, did not read
     else:
         cur.stalls = 0
-        cur.tail_unread = bool(bottom_bad)  # a later read that reads it adds it as a new row and resets this
     if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
         sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
         sent = rt._swipe(

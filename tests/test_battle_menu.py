@@ -459,7 +459,10 @@ def test_a_clipped_bottom_card_is_not_counted_unreadable():
 
     rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]  # the 11th card sits at the list's bottom edge
     page = _history_rows(rows)
-    unreadable = history_mod.history_page_unreadable
+    def unreadable(lines):
+        interior, bottom = history_mod.history_page_unreadable(lines)
+        return interior, len(bottom)
+
     assert unreadable(page) == (0, 0)
     assert unreadable(_without_coins(page, 110)) == (0, 1)  # the bottom card, counted apart (clipped, or the list's last)
     assert unreadable(_without_coins(page, 103)) == (1, 0)  # an interior card
@@ -541,12 +544,28 @@ def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkey
     last_bad = _without_coins(_history_rows(rows), 110)  # the list's end: its last card never shows on a later page
     y_last = 330 + 195 * 10
     last_gone = [ln for ln in last_bad if not y_last - 36 <= ln[0] <= y_last + 135]  # the final read missed it entirely
-    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [last_bad, last_bad, last_gone])
+    y105 = 330 + 195 * 5
+    # The same view read again with another row read differently (a new key) and the last card missed entirely
+    variant_gone = [(y, x, "Coins: 1.01B Coins/Hour: 1.00T" if y == y105 + 73 else t) for y, x, t in last_gone]
+    for pages in ([last_bad, last_bad, last_gone], [last_bad, variant_gone, last_gone, last_gone]):
+        run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
+        stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+        (tmp_path / "battle_history.json").unlink(missing_ok=True)
+        hstore.merge_runs([stale])
+        routine = run(resync=True)
+        assert "re-sync skipped: a row did not read" in routine.last_result["summary"], len(pages)
+        assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_last_card_missed_once_then_read_allows_the_resync(tmp_path: Path, monkeypatch):
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    whole = _history_rows(rows)
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [whole, _without_coins(whole, 110), whole])
     stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
-    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
-    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert "re-synced from the game" in routine.last_result["summary"]
+    assert 1 not in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
 def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
