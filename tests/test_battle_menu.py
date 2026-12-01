@@ -305,7 +305,9 @@ def test_battle_menu_routine_history_sync_end_to_end(tmp_path: Path, monkeypatch
         "battle_menu:return_history",
         "battle_menu:close",
     ]
-    assert len(swipes) == 2  # the page stopped moving twice in a row: the end of the list
+    # No scrollbar on these frames: two swipes toward the top until the list holds still, then two more until the page
+    # stops moving at the end of the list
+    assert len(swipes) == 4
     snap = hstore.snapshot()
     assert len(snap["runs"]) == 1
     assert snap["runs"][0]["wave"] == 8186
@@ -342,16 +344,40 @@ class _ByScale:
         return self.others.get(scale, self.base)
 
 
+def _with_scrollbar(frame: np.ndarray, thumb: tuple[float, float] | None) -> np.ndarray:
+    """The frame with the list's scrollbar drawn as live (light track, dark thumb over `thumb`, track fractions)."""
+    out = frame.copy()
+    out[282:2380, 1068:1080] = 214
+    if thumb is not None:
+        t0, t1 = 282 + int(round(thumb[0] * 2098)), 282 + int(round(thumb[1] * 2098))
+        out[t0:t1, 1068:1080] = 94
+    return out
+
+
+def _thumb_for(page: int, pages: int) -> tuple[float, float]:
+    """Where the scrollbar thumb sits when `page` of `pages` is on screen: at the top for the first, the bottom for
+    the last (a one-page list shows the top only)."""
+    span = 0.4
+    lo = 0.0 if pages < 2 else (1 - span) * page / (pages - 1)
+    return lo, lo + span
+
+
 def _history_routine(
-    tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]], *, refuse_swipes: bool = False, frames=None
+    tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]], *, refuse_swipes: bool = False, frames=None,
+    start_page: int = 0, scrollbar: bool = True,
 ):
-    """A routine over the side menu + a Battle History list that shows `pages` in turn, one per swipe. Each page has
-    its own frame (`frames`, else list views at offsets no OCR move in these tests matches): the pixels change on a
-    swipe, not between reads of one page."""
-    stage = {"name": "battle_closed", "page": 0}
+    """A routine over the side menu + a Battle History list of `pages` (top first) that opens on `start_page`; a swipe
+    up shows the next page, a swipe down the one before. Each page has its own frame (`frames`, else list views at
+    offsets no OCR move in these tests matches) with the scrollbar thumb where that page puts it: the pixels change on
+    a swipe, not between reads of one page."""
+    stage = {"name": "battle_closed", "page": start_page}
     taps: list[str] = []
+    swipes: list[int] = []
     closed_f, open_f = _battle_frame(menu_open=False), _battle_frame(menu_open=True)
-    hist_frames = frames or [_list_view((997 * i) % 3900) for i in range(len(pages))]
+    hist_frames = [
+        _with_scrollbar(f, _thumb_for(i, len(pages)) if scrollbar else None)
+        for i, f in enumerate(frames or [_list_view((997 * i) % 3900) for i in range(len(pages))])
+    ]
 
     def current_f():
         if stage["name"] == "history":
@@ -369,7 +395,9 @@ def _history_routine(
     def fake_swipe(start, end, frame, *, duration_ms=550, reason="", input_display=None):
         if refuse_swipes:
             return None
-        stage["page"] = min(stage["page"] + 1, len(pages) - 1)
+        step = -1 if end[1] > start[1] else 1  # a finger moving down scrolls toward the top
+        stage["page"] = min(max(stage["page"] + step, 0), len(pages) - 1)
+        swipes.append(step)
         return {"start": start, "end": end}
 
     monkeypatch.setattr(
@@ -445,20 +473,23 @@ def test_history_reads_past_the_first_pages_to_the_newest_runs(tmp_path: Path, m
 
 def test_history_resync_replaces_the_store_with_the_game_list_and_keeps_a_backup(tmp_path: Path, monkeypatch):
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
-    hstore.merge_runs([stale])
+    stale = {"date": "11/30/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    aged_out = {"date": "11/19/2026", "tier": 10, "tournament": False, "wave": 8049, "total_coins": 1.0}
+    hstore.merge_runs([stale, aged_out])
     routine = run(resync=True)
     runs = hstore.snapshot()["runs"]
-    assert [r["wave"] for r in runs] == [33, 8100, 141, 8092, 2]  # the stale row the game no longer lists is gone
+    # The stale 11/30 row the game does not list is gone; the 11/19 run, older than anything the game still lists
+    # (it keeps only its latest runs), stays
+    assert [r["wave"] for r in runs] == [33, 8100, 141, 8092, 2, 8049]
     assert "re-synced from the game" in routine.last_result["summary"]
     backup = json.loads((tmp_path / "battle_history.json.bak").read_text(encoding="utf-8"))
-    assert [r["wave"] for r in backup["runs"]] == [1]
+    assert [r["wave"] for r in backup["runs"]] == [1, 8049]
 
 
 def test_history_resync_with_a_gap_in_the_list_merges_instead(tmp_path: Path, monkeypatch):
     far = _history_rows([("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # no row in common: rows skipped
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]  # nothing dropped
@@ -468,7 +499,7 @@ def test_history_resync_with_a_gap_in_the_list_merges_instead(tmp_path: Path, mo
 
 def test_history_resync_with_refused_swipes_merges_instead(tmp_path: Path, monkeypatch):
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2], refuse_swipes=True)
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert "re-sync skipped: a scroll was refused" in routine.last_result["summary"]
@@ -485,7 +516,7 @@ def _without_coins(lines, wave):
 def test_a_row_that_never_reads_blocks_the_resync(tmp_path: Path, monkeypatch):
     bad_1 = _without_coins(_PAGE_1, 8092)  # an interior card on the first page
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [bad_1, _PAGE_2])
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
@@ -569,15 +600,29 @@ def test_the_in_memory_history_store_takes_both_sync_writes():
     from towerpilot.runtime.memory_stores import _MemoryBattleHistoryStore
 
     store = _MemoryBattleHistoryStore()
-    store.merge_runs([{"date": "11/30/2026", "tier": 10, "wave": 4, "total_coins": 1.0}])
+    store.merge_runs([{"date": "12/02/2026", "tier": 10, "wave": 4, "total_coins": 1.0}])
     store.replace_runs([{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}])
-    assert [r["wave"] for r in store.snapshot()["runs"]] == [5]
+    assert [r["wave"] for r in store.snapshot()["runs"]] == [5]  # 12/02 is newer than the listed day: not listed, gone
+
+
+def test_a_resync_keeps_runs_the_game_has_aged_out(tmp_path: Path):
+    # The game lists only its latest runs (live 2026-12-01: nothing before 11/23, though 11/19-11/22 runs were read
+    # before). A re-sync replaces the days the game lists in full and keeps older ones; the oldest listed day, which
+    # the game may list in part, is merged.
+    store = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
+    row = lambda date, wave: {"date": date, "tier": 10, "tournament": False, "wave": wave, "total_coins_raw": "1.00B", "total_coins": 1e9}
+    store.merge_runs([row("11/22/2026", 1), row("11/23/2026", 2), row("11/24/2026", 3)])
+    stats = store.replace_runs([row("11/24/2026", 4), row("11/23/2026", 5)])
+    assert [(r["date"], r["wave"]) for r in store.snapshot()["runs"]] == [
+        ("11/24/2026", 4), ("11/23/2026", 5), ("11/23/2026", 2), ("11/22/2026", 1),
+    ]
+    assert stats["removed"] == 1  # 11/24 wave 3: a listed day, not in the list
 
 
 def test_an_empty_read_after_an_unchanged_page_is_not_the_list_end(tmp_path: Path, monkeypatch):
     empty = [(114, 33, "BATTLE HISTORY"), (2438, 235, "Tap To Return To Game")]  # OCR read no row
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2, _PAGE_2, empty])
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert routine.last_result["read"] != "whole list"
@@ -600,7 +645,7 @@ def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkey
         [last_bad, nudged_gone, nudged_gone],
     ):
         run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
-        stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+        stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
         (tmp_path / "battle_history.json").unlink(missing_ok=True)
         hstore.merge_runs([stale])
         routine = run(resync=True)
@@ -650,7 +695,7 @@ def test_ocr_matching_copies_on_a_still_list_does_not_clear_the_last_cards_miss(
     frame_1 = _without_coins(only(view, [2, 3, 10]), 999)  # A, B at rows 2-3; the last card did not read
     frame_2 = only(view, [0, 1, 8])  # the copies at rows 0-1, and row 8 sits where the -390 px shift puts the miss
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [(frame_1, frame_2, frame_2, frame_2)])  # one still page
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
@@ -665,7 +710,7 @@ def test_a_scroll_the_pixels_missed_does_not_clear_the_last_cards_miss(tmp_path:
     y110 = 330 + 195 * 4  # wave 110 after the scroll: OCR missed that card entirely
     scrolled = [ln for ln in _history_rows(rows[6:17]) if not y110 - 36 <= ln[0] <= y110 + 135]
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [(first, scrolled, scrolled, scrolled)])  # same pixels
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
@@ -675,7 +720,7 @@ def test_a_scroll_the_pixels_missed_does_not_clear_the_last_cards_miss(tmp_path:
 @pytest.mark.parametrize("case", ["copies_across_views", "other_copy_on_a_still_view", "only_repeats_shared"])
 def test_a_pending_miss_that_cannot_be_placed_blocks_the_resync(tmp_path: Path, monkeypatch, case):
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, _pages_with_unplaceable_miss(case))
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
@@ -690,11 +735,11 @@ def test_a_last_card_missed_once_then_read_allows_the_resync(tmp_path: Path, mon
     # The still list read again (one page, one frame), or a short scroll (a new frame)
     for pages, frames in (
         ([whole, (bad, whole, whole, whole)], None),
-        ([whole, bad, nudged, nudged], [_list_view(0), _list_view(0), _list_view(75), _list_view(75)]),
+        ([whole, bad, (nudged, nudged)], [_list_view(0), _list_view(0), _list_view(75)]),
     ):
         (tmp_path / "battle_history.json").unlink(missing_ok=True)
         run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages, frames=frames)
-        stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+        stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
         hstore.merge_runs([stale])
         routine = run(resync=True)
         assert "re-synced from the game" in routine.last_result["summary"]
@@ -711,21 +756,17 @@ _HEADER = [(114, 33, "BATTLE HISTORY")]
 
 def _resync_over_stale(tmp_path, monkeypatch, pages, frames=None):
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages, frames=frames)
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     return run(resync=True), hstore
 
 
-def test_a_text_only_change_is_not_a_still_list(tmp_path: Path, monkeypatch):
-    # Sol r11 S18: a six-row scroll changes only card text (tile averages unchanged), and OCR matches repeated runs A
-    # and B at their old rows: a nil move. The list's pixels changed, so it is not still: the miss is not placed.
+def test_a_scrolled_list_is_not_a_still_list(tmp_path: Path, monkeypatch):
+    # Sol r11 S18: after a six-row scroll OCR matches repeated runs A and B at their old rows: a nil move. The list's
+    # cards moved 1,170 px, so the nil move does not line them up: the miss is not placed.
     first = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "11/30/2026", 110, coins=False)
     later = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "12/02/2026", 214)
-    f1 = np.full((2560, 1080, 3), 40, dtype=np.uint8)  # flat, so the tile check below can be shown fooled
-    f2 = f1.copy()
-    f2[400:2300:80, 50:1050:30] = 200  # new card text: 816 sparse pixels (Sol r12), far under any tile's limit
-    from towerpilot import frame_compare
-    assert frame_compare.same_tiles(f1, f2)  # the tile averages call it the same frame
+    f1, f2 = _list_view(0), _list_view(1170)
     routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [first, (later, later, later)], frames=[f1, f2])
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
@@ -800,7 +841,7 @@ def test_a_resync_needs_two_ocr_scales_to_agree(tmp_path: Path, monkeypatch, cas
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, reads, last])
     hstore.merge_runs([
         {"date": "11/21/2026", "tier": 10, "tournament": False, "wave": 516, "total_coins_raw": "1.00B", "total_coins": 1e9},
-        {"date": "11/18/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0},
+        {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0},
     ])
     routine = run(resync=True)
     waves = [r["wave"] for r in hstore.snapshot()["runs"]]
@@ -813,11 +854,93 @@ def test_a_resync_needs_two_ocr_scales_to_agree(tmp_path: Path, monkeypatch, cas
         assert 1 in waves
 
 
-def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
-    page = _history_rows([("12/01/2026", 10, "1.00B"), ("12/01/2026", 20, "2.00B"), ("12/01/2026", 30, "3.00B")])
+def test_a_resync_of_a_list_left_at_its_bottom_reads_it_from_the_top(tmp_path: Path, monkeypatch):
+    # Live 2026-12-01: Battle History opened at its bottom (the 11/23 runs, the oldest it lists); swiping on from there
+    # never moved, and the old scan took two still pages for the whole list, replacing 28 stored runs with 10. The scan
+    # now scrolls to the top first, then reads down to the bottom.
+    newest_first = [(f"12/{d:02d}/2026" if d <= 1 else f"11/{d:02d}/2026", 100 + i, "1.00B")
+                    for i, d in enumerate([1, 1, 30, 29, 28, 27, 26, 25, 24, 23, 23])]
+    pages = [_history_rows(newest_first[0:5]), _history_rows(newest_first[3:8]), _history_rows(newest_first[6:11])]
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages, start_page=2)
+    hstore.merge_runs([{"date": "11/19/2026", "tier": 10, "tournament": False, "wave": 8049, "total_coins": 1.0}])
+    routine = run(resync=True)
+    assert "re-synced from the game" in routine.last_result["summary"], routine.last_result["summary"]
+    waves = [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert waves == [100 + i for i in range(11)] + [8049]  # newest first; the aged-out 11/19 run kept
+
+
+def test_a_resync_without_a_scrollbar_to_read_merges(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2], scrollbar=False)
+    stale = {"date": "11/25/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: list top not confirmed" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_the_list_lines_up_through_its_animation_but_not_one_card_off():
+    # Live 2026-12-01 the cards' art animates: even an unmoved list differs by a few grey levels, and the true shift
+    # between two pages measured 0.6-3.9 while a shift one card (195 px) off measured 9-12
+    from towerpilot.routines import history as history_mod
+
+    noise = np.random.default_rng(3).integers(-6, 7, (2560, 1080, 3))
+    moved = np.clip(_list_view(900).astype(np.int16) + noise, 0, 255).astype(np.uint8)  # 900 px on, art animating
+    assert history_mod._list_moved_by(_list_view(0), moved, -900)
+    assert not history_mod._list_moved_by(_list_view(0), moved, -900 - 195)
+    assert not history_mod._list_moved_by(_list_view(0), moved, 0)
+
+
+def test_a_card_read_without_its_date_is_never_a_run():
+    # Sol r1 S2 (PR #87): a card at the top, its date under the list's edge, read as an undated copy of a dated run
+    from towerpilot.routines import history as history_mod
+
+    top_clipped = _HEADER + [(300, 184, "Tier 10 Wave 8116"), (373, 185, "Coins: 18.34T Coins/Hour: 1.70T")]
+    top_clipped += _card(1, "11/26/2026", 8069, dy=-30) + _card(2, "11/25/2026", 8182, dy=-30)  # the dated cards below
+    runs = battle_menu.parse_battle_history_page(top_clipped, frame_height=2560)
+    assert [r["wave"] for r in runs] == [8069, 8182]  # no undated 8116
+    assert history_mod.history_page_unreadable(top_clipped) == (0, [])  # cut off at the top: not a miss
+    interior = [(y + 600, x, t) for y, x, t in top_clipped if t != "BATTLE HISTORY"]  # the same card lower down
+    assert history_mod.history_page_unreadable(interior)[0] == 1  # its date did not read: a miss
+
+
+def test_a_resync_keeps_a_stored_undated_run_even_if_a_listed_run_has_its_stats(tmp_path: Path):
+    # Sol r2 S4 (PR #87): Tier 16, wave 1, zero coins happens more than once; matching stats are no proof that an
+    # undated stored run is the listed one, so it stays (under the store's retention policy)
+    store = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
+    row = {"date": "11/30/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins_raw": "0", "total_coins": 0.0}
+    store.merge_runs([{**row, "date": None}])
+    store.replace_runs([dict(row)])
+    assert sorted((r["date"] or "", r["wave"]) for r in store.snapshot()["runs"]) == [("", 1), ("11/30/2026", 1)]
+
+
+def test_a_wave_read_with_a_letter_for_a_digit_still_parses():
+    # Live 2026-12-01: the list's newest run, "Tier 10 Wave 1", read as "Tier IO Wavel"; the card counted as
+    # unreadable and blocked the re-sync
+    lines = [(114, 33, "BATTLE HISTORY"), (324, 817, "12/1/2026"), (327, 184, "Tier IO Wavel"),
+             (401, 185, "Coins: 87.23K Coins/Hour: 90.15M")]
+    runs = battle_menu.parse_battle_history_page(lines, frame_height=2560)
+    assert [(r["date"], r["tier"], r["wave"], r["total_coins_raw"]) for r in runs] == [("12/1/2026", 10, 1, "87.23K")]
+
+
+def test_the_scrollbar_thumb_tells_the_lists_ends():
+    from towerpilot.routines import history as history_mod
+
+    blank = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    assert history_mod.list_scroll_ends(_with_scrollbar(blank, (0.64, 1.0))) == (False, True)  # live: opened at its bottom
+    assert history_mod.list_scroll_ends(_with_scrollbar(blank, (0.0, 0.36))) == (True, False)
+    assert history_mod.list_scroll_ends(_with_scrollbar(blank, (0.3, 0.66))) == (False, False)
+    assert history_mod.list_scroll_ends(_with_scrollbar(blank, None)) is None  # no thumb: nothing to tell
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_runs_are_stored_newest_first_in_the_lists_own_order(tmp_path: Path, monkeypatch, newest_first):
+    # The game lists newest first (live 2026-12-01: the oldest runs at the bottom); the dates decide the direction, and
+    # same-day runs keep the list's order in it
+    rows = [("12/02/2026", 1, "1.00B"), ("12/01/2026", 10, "1.00B"), ("12/01/2026", 20, "2.00B"), ("11/30/2026", 5, "3.00B")]
+    page = _history_rows(rows if newest_first else rows[::-1])
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [page])
     run()
-    assert [r["wave"] for r in hstore.snapshot()["runs"]] == [30, 20, 10]  # the game lists the oldest first
+    assert [r["wave"] for r in hstore.snapshot()["runs"]] == [1, 10, 20, 5]
 
 
 def test_resync_backup_is_a_byte_copy_and_a_failed_copy_replaces_nothing(tmp_path: Path, monkeypatch):
@@ -1081,8 +1204,10 @@ def test_p2_2_in_battle_cards_and_modules_persist_to_account_store(tmp_path: Pat
 def test_p2_5_battle_history_skips_clipped_coinless_card_and_parses_zero_o():
     """P2-5: Clipped bottom card without Coins line is skipped; 'Coins: O' parses as 0."""
     lines = [
+        (323, 784, "11/27/2026"),
         (327, 184, "Tier 10 Wave 8186"),
         (400, 185, "Coins: O Coins/Hour: O Cells: O"),
+        (2291, 784, "11/26/2026"),
         (2295, 184, "Tier 10 Wave 9999"),  # Clipped at bottom — no Coins line!
     ]
     rows = battle_menu.parse_battle_history_page(lines, frame_height=2560)
