@@ -401,6 +401,8 @@ def orbit_tap_points(
 
 
 _PANEL_AMOUNT_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+[A-Za-z]?|[KMBTQSOND])(?![A-Za-z\d.])", re.IGNORECASE)
+_DECIMAL_AMOUNT_RE = re.compile(r"\d+\.\d+[A-Za-z]?", re.IGNORECASE)
+_WAVE_LABEL_RE = re.compile(r"\bWAVE\s*[:#-]?\s*(\d{1,6})_*(?=\s|$)(?:\s+(\d\S*))?", re.IGNORECASE)
 
 
 def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
@@ -411,13 +413,20 @@ def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
     """
     if not text:
         return None
-    # Drop the attack / regen amounts printed beside the wave ('64.34T', '31.47S', '5.758'): never a wave number
-    cleaned = _PANEL_AMOUNT_RE.sub(" ", text.replace(",", ""))
-    m_wave = re.search(r"\bWAVE\s*[:#-]?\s*(\d{1,6})(?!\d|\s+\d)", cleaned, flags=re.IGNORECASE)
+    raw = text.replace(",", "")
+    # The labelled wave is matched on the raw text: a whole integer token right after WAVE (progress underscores
+    # allowed). A number after it is tolerated only when it is a decimal panel amount ('31.47S'); anything else
+    # ('Wave 5 758', 'Wave 5 758T', 'Wave 5.758') is a split or garbled wave and fails closed.
+    m_wave = _WAVE_LABEL_RE.search(raw)
     if m_wave:
-        return int(m_wave.group(1))
+        nxt = m_wave.group(2)
+        if nxt is None or _DECIMAL_AMOUNT_RE.fullmatch(nxt):
+            return int(m_wave.group(1))
+        return None
     if strict:
         return None
+    # Drop the attack / regen amounts printed beside the wave ('64.34T', '31.47S'): never a wave number
+    cleaned = _PANEL_AMOUNT_RE.sub(" ", raw)
     # Strip any 'Tier <n>' token so a partial read never reports Tier as Wave.
     cleaned_no_tier = re.sub(r"\bTIER\s*[:#-]?\s*\d{1,3}\+?(?!\d)", "", cleaned, flags=re.IGNORECASE)
     m_num = re.search(r"(?<!\d)(\d{1,6})(?!\d)", cleaned_no_tier)

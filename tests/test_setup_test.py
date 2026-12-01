@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from app import create_app
-from towerpilot import adb, detectors, screens, telemetry
+from towerpilot import adb, detectors, run_rules, screens, telemetry
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.enums import SetupPhase
@@ -116,6 +116,37 @@ def test_wave_watch_ignores_a_lower_unlabelled_wave_within_a_run(tmp_path: Path,
     reading["val"] = (12, True)  # a labelled lower wave (a new run) is accepted
     collector._step_wave_watch(frames.frame, 400.0)
     assert collector.current_wave == 12
+
+
+def test_read_wave_rejects_a_wave_number_split_by_an_amount():
+    frame = _battle_frame()
+    # '5 758T' is a broken number or an amount after the label, never wave 5
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5 758T", ""]) is None
+    assert detectors.read_wave_ocr(frame, ocr_fn=lambda crops: ["Tier 10 Wave 5 758T", ""]) is None
+    assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["Tier 10 64.34T Wave 7951 31.47S", ""]) == 7951
+
+
+def test_a_recorded_run_end_lets_the_next_run_start_low_without_the_label(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    frames = DummyFrames(_battle_frame())
+    collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (7951, True))
+    collector._wave_last_scan = 0.0
+    collector._step_wave_watch(frames.frame, 100.0)
+    assert collector.current_wave == 7951
+
+    collector._stats_logged_for_run = False
+    monkeypatch.setattr(
+        detectors,
+        "read_end_stats",
+        lambda _f: run_rules.parse_end_stats("GAME STATS Wave 7960 Tier 10 Killed By Boss", "2.00T + 1.00T = 3.00T"),
+    )
+    assert collector._record_run_ended(frames.frame) is not None
+    assert collector.current_wave is None
+
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # new run, label not read
+    collector._step_wave_watch(frames.frame, 200.0)
+    assert collector.current_wave == 3
 
 
 def test_read_battle_hud_meta_parses_tier_coins_and_tournament():
@@ -668,6 +699,21 @@ def test_live_coins_never_credits_the_jump_back_from_a_tiny_rebased_balance(tmp_
     assert collector.current_coins_raw == "65.91T"
     # +0.10T over 360s (0.1h) = 1.00T/hr, not ~600T/hr from a ~0 baseline
     assert collector.live_coins_per_hour == pytest.approx(1.0e12, rel=1e-2)
+
+
+def test_live_coins_counts_ordinary_growth_from_a_small_balance(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    frames = DummyFrames(_battle_frame())
+    collector = GemCollector(frames, cfg, event_log_path=tmp_path / "events.jsonl")
+    samples = iter([{"tier": 1, "coins": float(c), "coins_raw": str(c), "tournament": False} for c in range(0, 900, 100)])
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda f: next(samples))
+    collector._hud_meta_last_scan = 0.0
+    for idx in range(9):
+        monkeypatch.setattr(time, "time", lambda w=10000.0 + idx * 15.0: w)
+        collector._step_hud_meta(frames.frame, 1000.0 + idx * 20.0)
+    assert collector.current_coins == 800.0
+    # +800 over 120s = 24,000/hr; no reading was held back as a >1.5x jump
+    assert collector.live_coins_per_hour == pytest.approx(24000.0)
 
 
 def test_p3_routine_countdown_is_none_off_battle_and_failed_start_backs_off(tmp_path: Path, monkeypatch):

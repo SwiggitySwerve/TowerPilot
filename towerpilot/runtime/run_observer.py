@@ -163,9 +163,10 @@ class RunObserverMixin:
                 return
 
             # Upward jump > 1.5x: require 2 consecutive consistent readings before accepting (blocks 1-frame spikes
-            # while allowing a bad low initial baseline like 6.25T -> 66.25T or long-pause growth to recover). No
-            # magnitude floor: a rebase onto tiny suffix-less reads ('65.7') must not let the real 65.8T count as earnings.
-            if self.current_coins is not None and cval > self.current_coins * 1.5:
+            # while allowing a bad low initial baseline like 6.25T -> 66.25T or long-pause growth to recover). Guarded
+            # whenever the reading reaches 1e6, so a rebase onto tiny suffix-less reads ('65.7') never lets the real
+            # 65.8T count as earnings, while ordinary early growth below 1e6 is not held back.
+            if self.current_coins is not None and cval > max(self.current_coins * 1.5, 1e6):
                 self._low_coins_streak = 0
                 self._high_coins_streak = (self._high_coins_streak + 1) if _consistent_pending(cval) else 1
                 self._pending_coin_val = cval
@@ -219,6 +220,7 @@ class RunObserverMixin:
 
         tier = parsed["tier"] if parsed.get("tier") is not None else self.current_tier
         wave = parsed["wave"] if parsed.get("wave") is not None else self.current_wave
+        self.current_wave = None  # recorded: the next run (however it starts) begins from no wave, not this one's
         if tier is not None:
             self.current_tier = tier
 
