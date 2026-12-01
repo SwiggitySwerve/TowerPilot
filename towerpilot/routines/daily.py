@@ -177,8 +177,6 @@ def detect_daily_missions_claimables(
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
-    if rt._step_reward_screen(fresh, disp, now, overlay="daily", header_tokens=("DAILY", "MISSION")):
-        return rt.active
     hdr = rt._read_header(fresh)
     if "DAILY" not in hdr and "MISSION" not in hdr:
         return rt._abort_via_return(f"expected DAILY MISSIONS, saw '{hdr[:32]}'")

@@ -82,8 +82,6 @@ def detect_guild_claimables(
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
-    if rt._step_reward_screen(fresh, disp, now, overlay="guild", header_tokens=("GUILD",)):
-        return rt.active
     hdr = rt._read_header(fresh)
     if "GUILD" not in hdr:
         return rt._abort_via_return(f"expected GUILD, saw '{hdr[:32]}'")

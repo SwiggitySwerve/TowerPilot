@@ -160,6 +160,7 @@ _POPUP_LINES = {
     "reveal_gems": [(358, 850, "SKIP"), (1439, 400, "50 GEMS"), (1945, 451, "NEXT"), (2420, 960, "1/3")],
     "reveal_buy_gems": [(358, 850, "SKIP"), (1439, 300, "BUY 50 GEMS"), (1945, 451, "NEXT")],
     "reveal_gems_on_skip_row": [(358, 850, "SKIP"), (360, 100, "50 GEMS"), (1945, 451, "NEXT")],
+    "reveal_gems_by_skip": [(358, 850, "SKIP"), (430, 820, "50 GEMS"), (1945, 451, "NEXT")],  # just below SKIP
     "unknown": [(900, 300, "LUCKY WHEEL"), (1200, 300, "SPIN NOW")],
     "rewards_popup": [(1200, 400, "250K COINS")],
 }
@@ -508,7 +509,7 @@ def test_a_gem_prize_on_a_reveal_is_skipped_but_gem_text_anywhere_else_is_not(tm
     ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["anim", "reveal_gems"])
     _run(ctrl, frame)
     assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
-    for bad in ("reveal_buy_gems", "reveal_gems_on_skip_row"):
+    for bad in ("reveal_buy_gems", "reveal_gems_on_skip_row", "reveal_gems_by_skip"):
         ctrl, taps, frame, _task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["anim", bad])
         _run(ctrl, frame)
         assert [r for _pt, r in taps] == [claim], bad
@@ -536,16 +537,37 @@ def test_no_fixed_point_dismiss_when_the_overlay_itself_is_back(tmp_path, monkey
     assert ctrl.error is None and ctrl.last_result["claimed"] == 1
 
 
-def test_a_reward_popup_header_gets_the_fixed_point_dismiss_only_from_the_battle_entry(tmp_path, monkeypatch):
-    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=True, popups=["rewards_popup"])
-    _run(ctrl, frame)
-    assert [r for _pt, r in taps] == [claim, "battle_menu:dismiss_guild_reward", f"battle_menu:return_{task}"]
-    assert taps[1][0] == (540, 2220)
-    assert ctrl.error is None
-
-    ctrl, taps, frame, _task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["rewards_popup"])
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_reward_popup_that_is_not_the_reveal_gets_no_tap_from_either_entry(tmp_path, monkeypatch, battle):
+    """Sol r1 S1 on PR #78: only the live-seen reveal is tapped (on SKIP); a "GUILD REWARDS" popup is waited on, then
+    the routine aborts naming it. No fixed-point dismiss anywhere."""
+    ctrl, taps, frame, _task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["rewards_popup"])
     _run(ctrl, frame)
     assert [r for _pt, r in taps] == [claim]
+    assert ctrl.phase == "aborted" and "250K COINS" in (ctrl.error or "")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_reveal_wins_over_a_readable_overlay_header(tmp_path, monkeypatch, battle):
+    """Sol r1 S2: the overlay's header read through the reveal must not end the wait before SKIP."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=battle, popups=["reveal"])
+    monkeypatch.setitem(_POPUP_HEADERS, "reveal", "GUILD")
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
+
+
+def test_every_skip_attempt_counts_against_the_cap_even_when_the_send_fails(tmp_path, monkeypatch):
+    """Sol r1 S3: a send that failed after reaching ADB returns None; it still counts."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["reveal_stuck"])
+    real = ctrl._safe_tap
+
+    def failing(pt, f, **kw):
+        res = real(pt, f, **kw)
+        return None if kw.get("reason", "").startswith("battle_menu:skip_reward_") else res
+
+    ctrl._safe_tap = failing
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim] + [f"battle_menu:skip_reward_{task}"] * _MAX_REWARD_TAPS
     assert ctrl.phase == "aborted"
 
 
