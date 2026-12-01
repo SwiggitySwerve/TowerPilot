@@ -325,10 +325,13 @@ def _history_routine(tmp_path: Path, monkeypatch, pages: list[list[tuple[int, in
     stage = {"name": "battle_closed", "page": 0}
     taps: list[str] = []
     closed_f, open_f = _battle_frame(menu_open=False), _battle_frame(menu_open=True)
-    hist_f = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    # One frame per page: a swipe to the next page changes the pixels; reads of the same page do not
+    hist_frames = [np.full((2560, 1080, 3), 30 * (i % 8), dtype=np.uint8) for i in range(len(pages))]
 
     def current_f():
-        return {"battle_closed": closed_f, "battle_open": open_f, "history": hist_f}[stage["name"]]
+        if stage["name"] == "history":
+            return hist_frames[stage["page"]]
+        return {"battle_closed": closed_f, "battle_open": open_f}[stage["name"]]
 
     def fake_tap(pt, frame, *, reason="", input_display=None):
         taps.append(reason)
@@ -587,6 +590,28 @@ def _pages_with_unplaceable_miss(case: str) -> list:
     repeats = _without_coins(_history_rows(base[:5] + base[:5] + [last]), 999)
     swiped = _history_rows(base[:5] + [last] + [(f"12/0{i}/2026", 900 + i, "1.00B") for i in range(1, 6)])
     return [repeats, swiped, swiped]
+
+
+def test_ocr_matching_copies_on_a_still_list_does_not_clear_the_last_cards_miss(tmp_path: Path, monkeypatch):
+    # Sol r9: the list never moves, yet OCR reads runs A and B at rows 2-3 on one frame and their copies at rows 0-1 on
+    # the next: both say -390 px, and a card at the shifted spot would clear the unread last card. The frame did not
+    # change, so the list did not move: the miss stays at the bottom, where no whole card ever reads.
+    a, b = ("11/10/2026", 100, "1.00B"), ("11/11/2026", 101, "1.00B")
+    filler = [(f"11/{12 + i}/2026", 102 + i, "1.00B") for i in range(8)]
+    view = _history_rows([a, b, a, b] + filler[:6] + [("11/30/2026", 999, "1.00B")])  # rows 0-3: A B A B; row 10: last
+
+    def only(lines, rows_kept):
+        bands = [(330 + 195 * r - 36, 330 + 195 * r + 135) for r in rows_kept]
+        return [ln for ln in lines if ln[2] == "BATTLE HISTORY" or any(lo <= ln[0] <= hi for lo, hi in bands)]
+
+    frame_1 = _without_coins(only(view, [2, 3, 10]), 999)  # A, B at rows 2-3; the last card did not read
+    frame_2 = only(view, [0, 1, 8])  # the copies at rows 0-1, and row 8 sits where the -390 px shift puts the miss
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [(frame_1, frame_2, frame_2, frame_2)])  # one still page
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
 @pytest.mark.parametrize("case", ["copies_across_views", "other_copy_on_a_still_view", "only_repeats_shared"])

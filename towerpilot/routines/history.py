@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from towerpilot import detectors, run_rules, storage
+from towerpilot import detectors, frame_compare, run_rules, storage
 from towerpilot.routines.constants import _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _clean_amount
@@ -337,6 +337,7 @@ class HistoryCursor:
     # y of each bottom card that did not read, moved with the list on each scroll; it stays until a read shows a
     # whole card there
     tail_misses: list[int] = field(default_factory=list)
+    prev_frame: np.ndarray | None = None  # the last read's frame: unchanged pixels mean the list did not move
 
 
 def new_cursor() -> HistoryCursor:
@@ -417,14 +418,19 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         rows[k] = None if k in rows else ay
     if cur.tail_misses:
         # A pending miss moves with the list and clears only where this read shows a whole card. The move must be
-        # certain: at least two rows shown once on both reads, all moved alike. Otherwise (a repeated run matched to
-        # its copy, or no row to align on) the miss cannot be placed, and the read is not whole.
+        # certain. A frame unchanged since the last read is a list that did not move, whatever OCR matched (a
+        # repeated run can read as its copy elsewhere). A changed frame needs at least two rows shown once on both
+        # reads, all moved alike. Otherwise the miss cannot be placed, and the read is not whole.
         moves = sorted(
             ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
         )
         near = int(round(60 * fresh.shape[0] / float(detectors.REF_H)))
-        if len(moves) >= 2 and moves[-1] - moves[0] <= near:
+        shift: int | None = None
+        if cur.prev_frame is not None and frame_compare.same_tiles(cur.prev_frame, fresh):
+            shift = 0
+        elif len(moves) >= 2 and moves[-1] - moves[0] <= near:
             shift = moves[len(moves) // 2]
+        if shift is not None:
             cur.tail_misses = [
                 y + shift for y in cur.tail_misses
                 if not any(lo <= y + shift <= hi for _ay, lo, hi, _run in page_runs)
@@ -435,6 +441,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     cur.tail_misses = sorted(set(cur.tail_misses) | set(bottom_misses))
     if keys:
         cur.prev_rows = rows
+        cur.prev_frame = fresh
     rt._page += 1
     rt._failures = 0
     rt.detail = f"Battle History page {rt._page} ({len(rt._accumulated_runs)} runs)"
