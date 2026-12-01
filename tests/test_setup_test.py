@@ -977,7 +977,7 @@ def test_a_refused_confirm_backs_out_through_no_and_never_taps_yes(monkeypatch, 
     tester.step(frame, 100.0)
     assert taps == ["setup_test:decline"]
     assert tester.phase == SetupPhase.ABORTED
-    assert "tapped NO to keep the run" in notes[0]
+    assert "sent the decline tap" in notes[0]
     for now in (105.0, 110.0):  # aborted: nothing further
         tester.step(frame, now)
     assert taps == ["setup_test:decline"]
@@ -998,6 +998,8 @@ def test_a_refused_confirm_without_a_verified_decline_taps_nothing(monkeypatch):
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], True),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], False),  # may leave the battle
         ([(80, 180, "EXIT BATTLE?"), (520, 60, "NO"), (520, 200, "CANCEL"), (520, 500, "SURRENDER")], False),  # ambiguous
+        # closely spaced labels: a press on NO could reach past the dialog centre toward YES, so no decline is offered
+        ([(80, 180, "END ROUND?"), (520, 380, "NO"), (520, 445, "YES")], False),
     ],
 )
 def test_surrender_confirm_offers_only_a_lone_no_or_cancel_partner(lines, has_decline):

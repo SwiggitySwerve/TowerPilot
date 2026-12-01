@@ -15,6 +15,7 @@ import cv2
 import numpy as np
 
 from towerpilot import ocr
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 REF_W = 1080
 REF_H = 2560
@@ -705,9 +706,9 @@ def detect_surrender_confirm(
     ly, lx, label = candidates[0]
     if any(oy > ly + row_tol and not _wave_hud(oy, ox, up) for oy, ox, up in labelled):
         return None
-    row = [up for oy, _, up in labelled if abs(oy - ly) <= row_tol]
-    if sum(1 for up in row if up in ("SURRENDER", "YES")) != 1 or any(
-        up not in ("SURRENDER", "YES") + _CONFIRM_DECLINE_LABELS for up in row
+    row = [(oy, ox, up) for oy, ox, up in labelled if abs(oy - ly) <= row_tol]
+    if sum(1 for _, _, up in row if up in ("SURRENDER", "YES")) != 1 or any(
+        up not in ("SURRENDER", "YES") + _CONFIRM_DECLINE_LABELS for _, _, up in row
     ):
         return None
     rw = int(round(260 * sx))
@@ -716,23 +717,44 @@ def detect_surrender_confirm(
     cy = by + ly + int(round(16 * sy))
     cx = max(bx + rw // 2, min(bx + bw - rw // 2, cx))
     cy = max(by + rh // 2, min(by + bh - rh // 2, cy))
-    # The row's lone NO / CANCEL partner, for a Setup Test that aborts on this dialog to back out without ending the
-    # run. GO HOME is never offered: it may leave the battle.
-    partners = [(oy, ox, up) for oy, ox, up in labelled if abs(oy - ly) <= row_tol and up in _CONFIRM_DECLINE_LABELS]
-    decline_rect = None
-    if len(partners) == 1 and partners[0][2] in ("NO", "CANCEL"):
-        dly, dlx, _ = partners[0]
-        dw, dh = int(round(100 * sx)), int(round(60 * sy))
-        dcx = bx + dlx + int(round(30 * sx))
-        dcy = by + dly + int(round(16 * sy))
-        decline_rect = (dcx - dw // 2, dcy - dh // 2, dw, dh)
+    confirm_rect = (cx - rw // 2, cy - rh // 2, rw, rh)
     return ButtonHit(
-        rect=(cx - rw // 2, cy - rh // 2, rw, rh),
+        rect=confirm_rect,
         center=(cx, cy),
         label=label,
         screen="surrender_confirm",
-        decline_rect=decline_rect,
+        decline_rect=_confirm_decline_rect(row, confirm_rect, (bx, by), half, sx, sy),
     )
+
+
+def _confirm_decline_rect(
+    row: list[tuple[int, int, str]],
+    confirm_rect: tuple[int, int, int, int],
+    origin: tuple[int, int],
+    half: float,
+    sx: float,
+    sy: float,
+) -> tuple[int, int, int, int] | None:
+    """The action row's lone NO / CANCEL partner (`row` in crop coordinates, `origin` the crop's frame position), for a
+    Setup Test that aborts on the dialog to back out without ending the run. GO HOME is never offered: it may leave
+    the battle. None unless the whole press, with its jitter and drift reach, stays on the partner's half of the
+    dialog and clear of the confirm button."""
+    partners = [(oy, ox, up) for oy, ox, up in row if up in _CONFIRM_DECLINE_LABELS]
+    if len(partners) != 1 or partners[0][2] not in ("NO", "CANCEL"):
+        return None
+    oy, ox, _ = partners[0]
+    bx, by = origin
+    w, h = int(round(100 * sx)), int(round(60 * sy))
+    x = bx + ox + int(round(30 * sx)) - w // 2
+    y = by + oy + int(round(16 * sy)) - h // 2
+    reach = TAP_JITTER_PX + TAP_DRIFT_PX
+    centre = bx + half
+    on_own_half = x + w + reach <= centre if ox < half else x - reach >= centre
+    cx, cy, cw, ch = confirm_rect
+    clear_of_confirm = (
+        x + w + reach <= cx or cx + cw <= x - reach or y + h + reach <= cy or cy + ch <= y - reach
+    )
+    return (x, y, w, h) if on_own_half and clear_of_confirm else None
 
 
 # --- End-of-run GAME STATS -> HOME and Home -> BATTLE detectors ----------
