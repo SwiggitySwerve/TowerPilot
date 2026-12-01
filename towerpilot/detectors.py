@@ -662,10 +662,8 @@ def detect_surrender_confirm(
         return None
     lines = batches[0] if batches else []
     joined = " ".join(t.upper() for _, _, t in lines)
-    # Require explicit exit/surrender dialog context and reject any spend/purchase dialog
+    # Reject any spend/purchase dialog (on the full read, dimmed HUD included)
     if "$" in joined or "BUY" in joined or "GEM" in joined or "SHATTER" in joined:
-        return None
-    if not any(tok in joined for tok in ("SURRENDER", "END ROUND", "EXIT BATTLE", "LEAVE")):
         return None
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
@@ -686,6 +684,10 @@ def detect_surrender_confirm(
     below_hud_top = crop[max(0, hy) :]
     if hy >= 0 and below_hud_top.size > 0 and int(below_hud_top.max()) < _DIM_PEAK:
         labelled = [line for line in labelled if line[0] < hy]
+    # Require explicit exit/surrender dialog context from the dialog's own lines
+    dialog_text = " ".join(up for _, _, up in labelled)
+    if not any(tok in dialog_text for tok in ("SURRENDER", "END ROUND", "EXIT BATTLE", "LEAVE")):
+        return None
 
     def _wave_hud(oy: int, ox: int, up: str) -> bool:
         return hx <= ox < hx + ww and hy <= oy < hy + wh and _HUD_TIER_WAVE_RE.fullmatch(up) is not None

@@ -1096,6 +1096,9 @@ def test_an_action_row_read_from_the_dimmed_hud_area_is_never_tapped(monkeypatch
     monkeypatch.setattr(detectors, "detect_surrender_confirm", _REAL_DETECT_SURRENDER_CONFIRM)
     lines = [(80, 180, "END ROUND?"), (900, 150, "NO"), (900, 500, "YES")]
     assert detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [lines]) is None
+    # nor do they supply the exit context for an unrelated YES / NO dialog
+    other = [(80, 180, "RESET SETTINGS?"), (520, 150, "NO"), (520, 500, "YES"), (900, 460, "END ROUND")]
+    assert detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [other]) is None
     monkeypatch.setattr(detectors.ocr, "read_lines", lambda items, **kw: [lines])
     now = 100.0
     for _ in range(10):
