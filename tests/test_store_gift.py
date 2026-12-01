@@ -44,15 +44,15 @@ def _without(lines, *texts):
 
 
 def test_live_store_gift_tile_is_claimable_with_free_and_claim_rewards():
-    state, target = screens.store_gift_tile(_STORE_CLAIMABLE, _SHAPE)
+    state, target = store.store_gift_tile(_STORE_CLAIMABLE, _SHAPE)
     assert state == "claimable" and target is not None
     assert target.name == "store_gift" and target.rect == _BUTTON
     assert screens.validate_target("store", target, _SHAPE)
 
 
 def test_a_countdown_on_the_gift_tile_is_nothing_to_claim():
-    assert screens.store_gift_tile(_STORE_COOLDOWN, _SHAPE) == ("cooldown", None)
-    assert screens.store_gift_tile(_without(_STORE_COOLDOWN, "7h 19m") + [(1714, 270, "45m")], _SHAPE) == ("cooldown", None)
+    assert store.store_gift_tile(_STORE_COOLDOWN, _SHAPE) == ("cooldown", None)
+    assert store.store_gift_tile(_without(_STORE_COOLDOWN, "7h 19m") + [(1714, 270, "45m")], _SHAPE) == ("cooldown", None)
 
 
 @pytest.mark.parametrize(
@@ -70,25 +70,25 @@ def test_a_countdown_on_the_gift_tile_is_nothing_to_claim():
     ],
 )
 def test_the_gift_tile_is_refused_unless_it_holds_only_its_own_text(lines):
-    assert screens.store_gift_tile(lines, _SHAPE) == ("unknown", None)
+    assert store.store_gift_tile(lines, _SHAPE) == ("unknown", None)
 
 
 def test_the_website_tile_alone_never_reads_as_the_gift():
     website = [(1535, 575, "VISIT OUR WEBSITE"), (1583, 601, "FOR A FREE GIFT!"), (1713, 699, "2d 7h")]
-    assert screens.store_gift_tile(website, _SHAPE) == ("unknown", None)
-    assert screens.store_gift_tile(website + [(1691, 680, "CLAIM"), (1737, 650, "REWARDS")], _SHAPE) == ("unknown", None)
+    assert store.store_gift_tile(website, _SHAPE) == ("unknown", None)
+    assert store.store_gift_tile(website + [(1691, 680, "CLAIM"), (1737, 650, "REWARDS")], _SHAPE) == ("unknown", None)
 
 
 def test_the_tile_moves_with_its_free_label_and_stays_inside_the_store():
     up = [(y - 400, x, t) for y, x, t in _STORE_CLAIMABLE if 1258 <= y <= 1824]
-    state, target = screens.store_gift_tile(up, _SHAPE)
+    state, target = store.store_gift_tile(up, _SHAPE)
     assert state == "claimable" and target.rect == (_BUTTON[0], _BUTTON[1] - 400, _BUTTON[2], _BUTTON[3])
     low = [(y + 700, x, t) for y, x, t in _STORE_CLAIMABLE if 1258 <= y <= 1824]
-    assert screens.store_gift_tile(low, _SHAPE) == ("unknown", None)  # would run under the bottom bar
+    assert store.store_gift_tile(low, _SHAPE) == ("unknown", None)  # would run under the bottom bar
 
 
 def test_gift_target_fences():
-    _state, ok = screens.store_gift_tile(_STORE_CLAIMABLE, _SHAPE)
+    _state, ok = store.store_gift_tile(_STORE_CLAIMABLE, _SHAPE)
     assert screens.validate_target("store", ok, _SHAPE)
     for bad in (
         screens.Target("store_gift", ok.rect, "CLAIM", ("store_reveal",), label_box=ok.label_box),
@@ -107,7 +107,7 @@ def test_gift_target_fences():
 
 
 def test_live_reveal_gives_its_claim_button():
-    target = screens.store_reveal_target(_REVEAL, _SHAPE)
+    target = store.store_reveal_target(_REVEAL, _SHAPE)
     assert target is not None and target.rect == screens.REF_STORE_REVEAL_CLAIM
     assert screens.validate_target("store_reveal", target, _SHAPE)
 
@@ -125,7 +125,7 @@ def test_live_reveal_gives_its_claim_button():
     ],
 )
 def test_reveal_claim_is_refused_without_skip_gems_and_claim_alone(lines):
-    assert screens.store_reveal_target(lines, _SHAPE) is None
+    assert store.store_reveal_target(lines, _SHAPE) is None
 
 
 def test_the_store_is_identified_by_header_and_entry():
@@ -160,6 +160,9 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
 
     def fake_lines(imgs):
         w, scr = imgs[0].shape[1], state["screen"]
+        if scr == "other":  # an unrelated screen: `state["other"]` = (header, bar, full-frame lines)
+            hdr, bar, page = state["other"]
+            return [[(30, 31, hdr)]] if w == hdr_w else [[(10, 10, bar)]] if w == bar_w else [page]
         if w == hdr_w:
             return [[(30, 31, "STORE USD")]] if scr == "store" else [[(30, 31, "BATTLE")]] if scr == "home" else [[]]
         if w == bar_w:
@@ -383,7 +386,7 @@ def test_the_store_gift_may_tap_the_cart_only_as_its_open_tap(monkeypatch, tmp_p
 @pytest.mark.parametrize("battle", [False, True])
 def test_the_gift_tap_is_re_read_on_its_frame(monkeypatch, tmp_path, battle):
     ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle)
-    _st, target = screens.store_gift_tile(_STORE_CLAIMABLE, _SHAPE)
+    _st, target = store.store_gift_tile(_STORE_CLAIMABLE, _SHAPE)
     pt = store.menu_tap_point(target.rect)
     ctrl.phase = "work"
     # The tap frame shows the countdown, not the button the target was read from
@@ -404,7 +407,7 @@ def test_a_store_gift_tap_without_a_store_target_is_refused(monkeypatch, tmp_pat
 def test_an_offer_dialog_anywhere_refuses_the_gift_tap(monkeypatch, tmp_path, battle):
     offer = _STORE_CLAIMABLE + [(600, 300, "SPECIAL OFFER")]
     ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, store_lines=offer)
-    _st, target = screens.store_gift_tile(offer, _SHAPE)
+    _st, target = store.store_gift_tile(offer, _SHAPE)
     assert target is not None  # the tile alone still reads as claimable
     state["screen"], ctrl.phase = "store", "work"
     pt = store.menu_tap_point(target.rect)
@@ -421,9 +424,49 @@ def test_text_over_the_battle_tab_refuses_the_home_way_back(monkeypatch, tmp_pat
     assert taps == [] and "Battle tab" in (ctrl.error or "")
 
 
+def test_battle_leave_never_taps_a_bar_that_is_not_the_store_return_bar(monkeypatch, tmp_path):
+    """Sol S1: the generic return step tapped any bottom crop reading RETURN; the Store's way back is verified."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=True)
+    state["screen"], state["other"] = "other", ("SETTINGS", "RETURN POLICY", [(2438, 300, "RETURN POLICY")])
+    ctrl.phase = "return_to_game"
+    _run(ctrl, frame)
+    assert taps == [] and ctrl.active is False and "could not leave the Store" in (ctrl.error or "")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_an_offer_dialog_over_the_store_refuses_the_way_back_too(monkeypatch, tmp_path, battle):
+    offer = _STORE_COOLDOWN + [(600, 300, "SPECIAL OFFER")]
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="cooldown")
+    hdr, bar = "STORE USD", (_BAR if battle else "")
+    state["screen"], state["other"] = "other", (hdr, bar, offer)
+    ctrl.phase = "return_to_game"
+    _run(ctrl, frame)
+    assert taps == [] and ctrl.active is False and "offer dialog" in (ctrl.error or "")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_reveal_this_run_did_not_open_is_never_claimed(monkeypatch, tmp_path, battle):
+    """Sol S2: a reveal already on screen before any gift tap gets no CLAIM, from the worker or the leave step."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle)
+    state["screen"], ctrl.phase = "reveal", "work"
+    _run(ctrl, frame)
+    assert not any("collect" in r for _pt, r in taps) and taps == []
+    assert ctrl.active is False
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_refused_gift_tap_keeps_the_gate_reason(monkeypatch, tmp_path, battle):
+    """Sol S4: the gate's refusal (an offer dialog) is what the routine reports, not a generic 'not sent'."""
+    offer = _STORE_CLAIMABLE + [(600, 300, "SPECIAL OFFER")]
+    ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, store_lines=offer)
+    _run(ctrl, frame)
+    assert "battle_menu:claim_store_gift" not in [r for _pt, r in taps]
+    assert "offer dialog" in (ctrl.error or "") and "not sent" not in (ctrl.error or "")
+
+
 def test_the_reveal_claim_is_re_read_on_its_frame(monkeypatch, tmp_path):
     ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=True)
-    target = screens.store_reveal_target(_REVEAL, _SHAPE)
+    target = store.store_reveal_target(_REVEAL, _SHAPE)
     ctrl.phase = "work"
     state["screen"] = "store"  # the reveal is gone on the tap frame
     pt = store.menu_tap_point(target.rect)

@@ -323,30 +323,16 @@ def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
 
 
 # --- Store: the free daily gem gift (Rule 2 carve-out; the only Store taps) -------------------------------------
-# Live 1080x2560 (2026-12-01): the gift is the left tile of the row under the Power Stones packs. Its OCR reads
-# 'x 20' (1444,302), 'FREE' (1572,271), then 'CLAIM' (1691,268) and 'REWARDS' (1737,235) on a button spanning
-# x 205-445, y 1663-1786; once claimed, a countdown ('7h 19m' at (1714,256)) replaces the button. The tile to its
-# right reads "VISIT OUR WEBSITE / FOR A FREE GIFT!" and paid packs with prices sit above and below.
+# The Store Gift routine's detectors live in routines/store.py; these are the validators its taps must pass.
+# Live 1080x2560 (2026-12-01): the gift's CLAIM REWARDS button spans x 205-445, y 1663-1786 (it moves only vertically
+# with its tile); the reveal's CLAIM button about x 265-815, y 1882-2048.
 REF_NAV_STORE = (935, 2420, 140, 100)  # Home bottom-bar Store (cart) tab, the mirror of REF_NAV_HOME
-REF_STORE_GIFT_TILE = (118, 1258, 412, 566)
 REF_STORE_GIFT_BUTTON = (205, 1663, 240, 123)
-_REF_STORE_GIFT_FREE = (271, 1572)  # where 'FREE' reads: the tile and button move with it (the pack rows above vary)
-_STORE_GIFT_FREE_X_TOL = 40
-_REF_STORE_CONTENT_Y = (300, 2390)  # below the STORE header, above the bottom bar
-# The reveal after a claim: 'SKIP' (358,850) in REF_REWARD_SKIP_BUTTON, '20 GEMS' (1439,358), 'CLAIM' (1945,435) on
-# a button spanning about x 265-815, y 1882-2048; CLAIM collects the gems and goes back to the Store.
-REF_STORE_REVEAL_SKIP = (780, 330, 236, 86)  # = routines.geometry.REF_REWARD_SKIP_BUTTON
-REF_STORE_REVEAL_PRIZE_BAND = (60, 1150, 960, 600)  # = routines.geometry.REF_REWARD_PRIZE_BAND
 REF_STORE_REVEAL_CLAIM = (265, 1882, 550, 166)
-
+REF_STORE_CONTENT_Y = (300, 2390)  # below the STORE header, above the bottom bar
 _STORE_HEADER_RE = re.compile(r"^\s*STORE\b", re.IGNORECASE)
-_STORE_FREE_RE = re.compile(r"^\s*FREE\s*$", re.IGNORECASE)
-_STORE_CLAIM_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
-_STORE_REWARDS_RE = re.compile(r"^\s*REWARDS\s*$", re.IGNORECASE)
-_STORE_CLAIM_REWARDS_RE = re.compile(r"^\s*CLAIM\s+REWARDS\s*$", re.IGNORECASE)
-_STORE_AMOUNT_RE = re.compile(r"^\s*[xX]\s*\d{1,4}\s*$")
-_STORE_COUNTDOWN_RE = re.compile(r"^\s*\d{1,2}\s*[dhms]\s*(?:\d{1,2}\s*[hms])?\s*$", re.IGNORECASE)
-_STORE_REVEAL_PRIZE_RE = re.compile(r"^\s*\d{1,4}\s*GEMS?\s*$", re.IGNORECASE)
+STORE_CLAIM_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
+STORE_CLAIM_REWARDS_RE = re.compile(r"^\s*CLAIM\s+REWARDS\s*$", re.IGNORECASE)
 
 
 def identify_store_screen(header_text: str, bar_text: str, *, battle: bool) -> bool:
@@ -360,96 +346,28 @@ def identify_store_screen(header_text: str, bar_text: str, *, battle: bool) -> b
     return not _RETURN_TO_GAME_RE.search(bar_text or "")
 
 
-def _shifted(rect: tuple[int, int, int, int], dy: int, frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
-    x, y, w, h = detectors.scale_rect(rect, frame_shape)
-    return (x, y + dy, w, h)
-
-
-def store_gift_tile(
-    lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]
-) -> tuple[str, Target | None]:
-    """The free gift tile from full-frame OCR lines `(y_top, x_left, text)`: ('claimable', its CLAIM REWARDS button
-    target), ('cooldown', None) when a countdown shows in place of the button, else ('unknown', None).
-
-    Anchored on the one exact 'FREE' label in the tile's column; every line touching the tile must be the tile's own
-    text (the 'x N' amount, FREE, CLAIM, REWARDS, a countdown), so a price, BUY, the website tile's text or anything
-    else in or across the tile means 'unknown': no tap.
-    """
-    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
-    fx = int(round(_REF_STORE_GIFT_FREE[0] * sx))
-    tol = int(round(_STORE_GIFT_FREE_X_TOL * sx))
-    norm = [(int(y), int(x), str(t).strip()) for y, x, t in lines if str(t).strip()]
-    free = [ln for ln in norm if _STORE_FREE_RE.match(ln[2]) and abs(ln[1] - fx) <= tol]
-    if len(free) != 1:
-        return "unknown", None
-    dy = free[0][0] - int(round(_REF_STORE_GIFT_FREE[1] * sy))
-    tile = _shifted(REF_STORE_GIFT_TILE, dy, frame_shape)
-    button = _shifted(REF_STORE_GIFT_BUTTON, dy, frame_shape)
-    lo, hi = int(round(_REF_STORE_CONTENT_Y[0] * sy)), int(round(_REF_STORE_CONTENT_Y[1] * sy))
-    if tile[1] < lo or tile[1] + tile[3] > hi:
-        return "unknown", None
-    tx, ty, tw, th = tile
-    in_tile = []
-    for ln in norm:
-        bx, by, bw, bh = ocr_label_box(*ln, frame_shape)
-        if bx < tx + tw and tx < bx + bw and by < ty + th and ty < by + bh:
-            in_tile.append(ln)
-    on_button = [ln for ln in in_tile if box_inside(ocr_label_box(*ln, frame_shape), button)]
-    for ln in in_tile:
-        t = ln[2]
-        if ln in on_button and (
-            _STORE_CLAIM_RE.match(t) or _STORE_REWARDS_RE.match(t) or _STORE_CLAIM_REWARDS_RE.match(t) or _STORE_COUNTDOWN_RE.match(t)
-        ):
-            continue
-        if ln == free[0] or (ln not in on_button and _STORE_AMOUNT_RE.match(t)):
-            continue
-        return "unknown", None  # anything else in or across the tile: a price, BUY, website text, a stray read
-    claim = [ln for ln in on_button if _STORE_CLAIM_RE.match(ln[2]) or _STORE_CLAIM_REWARDS_RE.match(ln[2])]
-    rewards = [ln for ln in on_button if _STORE_REWARDS_RE.match(ln[2]) or _STORE_CLAIM_REWARDS_RE.match(ln[2])]
-    countdown = [ln for ln in on_button if _STORE_COUNTDOWN_RE.match(ln[2])]
-    if countdown and not claim and not rewards:
-        return "cooldown", None
-    if len(claim) == 1 and len(rewards) == 1 and not countdown:
-        label_box = ocr_label_box(*claim[0], frame_shape)
-        return "claimable", Target("store_gift", button, "CLAIM REWARDS", ("store_reveal",), label_box=label_box)
-    return "unknown", None
-
-
-def store_reveal_target(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> Target | None:
-    """The gem reveal a gift claim opens, from full-frame OCR lines: exactly SKIP in its button, one 'N GEMS' prize in
-    the middle band and one CLAIM on its button, and no other text at all. Returns the CLAIM button target."""
-    norm = [(int(y), int(x), str(t).strip()) for y, x, t in lines if str(t).strip()]
-    skip_r = detectors.scale_rect(REF_STORE_REVEAL_SKIP, frame_shape)
-    band = detectors.scale_rect(REF_STORE_REVEAL_PRIZE_BAND, frame_shape)
-    claim_r = detectors.scale_rect(REF_STORE_REVEAL_CLAIM, frame_shape)
-    skip = [ln for ln in norm if ln[2].upper() == "SKIP" and box_inside(ocr_label_box(*ln, frame_shape), skip_r)]
-    prize = [ln for ln in norm if _STORE_REVEAL_PRIZE_RE.match(ln[2]) and box_inside(ocr_label_box(*ln, frame_shape), band)]
-    claim = [ln for ln in norm if _STORE_CLAIM_RE.match(ln[2]) and box_inside(ocr_label_box(*ln, frame_shape), claim_r)]
-    if len(skip) != 1 or len(prize) != 1 or len(claim) != 1 or len(norm) != 3:
-        return None
-    return Target("store_reveal_claim", claim_r, "CLAIM", ("store",), label_box=ocr_label_box(*claim[0], frame_shape))
-
-
 def _validate_store_target(screen_name: str, target: Target, frame_shape: tuple[int, ...]) -> bool:
-    """The only Store taps: the gift's CLAIM REWARDS, the reveal's CLAIM, and (from Home) the Battle tab back."""
+    """The only Store taps: the gift's CLAIM REWARDS, the reveal's CLAIM, and the way back (the battle Store's return
+    bar, the Home Store's Battle tab)."""
     sy = frame_shape[0] / REF_H
     x, y, w, h = target.rect
     label = (target.label or "").strip()
     if screen_name == "store" and target.name == "store_gift":
-        # The gift button, moved only vertically with its FREE anchor, inside the Store's content area
         bx, _by, bw, bh = detectors.scale_rect(REF_STORE_GIFT_BUTTON, frame_shape)
         return (
-            bool(_STORE_CLAIM_REWARDS_RE.match(label))
+            bool(STORE_CLAIM_REWARDS_RE.match(label))
             and box_inside(target.label_box, target.rect)
             and (x, w, h) == (bx, bw, bh)
-            and int(round(_REF_STORE_CONTENT_Y[0] * sy)) <= y
-            and y + h <= int(round(_REF_STORE_CONTENT_Y[1] * sy))
+            and int(round(REF_STORE_CONTENT_Y[0] * sy)) <= y
+            and y + h <= int(round(REF_STORE_CONTENT_Y[1] * sy))
         )
+    if screen_name == "store" and target.name == "store_return":
+        return target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape) and is_return_bar_label(label)
     if screen_name == "store" and target.name == "store_nav_battle":
         return target.rect == detectors.scale_rect(REF_NAV_HOME, frame_shape) and label.upper() == "BATTLE"
     if screen_name == "store_reveal" and target.name == "store_reveal_claim":
         return (
-            bool(_STORE_CLAIM_RE.match(label))
+            bool(STORE_CLAIM_RE.match(label))
             and target.rect == detectors.scale_rect(REF_STORE_REVEAL_CLAIM, frame_shape)
             and box_inside(target.label_box, target.rect)
         )

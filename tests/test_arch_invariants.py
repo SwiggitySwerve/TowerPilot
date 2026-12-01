@@ -157,8 +157,8 @@ def test_tapper_calls_only_inside_dispatchers():
 
 
 EXPECTED_TAP_INVENTORY = {
-    # battle_menu / routines (the third: the Store Gift gate's verified Store tap, jitter capped to its target)
-    ("_safe_tap", "_tap"): 3,
+    # battle_menu / routines
+    ("_safe_tap", "_tap"): 2,
     # was _step_work 2 + _step_modules_work 1 + _advance_mod_inv_page 1 + _step_event_work 2: the
     # branches now live in routines/{history,cards,modules,event}.step_work, the page advance stays named
     ("step_work", "_swipe"): 5,
@@ -187,7 +187,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 15, "_swipe": 8, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 14, "_swipe": 8, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
@@ -261,10 +261,10 @@ EXPECTED_GATED_INVENTORY = {
     ("step_work", "_tap_point"): 4,
     ("_tap_home_daily_claim", "_tap_point"): 1,
     ("_tap_home_daily_claim", "_safe_tap"): 1,
-    # Store Gift: the gift tile and reveal CLAIM (routines/store.py) and the Home Store's Battle tab back (engine)
+    # Store Gift (routines/store.py): the gift tile, the reveal CLAIM, and the verified way back off the Store
     ("_tap_gift", "_safe_tap"): 1,
     ("tap_reveal_claim", "_safe_tap"): 1,
-    ("_step_store_leave", "_safe_tap"): 1,
+    ("step_leave", "_safe_tap"): 1,
 }
 
 
@@ -284,7 +284,7 @@ EXPECTED_WORKER_INVENTORY = {
     "guild": {"_safe_tap": 1, "_tap_point": 1},
     "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
     "modules": {"_safe_tap": 6, "_swipe": 2},
-    "store": {"_safe_tap": 2},
+    "store": {"_safe_tap": 3},
 }
 
 
@@ -326,7 +326,7 @@ def test_routine_code_taps_only_through_safe_tap():
                 if fn != "_safe_tap":
                     offenders.append(f"{_rel(path)}:{node.lineno} in {fn}")
     assert offenders == []
-    assert seen == 3
+    assert seen == 2
 
 
 # ----------------------------------------------------------- (5) forbidden rects

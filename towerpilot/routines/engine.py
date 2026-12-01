@@ -41,7 +41,7 @@ from towerpilot.routines.geometry import (
     _pt_in_rect,
 )
 from towerpilot.routines.history import BattleHistoryStore
-from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit
+from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
 
 
 VALID_TASKS = registry.task_ids()
@@ -435,24 +435,17 @@ class BattleMenuRoutine:
                 else:
                     self._abort(f"refused tap inside forbidden zone ({reason})")
                 return None
-        if self.task == store.TASK and (
+        # A Store Gift tap on the Store itself, from either entry, is a menu tap gated by store.tap_refusal
+        store_tap = self.task == store.TASK and (
             reason not in _STORE_NON_STORE_REASONS or (target is not None and target.name.startswith("store_"))
-        ):
-            why = self._store_tap_refusal(pt, frame, target)
+        )
+        if self.entry == "home" or store_tap:
+            if store_tap:
+                why, where = store.tap_refusal(self, pt, frame, target), "Store"
+            else:
+                why, where = self._home_tap_refusal(pt, frame, target), "Home"
             if why is not None:
-                msg = f"refused Store tap ({reason}): {why}"
-                if reason.startswith("battle_menu:return_"):
-                    self._abort(msg)  # leaving is the refused tap
-                else:
-                    self._abort_via_return(msg)
-                return None
-            fit = _home_tap_fit(target.rect) if target is not None else None
-            return self._tap(pt, frame, reason=reason, input_display=input_display, jitter_px=fit[1] if fit else 0)
-        # literal on purpose: this gate's body stays identical to the pre-split battle_menu._safe_tap
-        if self.entry == "home":
-            why = self._home_tap_refusal(pt, frame, target)
-            if why is not None:
-                msg = f"refused Home tap ({reason}): {why}"
+                msg = f"refused {where} tap ({reason}): {why}"
                 if reason.startswith(("battle_menu:return_", "battle_menu:home_open_")):
                     self._abort(msg)  # nothing to leave, or leaving is the refused tap
                 else:
@@ -467,12 +460,9 @@ class BattleMenuRoutine:
         """Rule 3 menu-tap gate for a Home-entry tap: why it is refused on this frame, or None."""
         if target is None:
             return "no validated target"
-        fit = _home_tap_fit(target.rect)
-        x, y, w, h = target.rect
-        if fit is None or not (
-            x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]
-        ):
-            return "tap point inside the inset margin"
+        why = _inset_refusal(pt, target.rect)
+        if why is not None:
+            return why
         if target.name == "reward_skip":
             # A claim's reward reveal covers the overlay: SKIP in its button and NEXT re-read on this frame, no
             # spend text, and the target is exactly the SKIP button
@@ -499,47 +489,6 @@ class BattleMenuRoutine:
         if not screens.validate_target(actual, target, frame.shape):
             return f"target {target.name} not allowed on the {actual.title()} overlay"
         return None
-
-    def _store_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
-        """Rule 2 / 3 gate for a tap on the Store, from either entry: why it is refused on this frame, or None.
-
-        The only Store taps: the free gift's CLAIM REWARDS, the gem reveal's CLAIM, and (from Home) the Battle tab back.
-        Each is re-read on this very frame (the Store header, the gift tile or the reveal) and must be the same target.
-        """
-        if target is None or not target.name.startswith("store_"):
-            return "no validated Store target"
-        fit = _home_tap_fit(target.rect)
-        x, y, w, h = target.rect
-        if fit is None or not (
-            x + fit[0] <= pt[0] <= x + w - 1 - fit[0] and y + fit[0] <= pt[1] <= y + h - 1 - fit[0]
-        ):
-            return "tap point inside the inset margin"
-        try:
-            lines = self._read_lines(frame)
-            if screens.has_modal_offer_text([t for _y, _x, t in lines]):
-                return "an offer dialog is on the screen"
-            if target.name == "store_reveal_claim":
-                again = screens.store_reveal_target(lines, frame.shape)
-                if again is None or again.rect != target.rect:
-                    return "screen not identified as the gift's gem reveal"
-                return None if screens.validate_target("store_reveal", target, frame.shape) else "reveal CLAIM not allowed"
-            battle = self.entry != RoutineEntry.HOME
-            if not screens.identify_store_screen(self._read_header(frame), self._read_return_bar(frame), battle=battle):
-                return "screen not identified as the Store"
-        except ocr.ERRORS as exc:
-            return f"Store not re-read ({exc})"
-        if target.name == "store_gift":
-            state, again = screens.store_gift_tile(lines, frame.shape)
-            if state != "claimable" or again is None or again.rect != target.rect:
-                return f"free gift tile not verified on the tap frame ({state})"
-        elif target.name == "store_nav_battle":
-            if battle:
-                return "the Battle tab is only the Home Store's way back"
-            if screens.text_in_rect(lines, target.rect, frame.shape):
-                return "text on the Battle tab (an icon): something covers it"
-        else:
-            return f"target {target.name} not allowed on the Store"
-        return None if screens.validate_target("store", target, frame.shape) else f"target {target.name} not allowed on the Store"
 
     def _tap_point(self, rect: tuple[int, int, int, int], battle_inset: int) -> tuple[int, int] | None:
         """Battle taps sample as before; Home-entry taps keep the inset plus drift (and capped jitter) or get no point."""
@@ -770,7 +719,7 @@ class BattleMenuRoutine:
                     if screens.identify(fresh).name == "home":
                         return self._complete_current_task()
                     if self.task == store.TASK:
-                        return self._step_store_leave(fresh, disp, now)
+                        return store.step_leave(self, fresh, disp, now)
                     if not screens.is_return_bar_label(self._read_return_bar(fresh)):
                         # Mid-transition or an unexpected screen: wait, never tap blind
                         self._return_attempts += 1
@@ -786,9 +735,7 @@ class BattleMenuRoutine:
                     self._next_step_at = now + 0.3
                     return True
                 if self.task == store.TASK:
-                    handled = self._step_store_leave(fresh, disp, now)
-                    if handled is not None:
-                        return handled
+                    return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
                     return self._abort("could not return to battle from overlay")
@@ -950,34 +897,6 @@ class BattleMenuRoutine:
                 f"Store Gift checked ({self._claims_done} claimed)",
             )
         return self._finish({}, "Routine finished")
-
-    def _step_store_leave(self, fresh: np.ndarray, disp: int | None, now: float) -> bool | None:
-        """Store Gift leaving the Store: collect a gem reveal still covering it (its verified CLAIM), or from Home tap
-        the bottom-bar Battle tab on a verified Store. None from the battle with no reveal: the return bar step runs."""
-        try:
-            lines = self._read_lines(fresh)
-        except ocr.ERRORS:
-            lines = []
-        reveal = screens.store_reveal_target(lines, fresh.shape)
-        if reveal is not None:
-            return store.tap_reveal_claim(self, fresh, disp, now, reveal, reason=f"battle_menu:return_collect_{store.TASK}")
-        if self.entry != RoutineEntry.HOME:
-            return None
-        self._return_attempts += 1
-        if self._return_attempts > _MAX_RETURN_ATTEMPTS:
-            return self._abort("Home not confirmed after leaving the Store")
-        if screens.identify_store_screen(self._read_header(fresh), self._read_return_bar(fresh), battle=False):
-            rect = detectors.scale_rect(screens.REF_NAV_HOME, fresh.shape)
-            pt = store.menu_tap_point(rect)
-            if pt is None:
-                return self._abort("Battle tab too small for an inset tap")
-            target = screens.Target("store_nav_battle", rect, "BATTLE", ("home",))
-            self._safe_tap(pt, fresh, reason=f"battle_menu:return_{store.TASK}", input_display=disp, target=target)
-            if not self.active:
-                return False
-        # Otherwise mid-transition or an unexpected screen: wait, never tap blind
-        self._next_step_at = now + self._step_delay_sec
-        return True
 
     def _confirm_pending_claim(self, *, kind: str, still_present: bool) -> None:
         """Verify on the next frame that the tapped claim target disappeared before counting/logging."""
