@@ -143,6 +143,19 @@ def test_read_wave_rejects_a_wave_number_split_by_an_amount():
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["", "Tier 10 Wave 64"]) == 64
 
 
+def test_wave_and_tier_read_through_a_dimming_dialog():
+    # Live: the END ROUND dialog dims the HUD behind it so the wave text peaks near 45/255, which OCR reads as nothing
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    cv2.rectangle(frame, (wx + 10, wy + 10), (wx + ww - 10, wy + wh - 10), (45, 45, 45), -1)
+
+    def ocr_fn(crops):
+        return ["Tier 10 Wave 3" if c.size and int(c.max()) >= 200 else "" for c in crops[:2]] + [""] * (len(crops) - 2)
+
+    assert detectors.read_wave_strict(frame, ocr_fn=ocr_fn) == 3
+    assert detectors.read_battle_hud_meta(frame, ocr_fn=ocr_fn)["tier"] == 10
+
+
 def test_wave_panel_crop_stops_short_of_the_hud_right_column():
     # Live 1080x2560 battle frames: the wave text ends by x~783 and the attack/HP column starts at x>=838. A crop that
     # reached the column read 'Tier 10 325 Wave 33 4', which the strict guard refuses, so the Setup Test never ran.
@@ -1028,6 +1041,9 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(880, 460, "Tier 10 Wave 3"), (930, 120, "NO"), (930, 820, "SURRENDER")], None),
         # a comma-grouped wave with progress-bar underscores after it is still HUD text
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 460, "Tier 10"), (930, 460, "Wave 5,050___")], "YES"),
+        # an amount inside the wave panel is not Tier / Wave text, and one above the HUD row is dialog text
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (934, 460, "133.87K")], None),
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (800, 756, "133.87K")], None),
         # the HUD exemption is for lines below the row only, never inside the row band
         ([(80, 180, "END ROUND?"), (880, 120, "NO"), (880, 820, "YES"), (900, 460, "Wave 3")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "NO"), (520, 400, "YES"), (520, 700, "SURRENDER")], None),  # ambiguous
@@ -1038,6 +1054,71 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
 def test_surrender_confirm_takes_only_a_bare_button_label_below_the_title(lines, label):
     hit = detectors.detect_surrender_confirm(_confirm_dialog_frame(), lines_fn=lambda c: [lines])
     assert (hit.label if hit else None) == label
+
+
+_LIVE_END_ROUND_LINES = [
+    (296, 280, "END ROUND"), (393, 104, "Are you sure you want to end the"), (446, 370, "round?"),
+    (644, 587, "Yes"), (645, 224, "No"), (934, 756, "133.87K"),
+]
+
+
+@pytest.mark.parametrize(
+    "bright_at,extra,label",
+    [
+        (None, [], "YES"),
+        # every line starting in the dimmed area is HUD behind the modal, however many OCR reads
+        (None, [(892, 756, "2.14K")], "YES"),
+        # bright pixels anywhere from the HUD row down mean foreground content there: the nothing-below veto holds
+        (40, [], None),
+        (150, [], None),  # below the HUD row itself, where a line starting inside it may reach
+    ],
+)
+def test_lines_below_the_hud_top_are_exempt_only_while_that_area_is_dimmed(bright_at, extra, label):
+    # Live END ROUND dialog: the HUD's HP amount shows through below the Yes / No row, dimmed by the modal (peak ~45)
+    frame = _confirm_dialog_frame()
+    dx, dy, dw, dh = detectors.REF_CONFIRM_DIALOG
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    frame[wy : dy + dh, dx : dx + dw] = 20
+    frame[wy + 60 : wy + 90, wx + ww + 40 : wx + ww + 140] = 45
+    if bright_at is not None:
+        frame[wy + bright_at : wy + bright_at + 8, wx + ww + 40 : wx + ww + 140] = 255
+    hit = detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [_LIVE_END_ROUND_LINES + extra])
+    assert (hit.label if hit else None) == label
+
+
+def test_an_action_row_read_from_the_dimmed_hud_area_is_never_tapped(monkeypatch):
+    # Lines in the verified-dim area are background behind the modal: they never form the YES / NO row
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, phase=SetupPhase.CONFIRM_SURRENDER)
+    dx, dy, dw, dh = detectors.REF_CONFIRM_DIALOG
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    frame[wy : dy + dh, dx : dx + dw] = 20
+    frame[wy + 60 : wy + 90, wx + 40 : wx + 400] = 45
+    monkeypatch.setattr(detectors, "detect_surrender_confirm", _REAL_DETECT_SURRENDER_CONFIRM)
+    lines = [(80, 180, "END ROUND?"), (900, 150, "NO"), (900, 500, "YES")]
+    assert detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [lines]) is None
+    # nor do they supply the exit context for an unrelated YES / NO dialog
+    other = [(80, 180, "RESET SETTINGS?"), (520, 150, "NO"), (520, 500, "YES"), (900, 460, "END ROUND")]
+    assert detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [other]) is None
+    monkeypatch.setattr(detectors.ocr, "read_lines", lambda items, **kw: [lines])
+    now = 100.0
+    for _ in range(10):
+        tester.step(frame, now)
+        now += 5.0
+    assert taps == []
+    assert tester.phase == SetupPhase.ABORTED
+
+
+def test_a_wave_crop_too_dark_to_hold_text_is_not_stretched():
+    # A crop peaking at 6 holds no readable text; a bright pixel elsewhere must not let it be amplified into one
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    frame[wy + 10 : wy + wh - 10, wx + 10 : wx + ww - 10] = 6
+    frame[wy + detectors.REF_ABILITY_ROW_CLOSED_SHIFT + 50, wx + 50] = 40
+
+    def ocr_fn(crops):
+        return ["Tier 10 Wave 3" if int(crops[0].max()) >= 200 else ""] + [""] * (len(crops) - 1)
+
+    assert detectors.read_wave_strict(frame, ocr_fn=ocr_fn) is None
 
 
 def test_confirm_guard_through_the_real_detector_taps_yes_not_the_title(monkeypatch):

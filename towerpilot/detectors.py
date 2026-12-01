@@ -461,6 +461,19 @@ def read_wave_ocr(
     return read_wave_reading(frame, ocr_fn=ocr_fn, timeout=timeout, strict=strict)[0]
 
 
+_DIM_PEAK = 128  # a HUD crop peaking below this sits behind a dimming modal (live END ROUND dialog: ~45/255)
+
+
+def _stretch_dim(crop: np.ndarray) -> np.ndarray:
+    """Stretch a dimmed crop back to full range: a modal dims the HUD behind it (live END ROUND dialog: wave text peaks
+    near 45/255), which OCR reads as nothing. Crops already near full brightness, or too dark to hold text, pass
+    through unchanged."""
+    peak = int(crop.max()) if crop.size else 0
+    if 40 <= peak < _DIM_PEAK:
+        return cv2.convertScaleAbs(crop, alpha=255.0 / peak)
+    return crop
+
+
 def read_wave_reading(
     frame: np.ndarray,
     *,
@@ -481,6 +494,7 @@ def read_wave_reading(
         crops.append(frame[y : y + h, x : x + w])
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
         return None, False
+    crops = [_stretch_dim(c) for c in crops]
     reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
         texts = reader(crops)
@@ -543,6 +557,7 @@ def read_battle_hud_meta(
     crops = [frame[y : y + h, x : x + w] for x, y, w, h in rects]
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
         return out
+    crops = [_stretch_dim(c) for c in crops[:2]] + crops[2:]  # the two wave-panel crops
     reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
         texts = reader(crops)
@@ -647,10 +662,8 @@ def detect_surrender_confirm(
         return None
     lines = batches[0] if batches else []
     joined = " ".join(t.upper() for _, _, t in lines)
-    # Require explicit exit/surrender dialog context and reject any spend/purchase dialog
+    # Reject any spend/purchase dialog (on the full read, dimmed HUD included)
     if "$" in joined or "BUY" in joined or "GEM" in joined or "SHATTER" in joined:
-        return None
-    if not any(tok in joined for tok in ("SURRENDER", "END ROUND", "EXIT BATTLE", "LEAVE")):
         return None
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
@@ -660,11 +673,21 @@ def detect_surrender_confirm(
     # confirm label may sit on such a row; none or several (an ambiguous read) means no button, so the Setup Test
     # fails closed. The battle wave HUD shows through inside the crop: a line that starts inside the wave panel and
     # reads only as Tier / Wave text is exempt from the nothing-below rule and never counts as dialog text above.
+    # When everything in the crop from the HUD row down is dimmed (the modal's own text is bright; live peak ~45 vs
+    # 255), every line starting there is HUD behind the modal and is dropped: it is never a button, a partner, dialog
+    # text or a veto.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     half = bw / 2
     wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
     hx, hy = wx - bx, wy - by  # the wave panel in crop coordinates
     labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
+    below_hud_top = crop[max(0, hy) :]
+    if hy >= 0 and below_hud_top.size > 0 and int(below_hud_top.max()) < _DIM_PEAK:
+        labelled = [line for line in labelled if line[0] < hy]
+    # Require explicit exit/surrender dialog context from the dialog's own lines
+    dialog_text = " ".join(up for _, _, up in labelled)
+    if not any(tok in dialog_text for tok in ("SURRENDER", "END ROUND", "EXIT BATTLE", "LEAVE")):
+        return None
 
     def _wave_hud(oy: int, ox: int, up: str) -> bool:
         return hx <= ox < hx + ww and hy <= oy < hy + wh and _HUD_TIER_WAVE_RE.fullmatch(up) is not None
