@@ -138,6 +138,12 @@ class BattleMenuRoutine:
         self._abort_reason_after_return: str | None = None
         self._reset_module_cursor()
         self._reset_event_cursor()
+        self._reset_chest_cursor()
+
+    def _reset_chest_cursor(self) -> None:
+        self._chest_swipes: int = 0
+        self._chest_seen: set[int] = set()
+        self._chest_last_visible: set[int] | None = None
 
     def _reset_event_cursor(self) -> None:
         self._evt_substate: str = "top"
@@ -214,6 +220,7 @@ class BattleMenuRoutine:
             self._abort_reason_after_return = None
             self._reset_module_cursor()
             self._reset_event_cursor()
+            self._reset_chest_cursor()
             where = ", from Home" if entry == RoutineEntry.HOME else ""
             self._log(
                 f"Battle Menu routine started: {_TASK_LABELS[task]} ({trigger}{where})",

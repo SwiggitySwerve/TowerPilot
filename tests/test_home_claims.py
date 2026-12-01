@@ -166,6 +166,15 @@ def _draw_event_claim_button(frame: np.ndarray, label_y: int, k: float = 1.0) ->
         frame[label_y : label_y + s(36), gx : gx + s(20)] = (255, 255, 255)
 
 
+# A reached, unclaimed Weekly Challenge chest glows bright magenta (live 2026-11-30: 0.385 of its box)
+_UNLOCKED_CHEST_BGR = (230, 60, 230)
+
+
+def _draw_unlocked_chest(frame: np.ndarray, cx: int, cy: int, k: float = 1.0) -> None:
+    r = round(45 * k)
+    frame[cy - r : cy + r, cx - r : cx + r] = _UNLOCKED_CHEST_BGR
+
+
 def _home_routine(
     tmp_path: Path,
     monkeypatch,
@@ -212,9 +221,7 @@ def _home_routine(
         if t == "CLAIM":
             _draw_event_claim_button(frame, y, k)  # the Daily CLAIM is the same dark, magenta-bordered button
         if chest_art and t in screens._DAILY_CHEST_LABELS:
-            cx, cy = x + round(22 * k), y - round(78 * k)  # the detector's chest box centre
-            frame[cy - round(50 * k) : cy + round(50 * k), cx - round(50 * k) : cx + round(50 * k)] = (150, 150, 150)
-            frame[cy - round(35 * k) : cy + round(35 * k), cx - round(35 * k) : cx + round(35 * k)] = _CARD_BGR
+            _draw_unlocked_chest(frame, x + round(22 * k), y - round(78 * k), k)  # the detector's chest box centre
     state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
@@ -420,13 +427,14 @@ def test_r1_s1_text_other_than_milestones_in_the_chest_row_refuses_a_home_chest_
     """Sol S1: "BUY 5 GEMS" in the chest-number band used to pass as milestone 5."""
     page = [(196, 782, "completed 5/35"), (447, 130, "BUY 5 GEMS"), (523, 30, "0/8 Missions")]
     ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, daily_pages=[page])
+    _draw_unlocked_chest(frame, 130 + 22, 447 - 78)  # a glowing box behind the bad label: only the row fence stops it
     ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
     _run(ctrl, frame)
 
     reasons = [r for _pt, r in taps]
     assert not any("claim" in r for r in reasons)
     assert reasons == ["battle_menu:home_open_daily_quests", "battle_menu:return_daily_quests"]
-    assert ctrl.phase == "aborted" and state["screen"] == "home"
+    assert state["screen"] == "home"  # the line is no milestone at all (r1 S3 on PR #77): no chest, no swipe
     assert screens.daily_chest_row_clean([(447, 130, "15 20 25 30 35")], _SHAPE)
 
 
@@ -474,8 +482,9 @@ def test_r2_s1_text_inside_the_chest_box_refuses_a_home_chest_tap(tmp_path, monk
     assert ctrl.phase == "aborted" and state["screen"] == "home"
 
 
-def test_r3_s1_a_home_chest_tap_needs_chest_artwork_in_the_box(tmp_path, monkeypatch):
-    """Sol r3 S1: a clean milestone row over a blank box used to give a chest tap."""
+def test_r3_s1_a_chest_tap_needs_the_unlocked_glow_in_the_box(tmp_path, monkeypatch):
+    """Sol r3 S1: a clean milestone row over a blank box used to give a chest tap. Now positive evidence is required:
+    the reached chest's magenta glow."""
     ctrl, state, taps, _logs, frame = _home_routine(
         tmp_path, monkeypatch, daily_pages=[_DAILY_CHEST_PAGE, _DAILY_CHEST_DONE], chest_art=False
     )
@@ -483,15 +492,18 @@ def test_r3_s1_a_home_chest_tap_needs_chest_artwork_in_the_box(tmp_path, monkeyp
     _run(ctrl, frame)
 
     assert not any("claim" in r for _pt, r in taps)
-    assert ctrl.phase == "aborted" and "artwork" in (ctrl.error or "") and state["screen"] == "home"
+    assert state["screen"] == "home"
 
 
-def test_r3_s1_artwork_threshold_sits_between_live_box_and_gap_ratios_and_a_blank_box_reads_zero():
-    """The threshold sits between ratios measured on the live d1_missions capture (claimed chests): ~0.29 in the
-    chest boxes, ~0.18 between them. Game images stay out of git, so the bounds are hard-coded."""
-    assert 0.18 < battle_menu._CHEST_ART_GREY_MIN < 0.29
+def test_the_glow_threshold_sits_between_the_live_locked_and_unlocked_chests_and_a_blank_box_reads_zero():
+    """Live 2026-11-30 (1080x2560, 120px boxes): locked chests 0.108-0.111, the unlocked chest 0.385. Game images
+    stay out of git, so the bounds are hard-coded."""
+    assert 0.111 < battle_menu._CHEST_UNLOCKED_GLOW_MIN < 0.385
     blank = np.full((120, 120, 3), _CARD_BGR, dtype=np.uint8)
-    assert battle_menu._chest_artwork_ratio(blank) == 0.0
+    assert battle_menu._unlocked_glow_ratio(blank) == 0.0
+    box = np.full((120, 120, 3), _CARD_BGR, dtype=np.uint8)
+    _draw_unlocked_chest(box, 60, 60)
+    assert battle_menu._unlocked_glow_ratio(box) > battle_menu._CHEST_UNLOCKED_GLOW_MIN
 
 
 def test_r2_s5_the_chest_row_accepts_only_whole_milestone_tokens():
@@ -1008,3 +1020,39 @@ def test_battle_auto_routines_still_use_the_side_menu(monkeypatch, tmp_path):
     assert len(started) == 1
     task, kw = started[0]
     assert kw.get("battle_live") is True and kw.get("entry", "battle") == "battle"
+
+
+_ROW_AT_RIGHT_END = [(196, 803, "completed 7/35"), (447, 130, "15"), (447, 324, "20"), (447, 521, "25"), (447, 718, "30"), (447, 917, "35"), (523, 30, "0/8 Missions")]
+_ROW_AT_LEFT_END = [(196, 803, "completed 7/35"), (448, 137, "5"), (447, 323, "10"), (447, 521, "15"), (447, 714, "20"), (447, 912, "25"), (523, 30, "0/8 Missions")]
+_ROW_LEFT_DONE = [line for line in _ROW_AT_LEFT_END if line[2] != "5"]
+
+
+def test_r1_s5_the_routine_swipes_to_an_off_screen_chest_claims_it_and_a_new_run_swipes_again(tmp_path, monkeypatch):
+    """Sol r1 S5: the row sits at its right end; one swipe brings chest 5 in, it is claimed, the run returns. The
+    glow is drawn at the left-end positions, where chest 5's box sits after the swipe."""
+    ctrl, state, taps, _logs, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[_ROW_AT_RIGHT_END, _ROW_AT_LEFT_END, _ROW_LEFT_DONE], chest_art=False
+    )
+    _draw_unlocked_chest(frame, 137 + 22, 448 - 78)
+    swipes: list[str] = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append(kw.get("reason", ""))
+        if kw.get("reason", "").startswith("battle_menu:scroll_weekly_"):
+            state["daily_page"] = 1
+        return {"x1": start[0], "y1": start[1], "x2": end[0], "y2": end[1]}
+
+    ctrl._swipe = swipe
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert swipes == ["battle_menu:scroll_weekly_1"]
+    assert reasons == ["battle_menu:home_open_daily_quests", "battle_menu:claim_weekly_5", "battle_menu:return_daily_quests"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+
+    # A second run starts from a fresh cursor: the row is back at its right end and it swipes again
+    state["daily_page"] = 0
+    ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+    assert swipes == ["battle_menu:scroll_weekly_1", "battle_menu:scroll_weekly_1"]
