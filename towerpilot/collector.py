@@ -127,6 +127,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._run_start_coins_at: float | None = None
         self._low_coins_streak: int = 0
         self._high_coins_streak: int = 0
+        self._coins_rebased_low: bool = False
         self._pending_coin_val: float | None = None
         self.current_coins: float | None = None
         self.current_coins_raw: str | None = None

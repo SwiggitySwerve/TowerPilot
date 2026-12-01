@@ -402,27 +402,36 @@ def orbit_tap_points(
 
 _PANEL_AMOUNT_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+[A-Za-z]?|[KMBTQSOND])(?![A-Za-z\d.])", re.IGNORECASE)
 _DECIMAL_AMOUNT_RE = re.compile(r"\d+\.\d+[A-Za-z]?", re.IGNORECASE)
-_WAVE_LABEL_RE = re.compile(r"\bWAVE\s*[:#-]?\s*(\d{1,6})_*(?=\s|$)(?:\s+(\d\S*))?", re.IGNORECASE)
+_WAVE_LABEL_RE = re.compile(r"\bWAVE\s*[:#-]?\s*(\d{1,6})_*(?=\s|$)(?:\s+([\d.]\S*))?", re.IGNORECASE)
+
+
+def _parse_labelled_wave(raw: str, *, allow_amount: bool) -> int | None:
+    """The whole integer token right after WAVE (progress underscores allowed), or None.
+
+    A numeric token after it ('Wave 5 758', 'Wave 5 758T', 'Wave 64 .34T') is a split or garbled wave and fails
+    closed. With `allow_amount`, a well-formed decimal panel amount after it ('Wave 7951 31.47S') is tolerated; the
+    fail-closed surrender guard never allows it, since 'Wave 5 758.31T' could be a split 5758.
+    """
+    m_wave = _WAVE_LABEL_RE.search(raw)
+    if not m_wave:
+        return None
+    nxt = m_wave.group(2)
+    if nxt is None or (allow_amount and _DECIMAL_AMOUNT_RE.fullmatch(nxt)):
+        return int(m_wave.group(1))
+    return None
 
 
 def _parse_wave_from_text(text: str, *, strict: bool = False) -> int | None:
     """Extract wave integer from OCR text, tolerating progress-bar underscores like '5750___'.
 
-    When `strict=True`, requires an explicit `WAVE <n>` label and rejects split digits
-    (e.g. 'Wave 5 758') or bare numbers so fail-closed safety guards never misread noise.
+    When `strict=True`, requires an explicit `WAVE <n>` label with no number after it and rejects bare numbers,
+    so fail-closed safety guards never misread noise.
     """
     if not text:
         return None
     raw = text.replace(",", "")
-    # The labelled wave is matched on the raw text: a whole integer token right after WAVE (progress underscores
-    # allowed). A number after it is tolerated only when it is a decimal panel amount ('31.47S'); anything else
-    # ('Wave 5 758', 'Wave 5 758T', 'Wave 5.758') is a split or garbled wave and fails closed.
-    m_wave = _WAVE_LABEL_RE.search(raw)
-    if m_wave:
-        nxt = m_wave.group(2)
-        if nxt is None or _DECIMAL_AMOUNT_RE.fullmatch(nxt):
-            return int(m_wave.group(1))
-        return None
+    if _WAVE_LABEL_RE.search(raw):
+        return _parse_labelled_wave(raw, allow_amount=not strict)
     if strict:
         return None
     # Drop the attack / regen amounts printed beside the wave ('64.34T', '31.47S'): never a wave number
@@ -470,7 +479,7 @@ def read_wave_reading(
     except Exception:
         return None, False
     for text in texts:
-        val = _parse_wave_from_text(text, strict=True)
+        val = _parse_labelled_wave((text or "").replace(",", ""), allow_amount=not strict)
         if val is not None:
             return val, True
     if strict:
