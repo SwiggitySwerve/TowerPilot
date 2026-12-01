@@ -1062,15 +1062,27 @@ _LIVE_END_ROUND_LINES = [
 ]
 
 
-@pytest.mark.parametrize("row_peak,label", [(45, "YES"), (255, None)])
-def test_an_amount_right_of_the_wave_panel_is_hud_only_while_that_row_is_dimmed(row_peak, label):
-    # Live END ROUND dialog: the HUD's HP amount shows through below the Yes / No row, dimmed by the modal. The same
-    # text bright in that spot is foreground dialog text and keeps the nothing-below veto.
+@pytest.mark.parametrize(
+    "bright_at,extra,label",
+    [
+        (None, [], "YES"),
+        # every line starting in the dimmed area is HUD behind the modal, however many OCR reads
+        (None, [(892, 756, "2.14K")], "YES"),
+        # bright pixels anywhere from the HUD row down mean foreground content there: the nothing-below veto holds
+        (40, [], None),
+        (150, [], None),  # below the HUD row itself, where a line starting inside it may reach
+    ],
+)
+def test_lines_below_the_hud_top_are_exempt_only_while_that_area_is_dimmed(bright_at, extra, label):
+    # Live END ROUND dialog: the HUD's HP amount shows through below the Yes / No row, dimmed by the modal (peak ~45)
     frame = _confirm_dialog_frame()
+    dx, dy, dw, dh = detectors.REF_CONFIRM_DIALOG
     wx, wy, ww, wh = detectors.REF_WAVE_PANEL
-    frame[wy : wy + wh, wx + ww :] = 20
-    frame[wy + 40 : wy + 70, wx + ww + 40 : wx + ww + 140] = row_peak
-    hit = detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [_LIVE_END_ROUND_LINES])
+    frame[wy : dy + dh, dx : dx + dw] = 20
+    frame[wy + 60 : wy + 90, wx + ww + 40 : wx + ww + 140] = 45
+    if bright_at is not None:
+        frame[wy + bright_at : wy + bright_at + 8, wx + ww + 40 : wx + ww + 140] = 255
+    hit = detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [_LIVE_END_ROUND_LINES + extra])
     assert (hit.label if hit else None) == label
 
 
