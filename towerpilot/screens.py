@@ -313,6 +313,95 @@ def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
+# "All Coins Bonuses", an Ultimate Weapon card opens that weapon's info. They carry no price, reward or button,
+# and one tap on empty battlefield above the dialog closes either (live, 2026-11-30). Never their X: the open
+# side menu's EXIT BATTLE sits right behind the coin popup's X.
+BATTLE_INFO_POPUPS = ("coin_bonuses", "uw_info")
+REF_INFO_POPUP_FIELD = (220, 380, 160, 120)  # empty battlefield above every known dialog, below the HUD counters
+REF_BATTLE_TOP_HUD = (0, 0, 420, 260)  # cash / coins / gems counters, readable through the dim ("$ 125.51B")
+_INFO_POPUP_MIN_TITLE_Y = 560  # a dialog title this low leaves the battlefield spot uncovered
+_INFO_POPUP_CENTRE_TOL = 120  # a dialog's title and section header are centred on the screen
+_COIN_BONUSES_TITLE = "ALL COINS BONUSES"
+_COIN_BONUSES_INFO_ROWS = frozenset({"DISSONANT COIN BONUS"})  # info rows the denylist would otherwise flag
+# Row labels of All Coins Bonuses (live); at least three must sit under its title in the left column
+_COIN_BONUSES_ROWS = frozenset({
+    "DISABLE ADS", "STARTER PACK", "EPIC PACK", "ACTIVE CARDS", "MODULES", "DIFFICULTY TIER", "THEMES BONUS",
+    "RELICS BONUS", "ENHANCEMENT BONUS", "DISSONANT COIN BONUS", "TOTAL BONUS",
+})
+_COIN_BONUSES_MIN_ROWS = 3
+# The open side menu shows through on the right; only its own captions there count as background
+_SIDE_MENU_CAPTIONS = frozenset({"EXIT BATTLE", "END ROUND", "TLE", "TTLE", "ATTLE"})
+# Words of another screen or modal: any of them outside the HUD and the side menu means this is not an info popup
+_COMPETING_SCREEN_RE = re.compile(
+    r"\b(GAME\s+STATS|TOURNAMENT|DAILY\s+MISSIONS|WEEKLY\s+CHALLENGE|GUILD|RETURN\s+TO\s+GAME|HIGHEST\s+WAVE)\b",
+    re.IGNORECASE,
+)
+# ...and a button of another modal or screen, read as a line of its own
+_COMPETING_BUTTONS = frozenset({"HOME", "BATTLE", "RETRY", "RESUME", "CANCEL", "CONFIRM", "OK", "YES", "NO", "CLOSE"})
+_UW_TITLES = frozenset({
+    "DEATH WAVE", "GOLDEN TOWER", "BLACK HOLE", "CHAIN LIGHTNING", "SMART MISSILES",
+    "INNER LAND MINES", "POISON SWAMP", "CHRONO FIELD", "SPOTLIGHT",
+})
+
+
+def identify_battle_info_popup(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> Screen:
+    """A known info popup over the battle with its one close target, from full-frame OCR lines `(y_top, x_left,
+    text)`; anything else is "unknown".
+
+    Positive evidence: a centred title (All Coins Bonuses with at least three of its row labels under it in the
+    left column, or one Ultimate Weapon name above a centred "Enhancements"). Fails closed on spend, surrender or
+    promo text, or another screen's words, anywhere but the HUD counters and the side menu's own captions, and on
+    any text in the battlefield spot. `facts["title_box"]` is where the title was read, for a recheck before the tap.
+    """
+    if len(frame_shape) < 2:
+        return Screen("unknown", {}, {})
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    hx, hy, hw, hh = detectors.scale_rect(REF_BATTLE_TOP_HUD, frame_shape)
+    mx, my, mw, mh = detectors.scale_rect(detectors.REF_SIDE_MENU_COLUMN, frame_shape)
+    norm = [(int(y), int(x), " ".join(str(t).split())) for y, x, t in lines if str(t).strip()]
+    body = []
+    for y, x, t in norm:
+        up = t.upper()
+        if up in _SIDE_MENU_CAPTIONS:
+            if mx <= x < mx + mw and my <= y < my + mh:
+                continue  # the open side menu's caption behind the dialog
+            return Screen("unknown", {}, {})  # an exit caption (or a piece of one) anywhere else, the HUD included
+        if hx <= x < hx + hw and hy <= y < hy + hh:
+            continue  # HUD counters through the dim
+        if up not in _COIN_BONUSES_INFO_ROWS and (is_forbidden_label(t) or _has_promo_text(t)):
+            return Screen("unknown", {}, {})
+        if _COMPETING_SCREEN_RE.search(t) or up in _COMPETING_BUTTONS:
+            return Screen("unknown", {}, {})
+        body.append((y, x, t))
+    field_rect = detectors.scale_rect(REF_INFO_POPUP_FIELD, frame_shape)
+    if text_in_rect(norm, field_rect, frame_shape):
+        return Screen("unknown", {}, {})
+    min_title_y = int(round(_INFO_POPUP_MIN_TITLE_Y * sy))
+    centre_x, tol = frame_shape[1] / 2.0, _INFO_POPUP_CENTRE_TOL * sx
+
+    def centred(line: tuple[int, int, str]) -> bool:
+        bx, _by, bw, _bh = ocr_label_box(line[0], line[1], line[2], frame_shape)
+        return abs(bx + bw / 2.0 - centre_x) <= tol
+
+    coin = [ln for ln in body if ln[2].upper() == _COIN_BONUSES_TITLE]
+    enh = [ln for ln in body if ln[2].upper() == "ENHANCEMENTS"]
+    uw = [ln for ln in body if ln[2].upper() in _UW_TITLES and enh and min_title_y <= ln[0] < enh[0][0]]
+    if len(coin) == 1 and not enh and coin[0][0] >= min_title_y and centred(coin[0]):
+        title_line = coin[0]
+        rows = {t.upper() for y, x, t in body if y > title_line[0] and x < frame_shape[1] / 2.0}
+        if len(rows & _COIN_BONUSES_ROWS) < _COIN_BONUSES_MIN_ROWS:
+            return Screen("unknown", {}, {})
+        name = "coin_bonuses"
+    elif len(enh) == 1 and not coin and len(uw) == 1 and centred(uw[0]) and centred(enh[0]):
+        title_line, name = uw[0], "uw_info"
+    else:
+        return Screen("unknown", {}, {})
+    title_box = ocr_label_box(title_line[0], title_line[1], title_line[2], frame_shape)
+    target = Target("battlefield", field_rect, "battlefield", ("battle",))
+    return Screen(name, {"title": title_line[2], "title_box": title_box}, {"close": target})
+
+
 def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tuple[int, ...]) -> bool:
     fh, fw = int(frame_shape[0]), int(frame_shape[1])
     sx, sy = fw / REF_W, fh / REF_H
@@ -373,6 +462,9 @@ def validate_target(
         return False
     if screen_name in RAIL_OVERLAY_HEADERS:
         return _validate_rail_overlay_target(screen_name, target, frame_shape)
+    if screen_name in BATTLE_INFO_POPUPS:
+        # The one close target: exactly the empty-battlefield spot above the dialog
+        return target.name == "battlefield" and target.rect == detectors.scale_rect(REF_INFO_POPUP_FIELD, frame_shape)
     if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
 

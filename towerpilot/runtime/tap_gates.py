@@ -122,7 +122,7 @@ class TapGatesMixin:
         if self._stop_event.is_set():
             return None
         try:
-            return self._tapper.tap(
+            res = self._tapper.tap(
                 self._cfg["adb"]["serial"],
                 pt[0],
                 pt[1],
@@ -134,7 +134,10 @@ class TapGatesMixin:
             )
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            self._log_unconfirmed_send(exc, reason, "battle", pt)
             return None
+        self._log_tap_sent(res, reason, "battle")
+        return res
 
     def _dispatch_menu_tap(
         self,
@@ -158,7 +161,7 @@ class TapGatesMixin:
         if jitter_px is not None:
             tap_cfg["safety"]["jitter_px"] = max(0, min(int(tap_cfg["safety"]["jitter_px"]), int(jitter_px)))
         try:
-            return self._tapper.tap(
+            res = self._tapper.tap(
                 self._cfg["adb"]["serial"],
                 pt[0],
                 pt[1],
@@ -170,9 +173,12 @@ class TapGatesMixin:
             )
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            self._log_unconfirmed_send(exc, reason, "menu", pt)
             if raise_if_sent and exc.__cause__ is not None:
                 raise
             return None
+        self._log_tap_sent(res, reason, "menu")
+        return res
 
     def _dispatch_menu_swipe(
         self,
@@ -188,7 +194,7 @@ class TapGatesMixin:
         if self._stop_event.is_set():
             return None
         try:
-            return self._tapper.swipe(
+            res = self._tapper.swipe(
                 self._cfg["adb"]["serial"],
                 start[0],
                 start[1],
@@ -210,4 +216,35 @@ class TapGatesMixin:
                 start=list(start),
                 end=list(end),
             )
+            self._log_unconfirmed_send(exc, reason, "menu", start, end=end)
             return None
+        self._log_tap_sent(res, reason, "menu", kind="swipe")
+        return res
+
+    def _log_unconfirmed_send(
+        self, exc: TapRefused, reason: str, gate: str, pt: tuple[int, int], *, end: tuple[int, int] | None = None
+    ) -> None:
+        """A refusal after the input command reached the device (`exc.sent`): the input may have landed. Log it as
+        sent, unconfirmed, at the requested point (the jittered one never came back)."""
+        if exc.sent:
+            self._log_send(reason, gate, pt, end, unconfirmed=str(exc))
+
+    def _log_tap_sent(self, res: dict[str, Any] | None, reason: str, gate: str, *, kind: str = "tap") -> None:
+        """One line per tap or swipe that reached ADB: who sent it (the reason's prefix), where it actually landed
+        (after jitter), which gate. A refused, undispatched or dry-run result logs nothing."""
+        if res is None or not res.get("dispatched", True) or res.get("dry_run"):
+            return
+        if kind == "swipe":
+            self._log_send(reason, gate, (res.get("x1"), res.get("y1")), (res.get("x2"), res.get("y2")))
+        else:
+            self._log_send(reason, gate, (res.get("x"), res.get("y")))
+
+    def _log_send(self, reason: str, gate: str, start: tuple, end: tuple | None = None, *, unconfirmed: str = "") -> None:
+        """The one `tap_sent` line: `[tap|swipe][reason] (x,y)[->(x,y)] -> sent`, plus the error when unconfirmed."""
+        kind = "swipe" if end is not None else "tap"
+        where = f"({start[0]},{start[1]})" + (f"->({end[0]},{end[1]})" if end is not None else "")
+        fields: dict[str, Any] = {"start": list(start), "end": list(end)} if end is not None else {"x": start[0], "y": start[1]}
+        if unconfirmed:
+            fields["delivery"] = "unconfirmed"
+        note = f" (unconfirmed: {unconfirmed})" if unconfirmed else ""
+        self.log(f"[{kind}][{reason}] {where} -> sent{note}", event="tap_sent", kind=kind, gate=gate, reason=reason, **fields)

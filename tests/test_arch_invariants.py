@@ -208,8 +208,9 @@ EXPECTED_DISPATCHER_REFERENCES = {
     ("_collect_ad_gem", "_dispatch_tap"): 1,
     ("_collect_floating_gem", "_dispatch_tap"): 1,
     ("_collect_home_ad_gem", "_dispatch_menu_tap"): 1,
+    ("_tick_info_popup", "_dispatch_menu_tap"): 1,  # runtime/popup_escape.py: an info popup over the battle
 }
-EXPECTED_DISPATCHER_TOTALS = {"_dispatch_tap": 2, "_dispatch_menu_tap": 5, "_dispatch_menu_swipe": 2}
+EXPECTED_DISPATCHER_TOTALS = {"_dispatch_tap": 2, "_dispatch_menu_tap": 6, "_dispatch_menu_swipe": 2}
 
 
 def _dispatcher_references() -> dict[tuple[str, str], int]:

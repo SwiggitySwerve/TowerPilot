@@ -34,6 +34,10 @@ class AdbError(RuntimeError):
     """Error returned by the ADB server protocol."""
 
 
+class AdbCommandUnconfirmed(AdbError):
+    """The command's write to the local ADB server completed, then the exchange failed: the device may have run it."""
+
+
 def _send(sock: socket.socket, payload: str) -> None:
     msg = payload.encode("utf-8")
     sock.sendall(b"%04x" % len(msg) + msg)
@@ -50,7 +54,10 @@ def _recv_exact(sock: socket.socket, count: int) -> bytes:
 
 
 def _status(sock: socket.socket, what: str) -> None:
-    resp = _recv_exact(sock, 4)
+    _check_status(sock, _recv_exact(sock, 4), what)
+
+
+def _check_status(sock: socket.socket, resp: bytes, what: str) -> None:
     if resp == b"OKAY":
         return
     if resp == b"FAIL":
@@ -70,7 +77,11 @@ def _host_reply(payload: str, what: str, timeout: float = 10.0) -> str:
 
 
 def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:
-    """Run a binary-safe command on `serial` via the ADB server socket."""
+    """Run a binary-safe command on `serial` via the ADB server socket.
+
+    A failure once the command was written (no reply to it, or a failed output read) raises
+    AdbCommandUnconfirmed: the command may have run on the device.
+    """
     if not serial:
         raise ConnectionError("No ADB serial configured")
     with socket.create_connection(HOST, timeout=timeout) as sock:
@@ -78,14 +89,21 @@ def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> byt
         _send(sock, f"host:transport:{serial}")
         _status(sock, "transport")
         _send(sock, f"exec:{command}")
-        _status(sock, "exec")
+        try:
+            resp = _recv_exact(sock, 4)
+        except (OSError, AdbError) as exc:  # no reply: the command may have run (a FAIL reply below never ran)
+            raise AdbCommandUnconfirmed(f"no reply after the command was sent: {exc}") from exc
+        _check_status(sock, resp, "exec")
         _offline_since.pop((HOST, serial), None)
         chunks: list[bytes] = []
-        while True:
-            chunk = sock.recv(1 << 20)
-            if not chunk:
-                break
-            chunks.append(chunk)
+        try:
+            while True:
+                chunk = sock.recv(1 << 20)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        except OSError as exc:
+            raise AdbCommandUnconfirmed(f"reading the output failed after the command was sent: {exc}") from exc
         return b"".join(chunks)
 
 
