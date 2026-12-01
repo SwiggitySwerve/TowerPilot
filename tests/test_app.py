@@ -43,7 +43,9 @@ def test_minimal_api_contract_and_harvest_updates(tmp_path: Path):
         home = client.get("/")
         assert home.status_code == 200
         assert b"Tower Pilot" in home.data
-        assert b"/api/stream.mjpg" in home.data
+        # The stream panel renders its own <img>; the shell must not open a second MJPEG connection.
+        assert b"/api/stream.mjpg" not in home.data
+        assert b"/api/stream.mjpg" in client.get("/static/panels/stream.js").data
 
         res = client.get("/api/status")
         assert res.status_code == 200

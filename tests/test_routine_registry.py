@@ -23,19 +23,18 @@ def test_labels_match_task_labels():
     assert reg.labels() == battle_menu._TASK_LABELS
 
 
-def test_refusal_label_matches_collector_rule():
-    for spec in reg.ROUTINES:
-        assert spec.refusal_label == spec.id.replace("_", " ").title()
+def test_there_is_one_label_per_routine():
+    assert "refusal_label" not in reg.RoutineSpec.model_fields
 
 
-def test_refusal_messages_use_refusal_label():
+def test_refusal_messages_use_the_routine_label():
     c, _frames = make_collector()
     for spec in reg.ROUTINES:
         for reason in ("battle_only", "not_home"):
             template = collector_mod._ROUTINE_REFUSALS[reason]
             decision = c._routine_decision(spec.id, False, lambda: False)
             if decision["reason"] == reason:
-                assert decision["message"] == template.format(label=spec.refusal_label)
+                assert decision["message"] == template.format(label=spec.label)
 
 
 def test_home_entry_views_match_battle_menu():

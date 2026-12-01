@@ -217,6 +217,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             task: now_mono + delay for task, delay in routine_registry.first_delays().items()
         }
         self._home_auto_check_at: float = 0.0
+        self._claim_queue: list[str] = []
+        self._claim_next_try_at: float = 0.0
         self._avail_home: bool = False
         self._avail_home_frame: np.ndarray | None = None
 
@@ -416,6 +418,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             thread.join(timeout=3.0)
         with self._lock:
             self.running = False
+            self._claim_queue.clear()
             self._thread = None
             self.foreground_blocker = None
             self._last_battle_state = None
@@ -493,12 +496,14 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.fg_status = f"waiting ({off_why})" if self._cfg["floating_gems"]["enabled"] else "off"
             self.ad_pending_due_at = None
             self._step_home_ad_gem(frame, now, waiting_why=off_why)
+            self._step_claim_queue(now)
             self._step_home_auto_routines(frame, now)
             return
 
         self._settle_home_ad_gem_for_battle()
         self._step_ad_gems(frame, now)
         self._step_floating_gems(frame, now)
+        self._step_claim_queue(now)
         self._step_auto_routines(now)
 
     def _tick_setup_test(self, frame: np.ndarray, now: float) -> bool:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 import cv2
@@ -9,6 +10,7 @@ import numpy as np
 
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit
 
 
@@ -193,7 +195,23 @@ def detect_event_claim_button(
     return (bx0, by0, bx1 - bx0, by1 - by0), (x, y, w, h)
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+@dataclass
+class EventCursor:
+    """Event Missions scan position; engine.start() gives each run a fresh one."""
+
+    substate: str = "top"
+    top_swipes: int = 0
+    tab_taps: int = 0
+    last_sig: tuple[str, ...] | None = None
+    prev_medals: int | None = None
+    settle_waits: int = 0
+
+
+def new_cursor() -> EventCursor:
+    return EventCursor()
+
+
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     """Claim completed Event Missions top-down; stop at the first COMPLETED card or the list footer.
 
     One action per tick: a CLAIM tap is counted only when the medal counter rises on the
@@ -214,7 +232,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     sy = fresh.shape[0] / float(detectors.REF_H)
 
     medals = found["medals"]
-    prev_medals, rt._evt_prev_medals = rt._evt_prev_medals, medals
+    prev_medals, rt.cursor.prev_medals = rt.cursor.prev_medals, medals
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "event_mission":
         before = rt._pending_claim.get("medals_before")
         rose = before is not None and medals is not None and medals > before
@@ -237,8 +255,8 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
             ),
             None,
         )
-        if tab is not None and rt._evt_tab_taps < 1:
-            rt._evt_tab_taps += 1
+        if tab is not None and rt.cursor.tab_taps < 1:
+            rt.cursor.tab_taps += 1
             pt = (int(round(170 * sx)), int(tab + round(20 * sy)))
             tab_rect = (int(round(90 * sx)), int(tab - round(15 * sy)), int(round(160 * sx)), int(round(70 * sy)))
             if rt.entry == "home":
@@ -261,11 +279,11 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     grab_dy = int(round(12 * sy))
     drag_px = int(round(900 * sy))
 
-    if rt._evt_substate == "top":
-        if found["at_top"] or rt._evt_top_swipes >= _MAX_EVT_TOP_SWIPES:
-            rt._evt_substate = "scan"
+    if rt.cursor.substate == "top":
+        if found["at_top"] or rt.cursor.top_swipes >= _MAX_EVT_TOP_SWIPES:
+            rt.cursor.substate = "scan"
         else:
-            rt._evt_top_swipes += 1
+            rt.cursor.top_swipes += 1
             upper = [y for y, _t in found["desc"] if 400 * sy <= y <= 1400 * sy]
             y0 = (upper[0] + grab_dy) if upper else int(round(1300 * sy))
             rt._swipe(
@@ -273,7 +291,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
                 (lane, min(y0 + drag_px, int(round(2300 * sy)))),
                 fresh,
                 duration_ms=480,
-                reason=f"battle_menu:scroll_event_top_{rt._evt_top_swipes}",
+                reason=f"battle_menu:scroll_event_top_{rt.cursor.top_swipes}",
                 input_display=disp,
             )
             rt.detail = "Scrolling Event Missions to top"
@@ -283,11 +301,11 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     if found["claims"] and rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
         # Let the previous claim's count-up finish, so it cannot verify this claim
         moving = medals is not None and prev_medals is not None and medals != prev_medals
-        if moving and rt._evt_settle_waits < _EVT_SETTLE_CHECKS:
-            rt._evt_settle_waits += 1
+        if moving and rt.cursor.settle_waits < _EVT_SETTLE_CHECKS:
+            rt.cursor.settle_waits += 1
             rt._next_step_at = now + 0.6
             return True
-        rt._evt_settle_waits = 0
+        rt.cursor.settle_waits = 0
         ly, lx, text = found["claim_labels"][0]
         claim_lane = tap_rect = found["claims"][0]
         label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
@@ -327,14 +345,14 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
         or found["end_seen"]
         or rt._page >= _MAX_EVT_PAGES
         or rt._claim_attempts >= _MAX_CLAIMS_PER_RUN
-        or sig == rt._evt_last_sig  # last scroll did not move the list
+        or sig == rt.cursor.last_sig  # last scroll did not move the list
     ):
         rt.detail = f"Event Missions done ({rt._claims_done} claimed)"
         rt.phase = "return_to_game"
         rt._next_step_at = now + 0.4
         return True
 
-    rt._evt_last_sig = sig
+    rt.cursor.last_sig = sig
     lower = [y for y, _t in found["desc"] if 1500 * sy <= y <= 2300 * sy]
     y0 = (lower[-1] + grab_dy) if lower else int(round(2200 * sy))
     rt._swipe(

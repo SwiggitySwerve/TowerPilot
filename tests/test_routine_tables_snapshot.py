@@ -6,8 +6,8 @@ the code under test; a future routine edits EXPECTED and nothing else in this fi
 - battle_menu.VALID_TASKS, battle_menu._HOME_RAIL_ENTRY, battle_menu.HOME_ENTRY_TASKS, battle_menu._TASK_LABELS,
   battle_menu._TASK_ICON_RECTS (every rect value)
 - collector.ROUTINE_PATHS (full dict) and collector._ROUTINE_REFUSALS (templates)
-- the exact refusal message per task and reason (GemCollector._routine_decision; the label rule is
-  task.replace("_", " ").title())
+- the exact refusal message per task and reason (GemCollector._routine_decision; the label is the routine's own
+  label, the same one the rows show)
 - GemCollector._auto_routine_next_at offsets relative to construction
 - GemCollector._auto_schedule() order, enabled flags and interval seconds (defaults, and every interval at the minimum 5)
 - GemCollector.battle_menu_status()["next_auto_sec"] key set
@@ -63,15 +63,8 @@ EXPECTED = {
         "scan_running": "An inventory scan is already running",
         "battle_only": "{label} runs only from the battle side menu; start it during a live battle",
         "not_home": "{label} runs off-battle only from the Home screen; open Home and try again",
-    },
-    # task -> label used in refusal messages (task.replace("_", " ").title())
-    "refusal_labels": {
-        "history": "History",
-        "cards": "Cards",
-        "modules": "Modules",
-        "daily_quests": "Daily Quests",
-        "guild_rewards": "Guild Rewards",
-        "event_missions": "Event Missions",
+        "nav_owns_screen": "Cannot start {label} while Run Flow is navigating; try again in a moment",
+        "home_ad_pending": "Cannot start {label} while the Home Ad Gem is being collected; try again in a moment",
     },
     "refusal_messages": {
         "history": {
@@ -79,7 +72,7 @@ EXPECTED = {
             "setup_test_active": "Cannot run a routine while a Setup Test is active",
             "routine_active": "Another Battle Menu routine is already running",
             "scan_running": "An inventory scan is already running",
-            "battle_only": "History runs only from the battle side menu; start it during a live battle",
+            "battle_only": "Battle History runs only from the battle side menu; start it during a live battle",
         },
         "cards": {
             "harvesting_off": "Turn Gem Harvesting ON before running a routine",
@@ -192,9 +185,13 @@ def test_collector_tables_match_literals():
     assert collector_mod._ROUTINE_REFUSALS == EXPECTED["routine_refusals"]
 
 
-def test_label_rule_matches_expected_labels():
-    for task, label in EXPECTED["refusal_labels"].items():
-        assert task.replace("_", " ").title() == label
+def test_refusal_messages_use_the_one_routine_label():
+    # One label everywhere (user decision 2026-11-30): refusal messages read the same label the rows show
+    for task, by_reason in EXPECTED["refusal_messages"].items():
+        for reason in ("battle_only", "not_home"):
+            if reason in by_reason:
+                label = EXPECTED["task_labels"][task]
+                assert by_reason[reason] == EXPECTED["routine_refusals"][reason].format(label=label)
 
 
 def _decision_for(task: str, reason: str) -> dict:
@@ -249,9 +246,10 @@ def test_next_auto_sec_key_set():
 def test_status_routines_scalar_defaults():
     col, _ = make_collector()
     routines = col.status()["routines"]
-    scalars = {k: v for k, v in routines.items() if k not in ("availability", "catalog")}
+    scalars = {k: v for k, v in routines.items() if k not in ("availability", "catalog", "claim_queue", "claim_all_active")}
     assert scalars == EXPECTED["status_routines_scalars"]
     assert "availability" in routines
+    assert routines["claim_queue"] == [] and routines["claim_all_active"] is False
 
 
 def test_config_and_app_routine_keys():

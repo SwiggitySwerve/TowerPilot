@@ -29,6 +29,24 @@
       "history": 1768476600
     },
     "last_result": null,
+    "last_results": {
+      "daily_quests": {
+        "at": 1768475400,
+        "claimed": 2,
+        "entry": "battle",
+        "ok": true,
+        "summary": "Daily Quests checked (2 claimed)",
+        "trigger": "auto"
+      },
+      "history": {
+        "at": 1768476600,
+        "claimed": null,
+        "entry": "battle",
+        "ok": true,
+        "summary": "Battle History synced (1 new, 3 total runs)",
+        "trigger": "auto"
+      }
+    },
     "next_auto_sec": {
       "daily_quests": 540,
       "event_missions": null,
@@ -170,6 +188,8 @@
     "auto_claim_event": false,
     "auto_claim_guild": true,
     "auto_sync_history": true,
+    "claim_queue": [],
+    "claim_all_active": false,
     "availability": {
       "cards": {
         "available": true,

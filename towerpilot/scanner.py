@@ -18,6 +18,7 @@ import numpy as np
 
 from towerpilot import detectors, loadouts, screens
 from towerpilot.enums import ScanPhase
+from towerpilot.gates import VerifiedFrame, verified_frame
 
 VALID_SCOPES: tuple[str, ...] = ("all", "cards", "modules")
 
@@ -368,25 +369,25 @@ class InventoryScanner:
         return True
 
     def _grab_and_verify(self) -> tuple[np.ndarray, int | None] | None:
-        if self._stop_event.is_set():
+        def _after_capture(frame: np.ndarray) -> str | None:
+            if self._stop_event.is_set():
+                return "stopped"
+            if detectors.menu_toggle_visible(frame):
+                return "battle_live"
+            return None
+
+        res = verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event, _after_capture)
+        if isinstance(res, VerifiedFrame):
+            return res.frame, res.input_display
+        if res.kind == "stopped" or (res.kind == "after_capture" and res.detail == "stopped"):
             self.cancel()
-            return None
-        try:
-            fresh, input_display = self._grab_verified_frame()
-        except Exception as exc:
-            self._record_failure(f"ADB capture failed: {exc}")
-            return None
-        if self._stop_event.is_set():
-            self.cancel()
-            return None
-        if detectors.menu_toggle_visible(fresh):
+        elif res.kind == "capture_failed":
+            self._record_failure(f"ADB capture failed: {res.detail}")
+        elif res.kind == "after_capture":
             self.abort_for_battle()
-            return None
-        fg_ok, fg_why = self._check_foreground(input_display)
-        if not fg_ok:
-            self._abort(f"Foreground blocked ({fg_why})", reason=fg_why)
-            return None
-        return fresh, input_display
+        else:
+            self._abort(f"Foreground blocked ({res.detail})", reason=res.detail)
+        return None
 
     def _tap_validated_target(
         self, fresh: np.ndarray, input_display: int | None, screen: screens.Screen, target_name: str, *, reason: str, now: float

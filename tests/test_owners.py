@@ -17,6 +17,7 @@ _FACT_TO_FIELD = {'setup_active': 'setup_test_active'}
 # request -> expected-table path
 _PATH = {
     'manual_routine': 'routine_decision',
+    'manual_routine_home': 'routine_decision_home',
     'auto_routine_battle': 'step_auto_routines',
     'auto_routine_home': 'step_home_auto_routines',
     'scan': 'request_scan',
@@ -28,6 +29,16 @@ _SETUP_TEST_REASON = {
     'RuntimeError: Turn Gem Harvesting ON before running a setup test': 'harvesting_off',
     'RuntimeError: Refused: setup test never cancels a tournament run': 'tournament',
     'RuntimeError: Cannot start a setup test while a Battle Menu routine is active': 'routine_active',
+    'RuntimeError: A Setup Test is already active': 'setup_test_active',
+    'RuntimeError: Cannot start a setup test while an inventory scan is running': 'scan_running',
+    'RuntimeError: Cannot start a setup test while an inventory scan is queued': 'scan_queued',
+}
+
+# request_scan legend entries: admit outcomes are 'admit:*'; the refusals are exception messages.
+_SCAN_REASON = {
+    'RuntimeError: Turn Gem Harvesting ON before starting an inventory scan': 'harvesting_off',
+    'RuntimeError: Cannot start an inventory scan while a Setup Test is active': 'setup_test_active',
+    'RuntimeError: Cannot start an inventory scan while a Battle Menu routine is active': 'routine_active',
 }
 
 
@@ -35,7 +46,7 @@ def _expected_reason(request: str, index: int) -> str | None:
     path = _PATH[request]
     outcome = exp.LEGEND[path][exp.TABLES[path][index]]
     if request == 'scan':
-        return None if outcome.startswith('admit') else 'harvesting_off'
+        return None if outcome.startswith('admit') else _SCAN_REASON[outcome]
     if request == 'setup_test':
         return None if outcome == 'admit' else _SETUP_TEST_REASON[outcome]
     return None if outcome == 'admit' else outcome
@@ -62,9 +73,25 @@ def test_known_differences():
     assert screen_free(OwnerSnapshot(scan_queued=True, battle_live=True, **base), 'auto_routine_battle') is None
     assert screen_free(queued, 'manual_routine') is None
     assert screen_free(queued, 'auto_routine_home') == 'scan_queued'
-    busy = OwnerSnapshot(routine_active=True, setup_test_active=True, scan_running=True, **base)
-    assert screen_free(busy, 'scan') is None
-    assert screen_free(OwnerSnapshot(setup_test_active=True, scan_running=True, **base), 'setup_test') is None
+    assert screen_free(queued, 'manual_routine_home') is None
+    assert screen_free(queued, 'scan') is None
+    # a Home routine also waits for the navigator and the Home Ad Gem; a battle routine does not
+    assert screen_free(OwnerSnapshot(nav_owns_screen=True, **base), 'manual_routine') is None
+    assert screen_free(OwnerSnapshot(nav_owns_screen=True, **base), 'manual_routine_home') == 'nav_owns_screen'
+    assert screen_free(OwnerSnapshot(home_ad_pending=True, **base), 'manual_routine') is None
+    assert screen_free(OwnerSnapshot(home_ad_pending=True, **base), 'manual_routine_home') == 'home_ad_pending'
+    # the setup test still ignores the navigator, the Home ad timers and ad_pending
+    assert screen_free(OwnerSnapshot(nav_owns_screen=True, home_ad_pending=True, ad_pending=True, **base), 'setup_test') is None
+
+
+def test_one_screen_owner_at_a_time_for_scan_and_setup_test():
+    base = dict(running=True)
+    assert screen_free(OwnerSnapshot(routine_active=True, setup_test_active=True, **base), 'scan') == 'setup_test_active'
+    assert screen_free(OwnerSnapshot(routine_active=True, **base), 'scan') == 'routine_active'
+    assert screen_free(OwnerSnapshot(setup_test_active=True, scan_running=True, **base), 'setup_test') == 'setup_test_active'
+    assert screen_free(OwnerSnapshot(scan_running=True, scan_queued=True, **base), 'setup_test') == 'scan_running'
+    assert screen_free(OwnerSnapshot(scan_queued=True, **base), 'setup_test') == 'scan_queued'
+    assert screen_free(OwnerSnapshot(scan_queued=True, battle_live=True, tournament=True, **base), 'setup_test') == 'scan_queued'
 
 
 def test_every_request_has_checks():

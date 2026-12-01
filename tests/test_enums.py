@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from towerpilot import collector, nav, screens
+from towerpilot import collector, nav, owners, screens
 from towerpilot.enums import (
     NAV_STATE_CONFIRMING_BATTLE,
     NAV_STATE_IN_BATTLE,
@@ -213,8 +213,11 @@ def test_routine_refusal_equals_collector_table():
     assert '"reason": "waiting_for_home"' in src
     # every `reason = "x"` assignment in request_routine's admission is a member
     assigned = set().union(*(_assigned(tree, {"reason"}) for tree in _trees("collector")))
-    assert {"harvesting_off", "setup_test_active", "routine_active", "scan_running", "battle_only", "not_home"} <= assigned
+    assert {"battle_only", "not_home"} <= assigned
     assert assigned <= _values(RoutineRefusal)
+    # the owner refusals come straight from the admission table
+    owner_reasons = {r for req in ("manual_routine", "manual_routine_home") for _f, _v, r in owners.ADMISSION_CHECKS[req]}
+    assert owner_reasons <= _values(RoutineRefusal)
 
 
 def test_routine_path_enums_cover_collector_tables():

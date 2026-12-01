@@ -1,0 +1,45 @@
+{
+  "status": {
+    "battle_menu": {
+      "last_results": {
+        "daily_quests": {
+          "at": 1768477800,
+          "claimed": 2,
+          "entry": "battle",
+          "ok": true,
+          "summary": "Daily Quests checked (2 claimed)",
+          "trigger": "auto"
+        },
+        "event_missions": {
+          "at": 1768478250,
+          "claimed": null,
+          "entry": "battle",
+          "ok": false,
+          "summary": "overlay did not open (still on battle HUD)",
+          "trigger": "auto"
+        },
+        "guild_rewards": {
+          "at": 1768478100,
+          "claimed": 0,
+          "entry": "battle",
+          "ok": true,
+          "summary": "Guild Rewards checked (0 claimed)",
+          "trigger": "claim_all"
+        }
+      },
+      "next_auto_sec": {
+        "daily_quests": 760,
+        "event_missions": 30,
+        "guild_rewards": 1260,
+        "history": 300
+      }
+    },
+    "routines": {
+      "auto_claim_daily": true,
+      "auto_claim_event": true,
+      "auto_claim_guild": true,
+      "auto_sync_history": true,
+      "daily_interval_min": 45
+    }
+  }
+}

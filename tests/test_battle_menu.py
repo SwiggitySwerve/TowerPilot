@@ -13,6 +13,7 @@ from app import create_app
 from towerpilot import battle_menu, detectors, loadouts, run_rules
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.routines import modules as routine_modules
 
 
 def _battle_frame(*, menu_open: bool = False) -> np.ndarray:
@@ -749,6 +750,7 @@ def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_
     )
     ctrl.active = True
     ctrl.task = "modules"
+    ctrl.cursor = routine_modules.new_cursor()
     ctrl.phase = "work"
 
     now = 100.0
@@ -849,6 +851,7 @@ def test_battle_menu_modules_scrolls_inventory_to_top_when_opened_at_bottom(tmp_
     )
     ctrl.active = True
     ctrl.task = "modules"
+    ctrl.cursor = routine_modules.new_cursor()
     ctrl.phase = "work"
 
     now = 100.0
@@ -1375,14 +1378,15 @@ def test_the_glowing_reached_chest_is_claimable_once_visible():
     assert [ms for ms, _ in res["chest_claims"]] == [5]
 
 
+from towerpilot.routines import daily as daily_mod  # noqa: E402
+
+
 class _RowRoutine:
     """Just the attributes daily._scroll_chest_row reads and writes."""
 
     def __init__(self):
         self.swipes = []
-        self._chest_swipes = 0
-        self._chest_seen = set()
-        self._chest_last_visible = None
+        self.cursor = daily_mod.new_cursor()
         self._step_delay_sec = 0.5
         self._next_step_at = 0.0
         self.detail = ""
@@ -1425,7 +1429,7 @@ def test_the_row_scroll_stops_when_nothing_moves_or_the_budget_is_spent():
     assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", row, 100.0) is True
     assert daily._scroll_chest_row(rt, frame, None, "DAILY MISSIONS", row, 101.0) is False  # the swipe moved nothing: at the end
     rt2 = _RowRoutine()
-    rt2._chest_swipes = daily._MAX_CHEST_SWIPES
+    rt2.cursor.chest_swipes = daily._MAX_CHEST_SWIPES
     assert daily._scroll_chest_row(rt2, frame, None, "DAILY MISSIONS", row, 100.0) is False
     rt3 = _RowRoutine()
     assert daily._scroll_chest_row(rt3, frame, None, "DAILY MISSIONS", _found([15, 20, 25, 30, 35], completed=4), 100.0) is False  # none reached

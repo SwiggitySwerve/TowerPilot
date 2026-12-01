@@ -55,11 +55,18 @@ def test_step_once_offers_the_tick_to_owners_in_owner_order(monkeypatch):
     assert tuple(seen) == OWNER_ORDER
 
 
-def test_every_manual_routine_refusal_has_a_message():
+@pytest.mark.parametrize("request_name", ["manual_routine", "manual_routine_home"])
+def test_every_manual_routine_refusal_has_a_message_and_reaches_the_decision(monkeypatch, request_name):
     from towerpilot.runtime import routine_scheduler
 
-    for _fact, _refuses, reason in owners.ADMISSION_CHECKS["manual_routine"]:
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    for _fact, _refuses, reason in owners.ADMISSION_CHECKS[request_name]:
         assert reason in routine_scheduler._ROUTINE_REFUSALS
+        monkeypatch.setattr(owners, "screen_free", lambda snap, request, r=reason: r)
+        dec = col._routine_decision("daily_quests", True)
+        assert dec["reason"] == reason and dec["available"] is False
+        assert dec["message"] == routine_scheduler._ROUTINE_REFUSALS[reason].format(label="Daily Quests")
 
 
 def test_an_owner_refusal_without_a_named_branch_still_refuses_a_manual_routine(monkeypatch):
@@ -272,3 +279,44 @@ def test_status_keeps_the_contract_with_each_owner_active(active, monkeypatch):
     status = col.status()
     assert "owner" not in status and "owners" not in status
     StatusModel.model_validate({"version": __version__, **status})  # extra keys are forbidden by the model
+
+
+def _spy_claim_order(col, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(col, "_step_claim_queue", lambda now: calls.append("claim"))
+    monkeypatch.setattr(col, "_step_auto_routines", lambda now: calls.append("auto_battle"))
+    monkeypatch.setattr(col, "_step_home_auto_routines", lambda frame, now: calls.append("auto_home"))
+    return calls
+
+
+def test_claim_queue_runs_before_the_battle_auto_routines(monkeypatch):
+    record_adb_taps(monkeypatch)
+    col, _ = make_collector(frame=battle_frame())
+    col.running = True
+    calls = _spy_claim_order(col, monkeypatch)
+    col.step_once()
+    assert calls == ["claim", "auto_battle"]
+
+
+def test_claim_queue_runs_before_the_home_auto_routines(monkeypatch):
+    record_adb_taps(monkeypatch)
+    monkeypatch.setattr(screens, "identify", lambda frame: screens.Screen(name="home"))
+    col, _ = make_collector(frame=blank_frame())
+    col.running = True
+    calls = _spy_claim_order(col, monkeypatch)
+    monkeypatch.setattr(col, "_step_home_ad_gem", lambda *a, **k: None)
+    monkeypatch.setattr(col, "_tick_navigator", lambda frame, now: False)
+    col.step_once()
+    assert calls == ["claim", "auto_home"]
+
+
+@pytest.mark.parametrize("owner", ["setup_test", "routine"])
+def test_claim_queue_never_runs_in_a_tick_an_owner_consumed(owner, monkeypatch):
+    record_adb_taps(monkeypatch)
+    col, _ = make_collector(frame=battle_frame())
+    col.running = True
+    calls = _spy_claim_order(col, monkeypatch)
+    _spy_steps(col, monkeypatch, consumes=owner)
+    _OWNERS[owner][0](col)
+    col.step_once()
+    assert calls == []

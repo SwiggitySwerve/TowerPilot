@@ -67,6 +67,13 @@ WORKERS = {
     "guild_rewards": guild.step_work,
     "event_missions": event.step_work,
 }
+# Per-routine scan cursor factories: start() gives the task a fresh cursor (None for stateless workers)
+WORKER_CURSORS = {
+    "modules": modules.new_cursor,
+    "event_missions": event.new_cursor,
+    "daily_quests": daily.new_cursor,
+}
+
 if set(WORKERS) != set(VALID_TASKS):
     raise RuntimeError(
         "routine registry and engine WORKERS disagree: "
@@ -136,38 +143,9 @@ class BattleMenuRoutine:
         self._waiting_dismiss: bool = False
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
-        self._reset_module_cursor()
-        self._reset_event_cursor()
-        self._reset_chest_cursor()
-
-    def _reset_chest_cursor(self) -> None:
-        self._chest_swipes: int = 0
-        self._chest_seen: set[int] = set()
-        self._chest_last_visible: set[int] | None = None
-
-    def _reset_event_cursor(self) -> None:
-        self._evt_substate: str = "top"
-        self._evt_top_swipes: int = 0
-        self._evt_tab_taps: int = 0
-        self._evt_last_sig: tuple[str, ...] | None = None
-        self._evt_prev_medals: int | None = None
-        self._evt_settle_waits: int = 0
-
-    def _reset_module_cursor(self) -> None:
-        self._mod_substate: str = "init"
-        self._mod_preset: str | None = None
-        self._mod_slots: dict[str, dict[str, Any]] = {}
-        self._mod_slot_idx: int = 0
-        self._mod_current_slot: str | None = None
-        self._mod_current_base: dict[str, Any] = {}
-        self._mod_inv_page: int = 0
-        self._mod_inv_top_swipes: int = 0
-        self._mod_inv_queue: list[dict[str, Any]] = []
-        self._mod_inv_taps: int = 0
-        self._mod_inv_has_lower: bool = False
-        self._mod_inv_prev_roi: np.ndarray | None = None
-        self._mod_seen_sigs: list[tuple[str, np.ndarray]] = []
-        self._mod_current_tile: dict[str, Any] | None = None
+        self.cursor: Any = None
+        self.last_results: dict[str, dict[str, Any]] = {}
+        self._trigger: str = "manual"
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -180,6 +158,15 @@ class BattleMenuRoutine:
                 "last_result": copy.deepcopy(self.last_result),
                 "last_completed_at": dict(self.last_completed_at),
             }
+
+    @property
+    def trigger(self) -> str:
+        """What started the current (or last) routine: manual, auto or claim_all."""
+        return self._trigger
+
+    def last_results_snapshot(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            return copy.deepcopy(self.last_results)
 
     def start(self, task: str, *, battle_live: bool, trigger: str = "manual", entry: str = RoutineEntry.BATTLE) -> dict[str, Any]:
         """`entry="battle"`: open via the live battle side menu. `entry="home"`: open via the Home rail."""
@@ -218,9 +205,9 @@ class BattleMenuRoutine:
             self._waiting_dismiss = False
             self._cancelling = False
             self._abort_reason_after_return = None
-            self._reset_module_cursor()
-            self._reset_event_cursor()
-            self._reset_chest_cursor()
+            cursor_factory = WORKER_CURSORS.get(task)
+            self.cursor = cursor_factory() if cursor_factory else None
+            self._trigger = trigger
             where = ", from Home" if entry == RoutineEntry.HOME else ""
             self._log(
                 f"Battle Menu routine started: {_TASK_LABELS[task]} ({trigger}{where})",
@@ -251,7 +238,7 @@ class BattleMenuRoutine:
                 if not (
                     self.task == "modules"
                     and self.phase == RoutinePhase.WORK
-                    and self._mod_substate in ("read_slot_detail", "verify_slot_closed", "read_inv_detail", "verify_inv_closed")
+                    and self.cursor.substate in ("read_slot_detail", "verify_slot_closed", "read_inv_detail", "verify_inv_closed")
                 ):
                     self.phase = RoutinePhase.RETURN_TO_GAME
                 self.detail = "Cancelling — returning cleanly to battle"
@@ -316,6 +303,15 @@ class BattleMenuRoutine:
         self._cancelling = False
         self._abort_reason_after_return = None
         self._pending_claim = None
+        if task is not None:
+            self.last_results[task] = {
+                "at": round(time.time(), 3),
+                "ok": False,
+                "summary": reason,
+                "trigger": self._trigger,
+                "entry": str(self.entry),
+                "claimed": None,
+            }
         self._log(f"Battle Menu routine aborted ({task}): {reason}", event="battle_menu_aborted", task=task, reason=reason)
         if callable(self._notify):
             try:
@@ -352,6 +348,14 @@ class BattleMenuRoutine:
         self.error = None
         self.last_result = {"task": task, "summary": summary, **result}
         self.last_completed_at[task] = round(time.time(), 3)
+        self.last_results[task] = {
+            "at": self.last_completed_at[task],
+            "ok": True,
+            "summary": summary,
+            "trigger": self._trigger,
+            "entry": str(self.entry),
+            "claimed": result.get("claimed"),
+        }
         self._log(
             f"Battle Menu routine complete: {summary}",
             event="battle_menu_completed",

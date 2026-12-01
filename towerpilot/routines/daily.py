@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 import cv2
@@ -9,6 +10,7 @@ import numpy as np
 
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.event import detect_event_claim_button
 from towerpilot.routines.vision import (
     _estimate_token_center_x,
@@ -36,6 +38,19 @@ _CHEST_MILESTONES = (5, 10, 15, 20, 25, 30, 35)
 _MAX_CHEST_SWIPES = 3  # the row holds five chests of seven: one swipe reaches either end
 _REF_CHEST_SWIPE_Y = 465  # the milestone-number band: part of the scrolling row, not a chest button
 _REF_CHEST_SWIPE_X = (200, 850)
+
+
+@dataclass
+class DailyCursor:
+    """Weekly Challenge row scroll state; engine.start() gives each run a fresh one."""
+
+    chest_swipes: int = 0
+    chest_seen: set[int] = field(default_factory=set)
+    chest_last_visible: set[int] | None = None
+
+
+def new_cursor() -> DailyCursor:
+    return DailyCursor()
 
 
 def _unlocked_glow_ratio(crop: np.ndarray) -> float:
@@ -161,7 +176,7 @@ def detect_daily_missions_claimables(
     }
 
 
-def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
+def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     if rt._waiting_dismiss and rt.entry == "home":
         # From Home there is no fixed-point dismiss: wait until Daily Missions is identified again
         if screens.identify_rail_overlay(rt._read_header(fresh), rt._read_return_bar(fresh)) != "daily":
@@ -234,7 +249,7 @@ def step_work(rt: Any, fresh: np.ndarray, disp: int | None, now: float) -> bool:
             if res is not None:
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
-                rt._chest_seen.add(ms)  # found: no swipe goes looking for it again this run
+                rt.cursor.chest_seen.add(ms)  # found: no swipe goes looking for it again this run
                 rt._waiting_dismiss = True
                 rt._failures = 0
                 rt.detail = f"Claiming weekly chest ({ms})"
@@ -254,7 +269,7 @@ def _chest_guard_rect(rect: tuple[int, int, int, int], frame_shape: tuple[int, .
     return (x, y, w, max(h, _chest_band(frame_shape[0] / float(detectors.REF_H))[0] - y))
 
 
-def _scroll_chest_row(rt: Any, fresh: np.ndarray, disp: int | None, hdr: str, found: dict[str, Any], now: float) -> bool:
+def _scroll_chest_row(rt: WorkerContext, fresh: np.ndarray, disp: int | None, hdr: str, found: dict[str, Any], now: float) -> bool:
     """Swipe the Weekly Challenge row toward a reached milestone this run has not seen yet; True when it swiped.
 
     The row shows five of its seven chests and keeps its scroll position between visits, so a reached chest can
@@ -264,22 +279,22 @@ def _scroll_chest_row(rt: Any, fresh: np.ndarray, disp: int | None, hdr: str, fo
     """
     visible = set(found.get("visible_milestones") or [])
     completed = found.get("completed") or 0
-    rt._chest_seen |= visible
-    missing = [m for m in _CHEST_MILESTONES if m <= completed and m not in rt._chest_seen]
-    if not missing or not visible or rt._chest_swipes >= _MAX_CHEST_SWIPES:
+    rt.cursor.chest_seen |= visible
+    missing = [m for m in _CHEST_MILESTONES if m <= completed and m not in rt.cursor.chest_seen]
+    if not missing or not visible or rt.cursor.chest_swipes >= _MAX_CHEST_SWIPES:
         return False
     if not re.search(r"\bDAILY\s+MISSIONS\b", hdr or ""):
         return False
-    if rt._chest_swipes and rt._chest_last_visible == visible:
+    if rt.cursor.chest_swipes and rt.cursor.chest_last_visible == visible:
         return False
-    rt._chest_last_visible = visible
+    rt.cursor.chest_last_visible = visible
     sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
     y = int(round(_REF_CHEST_SWIPE_Y * sy))
     left, right = (int(round(v * sx)) for v in _REF_CHEST_SWIPE_X)
     # A finger moving right brings the low milestones in from the left, and the reverse
     start, end = ((left, y), (right, y)) if min(missing) < min(visible) else ((right, y), (left, y))
-    rt._chest_swipes += 1
-    rt._swipe(start, end, fresh, duration_ms=700, reason=f"battle_menu:scroll_weekly_{rt._chest_swipes}", input_display=disp)
+    rt.cursor.chest_swipes += 1
+    rt._swipe(start, end, fresh, duration_ms=700, reason=f"battle_menu:scroll_weekly_{rt.cursor.chest_swipes}", input_display=disp)
     rt.detail = f"Scrolling Weekly Challenge toward chest {min(missing)}"
     rt._next_step_at = now + rt._step_delay_sec
     return True
@@ -296,7 +311,7 @@ def _home_daily_claim_labels(fresh: np.ndarray, lines: list[tuple[int, int, str]
 
 
 def _tap_home_daily_claim(
-    rt: Any,
+    rt: WorkerContext,
     fresh: np.ndarray,
     disp: int | None,
     lines: list[tuple[int, int, str]],

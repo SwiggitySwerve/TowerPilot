@@ -572,6 +572,12 @@ def detect_exit_battle_button(
     return None
 
 
+_CONFIRM_DECLINE_LABELS = ("NO", "CANCEL", "GO HOME")
+_CONFIRM_ROW_TOL_PX = 40  # reference px: a button row's labels share a baseline within this
+# Tier / Wave text only; the wave number may trail progress-bar underscores ("WAVE 3___", read_wave_ocr's form)
+_HUD_TIER_WAVE_RE = re.compile(r"(?:TIER\s*\d+|WAVE\s*[\d,]+_*)(?:\s+(?:TIER\s*\d+|WAVE\s*[\d,]+_*))*")
+
+
 def detect_surrender_confirm(
     frame: np.ndarray,
     *,
@@ -599,22 +605,38 @@ def detect_surrender_confirm(
         return None
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
-    surrender_line: tuple[int, int, str] | None = None
-    yes_line: tuple[int, int, str] | None = None
-    for ly, lx, text in lines:
-        up = " ".join(text.upper().split())
-        if re.search(r"\bSURRENDER\b", up) and "GO HOME" not in up and "CANCEL" not in up:
-            # Prefer the lower button row (y > 250 inside dialog) over dialog title
-            if surrender_line is None or ly > surrender_line[0]:
-                surrender_line = (ly, lx, up)
-        elif re.fullmatch(r"YES", up):
-            if yes_line is None or ly > yes_line[0]:
-                yes_line = (ly, lx, up)
+    # A confirm button counts only on the dialog's action row: a bare SURRENDER / YES label whose decline partner
+    # (NO, CANCEL or GO HOME) shares its row on the other half of the dialog, with dialog text above the row, nothing
+    # read below it (the action row closes the dialog) and nothing but button labels inside the row band. Exactly one
+    # confirm label may sit on such a row; none or several (an ambiguous read) means no button, so the Setup Test
+    # fails closed. The battle wave HUD shows through inside the crop: a line that starts inside the wave panel and
+    # reads only as Tier / Wave text is exempt from the nothing-below rule and never counts as dialog text above.
+    row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
+    half = bw / 2
+    wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
+    hx, hy = wx - bx, wy - by  # the wave panel in crop coordinates
+    labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
 
-    chosen = surrender_line or yes_line
-    if chosen is None:
+    def _wave_hud(oy: int, ox: int, up: str) -> bool:
+        return hx <= ox < hx + ww and hy <= oy < hy + wh and _HUD_TIER_WAVE_RE.fullmatch(up) is not None
+    declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
+    candidates = [
+        (ly, lx, up)
+        for ly, lx, up in labelled
+        if up in ("SURRENDER", "YES")
+        and any(abs(dy - ly) <= row_tol and (dx < half) != (lx < half) for dy, dx in declines)
+        and any(oy < ly - row_tol and not _wave_hud(oy, ox, up) for oy, ox, up in labelled)
+    ]
+    if len(candidates) != 1:
         return None
-    ly, lx, label = chosen
+    ly, lx, label = candidates[0]
+    if any(oy > ly + row_tol and not _wave_hud(oy, ox, up) for oy, ox, up in labelled):
+        return None
+    row = [up for oy, _, up in labelled if abs(oy - ly) <= row_tol]
+    if sum(1 for up in row if up in ("SURRENDER", "YES")) != 1 or any(
+        up not in ("SURRENDER", "YES") + _CONFIRM_DECLINE_LABELS for up in row
+    ):
+        return None
     rw = int(round(260 * sx))
     rh = int(round(90 * sy))
     cx = bx + lx + int(round(70 * sx))
