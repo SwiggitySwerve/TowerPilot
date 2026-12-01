@@ -78,18 +78,18 @@ class PopupEscapeMixin:
         if target is None or not screens.validate_target(popup.name, target, fresh.shape):
             return False
         title = popup.facts["title"]
-        if self._popup_taps >= _POPUP_MAX_TAPS:
-            self._popup_notified = True
-            self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
-            self._notify(f"A '{title}' popup over the battle did not close after {self._popup_taps} taps; harvesting waits")
-            return False
-        # OCR takes seconds: re-verify on a second fresh frame right before the tap
+        # OCR takes seconds: everything it decided is re-verified on a second fresh frame, the one acted on
         again = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
         if isinstance(again, gates.FrameRefusal) or again.frame.shape != fresh.shape:
             return False
         if detectors.side_menu_state(again.frame) in ("closed", "open"):
             return False
-        if not _same_region(fresh, again.frame, popup.facts["title_box"]):
+        if not (_same_region(fresh, again.frame, popup.facts["title_box"]) and _same_region(fresh, again.frame, target.rect)):
+            return False  # the popup or the battlefield spot changed since the read
+        if self._popup_taps >= _POPUP_MAX_TAPS:
+            self._popup_notified = True
+            self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
+            self._notify(f"A '{title}' popup over the battle did not close after {self._popup_taps} taps; harvesting waits")
             return False
         self._popup_taps += 1  # every attempt counts, even one whose ADB send fails after it may have landed
         pt = detectors.sample_interior_point(target.rect, inset_px=_MENU_TAP_INSET_PX, rng=self._rng)

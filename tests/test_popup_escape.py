@@ -322,3 +322,61 @@ def test_swipes_log_the_endpoints_actually_sent_and_dry_runs_log_nothing(col):
     col._tapper = _SwipeSpy(dry_run=True)
     col._dispatch_menu_swipe((900, 420), (250, 420), battle_frame(), reason="x")
     assert not any(k.get("event") == "tap_sent" for _m, k in col._events)
+
+
+
+def test_a_change_in_the_battlefield_spot_during_ocr_gets_no_tap(col, monkeypatch):
+    _obscure(col)
+    changed = blank_frame()
+    x, y, w, h = FIELD
+    changed[y + 20 : y + h - 20, x + 20 : x + w - 20] = 255  # a BUY button slid into the spot
+
+    def ocr_then_change(crops, **kw):
+        col._frames_obj.set_frame(changed)
+        return [list(COIN_LINES)]
+
+    monkeypatch.setattr(ocr, "read_lines", ocr_then_change)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+
+
+@pytest.mark.parametrize("fragment", ["TLE", "TTLE", "ATTLE", "EXIT BATTLE", "END ROUND"])
+def test_exit_caption_pieces_refuse_outside_the_side_menu_column(fragment):
+    assert screens.identify_battle_info_popup(COIN_LINES + [(1300, 300, fragment)], SHAPE).name == "unknown"
+    assert screens.identify_battle_info_popup(UW_LINES + [(1300, 300, fragment)], SHAPE).name == "unknown"
+
+
+def test_no_stuck_notice_when_the_popup_closed_during_the_last_read(col, monkeypatch):
+    _obscure(col)
+    col._popup_taps = popup_escape._POPUP_MAX_TAPS
+
+    def ocr_then_close(crops, **kw):
+        col._frames_obj.set_frame(battle_frame())  # the HUD came back while OCR ran
+        return [list(COIN_LINES)]
+
+    monkeypatch.setattr(ocr, "read_lines", ocr_then_close)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._notes == [] and col._popup_notified is False
+
+
+def test_a_send_whose_reply_failed_is_logged_as_sent_unconfirmed(col, monkeypatch):
+    from towerpilot.input import TapRefused
+
+    def sent_then_failed(*a, **kw):
+        try:
+            raise TimeoutError("adb reply timed out")
+        except TimeoutError as exc:
+            raise TapRefused("ADB tap failed: adb reply timed out") from exc
+
+    def refused_before_send(*a, **kw):
+        raise TapRefused("rate limit")
+
+    monkeypatch.setattr(col._tapper, "tap", sent_then_failed)
+    col._dispatch_menu_tap((540, 1200), battle_frame(), reason="nav:home")
+    sent = [kw for _m, kw in col._events if kw.get("event") == "tap_sent"]
+    assert len(sent) == 1 and sent[0]["delivery"] == "unconfirmed" and (sent[0]["x"], sent[0]["y"]) == (540, 1200)
+    assert any(kw.get("event") == "tap_refused" for _m, kw in col._events)
+    col._events.clear()
+    monkeypatch.setattr(col._tapper, "tap", refused_before_send)
+    col._dispatch_tap((540, 1200), battle_frame(), "ad_gem:ocr", display_resolved=True)
+    assert not any(kw.get("event") == "tap_sent" for _m, kw in col._events)

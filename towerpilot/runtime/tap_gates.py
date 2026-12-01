@@ -134,6 +134,7 @@ class TapGatesMixin:
             )
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            self._log_unconfirmed_send(exc, reason, "battle", pt)
             return None
         self._log_tap_sent(res, reason, "battle")
         return res
@@ -172,6 +173,7 @@ class TapGatesMixin:
             )
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
+            self._log_unconfirmed_send(exc, reason, "menu", pt)
             if raise_if_sent and exc.__cause__ is not None:
                 raise
             return None
@@ -214,9 +216,23 @@ class TapGatesMixin:
                 start=list(start),
                 end=list(end),
             )
+            self._log_unconfirmed_send(exc, reason, "menu", start, end=end)
             return None
         self._log_tap_sent(res, reason, "menu", kind="swipe")
         return res
+
+    def _log_unconfirmed_send(
+        self, exc: TapRefused, reason: str, gate: str, pt: tuple[int, int], *, end: tuple[int, int] | None = None
+    ) -> None:
+        """A refusal whose cause is a transport error came after the ADB command went out: the input may have landed.
+        Log it as sent (unconfirmed, at the requested point: the jittered one never came back)."""
+        if exc.__cause__ is None:
+            return
+        kind = "swipe" if end is not None else "tap"
+        where = f"({pt[0]},{pt[1]})" + (f"->({end[0]},{end[1]})" if end is not None else "")
+        fields: dict[str, Any] = {"start": list(pt), "end": list(end)} if end is not None else {"x": pt[0], "y": pt[1]}
+        self.log(f"[{kind}][{reason}] {where} -> sent (unconfirmed: {exc.__cause__})", event="tap_sent", kind=kind,
+                 gate=gate, reason=reason, delivery="unconfirmed", **fields)
 
     def _log_tap_sent(self, res: dict[str, Any] | None, reason: str, gate: str, *, kind: str = "tap") -> None:
         """One line per tap or swipe that reached ADB: who sent it (the reason's prefix), where it actually landed
