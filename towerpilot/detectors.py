@@ -461,6 +461,15 @@ def read_wave_ocr(
     return read_wave_reading(frame, ocr_fn=ocr_fn, timeout=timeout, strict=strict)[0]
 
 
+def _stretch_dim(crop: np.ndarray) -> np.ndarray:
+    """Stretch a dimmed crop back to full range: a modal dims the HUD behind it (live END ROUND dialog: wave text peaks
+    near 45/255), which OCR reads as nothing. Crops already near full brightness pass through unchanged."""
+    peak = int(crop.max()) if crop.size else 0
+    if 0 < peak < 128:
+        return cv2.convertScaleAbs(crop, alpha=255.0 / peak)
+    return crop
+
+
 def read_wave_reading(
     frame: np.ndarray,
     *,
@@ -481,6 +490,7 @@ def read_wave_reading(
         crops.append(frame[y : y + h, x : x + w])
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
         return None, False
+    crops = [_stretch_dim(c) for c in crops]
     reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
         texts = reader(crops)
@@ -543,6 +553,7 @@ def read_battle_hud_meta(
     crops = [frame[y : y + h, x : x + w] for x, y, w, h in rects]
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
         return out
+    crops = [_stretch_dim(c) for c in crops[:2]] + crops[2:]  # the two wave-panel crops
     reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
         texts = reader(crops)
@@ -658,8 +669,9 @@ def detect_surrender_confirm(
     # (NO, CANCEL or GO HOME) shares its row on the other half of the dialog, with dialog text above the row, nothing
     # read below it (the action row closes the dialog) and nothing but button labels inside the row band. Exactly one
     # confirm label may sit on such a row; none or several (an ambiguous read) means no button, so the Setup Test
-    # fails closed. The battle wave HUD shows through inside the crop: a line that starts inside the wave panel and
-    # reads only as Tier / Wave text is exempt from the nothing-below rule and never counts as dialog text above.
+    # fails closed. The battle HUD row shows through inside the crop: a line that starts inside the wave panel and
+    # reads only as Tier / Wave text, or starts right of it on that row and reads only as one amount (the attack / HP
+    # column), is exempt from the nothing-below rule and never counts as dialog text above.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     half = bw / 2
     wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
@@ -667,7 +679,11 @@ def detect_surrender_confirm(
     labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
 
     def _wave_hud(oy: int, ox: int, up: str) -> bool:
-        return hx <= ox < hx + ww and hy <= oy < hy + wh and _HUD_TIER_WAVE_RE.fullmatch(up) is not None
+        if not (hx <= ox and hy <= oy < hy + wh):
+            return False
+        if ox < hx + ww:
+            return _HUD_TIER_WAVE_RE.fullmatch(up) is not None
+        return _PANEL_AMOUNT_RE.fullmatch(up) is not None
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     candidates = [
         (ly, lx, up)

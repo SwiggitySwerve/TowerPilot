@@ -143,6 +143,19 @@ def test_read_wave_rejects_a_wave_number_split_by_an_amount():
     assert detectors.read_wave_strict(frame, ocr_fn=lambda crops: ["", "Tier 10 Wave 64"]) == 64
 
 
+def test_wave_and_tier_read_through_a_dimming_dialog():
+    # Live: the END ROUND dialog dims the HUD behind it so the wave text peaks near 45/255, which OCR reads as nothing
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    cv2.rectangle(frame, (wx + 10, wy + 10), (wx + ww - 10, wy + wh - 10), (45, 45, 45), -1)
+
+    def ocr_fn(crops):
+        return ["Tier 10 Wave 3" if c.size and int(c.max()) >= 200 else "" for c in crops[:2]] + [""] * (len(crops) - 2)
+
+    assert detectors.read_wave_strict(frame, ocr_fn=ocr_fn) == 3
+    assert detectors.read_battle_hud_meta(frame, ocr_fn=ocr_fn)["tier"] == 10
+
+
 def test_wave_panel_crop_stops_short_of_the_hud_right_column():
     # Live 1080x2560 battle frames: the wave text ends by x~783 and the attack/HP column starts at x>=838. A crop that
     # reached the column read 'Tier 10 325 Wave 33 4', which the strict guard refuses, so the Setup Test never ran.
@@ -1028,6 +1041,12 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(880, 460, "Tier 10 Wave 3"), (930, 120, "NO"), (930, 820, "SURRENDER")], None),
         # a comma-grouped wave with progress-bar underscores after it is still HUD text
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 460, "Tier 10"), (930, 460, "Wave 5,050___")], "YES"),
+        # live END ROUND dialog: the HUD's right-hand HP amount shows through below the row, right of the wave panel
+        ([(296, 280, "END ROUND"), (393, 104, "Are you sure you want to end the"), (446, 370, "round?"),
+          (644, 587, "Yes"), (645, 224, "No"), (934, 756, "133.87K")], "YES"),
+        # an amount inside the wave panel is not Tier / Wave text, and one above the HUD row is dialog text
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (934, 460, "133.87K")], None),
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (800, 756, "133.87K")], None),
         # the HUD exemption is for lines below the row only, never inside the row band
         ([(80, 180, "END ROUND?"), (880, 120, "NO"), (880, 820, "YES"), (900, 460, "Wave 3")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "NO"), (520, 400, "YES"), (520, 700, "SURRENDER")], None),  # ambiguous
