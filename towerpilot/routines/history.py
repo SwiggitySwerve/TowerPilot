@@ -569,11 +569,13 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     else:
         cur.stalls = 0
     if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
+        # A slow drag, so the list moves with the finger: a fast swipe flung it past a whole page (live 2026-12-01),
+        # leaving no row in common with the page before
         sent = rt._swipe(
-            (int(round(540 * sx)), int(round(1920 * sy))),
-            (int(round(540 * sx)), int(round(720 * sy))),
+            (int(round(540 * sx)), int(round(1800 * sy))),
+            (int(round(540 * sx)), int(round(900 * sy))),
             fresh,
-            duration_ms=550,
+            duration_ms=1200,
             reason=f"battle_menu:scroll_history_{rt._page}",
             input_display=disp,
         )
