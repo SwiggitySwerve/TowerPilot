@@ -148,8 +148,12 @@ class PopupEscapeMixin:
                 return False
             # That OCR took time too: one more verified frame (game still in front, no battle HUD), unchanged since
             # the first read tile by tile (no dialog opened anywhere since the offer check) and at the header and bar,
-            # is the one acted on
-            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
+            # is the one acted on. A small offer or price button can hide inside a tile's mean, so the Store's frame is
+            # read too, between its capture and the foreground check (the game is still in front after that OCR).
+            store_read = None
+            if popup.name == "overlay_store":
+                store_read = lambda f: None if self._store_frame_clear(f, None) else "store frame not clear"  # noqa: E731
+            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event, store_read)
             if isinstance(final, gates.FrameRefusal) or final.frame.shape != fresh.shape:
                 return False
             if detectors.side_menu_state(final.frame) in ("closed", "open"):
@@ -158,8 +162,6 @@ class PopupEscapeMixin:
                 return False
             if not _same_region(fresh, final.frame, target.rect):
                 return False
-            if popup.name == "overlay_store" and not self._store_frame_clear(final.frame, None):
-                return False  # a small offer or price button can hide inside a tile's mean: the Store's tap frame is read
             again = final
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
