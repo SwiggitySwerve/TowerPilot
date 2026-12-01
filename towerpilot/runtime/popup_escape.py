@@ -6,13 +6,24 @@ identified on that frame by screens.identify_battle_info_popup and its one allow
 second fresh frame (game still in front, HUD still dimmed, the popup's title unchanged) right before the tap, and a
 16px inset. The post-condition is the battle HUD coming back; a popup still showing gets another bounded try, and
 one still showing after the last try is reported once.
+
+The same episode also returns from an Event / Guild / Daily Missions screen a Side Menu routine left open over the
+battle (it aborted, or harvesting was switched off mid-routine): its header and bottom bar crops identified by
+screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To Game" bar is tapped, never anything
+else on that screen.
+
+Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
+minute while harvesting is on is logged and notified once: harvesting holds there with no tap.
 """
 from __future__ import annotations
+
+from typing import NamedTuple
 
 import numpy as np
 
 from towerpilot import detectors, gates, ocr, screens
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+from towerpilot.routines.geometry import REF_OVERLAY_HEADER
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
@@ -23,6 +34,17 @@ _POPUP_TITLE_MAX_DIFF = 12.0  # mean absolute grey-level change of the title box
 _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
 _KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {"game_stats"}  # screens nav recognises: not a popup over the battle
+_UNIDENTIFIED_HOLD_SEC = 60.0  # an unrecognised screen this long with harvesting on is reported once
+
+
+class _Found(NamedTuple):
+    """What a recogniser identified on the fresh frame: re-checked on a second frame before the one tap."""
+
+    name: str  # the tap reason's suffix and the log's `popup`
+    title: str
+    title_box: tuple[int, int, int, int]  # must read the same on the second frame
+    target: screens.Target
+    action: str  # what the log says the tap does
 
 
 def _same_region(a: np.ndarray, b: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
@@ -34,7 +56,7 @@ def _same_region(a: np.ndarray, b: np.ndarray, rect: tuple[int, int, int, int]) 
 
 
 class PopupEscapeMixin:
-    """Collector step that closes a known info popup over the battle; see the module docstring."""
+    """Collector step that closes a known info popup or a left-open overlay over the battle; see the module docstring."""
 
     def _track_popup_watch(self, in_battle_hud: bool, now: float) -> None:
         """An obscured spell that starts right after the battle HUD was on screen may be a stray popup."""
@@ -48,6 +70,7 @@ class PopupEscapeMixin:
             self._popup_watch_from = None
             self._popup_taps = 0
             self._popup_notified = False
+            self._popup_seen = False
         elif self._popup_watch_from is None and self._popup_last_hud:
             self._popup_watch_from = now
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
@@ -71,22 +94,18 @@ class PopupEscapeMixin:
         fresh = got.frame
         if detectors.side_menu_state(fresh) in ("closed", "open"):
             return False  # the HUD is back; the next tick ends the episode
-        try:
-            lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
-        except ocr.ERRORS:
+        popup = self._read_info_popup(fresh) or self._read_battle_overlay(fresh)
+        self._popup_seen = popup is not None
+        if popup is None:
             return False
-        popup = screens.identify_battle_info_popup(lines, fresh.shape)
-        target = popup.targets.get("close")
-        if target is None or not screens.validate_target(popup.name, target, fresh.shape):
-            return False
-        title = popup.facts["title"]
+        title, target = popup.title, popup.target
         # OCR takes seconds: everything it decided is re-verified on a second fresh frame, the one acted on
         again = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
         if isinstance(again, gates.FrameRefusal) or again.frame.shape != fresh.shape:
             return False
         if detectors.side_menu_state(again.frame) in ("closed", "open"):
             return False
-        if not (_same_region(fresh, again.frame, popup.facts["title_box"]) and _same_region(fresh, again.frame, target.rect)):
+        if not (_same_region(fresh, again.frame, popup.title_box) and _same_region(fresh, again.frame, target.rect)):
             return False  # the popup or the battlefield spot changed since the read
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
@@ -103,7 +122,7 @@ class PopupEscapeMixin:
             return False  # the patch the tap lands in changed since the read
         self._popup_taps += 1  # every attempt counts, even one whose ADB send fails after it may have landed
         self.log(
-            f"Stray '{title}' popup over the battle: tapping empty battlefield (try {self._popup_taps}/{_POPUP_MAX_TAPS})",
+            f"Stray '{title}' popup over the battle: tapping {popup.action} (try {self._popup_taps}/{_POPUP_MAX_TAPS})",
             event="info_popup_tap",
             popup=popup.name,
             title=title,
@@ -111,3 +130,74 @@ class PopupEscapeMixin:
         )
         res = self._dispatch_menu_tap(pt, again.frame, reason=f"popup_escape:{popup.name}", input_display=again.input_display)
         return res is not None
+
+    def _read_info_popup(self, fresh: np.ndarray) -> _Found | None:
+        """A known info popup with its validated empty-battlefield target, from one full-frame OCR read."""
+        try:
+            lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
+        except ocr.ERRORS:
+            return None
+        popup = screens.identify_battle_info_popup(lines, fresh.shape)
+        target = popup.targets.get("close")
+        if target is None or not screens.validate_target(popup.name, target, fresh.shape):
+            return None
+        return _Found(popup.name, popup.facts["title"], popup.facts["title_box"], target, "empty battlefield")
+
+    def _read_battle_overlay(self, fresh: np.ndarray) -> _Found | None:
+        """An Event / Guild / Daily Missions screen with its validated return bar, from the header and bar crops."""
+        hdr_rect = detectors.scale_rect(REF_OVERLAY_HEADER, fresh.shape)
+        bar_rect = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, fresh.shape)
+        crops = [fresh[y : y + h, x : x + w] for x, y, w, h in (hdr_rect, bar_rect)]
+        try:
+            texts = ocr.read_texts(crops, scale=1.5, timeout=8.0)
+        except ocr.ERRORS:
+            return None
+        if len(texts) != 2:
+            return None
+        header, bar = texts
+        name = screens.identify_rail_overlay(header, bar)
+        if name is None:
+            return None
+        target = screens.Target("return", bar_rect, bar, ("battle",))
+        if not screens.validate_target(name, target, fresh.shape):
+            return None
+        return _Found(f"overlay_{name}", header, hdr_rect, target, "the return bar")
+
+    def _track_unidentified_screen(self, in_battle_hud: bool, now: float) -> None:
+        """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.
+
+        Reads only what the tick already has: nav's last identification (nav reads the screen only while a run
+        flow option is on), the popup escape's recognition, and the owners. An identified screen or the battle HUD
+        ends the spell and re-allows the notice; an owner, a recognised popup or the game out of front pauses it.
+        """
+        if in_battle_hud or self._nav.current_screen != "unknown":
+            self._unidentified_since = None
+            self._unidentified_notified = False
+            return
+        watching = self._popup_watch_from is not None and now - self._popup_watch_from <= _POPUP_WATCH_SEC
+        accounted = (
+            (self._popup_seen and watching)
+            or self.foreground_blocker is not None
+            or not self._flow_any_enabled(self._cfg.get("run_flow", {}))
+            or self._nav.owns_screen()
+            or self._scanner.running
+            or self._scanner.queued
+            or self._setup_tester.active
+            or self._battle_menu.active
+        )
+        if accounted:
+            self._unidentified_since = None
+            return
+        if self._unidentified_since is None:
+            self._unidentified_since = now
+            return
+        if self._unidentified_notified or now - self._unidentified_since < _UNIDENTIFIED_HOLD_SEC:
+            return
+        self._unidentified_notified = True
+        held = int(now - self._unidentified_since)
+        self.log(
+            f"Unrecognised screen for {held}s with harvesting on; holding with no tap",
+            event="screen_unidentified_hold",
+            seconds=held,
+        )
+        self._notify(f"Tower Pilot does not recognise the screen ({held}s); harvesting waits until it changes")

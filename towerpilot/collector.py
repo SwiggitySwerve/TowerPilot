@@ -118,6 +118,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._popup_taps: int = 0
         self._popup_last_hud: bool = False
         self._popup_notified: bool = False
+        self._popup_seen: bool = False  # the last read recognised a popup or overlay
+        self._unidentified_since: float | None = None
+        self._unidentified_notified: bool = False
         self.current_wave: int | None = None
         self.current_tier: int | None = recovered["tier"] if recovered else None
         self._wave_last_scan: float = now_mono
@@ -389,6 +392,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            # A screen a stop left open over the battle (a cancelled routine's overlay) is watched afresh
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+            self._popup_last_hud = True
+            self._unidentified_since, self._unidentified_notified = None, False
             self._wave_last_scan = now_mono
             self._wave_changed_at = now_mono
             self.frozen = False
@@ -460,14 +467,14 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             return
         self._last_capture_error = None
 
-        if self._tick_setup_test(frame, now):
-            return
-        if self._tick_routine(frame, now):
+        if self._tick_setup_test(frame, now) or self._tick_routine(frame, now):
+            self._unidentified_since = None  # an owner holds the screen
             return
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
         in_battle_hud = self.menu_state in ("closed", "open")
         self._track_popup_watch(in_battle_hud, now)
+        self._track_unidentified_screen(in_battle_hud, now)
         battle_state = (ok, why)
         if battle_state != self._last_battle_state:
             self._last_battle_state = battle_state
