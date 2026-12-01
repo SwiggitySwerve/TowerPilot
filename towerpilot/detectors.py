@@ -604,12 +604,19 @@ def detect_surrender_confirm(
 
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
     # A confirm button counts only on the dialog's action row: a bare SURRENDER / YES label whose decline partner
-    # (NO, CANCEL or GO HOME) shares its row on the other half of the dialog, with dialog text above the row and
-    # nothing read below it (the action row closes the dialog). Exactly one label may sit on such a row; none or
-    # several (an ambiguous read) means no button, so the Setup Test fails closed.
+    # (NO, CANCEL or GO HOME) shares its row on the other half of the dialog, with dialog text above the row, nothing
+    # read below it (the action row closes the dialog) and nothing but button labels inside the row band. Exactly one
+    # confirm label may sit on such a row; none or several (an ambiguous read) means no button, so the Setup Test
+    # fails closed. The battle wave HUD shows through inside the crop, so lines inside its panel are not dialog text.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     half = bw / 2
-    labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
+    wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
+    hx, hy = wx - bx, wy - by  # the wave panel in crop coordinates
+    labelled = [
+        (ly, lx, " ".join(text.upper().split()))
+        for ly, lx, text in lines
+        if not (hx <= lx < hx + ww and hy <= ly < hy + wh)
+    ]
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     candidates = [
         (ly, lx, up)
@@ -623,7 +630,10 @@ def detect_surrender_confirm(
     ly, lx, label = candidates[0]
     if any(oy > ly + row_tol for oy, _, _ in labelled):
         return None
-    if sum(1 for oy, _, up in labelled if up in ("SURRENDER", "YES") and abs(oy - ly) <= row_tol) != 1:
+    row = [up for oy, _, up in labelled if abs(oy - ly) <= row_tol]
+    if sum(1 for up in row if up in ("SURRENDER", "YES")) != 1 or any(
+        up not in ("SURRENDER", "YES") + _CONFIRM_DECLINE_LABELS for up in row
+    ):
         return None
     rw = int(round(260 * sx))
     rh = int(round(90 * sy))

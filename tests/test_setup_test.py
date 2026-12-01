@@ -801,6 +801,12 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(80, 120, "ARE YOU SURE YOU WANT TO"), (130, 500, "SURRENDER"), (130, 120, "NO"), (180, 300, "THIS RUN?")], None),
         # the partner must sit across the dialog's centre, like a real two-button row
         ([(80, 180, "END ROUND?"), (520, 520, "NO"), (520, 700, "YES")], None),
+        # prompt text continuing just below a bare SURRENDER line (inside the row band) is not a button row
+        ([(80, 120, "ARE YOU SURE YOU WANT TO"), (130, 500, "SURRENDER"), (130, 120, "NO"), (160, 300, "THIS RUN?")], None),
+        # the battle wave HUD shows through below the button row inside the crop: still a valid NO / YES row
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 460, "Tier 10"), (930, 460, "Wave 3")], "YES"),
+        # HUD-looking text outside the wave panel still vetoes the row
+        ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 60, "Tier 10")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "NO"), (520, 400, "YES"), (520, 700, "SURRENDER")], None),  # ambiguous
         ([(80, 180, "EXIT BATTLE?"), (300, 120, "NO"), (300, 500, "YES"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], "SURRENDER"),
