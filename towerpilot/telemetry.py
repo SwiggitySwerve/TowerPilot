@@ -72,7 +72,8 @@ _ITER_ATTACH_EVENTS = frozenset({
 })
 # Outside any run: never stamped with the current iteration or profile.
 _UNSCOPED_EVENTS = frozenset({"home_ad_gem_collected"})
-# Written to events.jsonl only: one line per tap would push the dashboard's recent events out
+# Written to events.jsonl only (no dashboard feed, no OTLP export): one line per tap would push the dashboard's
+# recent events out
 _FILE_ONLY_EVENTS = frozenset({"tap_sent"})
 _NAV_TAP_EVENTS = frozenset({
     "nav_step", "nav_tap", "end_stats_home_tapped", "end_stats_retry_tapped",
@@ -588,7 +589,8 @@ class EventLogger:
             self.metrics.ingest(entry, is_session=True)
             if event == "run_ended" and iteration_id is None:
                 self._iteration_id, self._iter_has_battle = None, False
-        self._maybe_push_otlp(entry)
+        if event not in _FILE_ONLY_EVENTS:
+            self._maybe_push_otlp(entry)
         return entry
 
     def recent(self, limit: int = 40) -> list[dict[str, Any]]:

@@ -117,6 +117,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._popup_next_check_at: float = 0.0
         self._popup_taps: int = 0
         self._popup_last_hud: bool = False
+        self._popup_notified: bool = False
         self.current_wave: int | None = None
         self.current_tier: int | None = recovered["tier"] if recovered else None
         self._wave_last_scan: float = now_mono

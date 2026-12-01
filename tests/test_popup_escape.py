@@ -66,6 +66,30 @@ def test_any_spend_promo_or_field_text_fails_closed(extra):
         assert screens.identify_battle_info_popup(base + [extra], SHAPE).name == "unknown"
 
 
+@pytest.mark.parametrize("extra", [(1500, 300, "GAME STATS"), (1500, 300, "TOURNAMENT"), (1950, 450, "HOME"), (1950, 450, "YES")])
+def test_another_screens_words_refuse_the_popup(extra):
+    for base in (COIN_LINES, UW_LINES):
+        assert screens.identify_battle_info_popup(base + [extra], SHAPE).name == "unknown"
+
+
+def test_the_side_menu_caption_behind_the_dialog_is_background_only():
+    full = [ln for ln in COIN_LINES if ln[2] != "TLE"] + [(683, 880, "EXIT BATTLE")]
+    assert screens.identify_battle_info_popup(full, SHAPE).name == "coin_bonuses"
+    assert screens.identify_battle_info_popup(full + [(1300, 300, "EXIT BATTLE")], SHAPE).name == "unknown"
+    assert screens.identify_battle_info_popup(UW_LINES + [(683, 880, "EXIT BATTLE")], SHAPE).name == "uw_info"
+
+
+def test_the_title_must_be_centred_and_the_coin_rows_present():
+    off_centre = [(y, 40 if t == "All Coins Bonuses" else x, t) for y, x, t in COIN_LINES]
+    assert screens.identify_battle_info_popup(off_centre, SHAPE).name == "unknown"
+    rows = {"Disable ads", "Starter pack", "Epic pack", "Active cards", "Modules", "Difficulty Tier", "Themes Bonus",
+            "Relics Bonus", "Enhancement Bonus", "Dissonant Coin Bonus"}
+    two_rows = [ln for ln in COIN_LINES if ln[2] not in rows or ln[2] in ("Modules",)]
+    assert screens.identify_battle_info_popup(two_rows, SHAPE).name == "unknown"  # only Modules + Total bonus
+    uw_off = [(y, 40 if t == "Black Hole" and y < 700 else x, t) for y, x, t in UW_LINES]
+    assert screens.identify_battle_info_popup(uw_off, SHAPE).name == "unknown"
+
+
 @pytest.mark.parametrize(
     "lines",
     [
@@ -129,7 +153,9 @@ def test_a_popup_after_the_battle_hud_gets_one_battlefield_tap(col):
     assert tap["reason"] == "popup_escape:coin_bonuses"
     assert x + 16 <= tap["x"] <= x + w - 16 and y + 16 <= tap["y"] <= y + h - 16
     kinds = [kw.get("event") for _m, kw in col._events]
-    assert "tap_sent" in kinds and "info_popup_closed" in kinds
+    assert "tap_sent" in kinds and "info_popup_tap" in kinds and "info_popup_closed" not in kinds
+    col._track_popup_watch(True, 200.0)  # the battle HUD came back: now it counts as closed
+    assert [kw.get("event") for _m, kw in col._events][-1] == "info_popup_closed"
 
 
 def test_taps_are_spaced_and_bounded_then_notify(col):
@@ -223,3 +249,76 @@ def test_a_refused_tap_is_not_logged_as_sent(col, monkeypatch):
     col._dispatch_menu_tap((540, 1200), battle_frame(), reason="nav:home")
     kinds = [kw.get("event") for _m, kw in col._events]
     assert "tap_sent" not in kinds and kinds.count("tap_refused") == 2
+
+
+def test_a_frame_that_changes_during_ocr_gets_no_tap(col, monkeypatch):
+    _obscure(col)
+    changed = blank_frame()
+    x, y, w, h = screens.identify_battle_info_popup(COIN_LINES, SHAPE).facts["title_box"]
+    changed[y : y + h, x : x + w] = 255
+
+    def ocr_then_change(crops, **kw):
+        col._frames_obj.set_frame(changed)  # the popup closed (or changed) while OCR ran
+        return [list(COIN_LINES)]
+
+    monkeypatch.setattr(ocr, "read_lines", ocr_then_change)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+
+
+def test_the_game_leaving_the_front_during_ocr_gets_no_tap(col, monkeypatch):
+    _obscure(col)
+    front = {"ok": True}
+    monkeypatch.setattr(col, "_check_foreground", lambda disp: (front["ok"], "ok" if front["ok"] else "systemui"))
+
+    def ocr_then_leave(crops, **kw):
+        front["ok"] = False
+        return [list(COIN_LINES)]
+
+    monkeypatch.setattr(ocr, "read_lines", ocr_then_leave)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+
+
+def test_failed_sends_count_against_the_budget(col, monkeypatch):
+    sends: list[str] = []
+    monkeypatch.setattr(col, "_dispatch_menu_tap", lambda pt, frame, **kw: sends.append(kw["reason"]) or None)
+    _obscure(col)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(10):
+        col._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert len(sends) == popup_escape._POPUP_MAX_TAPS
+    assert len(col._notes) == 1
+
+
+def test_no_failure_notice_when_the_last_tap_worked(col):
+    _obscure(col)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(popup_escape._POPUP_MAX_TAPS):
+        col._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert len(col._tapper.calls) == popup_escape._POPUP_MAX_TAPS
+    col._track_popup_watch(True, now)  # the third tap closed it
+    col._tick_info_popup(blank_frame(), now + popup_escape._POPUP_CHECK_SEC)
+    assert col._notes == []
+
+
+class _SwipeSpy:
+    def __init__(self, dry_run=False):
+        self.dry_run = dry_run
+
+    def swipe(self, serial, x1, y1, x2, y2, *, duration_ms, cfg, input_display=None, reason="", frame_size=None, stop_event=None):
+        return {"x1": x1 + 3, "y1": y1 - 2, "x2": x2 + 1, "y2": y2 + 4, "reason": reason, "dry_run": self.dry_run, "dispatched": not self.dry_run}
+
+
+def test_swipes_log_the_endpoints_actually_sent_and_dry_runs_log_nothing(col):
+    col._tapper = _SwipeSpy()
+    col._dispatch_menu_swipe((900, 420), (250, 420), battle_frame(), reason="battle_menu:scroll_weekly_1")
+    (msg, kw) = [(m, k) for m, k in col._events if k.get("event") == "tap_sent"][0]
+    assert kw["start"] == [903, 418] and kw["end"] == [251, 424] and kw["kind"] == "swipe"
+    assert msg == "[swipe][battle_menu:scroll_weekly_1] (903,418)->(251,424) -> sent"
+    col._events.clear()
+    col._tapper = _SwipeSpy(dry_run=True)
+    col._dispatch_menu_swipe((900, 420), (250, 420), battle_frame(), reason="x")
+    assert not any(k.get("event") == "tap_sent" for _m, k in col._events)

@@ -215,20 +215,18 @@ class TapGatesMixin:
                 end=list(end),
             )
             return None
-        if res is not None:
-            self.log(
-                f"[swipe][{reason}] ({start[0]},{start[1]})->({end[0]},{end[1]}) -> sent",
-                event="tap_sent",
-                kind="swipe",
-                reason=reason,
-                start=list(start),
-                end=list(end),
-            )
+        self._log_tap_sent(res, reason, "menu", kind="swipe")
         return res
 
-    def _log_tap_sent(self, res: dict[str, Any] | None, reason: str, gate: str) -> None:
-        """One line per tap that reached ADB: who sent it (the reason's prefix), where it landed, which gate."""
+    def _log_tap_sent(self, res: dict[str, Any] | None, reason: str, gate: str, *, kind: str = "tap") -> None:
+        """One line per tap or swipe that reached ADB: who sent it (the reason's prefix), where it actually landed
+        (after jitter), which gate. A refused, undispatched or dry-run result logs nothing."""
         if res is None or not res.get("dispatched", True) or res.get("dry_run"):
             return
+        if kind == "swipe":
+            a, b = (res.get("x1"), res.get("y1")), (res.get("x2"), res.get("y2"))
+            self.log(f"[swipe][{reason}] ({a[0]},{a[1]})->({b[0]},{b[1]}) -> sent", event="tap_sent", kind=kind,
+                     gate=gate, reason=reason, start=list(a), end=list(b))
+            return
         x, y = res.get("x"), res.get("y")
-        self.log(f"[tap][{reason}] ({x},{y}) -> sent", event="tap_sent", kind="tap", gate=gate, reason=reason, x=x, y=y)
+        self.log(f"[tap][{reason}] ({x},{y}) -> sent", event="tap_sent", kind=kind, gate=gate, reason=reason, x=x, y=y)

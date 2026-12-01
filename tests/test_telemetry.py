@@ -376,6 +376,16 @@ def test_recent_ring_buffer_maxlen_40(tmp_path, monkeypatch):
     assert recent[-1]["msg"] == "Event 15"
 
 
+def test_tap_sent_is_never_exported_over_otlp(tmp_path, monkeypatch):
+    pushed: list[str] = []
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    tel = Telemetry(tmp_path / "events.jsonl", session_id="otlp0tap")
+    monkeypatch.setattr(tel, "_maybe_push_otlp", lambda entry: pushed.append(entry["event"]))
+    tel.log("[tap][nav:home] (1,2) -> sent", event="tap_sent", x=1, y=2)
+    tel.log("Ad Gem collected", event="ad_gem_collected", trigger="ocr")
+    assert pushed == ["ad_gem_collected"]
+
+
 def test_tap_sent_goes_to_the_file_but_not_the_dashboard_feed(tmp_path, monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     path = tmp_path / "events.jsonl"
