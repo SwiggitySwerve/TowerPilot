@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -330,6 +331,14 @@ def _list_view(offset: int) -> np.ndarray:
     return frame
 
 
+@dataclass
+class _TwoPass:
+    """One read of a page whose two OCR passes (a re-sync reads each frame twice) saw different text."""
+
+    first: list
+    second: list
+
+
 def _history_routine(
     tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]], *, refuse_swipes: bool = False, frames=None
 ):
@@ -370,11 +379,16 @@ def _history_routine(
         if crop.shape[0] <= 150:
             return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
         page = pages[stage["page"]]
-        if isinstance(page, tuple):  # successive reads of the same page; the last read repeats
-            if len(page) > 1:
-                pages[stage["page"]] = page[1:]
-            return [page[0]]
-        return [page]
+        first_pass = True
+        if stage.get("two_pass") and stage["name"] == "history":  # a re-sync reads each frame twice (two OCR scales)
+            first_pass = stage.get("pass", 0) == 0
+            stage["pass"] = 1 - stage.get("pass", 0)
+        read = page[0] if isinstance(page, tuple) else page
+        if isinstance(page, tuple) and len(page) > 1 and not (stage.get("two_pass") and first_pass):
+            pages[stage["page"]] = page[1:]  # successive reads of the same page; the last read repeats
+        if isinstance(read, _TwoPass):
+            read = read.first if first_pass else read.second
+        return [read]
 
     hstore = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
     routine = battle_menu.BattleMenuRoutine(
@@ -384,6 +398,7 @@ def _history_routine(
     )
 
     def run(**start_kw):
+        stage["two_pass"] = bool(start_kw.get("resync"))
         routine.start("history", battle_live=True, trigger="manual", **start_kw)
         now = 100.0
         for _ in range(40):
@@ -735,6 +750,34 @@ def test_a_move_down_never_places_a_miss(tmp_path: Path, monkeypatch):
     routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [first, (later, later, later)])
     assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+@pytest.mark.parametrize("misread_reads", [1, 3])
+def test_a_resync_needs_both_ocr_passes_to_agree(tmp_path: Path, monkeypatch, misread_reads):
+    # Sol r15 S23: wave 516 shows on the middle page only; one OCR pass misreads it as 518. A re-sync must neither drop
+    # the stored 516 nor store 518: the page is read again until both passes agree, else the re-sync merges.
+    a = ("11/20/2026", 300, "1.00B")
+    x = ("11/21/2026", 516, "1.00B")
+    b = ("11/22/2026", 301, "1.00B")
+    first = _history_rows([("11/19/2026", 299, "1.00B"), a])
+    middle = _history_rows([a, x, b])
+    misread = [(y, xx, t.replace("Wave 516", "Wave 518")) for y, xx, t in middle]
+    last = _history_rows([b, ("11/23/2026", 302, "1.00B")])
+    reads = tuple([_TwoPass(misread, middle)] * misread_reads + [middle])
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, reads, last])
+    hstore.merge_runs([
+        {"date": "11/21/2026", "tier": 10, "tournament": False, "wave": 516, "total_coins_raw": "1.00B", "total_coins": 1e9},
+        {"date": "11/18/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0},
+    ])
+    routine = run(resync=True)
+    waves = [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert 516 in waves
+    if misread_reads == 1:  # the re-read agrees: the re-sync goes through, without the misread
+        assert "re-synced from the game" in routine.last_result["summary"]
+        assert 518 not in waves and 1 not in waves
+    else:  # the passes never agree: merge, nothing dropped
+        assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+        assert 1 in waves
 
 
 def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):

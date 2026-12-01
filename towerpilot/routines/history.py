@@ -411,8 +411,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     interior_bad, bottom_misses = history_page_unreadable(lines, frame_height=fresh.shape[0])
     page_runs = _page_runs(lines, fresh.shape[0])
     parsed = [run for *_band, run in page_runs]
-    if interior_bad or not parsed:
-        # A card on the page did not read in full, or no row read at all: read this page again, then note it
+    # A re-sync drops stored runs the read does not show, so one misread must not stand: a second OCR pass at another
+    # scale has to read the same runs, in the same order
+    passes_differ = cur.resync and [history_entry_key(r) for r in parsed] != [
+        history_entry_key(r) for r in parse_battle_history_page(rt._read_lines(fresh, scale=1.5), frame_height=fresh.shape[0])
+    ]
+    if interior_bad or not parsed or passes_differ:
+        # A card on the page did not read in full or the two passes disagree, or no row read at all: read this page
+        # again, then note it
         if cur.rereads < _MAX_PAGE_REREADS:
             cur.rereads += 1
             rt._next_step_at = now + rt._step_delay_sec
