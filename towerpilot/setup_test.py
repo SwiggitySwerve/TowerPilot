@@ -417,7 +417,7 @@ class SetupTester:
                     return True
                 fresh, _ = grabbed
                 if detectors.menu_toggle_visible(fresh):
-                    return self._abort(f"{self._decline_reason}; the decline tap closed the dialog")
+                    return self._abort(f"{self._decline_reason}; battle HUD visible after the decline attempt")
                 self._failures += 1
                 if self._failures >= _MAX_FAILURES:
                     return self._abort(

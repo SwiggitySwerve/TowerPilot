@@ -989,7 +989,7 @@ def test_a_refused_confirm_backs_out_through_no_and_never_taps_yes(monkeypatch, 
     monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)  # the battle HUD is back
     tester.step(frame, 101.0)
     assert tester.phase == SetupPhase.ABORTED
-    assert "the decline tap closed the dialog" in notes[0]
+    assert "battle HUD visible after the decline attempt" in notes[0]
     tester.step(frame, 110.0)
     assert taps == ["setup_test:decline"]
 
@@ -1015,7 +1015,7 @@ def test_a_decline_whose_reply_was_lost_is_still_verified_and_never_repeated(mon
     monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)
     tester.step(frame, 101.0)
     assert taps == ["setup_test:decline"]
-    assert "the decline tap closed the dialog" in notes[0]
+    assert "battle HUD visible after the decline attempt" in notes[0]
 
 
 def test_a_decline_label_area_too_small_for_the_press_gets_no_tap(monkeypatch):
