@@ -434,6 +434,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            # Only a routine stopped mid-way from the battle leaves an overlay the restart should watch for; any
+            # other stop may be followed by the person opening a screen from Home, which must never be tapped
+            self._popup_last_hud = self._popup_last_hud and self._battle_menu.active
             if self._scanner.running or self._scanner.queued:
                 self._scanner.cancel(hard=True)
             if self._setup_tester.active:

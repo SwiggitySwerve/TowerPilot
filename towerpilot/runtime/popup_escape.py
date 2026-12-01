@@ -94,7 +94,11 @@ class PopupEscapeMixin:
         fresh = got.frame
         if detectors.side_menu_state(fresh) in ("closed", "open"):
             return False  # the HUD is back; the next tick ends the episode
-        popup = self._read_info_popup(fresh) or self._read_battle_overlay(fresh)
+        try:
+            lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
+        except ocr.ERRORS:
+            return False
+        popup = self._read_info_popup(fresh, lines) or self._read_battle_overlay(fresh, lines)
         self._popup_seen = popup is not None
         if popup is None:
             return False
@@ -107,6 +111,11 @@ class PopupEscapeMixin:
             return False
         if not (_same_region(fresh, again.frame, popup.title_box) and _same_region(fresh, again.frame, target.rect)):
             return False  # the popup or the battlefield spot changed since the read
+        if popup.name.startswith("overlay_"):
+            # The bar is the tap target itself: its words, not just its pixels, must still read the same
+            reread = self._read_battle_overlay(again.frame, None)
+            if reread is None or (reread.name, reread.target.label) != (popup.name, target.label):
+                return False
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
             self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
@@ -131,20 +140,21 @@ class PopupEscapeMixin:
         res = self._dispatch_menu_tap(pt, again.frame, reason=f"popup_escape:{popup.name}", input_display=again.input_display)
         return res is not None
 
-    def _read_info_popup(self, fresh: np.ndarray) -> _Found | None:
-        """A known info popup with its validated empty-battlefield target, from one full-frame OCR read."""
-        try:
-            lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
-        except ocr.ERRORS:
-            return None
+    def _read_info_popup(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
+        """A known info popup with its validated empty-battlefield target, from the full-frame OCR lines."""
         popup = screens.identify_battle_info_popup(lines, fresh.shape)
         target = popup.targets.get("close")
         if target is None or not screens.validate_target(popup.name, target, fresh.shape):
             return None
         return _Found(popup.name, popup.facts["title"], popup.facts["title_box"], target, "empty battlefield")
 
-    def _read_battle_overlay(self, fresh: np.ndarray) -> _Found | None:
-        """An Event / Guild / Daily Missions screen with its validated return bar, from the header and bar crops."""
+    def _read_battle_overlay(self, fresh: np.ndarray, lines: list[tuple[int, int, str]] | None) -> _Found | None:
+        """An Event / Guild / Daily Missions screen with its validated return bar, from the header and bar crops.
+
+        `lines` (the full-frame read, when there is one) must show no promo or offer dialog over the screen.
+        """
+        if lines is not None and screens.has_modal_offer_text([t for _y, _x, t in lines]):
+            return None
         hdr_rect = detectors.scale_rect(REF_OVERLAY_HEADER, fresh.shape)
         bar_rect = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, fresh.shape)
         crops = [fresh[y : y + h, x : x + w] for x, y, w, h in (hdr_rect, bar_rect)]
@@ -177,6 +187,7 @@ class PopupEscapeMixin:
         watching = self._popup_watch_from is not None and now - self._popup_watch_from <= _POPUP_WATCH_SEC
         accounted = (
             (self._popup_seen and watching)
+            or self._popup_notified  # a recognised popup or overlay already reported stuck: one notice is enough
             or self.foreground_blocker is not None
             or not self._flow_any_enabled(self._cfg.get("run_flow", {}))
             or self._nav.owns_screen()

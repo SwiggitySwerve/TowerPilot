@@ -71,6 +71,9 @@ _PROMO_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(EVENT\s+BOOST|SPECIAL\s+OFFER|LIMITED\s+OFFER|GET\s+ANOTHER\s+TICKET)\b", re.IGNORECASE),
     re.compile(r"\$\s*\d"),
 )
+# Wording only a promo or offer dialog carries, never an Event / Guild / Daily Missions screen's own panel (which
+# legitimately shows "EVENT BOOST", a "$14.99" price and CLAIM buttons): a modal over that screen
+_MODAL_OFFER_RE = re.compile(r"\b(SPECIAL\s+OFFER|LIMITED\s+OFFER|SUPERCHARGE|GET\s+ANOTHER\s+TICKET)\b", re.IGNORECASE)
 _HIGHEST_WAVE_RE = re.compile(r"HIGHEST\s+WAVE\s*[:#-]?\s*([\d,]+)", re.IGNORECASE)
 _PRESET_NUM_RE = re.compile(r"\bPRESET\s*(\d{1,2})\b", re.IGNORECASE)
 
@@ -129,6 +132,11 @@ NAV_EDGES: tuple[NavEdge, ...] = (
 def is_forbidden_label(text: str) -> bool:
     """Return True if `text` matches any spend, surrender, or danger-zone pattern."""
     return bool(text) and any(pat.search(text) is not None for pat in DENYLIST_PATTERNS)
+
+
+def has_modal_offer_text(texts: Sequence[str]) -> bool:
+    """True when any text reads like a promo or offer dialog (not an Event / Guild / Daily screen's own panel)."""
+    return any(_MODAL_OFFER_RE.search(t or "") is not None for t in texts)
 
 
 def _has_promo_text(text: str) -> bool:
