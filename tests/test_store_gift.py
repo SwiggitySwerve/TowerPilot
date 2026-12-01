@@ -479,7 +479,7 @@ def test_a_store_gift_return_tap_needs_a_verified_store_target(monkeypatch, tmp_
 def test_battle_leave_refuses_a_price_across_the_return_bar(monkeypatch, tmp_path):
     """Sol r2 S6: the bar crop reads the exact label, but the full-frame read has BUY $4.99 across the bar."""
     ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=True, gift="cooldown")
-    page = _STORE_COOLDOWN + [(2440, 300, "BUY $4.99")]
+    page = _STORE_COOLDOWN + [(2349, 300, "BUY $4.99")]  # tops 41px above the bar: taller glyphs reach into it
     state["screen"], state["other"] = "other", ("STORE USD", _BAR, page)
     ctrl.phase = "return_to_game"
     _run(ctrl, frame)

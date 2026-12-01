@@ -335,10 +335,18 @@ STORE_CLAIM_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
 STORE_CLAIM_REWARDS_RE = re.compile(r"^\s*CLAIM\s+REWARDS\s*$", re.IGNORECASE)
 
 
+# OCR gives a line's top-left only and ocr_label_box assumes a 40px line, so text taller than that could reach the
+# bar from above unseen: the bar is checked this much higher too, i.e. any line topping within 80px of it counts
+# (live Store: the nearest text above the bar, '$4.99', tops at y 2293, 97px above the bar's 2390)
+_REF_BAR_TEXT_REACH = 40
+
+
 def return_bar_clear(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> bool:
     """True when the only full-frame OCR text touching the battle return bar is its exact label: a price or BUY read
     across the bar (a pack or dialog over it) refuses the Store's way back, though the bar crop alone reads clean."""
-    bar = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+    bx, by, bw, bh = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+    reach = int(round(_REF_BAR_TEXT_REACH * frame_shape[0] / REF_H))
+    bar = (bx, by - reach, bw, bh + reach)
     return all(is_return_bar_label(str(t)) for y, x, t in lines if str(t).strip() and text_in_rect([(y, x, t)], bar, frame_shape))
 
 

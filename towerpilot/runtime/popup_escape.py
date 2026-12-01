@@ -158,6 +158,8 @@ class PopupEscapeMixin:
                 return False
             if not _same_region(fresh, final.frame, target.rect):
                 return False
+            if popup.name == "overlay_store" and not self._store_frame_clear(final.frame, None):
+                return False  # a small offer or price button can hide inside a tile's mean: the Store's tap frame is read
             again = final
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
@@ -214,12 +216,23 @@ class PopupEscapeMixin:
         name = screens.identify_rail_overlay(header, bar)
         if name is None:
             return None
-        if name == "store" and lines is not None and not screens.return_bar_clear(lines, fresh.shape):
-            return None  # the Store's prices sit near its bar: nothing but the label may touch it (re-reads compare to this)
+        if name == "store" and lines is not None and not self._store_frame_clear(fresh, lines):
+            return None  # first read; the re-read compares to this, and the dispatch frame is read again
         target = screens.Target("return", bar_rect, bar, ("battle",))
         if not screens.validate_target(name, target, fresh.shape):
             return None
         return _Found(f"overlay_{name}", header, hdr_rect, target, "the return bar")
+
+    @staticmethod
+    def _store_frame_clear(frame: np.ndarray, lines: list[tuple[int, int, str]] | None) -> bool:
+        """The Store's prices sit near its return bar: no offer dialog on the frame and nothing but the bar's label
+        across it (full-frame OCR, read here when `lines` is None)."""
+        if lines is None:
+            try:
+                lines = ocr.read_lines([frame], scale=1.0, timeout=8.0)[0]
+            except ocr.ERRORS:
+                return False
+        return not screens.has_modal_offer_text([t for _y, _x, t in lines]) and screens.return_bar_clear(lines, frame.shape)
 
     def _track_unidentified_screen(self, in_battle_hud: bool, now: float) -> None:
         """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.
