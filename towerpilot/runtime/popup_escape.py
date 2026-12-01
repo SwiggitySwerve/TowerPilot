@@ -7,8 +7,8 @@ second fresh frame (game still in front, HUD still dimmed, the popup's title unc
 16px inset. The post-condition is the battle HUD coming back; a popup still showing gets another bounded try, and
 one still showing after the last try is reported once.
 
-The same episode also returns from an Event / Guild / Daily Missions screen a Side Menu routine left open over the
-battle (it aborted, or harvesting was switched off mid-routine): its header and bottom bar crops identified by
+The same episode also returns from an Event / Guild / Daily Missions screen a Side Menu routine opened from the battle
+left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
 screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To Game" bar is tapped, never anything
 else on that screen.
 
@@ -55,6 +55,22 @@ def _same_region(a: np.ndarray, b: np.ndarray, rect: tuple[int, int, int, int]) 
     return float(np.abs(ca.astype(np.int16) - cb.astype(np.int16)).mean()) <= _POPUP_TITLE_MAX_DIFF
 
 
+_TILE_GRID = (8, 4)  # rows, cols: a dialog of about a tile's size moves that tile's mean well past the limit
+
+
+def _same_tiles(a: np.ndarray, b: np.ndarray) -> bool:
+    """Every tile of a rows x cols grid over the frame unchanged: a local change cannot hide in a whole-frame mean."""
+    rows, cols = _TILE_GRID
+    h, w = a.shape[:2]
+    for r in range(rows):
+        for c in range(cols):
+            y0, y1 = r * h // rows, (r + 1) * h // rows
+            x0, x1 = c * w // cols, (c + 1) * w // cols
+            if not _same_region(a, b, (x0, y0, x1 - x0, y1 - y0)):
+                return False
+    return True
+
+
 class PopupEscapeMixin:
     """Collector step that closes a known info popup or a left-open overlay over the battle; see the module docstring."""
 
@@ -71,6 +87,7 @@ class PopupEscapeMixin:
             self._popup_taps = 0
             self._popup_notified = False
             self._popup_seen = False
+            self._battle_menu.left_overlay = False  # whatever a routine left open is gone: the battle HUD is back
         elif self._popup_watch_from is None and self._popup_last_hud:
             self._popup_watch_from = now
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
@@ -83,6 +100,7 @@ class PopupEscapeMixin:
         if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
             # The run ended or the game is on a menu: not a popup over the battle; the episode is over
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+            self._battle_menu.left_overlay = False
             return False
         if not self.running or start is None or now < self._popup_next_check_at:
             return False
@@ -99,7 +117,9 @@ class PopupEscapeMixin:
             lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
         except ocr.ERRORS:
             return False
-        popup = self._read_info_popup(fresh, lines) or self._read_battle_overlay(fresh, lines)
+        popup = self._read_info_popup(fresh, lines)
+        if popup is None and self._battle_menu.left_overlay:  # only an overlay a battle routine aborted over
+            popup = self._read_battle_overlay(fresh, lines)
         self._popup_seen = popup is not None
         if popup is None:
             return False
@@ -117,13 +137,17 @@ class PopupEscapeMixin:
             reread = self._read_battle_overlay(again.frame, None)
             if reread is None or (reread.name, reread.target.label) != (popup.name, target.label):
                 return False
-            # That OCR took time too: one more verified frame (game still in front), unchanged since the first read
-            # as a whole (no dialog opened over it since the offer check) and at the header and bar, is the one acted on
+            # That OCR took time too: one more verified frame (game still in front, no battle HUD), unchanged since
+            # the first read tile by tile (no dialog opened anywhere since the offer check) and at the header and bar,
+            # is the one acted on
             final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
             if isinstance(final, gates.FrameRefusal) or final.frame.shape != fresh.shape:
                 return False
-            whole = (0, 0, fresh.shape[1], fresh.shape[0])
-            if not all(_same_region(fresh, final.frame, rect) for rect in (whole, popup.title_box, target.rect)):
+            if detectors.side_menu_state(final.frame) in ("closed", "open"):
+                return False
+            if not (_same_tiles(fresh, final.frame) and _same_region(fresh, final.frame, popup.title_box)):
+                return False
+            if not _same_region(fresh, final.frame, target.rect):
                 return False
             again = final
         if self._popup_taps >= _POPUP_MAX_TAPS:
@@ -200,7 +224,6 @@ class PopupEscapeMixin:
         watching = self._popup_watch_from is not None and now - self._popup_watch_from <= _POPUP_WATCH_SEC
         accounted = (
             (self._popup_seen and watching)
-            or self._popup_notified  # a recognised popup or overlay already reported stuck: one notice is enough
             or self.foreground_blocker is not None
             or not self._flow_any_enabled(self._cfg.get("run_flow", {}))
             or self._nav.owns_screen()

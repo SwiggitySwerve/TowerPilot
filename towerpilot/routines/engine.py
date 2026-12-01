@@ -150,6 +150,10 @@ class BattleMenuRoutine:
         self._reward_taps: int = 0
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
+        # A routine opened from the battle aborted: its overlay may be left open over the battle. The collector's
+        # popup escape may return from it only while this is set (cleared on the next start, the battle HUD back,
+        # a known screen, or a stop).
+        self.left_overlay: bool = False
         self.cursor: Any = None
         self.last_results: dict[str, dict[str, Any]] = {}
         self._trigger: str = "manual"
@@ -214,6 +218,7 @@ class BattleMenuRoutine:
             self._reward_taps = 0
             self._cancelling = False
             self._abort_reason_after_return = None
+            self.left_overlay = False
             cursor_factory = WORKER_CURSORS.get(task)
             self.cursor = cursor_factory() if cursor_factory else None
             self._trigger = trigger
@@ -305,6 +310,7 @@ class BattleMenuRoutine:
 
     def _abort(self, reason: str) -> bool:
         task = self.task
+        self.left_overlay = self.entry == RoutineEntry.BATTLE and not self._stop_event.is_set()
         self.active = False
         self.phase = RoutinePhase.ABORTED
         self.detail = reason

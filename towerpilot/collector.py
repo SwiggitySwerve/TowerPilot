@@ -435,8 +435,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
             # After a stop the person is in control and may open the same screens from Home: a restart never arms
-            # the popup watch on its own; only the battle HUD seen again with harvesting on does
+            # the popup watch on its own, and no routine's left-open overlay carries over
             self._popup_last_hud = False
+            self._battle_menu.left_overlay = False
             if self._scanner.running or self._scanner.queued:
                 self._scanner.cancel(hard=True)
             if self._setup_tester.active:
@@ -478,7 +479,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         ok, why = self._check_safety_guard(frame, check_foreground=False)
         in_battle_hud = self.menu_state in ("closed", "open")
         self._track_popup_watch(in_battle_hud, now)
-        self._track_unidentified_screen(in_battle_hud, now)
         battle_state = (ok, why)
         if battle_state != self._last_battle_state:
             self._last_battle_state = battle_state
@@ -495,9 +495,11 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                 return
             if self._tick_info_popup(frame, now):
                 return
+            self._track_unidentified_screen(False, now)  # after this tick's recognisers declined the screen
             if self._tick_navigator(frame, now):
                 return
         else:
+            self._track_unidentified_screen(True, now)
             self._tick_in_battle(frame, now)
 
         # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.
