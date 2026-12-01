@@ -118,6 +118,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._popup_taps: int = 0
         self._popup_last_hud: bool = False
         self._popup_notified: bool = False
+        self._popup_seen: bool = False  # the last read recognised a popup or overlay
+        self._unidentified_since: float | None = None
+        self._unidentified_notified: bool = False
         self.current_wave: int | None = None
         self.current_tier: int | None = recovered["tier"] if recovered else None
         self._wave_last_scan: float = now_mono
@@ -391,6 +394,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            # A fresh start: no episode or notice carries over from before the stop
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+            self._unidentified_since, self._unidentified_notified = None, False
             self._wave_last_scan = now_mono
             self._wave_changed_at = now_mono
             self.frozen = False
@@ -428,6 +434,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            # After a stop the person is in control and may open the same screens from Home: a restart never arms
+            # the popup watch on its own, and no routine's left-open overlay carries over
+            self._popup_last_hud = False
+            self._battle_menu.left_overlay = None
             if self._scanner.running or self._scanner.queued:
                 self._scanner.cancel(hard=True)
             if self._setup_tester.active:
@@ -462,9 +472,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             return
         self._last_capture_error = None
 
-        if self._tick_setup_test(frame, now):
-            return
-        if self._tick_routine(frame, now):
+        if self._tick_setup_test(frame, now) or self._tick_routine(frame, now):
+            self._unidentified_since = None  # an owner holds the screen
             return
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
@@ -486,9 +495,12 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                 return
             if self._tick_info_popup(frame, now):
                 return
-            if self._tick_navigator(frame, now):
+            nav_acted = self._tick_navigator(frame, now)
+            self._track_unidentified_screen(False, now)  # after this tick's recognisers and nav had their turn
+            if nav_acted:
                 return
         else:
+            self._track_unidentified_screen(True, now)
             self._tick_in_battle(frame, now)
 
         # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.

@@ -4,6 +4,8 @@ The OCR lines are the live reads of the two popups seen on 2026-11-30 (All Coins
 """
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from tests.support.fakes import SpyTapper, battle_frame, blank_frame, make_collector, record_adb_taps
@@ -138,7 +140,9 @@ def col(monkeypatch):
 
 
 def _obscure(col, now=100.0):
+    left = col._battle_menu.left_overlay
     col._track_popup_watch(True, now - 10.0)  # the battle HUD was on screen
+    col._battle_menu.left_overlay = left  # (a routine started from that HUD may then have aborted over its overlay)
     col._frames_obj.set_frame(blank_frame())  # then dimmed by a popup
     col._track_popup_watch(False, now)
     col._nav.current_screen = "unknown"
@@ -387,7 +391,7 @@ def test_a_small_change_under_the_tap_point_during_ocr_gets_no_tap(col, monkeypa
     _obscure(col)
     x, y, w, h = FIELD
     pt = (x + w // 2, y + h // 2)
-    monkeypatch.setattr(detectors, "sample_interior_point", lambda rect, **kw: pt)
+    monkeypatch.setattr(detectors, "sample_strict_interior_point", lambda rect, **kw: pt)
     changed = blank_frame()
     changed[pt[1] - 20 : pt[1] + 20, pt[0] - 20 : pt[0] + 20] = changed[pt[1], pt[0]].astype(int) + 100
     assert popup_escape._same_region(blank_frame(), changed, FIELD)  # the whole spot alone would pass
@@ -500,7 +504,7 @@ def _change_around_sampled_point(col, monkeypatch, half, delta):
     """OCR returns the popup, then the frame changes by `delta` in a (2*half+1)^2 square on the sampled point."""
     x, y, w, h = FIELD
     pt = (x + w // 2, y + h // 2)
-    monkeypatch.setattr(detectors, "sample_interior_point", lambda rect, **kw: pt)
+    monkeypatch.setattr(detectors, "sample_strict_interior_point", lambda rect, **kw: pt)
     changed = blank_frame()
     changed[pt[1] - half : pt[1] + half + 1, pt[0] - half : pt[0] + half + 1] = changed[pt[1], pt[0]].astype(int) + delta
 
@@ -530,3 +534,451 @@ def test_the_stuck_notice_comes_before_the_tap_point_checks(col, monkeypatch):
     _change_around_sampled_point(col, monkeypatch, popup_escape._TAP_REACH_PX, 100)
     col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
     assert len(col._notes) == 1 and col._tapper.calls == []
+
+
+# ---- an Event / Guild / Daily Missions screen a routine left open over the battle ------------------------------
+
+BAR = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, SHAPE)
+LIVE_EVENT_HEADER = "EVENT - HOWLING WOLF"  # live OCR of the battle-opened Event screen's header crop (2026-11-30)
+LIVE_BAR = "Tap To Return To Game"  # ...and of its return bar crop
+
+
+@pytest.fixture
+def ovl(col, monkeypatch):
+    """The collector with no info popup on screen; the overlay's header and bar crops read from `_texts`."""
+    col._reads["lines"] = []
+    col._battle_menu.left_overlay = "event"  # a routine opened from the battle aborted over its Event overlay
+    col._texts = {"header": LIVE_EVENT_HEADER, "bar": LIVE_BAR}
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: [col._texts["header"], col._texts["bar"]])
+    return col
+
+
+@pytest.mark.parametrize("header,name", [(LIVE_EVENT_HEADER, "event"), ("GUILD", "guild"), ("DAILY MISSIONS", "daily")])
+def test_an_overlay_left_over_the_battle_gets_one_return_bar_tap(ovl, header, name):
+    ovl._texts["header"] = header
+    ovl._battle_menu.left_overlay = name
+    _obscure(ovl)
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    (tap,) = ovl._tapper.calls
+    x, y, w, h = BAR
+    assert tap["reason"] == f"popup_escape:overlay_{name}"
+    assert x + 16 <= tap["x"] <= x + w - 16 and y + 16 <= tap["y"] <= y + h - 16
+    taps = [kw for _m, kw in ovl._events if kw.get("event") == "info_popup_tap"]
+    assert len(taps) == 1 and taps[0]["popup"] == f"overlay_{name}"
+
+
+@pytest.mark.parametrize(
+    "header,bar",
+    [
+        ("EVENT BOOST $14.99", LIVE_BAR),  # the paid promo over the Event screen
+        ("EVENT - HOWLING WOLF BUY", LIVE_BAR),  # spend text in the header
+        ("SPECIAL OFFER", LIVE_BAR),
+        ("EVENT GUILD", LIVE_BAR),  # two headers at once
+        ("BATTLE HISTORY", LIVE_BAR),  # an overlay out of scope
+        (LIVE_EVENT_HEADER, "Tap To Return"),  # partial bar label
+        (LIVE_EVENT_HEADER, "RETURN TO GAME"),
+        (LIVE_EVENT_HEADER, ""),  # no bar
+        (LIVE_EVENT_HEADER, "Tap To Return To Game $4.99"),
+    ],
+)
+def test_no_overlay_tap_without_one_allowlisted_header_and_the_full_bar_label(ovl, header, bar):
+    ovl._texts.update(header=header, bar=bar)
+    _obscure(ovl)
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_no_overlay_tap_while_the_battle_hud_shows(ovl):
+    _obscure(ovl)
+    ovl._frames_obj.set_frame(battle_frame())
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+@pytest.mark.parametrize("region", ["header", "bar"])
+def test_an_overlay_that_changes_during_ocr_gets_no_tap(ovl, monkeypatch, region):
+    from towerpilot.routines.geometry import REF_OVERLAY_HEADER
+
+    _obscure(ovl)
+    changed = blank_frame()
+    x, y, w, h = detectors.scale_rect(REF_OVERLAY_HEADER, SHAPE) if region == "header" else BAR
+    changed[y : y + h, x : x + w] = 255
+
+    def ocr_then_change(crops, **kw):
+        ovl._frames_obj.set_frame(changed)  # the screen changed while OCR ran
+        return [ovl._texts["header"], ovl._texts["bar"]]
+
+    monkeypatch.setattr(ocr, "read_texts", ocr_then_change)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_an_overlay_that_stays_after_three_taps_is_reported_once(ovl):
+    _obscure(ovl)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(10):
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert len(ovl._tapper.calls) == popup_escape._POPUP_MAX_TAPS
+    assert len(ovl._notes) == 1
+    assert [kw.get("event") for _m, kw in ovl._events].count("info_popup_stuck") == 1
+
+
+def test_the_overlay_closing_ends_the_episode(ovl):
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    ovl._track_popup_watch(True, 120.0)  # battle HUD back: the post-condition
+    assert [kw.get("event") for _m, kw in ovl._events][-1] == "info_popup_closed"
+    assert ovl._popup_watch_from is None and ovl._popup_taps == 0
+
+
+def test_a_bar_that_reads_differently_on_the_dispatch_frame_gets_no_tap(ovl, monkeypatch):
+    reads = iter([[LIVE_EVENT_HEADER, LIVE_BAR], [LIVE_EVENT_HEADER, "BUY $4.99"]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: next(reads))
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_an_offer_dialog_over_the_overlay_gets_no_tap(ovl):
+    ovl._reads["lines"] = [(1200, 300, LIVE_EVENT_HEADER), (1250, 300, "SPECIAL OFFER"), (2450, 540, LIVE_BAR)]
+    _obscure(ovl)
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_a_dialog_opening_during_the_bar_reread_gets_no_tap(ovl, monkeypatch):
+    calls = {"n": 0}
+
+    def reread_then_dialog(crops, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:  # while the dispatch-frame bar was re-read, a dialog opened mid-screen
+            dialog = blank_frame()
+            dialog[900:1600, 100:980] = 200
+            ovl._frames_obj.set_frame(dialog)
+        return [LIVE_EVENT_HEADER, LIVE_BAR]
+
+    monkeypatch.setattr(ocr, "read_texts", reread_then_dialog)
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_the_game_leaving_the_front_during_the_bar_reread_gets_no_tap(ovl, monkeypatch):
+    front = {"ok": True}
+    monkeypatch.setattr(ovl, "_check_foreground", lambda disp: (front["ok"], "ok" if front["ok"] else "systemui"))
+    calls = {"n": 0}
+
+    def reread_then_leave(crops, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            front["ok"] = False
+        return [LIVE_EVENT_HEADER, LIVE_BAR]
+
+    monkeypatch.setattr(ocr, "read_texts", reread_then_leave)
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_every_press_keeps_the_16px_inset_after_jitter_and_drift(ovl):
+    _obscure(ovl)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(popup_escape._POPUP_MAX_TAPS):
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    x, y, w, h = BAR
+    m = 16 + popup_escape._TAP_REACH_PX
+    for tap in ovl._tapper.calls:
+        assert x + m <= tap["x"] <= x + w - 1 - m and y + m <= tap["y"] <= y + h - 1 - m
+
+
+def test_a_target_too_small_for_the_inset_gets_no_tap(ovl, monkeypatch):
+    monkeypatch.setattr(detectors, "sample_strict_interior_point", lambda rect, **kw: None)  # e.g. a half-size frame
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_a_known_screen_ends_the_episode_and_its_notice(ovl):
+    _obscure(ovl)
+    ovl._popup_taps, ovl._popup_notified, ovl._popup_seen = 3, True, True
+    ovl._nav.current_screen = "home"
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert (ovl._popup_watch_from, ovl._popup_taps, ovl._popup_notified, ovl._popup_seen) == (None, 0, False, False)
+
+
+def test_no_overlay_tap_unless_a_battle_routine_aborted_over_it(ovl):
+    """The same screen opened from Home, or by hand, or left by a stop: no routine evidence, no tap."""
+    ovl._battle_menu.left_overlay = None
+    _obscure(ovl)
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_no_tap_on_a_different_overlay_than_the_routine_opened(ovl):
+    ovl._battle_menu.left_overlay = "daily"  # Daily Missions aborted; the screen shows Event (opened some other way)
+    _obscure(ovl)
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
+@pytest.mark.parametrize(
+    "entry,phase,left",
+    [
+        ("battle", "work", "event"),
+        ("battle", "return_to_game", "event"),
+        ("battle", "open_target", None),  # may abort before its opening tap is sent
+        ("battle", "open_menu", None),
+        ("home", "work", None),
+    ],
+)
+def test_only_a_battle_routine_aborting_past_its_open_leaves_that_overlay(col, entry, phase, left):
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start("event_missions", battle_live=True, entry=entry)
+    eng.phase = RoutinePhase(phase)
+    eng._abort("return bar not verified (saw '')")
+    assert eng.left_overlay == left
+    eng.start("daily_quests", battle_live=True)  # the next routine starts clean
+    assert eng.left_overlay is None
+
+
+def test_the_abort_handoff_starts_the_episode_without_a_sampled_hud(ovl):
+    """A routine can see the HUD before the collector samples it: the abort itself starts the bounded episode."""
+    ovl._popup_watch_from, ovl._popup_last_hud = None, False
+    ovl._nav.current_screen = "unknown"
+    ovl._frames_obj.set_frame(blank_frame())  # the overlay the routine left open
+    ovl._tick_info_popup(blank_frame(), 100.0)  # arms from the handoff
+    assert ovl._popup_watch_from == 100.0
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+
+
+def test_the_episode_ending_clears_the_left_overlay(ovl):
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_WATCH_SEC + 1.0)
+    assert ovl._battle_menu.left_overlay is None
+
+
+def test_recognition_continues_after_the_stuck_notice(ovl):
+    _obscure(ovl)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(popup_escape._POPUP_MAX_TAPS + 1):
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert ovl._popup_notified and ovl._popup_seen
+    ovl._texts["header"] = "SOMETHING ELSE"  # the screen changed to one nothing recognises
+    ovl._tick_info_popup(blank_frame(), now)
+    assert ovl._popup_seen is False and len(ovl._tapper.calls) == popup_escape._POPUP_MAX_TAPS
+
+
+def test_the_battle_hud_back_clears_the_left_overlay(ovl):
+    _obscure(ovl)
+    ovl._track_popup_watch(True, 120.0)
+    assert ovl._battle_menu.left_overlay is None
+
+
+@pytest.mark.parametrize("final_change", ["small_dialog", "corner_dialog", "battle_hud"])
+def test_a_final_frame_with_a_local_dialog_or_the_hud_gets_no_tap(ovl, monkeypatch, final_change):
+    calls = {"n": 0}
+    final = battle_frame() if final_change == "battle_hud" else blank_frame()
+    if final_change == "small_dialog":
+        final[1100:1350, 380:700] = 200  # 320x250: too small to move the whole frame's mean past the limit
+        assert popup_escape._same_region(blank_frame(), final, (0, 0, SHAPE[1], SHAPE[0]))
+    if final_change == "corner_dialog":
+        final[1155:1405, 110:430] = 200  # 320x250 centred on the corner of four 270x320 tiles
+
+    def reread_then_change(crops, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            ovl._frames_obj.set_frame(final)
+        return [LIVE_EVENT_HEADER, LIVE_BAR]
+
+    monkeypatch.setattr(ocr, "read_texts", reread_then_change)
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert ovl._tapper.calls == []
+
+
+def test_the_event_screens_own_boost_panel_does_not_block_the_return(ovl):
+    # Live full-frame OCR of the battle-opened Event screen: its panel shows the boost offer and its price
+    ovl._reads["lines"] = [(130, 340, LIVE_EVENT_HEADER), (920, 380, "EVENT BOOST + GEMS + RELICS"), (1135, 908, "$14.99")]
+    _obscure(ovl)
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    assert [t["reason"] for t in ovl._tapper.calls] == ["popup_escape:overlay_event"]
+
+
+# ---- a restart re-arms the watch --------------------------------------------------------------------------------
+
+
+def test_start_rearms_the_popup_watch(col, monkeypatch):
+    import towerpilot.collector as collector_mod
+
+    class _NoThread:
+        def __init__(self, *a, **kw):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(collector_mod.threading, "Thread", _NoThread)
+    col.running = False
+    # Stopped mid-routine: the routine's ticks left the last-HUD flag as the battle HUD before its overlay opened,
+    # and the expired watch from before the stop must not keep the restart from arming
+    col._popup_watch_from, col._popup_taps, col._popup_notified, col._popup_last_hud = 1.0, 3, True, True
+    assert col.start()
+    assert col._popup_watch_from is None and col._popup_taps == 0 and col._popup_notified is False
+    col._track_popup_watch(False, 5000.0)  # the first HUD-less tick after the restart arms the watch
+    assert col._popup_watch_from == 5000.0
+
+
+def test_start_over_a_screen_not_left_from_the_battle_does_not_arm(col, monkeypatch):
+    import towerpilot.collector as collector_mod
+
+    class _NoThread:
+        def __init__(self, *a, **kw):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(collector_mod.threading, "Thread", _NoThread)
+    col.running = False
+    col._popup_watch_from, col._popup_last_hud = None, False  # last seen off the battle (e.g. an overlay over Home)
+    assert col.start()
+    col._track_popup_watch(False, 5000.0)
+    assert col._popup_watch_from is None
+
+
+@pytest.mark.parametrize("routine_active", [True, False])
+def test_a_restart_never_arms_the_watch_on_its_own(col, monkeypatch, routine_active):
+    """After a stop the person may open the same screens from Home before restarting: those are never tapped."""
+    import towerpilot.collector as collector_mod
+
+    class _NoThread:
+        def __init__(self, *a, **kw):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(collector_mod.threading, "Thread", _NoThread)
+    col._track_popup_watch(True, 10.0)  # the battle HUD on screen
+    col._battle_menu.active = routine_active
+    assert col.stop()
+    assert col.start()
+    col._track_popup_watch(False, 5000.0)
+    assert col._popup_watch_from is None
+
+
+# ---- an unidentified screen while harvesting is on --------------------------------------------------------------
+
+
+@pytest.fixture
+def unid(monkeypatch):
+    record_adb_taps(monkeypatch)
+    collector, frames = make_collector({"run_flow": {"auto_home": True}}, frame=blank_frame())
+    collector.running = True
+    collector._tapper = SpyTapper()
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(collector, "log", lambda msg, **kw: events.append((msg, kw)))
+    notes: list[str] = []
+    monkeypatch.setattr(collector, "_notify", lambda msg, title="Tower Pilot": notes.append(msg))
+    collector._nav.current_screen = "unknown"
+    collector._events, collector._notes = events, notes
+    return collector
+
+
+def _holds(c):
+    return [kw for _m, kw in c._events if kw.get("event") == "screen_unidentified_hold"]
+
+
+def test_an_unidentified_screen_for_a_minute_is_reported_once(unid):
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    unid._track_unidentified_screen(False, 1000.0)
+    unid._track_unidentified_screen(False, 1000.0 + hold - 1.0)
+    assert _holds(unid) == [] and unid._notes == []
+    unid._track_unidentified_screen(False, 1000.0 + hold)
+    unid._track_unidentified_screen(False, 1000.0 + 10 * hold)
+    assert len(_holds(unid)) == 1 and len(unid._notes) == 1
+    assert unid._tapper.calls == []
+
+
+def test_no_unidentified_hold_on_a_tick_whose_recogniser_takes_the_screen(unid, monkeypatch):
+    """The hold is judged after this tick's recognisers: one that taps the popup leaves nothing to report."""
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [list(COIN_LINES)])
+    now = 5000.0
+    unid._unidentified_since = now - 10 * popup_escape._UNIDENTIFIED_HOLD_SEC  # long past the hold
+    unid._popup_watch_from, unid._popup_next_check_at, unid._popup_last_hud = now - 30.0, now - 1.0, False
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    unid.step_once()
+    assert [t["reason"] for t in unid._tapper.calls] == ["popup_escape:coin_bonuses"]
+    assert _holds(unid) == []
+
+
+def test_an_identified_screen_resets_the_unidentified_hold(unid):
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    unid._track_unidentified_screen(False, 1000.0)
+    unid._track_unidentified_screen(False, 1000.0 + hold)
+    unid._nav.current_screen = "home"
+    unid._track_unidentified_screen(False, 1100.0)
+    unid._nav.current_screen = "unknown"
+    unid._track_unidentified_screen(False, 1101.0)
+    unid._track_unidentified_screen(False, 1101.0 + hold - 1.0)
+    assert len(_holds(unid)) == 1
+    unid._track_unidentified_screen(False, 1101.0 + hold)
+    assert len(_holds(unid)) == 2 and len(unid._notes) == 2
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        lambda c: setattr(c._scanner, "queued", True),  # a scan owns the way Home
+        lambda c: setattr(c._nav, "pending_action", ("home_battle", None, 0.0)),  # nav owns the screen
+        lambda c: c.__dict__.update(_popup_seen=True, _popup_watch_from=1000.0),  # the escape reports a recognised one
+        lambda c: c._cfg.update(run_flow={}),  # nav is not identifying screens
+        lambda c: setattr(c, "foreground_blocker", "com.android.systemui"),
+    ],
+)
+def test_no_unidentified_hold_while_something_else_accounts_for_the_screen(unid, setup):
+    setup(unid)
+    for i in range(5):
+        unid._track_unidentified_screen(False, 1000.0 + i * popup_escape._UNIDENTIFIED_HOLD_SEC)
+    assert _holds(unid) == [] and unid._notes == []
+
+
+def test_the_battle_hud_resets_the_unidentified_hold(unid):
+    unid._track_unidentified_screen(False, 1000.0)
+    unid._track_unidentified_screen(True, 1030.0)
+    unid._track_unidentified_screen(False, 1031.0)
+    unid._track_unidentified_screen(False, 1031.0 + popup_escape._UNIDENTIFIED_HOLD_SEC - 1.0)
+    assert _holds(unid) == []
+
+
+def test_step_once_reports_an_unidentified_screen_with_no_tap(unid, monkeypatch):
+    import towerpilot.collector as collector_mod
+
+    monkeypatch.setattr(screens, "identify", lambda frame, **kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[] for _ in crops])
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(collector_mod.time, "monotonic", lambda: clock["t"])
+    for _ in range(int(popup_escape._UNIDENTIFIED_HOLD_SEC) + 10):
+        unid.step_once()
+        clock["t"] += 1.0
+    assert len(_holds(unid)) == 1 and len(unid._notes) == 1
+    assert unid._tapper.calls == []
+
+
+def test_a_routine_owning_the_tick_resets_the_unidentified_hold(unid, monkeypatch):
+    import towerpilot.collector as collector_mod
+
+    unid._track_unidentified_screen(False, 1000.0)
+    monkeypatch.setattr(unid, "_tick_routine", lambda frame, now: True)
+    monkeypatch.setattr(collector_mod.time, "monotonic", lambda: 1030.0)
+    unid.step_once()
+    assert unid._unidentified_since is None
