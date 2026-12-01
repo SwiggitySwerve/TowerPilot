@@ -940,7 +940,8 @@ class MenuNavigator:
             return self._schedule_or_execute(
                 action_key="home_resume", target=screen.targets["resume"], now=now,
                 status_prefix="tapping RESUME", detect_event="home_resume_detected",
-                detect_msg="Crashed run detected -> RESUME", tier=screen.facts.get("tier"),
+                # RESUME BATTLE shows after a crash and after Exit Battle -> Go Home alike: name what is seen
+                detect_msg="Saved run on Home (RESUME BATTLE) -> RESUME", tier=screen.facts.get("tier"),
                 execute_fn=lambda: self._dispatch_boundary("home_resume", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
             )
         if self.resume_pending:

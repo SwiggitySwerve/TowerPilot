@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, loadouts, ocr, screens
+from towerpilot import detectors, frame_compare, loadouts, ocr, screens
 from towerpilot.enums import RoutineEntry, RoutinePhase
 from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
@@ -75,6 +75,7 @@ WORKERS = {
 }
 # Per-routine scan cursor factories: start() gives the task a fresh cursor (None for stateless workers)
 WORKER_CURSORS = {
+    "history": history.new_cursor,
     "modules": modules.new_cursor,
     "event_missions": event.new_cursor,
     "daily_quests": daily.new_cursor,
@@ -145,6 +146,8 @@ class BattleMenuRoutine:
         self._next_step_at: float = 0.0
         self._failures: int = 0
         self._return_attempts: int = 0
+        self._return_taps_sent: int = 0
+        self._return_prev: np.ndarray | None = None
         self._page: int = 0
         self._claims_done: int = 0
         self._claim_attempts: int = 0
@@ -186,10 +189,15 @@ class BattleMenuRoutine:
         with self._lock:
             return copy.deepcopy(self.last_results)
 
-    def start(self, task: str, *, battle_live: bool, trigger: str = "manual", entry: str = RoutineEntry.BATTLE) -> dict[str, Any]:
-        """`entry="battle"`: open via the live battle side menu. `entry="home"`: open via the Home rail."""
+    def start(
+        self, task: str, *, battle_live: bool, trigger: str = "manual", entry: str = RoutineEntry.BATTLE, resync: bool = False
+    ) -> dict[str, Any]:
+        """`entry="battle"`: open via the live battle side menu. `entry="home"`: open via the Home rail.
+        `resync` (Battle History only): replace the stored history with the game's whole list."""
         if task not in VALID_TASKS:
             raise ValueError(f"task must be one of {VALID_TASKS}")
+        if resync and task != "history":
+            raise ValueError("resync applies to Battle History only")
         if entry == RoutineEntry.HOME:
             if task not in HOME_ENTRY_TASKS:
                 raise ValueError(f"{_TASK_LABELS[task]} has no Home entry")
@@ -213,6 +221,8 @@ class BattleMenuRoutine:
             self._next_step_at = 0.0
             self._failures = 0
             self._return_attempts = 0
+            self._return_taps_sent = 0
+            self._return_prev = None
             self._page = 0
             self._claims_done = 0
             self._claim_attempts = 0
@@ -228,6 +238,8 @@ class BattleMenuRoutine:
             self.left_overlay = None
             cursor_factory = WORKER_CURSORS.get(task)
             self.cursor = cursor_factory() if cursor_factory else None
+            if resync:
+                self.cursor.resync = True
             self._trigger = trigger
             where = ", from Home" if entry == RoutineEntry.HOME else ""
             self._log(
@@ -510,6 +522,11 @@ class BattleMenuRoutine:
             return f"forbidden or purchase prompt in bottom bar ({bar[:48]})"
         return None
 
+    def _overlay_held_still(self, fresh: np.ndarray) -> bool:
+        """True when `fresh` matches the previous fresh frame tile by tile; otherwise remember it and wait."""
+        prev, self._return_prev = self._return_prev, fresh
+        return prev is not None and frame_compare.same_tiles(prev, fresh)
+
     def _tap_verified_return_to_game(self, frame: np.ndarray, disp: int | None, *, reason: str) -> bool:
         """Tap the bottom return bar ONLY after fresh OCR confirms `RETURN TO GAME` and zero danger text."""
         if detectors.side_menu_state(frame) in ("closed", "open"):
@@ -528,6 +545,9 @@ class BattleMenuRoutine:
             self._abort("return bar too small for an inset tap")
             return False
         target = screens.Target("return", scaled, bar_text, ("home",))
+        # Armed before the send: a tap whose reply is lost may still have reached the device
+        self._return_taps_sent += 1
+        self._return_prev = None
         return self._safe_tap(pt, frame, reason=reason, input_display=disp, target=target) is not None
 
     def _step_reward_screen(self, frame: np.ndarray, disp: int | None, now: float) -> bool:
@@ -738,6 +758,11 @@ class BattleMenuRoutine:
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
                     return self._abort("could not return to battle from overlay")
+                # After a sent return tap the overlay may still show while it closes: tap again only once it has held
+                # still across two fresh frames, so a second tap never lands on the battle coming back behind it.
+                if self._return_taps_sent and not self._overlay_held_still(fresh):
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
                 ok = self._tap_verified_return_to_game(fresh, disp, reason=f"battle_menu:return_{self.task}")
                 if not self.active:
                     return False
@@ -860,11 +885,10 @@ class BattleMenuRoutine:
             return self._finish({}, "")
         task = self.task
         if task == "history":
-            stats = self._history_store.merge_runs(self._accumulated_runs)
-            return self._finish(
-                stats,
-                f"Battle History synced ({stats['added']} new, {stats['total']} total runs)",
-            )
+            try:
+                return self._finish(*history.complete_sync(self._history_store, self.cursor, self._accumulated_runs))
+            except history.HistorySyncError as exc:
+                return self._abort(str(exc))
         if task == "cards":
             return self._finish(
                 {"cards_seen": len(self._seen_items)},

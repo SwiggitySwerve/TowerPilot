@@ -21,7 +21,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-from towerpilot import detectors, gates, ocr, screens
+from towerpilot import detectors, frame_compare, gates, ocr, screens
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
@@ -30,7 +30,6 @@ _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the scree
 _POPUP_CHECK_SEC = 5.0  # one full-frame OCR per this many seconds while the episode lasts
 _POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this is not a stray popup; stop reading
 _POPUP_MAX_TAPS = 3
-_POPUP_TITLE_MAX_DIFF = 12.0  # mean absolute grey-level change of the title box between the two frames
 _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
 _KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {"game_stats"}  # screens nav recognises: not a popup over the battle
@@ -47,29 +46,8 @@ class _Found(NamedTuple):
     action: str  # what the log says the tap does
 
 
-def _same_region(a: np.ndarray, b: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
-    x, y, w, h = rect
-    ca, cb = a[y : y + h, x : x + w], b[y : y + h, x : x + w]
-    if ca.size == 0 or ca.shape != cb.shape:
-        return False
-    return float(np.abs(ca.astype(np.int16) - cb.astype(np.int16)).mean()) <= _POPUP_TITLE_MAX_DIFF
-
-
-_TILE_GRID = (8, 4)  # rows, cols: a dialog of about a tile's size moves that tile's mean well past the limit
-
-
-def _same_tiles(a: np.ndarray, b: np.ndarray) -> bool:
-    """Every tile of a rows x cols grid, and of the same grid shifted by half a tile, unchanged: a local change
-    cannot hide in a whole-frame mean, nor by straddling the corner of four tiles."""
-    rows, cols = _TILE_GRID
-    h, w = a.shape[:2]
-    th, tw = h // rows, w // cols
-    for oy, ox in ((0, 0), (th // 2, tw // 2)):
-        for y0 in range(oy, h - th + 1, th):
-            for x0 in range(ox, w - tw + 1, tw):
-                if not _same_region(a, b, (x0, y0, tw, th)):
-                    return False
-    return True
+_same_region = frame_compare.same_region
+_same_tiles = frame_compare.same_tiles
 
 
 class PopupEscapeMixin:

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from towerpilot import loadouts
-from towerpilot.routines import daily, engine, event, modules, store
+from towerpilot.routines import daily, engine, event, history, modules, store
 from towerpilot.routines.context import WorkerContext
 
 ROUTINES = Path(__file__).resolve().parents[1] / "towerpilot" / "routines"
@@ -85,7 +85,12 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     tree = ast.parse((ROUTINES / "engine.py").read_text(encoding="utf-8"))
     names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert not [n for n in names if n.startswith(("_mod_", "_evt_", "_chest_"))]
-    assert set(engine.WORKER_CURSORS) == {"modules", "event_missions", "daily_quests", "store_gift"}
+    assert set(engine.WORKER_CURSORS) == {"history", "modules", "event_missions", "daily_quests", "store_gift"}
+    assert dataclasses.is_dataclass(history.HistoryCursor)
+    assert dataclasses.asdict(history.new_cursor()) == {
+        "resync": False, "prev_rows": {}, "stalls": 0, "complete": False, "gap": False, "swipe_refused": False,
+        "rereads": 0, "unreadable": False, "tail_misses": [], "prev_frame": None,
+    }
 
     assert dataclasses.is_dataclass(modules.ModuleCursor)
     assert dataclasses.asdict(modules.new_cursor()) == {
@@ -138,7 +143,16 @@ def test_start_gives_the_task_a_fresh_cursor(tmp_path):
     assert isinstance(routine.cursor, event.EventCursor) and routine.cursor.substate == "top"
     routine.cancel(hard=True)
     routine.start("history", battle_live=True)
+    assert isinstance(routine.cursor, history.HistoryCursor) and routine.cursor.resync is False
+    routine.cancel(hard=True)
+    routine.start("history", battle_live=True, resync=True)
+    assert routine.cursor.resync is True
+    routine.cancel(hard=True)
+    routine.start("cards", battle_live=True)
     assert routine.cursor is None
+    routine.cancel(hard=True)
+    with pytest.raises(ValueError):
+        routine.start("cards", battle_live=True, resync=True)
 
 
 # 6

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,7 @@ from app import create_app
 from towerpilot import battle_menu, detectors, loadouts, run_rules
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.enums import RoutinePhase
 from towerpilot.routines import modules as routine_modules
 
 
@@ -302,14 +305,592 @@ def test_battle_menu_routine_history_sync_end_to_end(tmp_path: Path, monkeypatch
         "battle_menu:return_history",
         "battle_menu:close",
     ]
-    assert len(swipes) == 1  # scrolled once, saw same page -> stopped early
+    assert len(swipes) == 2  # the page stopped moving twice in a row: the end of the list
     snap = hstore.snapshot()
     assert len(snap["runs"]) == 1
     assert snap["runs"][0]["wave"] == 8186
     assert snap["runs"][0]["coins_per_hour_fmt"] == "1.74T"
 
 
-# --- 4. Flask /api/routines toggles + on-demand run ----------------------
+def _history_rows(rows: list[tuple[str, int, str]]) -> list[tuple[int, int, str]]:
+    """OCR lines for a BATTLE HISTORY page listing (date, wave, coins) rows top to bottom."""
+    lines = [(114, 33, "BATTLE HISTORY")]
+    for i, (date, wave, coins) in enumerate(rows):
+        y = 330 + 195 * i
+        lines += [(y - 4, 784, date), (y, 184, f"Tier 10 Wave {wave}"), (y + 73, 185, f"Coins: {coins} Coins/Hour: 1.00T")]
+    return lines + [(2438, 235, "Tap To Return To Game")]
+
+
+_LIST_CANVAS = np.random.default_rng(7).integers(0, 256, (2160 + 4000, 1080, 3), dtype=np.uint8)
+
+
+def _list_view(offset: int) -> np.ndarray:
+    """A Battle History frame whose list area shows a textured list scrolled `offset` px down it."""
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    frame[230:2390] = _LIST_CANVAS[offset : offset + 2160]
+    return frame
+
+
+@dataclass
+class _ByScale:
+    """One read of a page whose OCR passes saw different text by scale (a re-sync reads a frame at more than one)."""
+
+    base: list  # the 1.0 pass, and any scale not listed
+    others: dict
+
+    def at(self, scale: float) -> list:
+        return self.others.get(scale, self.base)
+
+
+def _history_routine(
+    tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]], *, refuse_swipes: bool = False, frames=None
+):
+    """A routine over the side menu + a Battle History list that shows `pages` in turn, one per swipe. Each page has
+    its own frame (`frames`, else list views at offsets no OCR move in these tests matches): the pixels change on a
+    swipe, not between reads of one page."""
+    stage = {"name": "battle_closed", "page": 0}
+    taps: list[str] = []
+    closed_f, open_f = _battle_frame(menu_open=False), _battle_frame(menu_open=True)
+    hist_frames = frames or [_list_view((997 * i) % 3900) for i in range(len(pages))]
+
+    def current_f():
+        if stage["name"] == "history":
+            return hist_frames[stage["page"]]
+        return {"battle_closed": closed_f, "battle_open": open_f}[stage["name"]]
+
+    def fake_tap(pt, frame, *, reason="", input_display=None):
+        taps.append(reason)
+        stage["name"] = {
+            "battle_menu:open": "battle_open", "battle_menu:open_history": "history",
+            "battle_menu:return_history": "battle_open", "battle_menu:close": "battle_closed",
+        }.get(reason, stage["name"])
+        return {"x": pt[0], "y": pt[1]}
+
+    def fake_swipe(start, end, frame, *, duration_ms=550, reason="", input_display=None):
+        if refuse_swipes:
+            return None
+        stage["page"] = min(stage["page"] + 1, len(pages) - 1)
+        return {"start": start, "end": end}
+
+    monkeypatch.setattr(
+        detectors, "side_menu_state",
+        lambda f: "closed" if stage["name"] == "battle_closed" else ("open" if stage["name"] == "battle_open" else "obscured"),
+    )
+
+    def fake_lines(imgs):
+        crop = imgs[0]
+        if crop.shape[0] <= 150:
+            return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
+        return [list_read(1.0)]
+
+    def list_read(scale: float) -> list:
+        """The page's lines at an OCR scale. A read starts with its 1.0 pass, which takes the page's next queued read
+        (successive reads of one page; the last repeats); other scales re-read that same read."""
+        if scale == 1.0:
+            page = pages[stage["page"]]
+            stage["read"] = page[0] if isinstance(page, tuple) else page
+            if isinstance(page, tuple) and len(page) > 1:
+                pages[stage["page"]] = page[1:]
+        read = stage["read"]
+        lines = read.at(scale) if isinstance(read, _ByScale) else read
+        if isinstance(lines, BaseException):
+            raise lines
+        return lines
+
+    hstore = battle_menu.BattleHistoryStore(tmp_path / "battle_history.json")
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (current_f(), None), check_foreground=lambda d: (True, "ok"),
+        tap=fake_tap, swipe=fake_swipe, log=lambda *a, **kw: None, history_store=hstore,
+        account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0, lines_fn=fake_lines,
+    )
+
+    real_read_lines = routine._read_lines
+
+    def read_lines(img, *, scale=1.0):
+        if img.shape[0] <= 150:
+            return real_read_lines(img, scale=scale)
+        return list_read(scale)
+
+    routine._read_lines = read_lines
+
+    def run(**start_kw):
+        routine.start("history", battle_live=True, trigger="manual", **start_kw)
+        now = 100.0
+        for _ in range(40):
+            if not routine.active:
+                break
+            routine.step(current_f(), now)
+            now += 2.0
+        return routine
+
+    return run, hstore, taps
+
+
+# The game lists oldest first; each swipe moves about six rows, so pages overlap
+_PAGE_1 = _history_rows([("11/23/2026", 2, "1.00B"), ("11/23/2026", 8092, "17.45T"), ("11/24/2026", 141, "6.65B")])
+_PAGE_2 = _history_rows([("11/24/2026", 141, "6.65B"), ("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
+
+
+def test_history_reads_past_the_first_pages_to_the_newest_runs(tmp_path: Path, monkeypatch):
+    # Five overlapping pages, oldest first: the newest run sits on the last page (the old reader stopped after three)
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    pages = [_history_rows(rows[2 * p : 2 * p + 3]) for p in range(5)]
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
+    routine = run()
+    assert routine.phase == "done"
+    waves = [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert waves == [110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100]  # every row, newest first
+    assert routine.last_result["read"] == "whole list"
+
+
+def test_history_resync_replaces_the_store_with_the_game_list_and_keeps_a_backup(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    runs = hstore.snapshot()["runs"]
+    assert [r["wave"] for r in runs] == [33, 8100, 141, 8092, 2]  # the stale row the game no longer lists is gone
+    assert "re-synced from the game" in routine.last_result["summary"]
+    backup = json.loads((tmp_path / "battle_history.json.bak").read_text(encoding="utf-8"))
+    assert [r["wave"] for r in backup["runs"]] == [1]
+
+
+def test_history_resync_with_a_gap_in_the_list_merges_instead(tmp_path: Path, monkeypatch):
+    far = _history_rows([("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # no row in common: rows skipped
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]  # nothing dropped
+    assert "re-sync skipped: gap in the list" in routine.last_result["summary"]
+    assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def test_history_resync_with_refused_swipes_merges_instead(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2], refuse_swipes=True)
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a scroll was refused" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert not (tmp_path / "battle_history.json.bak").exists()
+
+
+def _without_coins(lines, wave):
+    """The page with one card's metrics line missing (OCR did not read it)."""
+    y = next(ly for ly, _x, t in lines if t == f"Tier 10 Wave {wave}")
+    return [ln for ln in lines if not (ln[0] == y + 73 and ln[2].startswith("Coins"))]
+
+
+def test_a_row_that_never_reads_blocks_the_resync(tmp_path: Path, monkeypatch):
+    bad_1 = _without_coins(_PAGE_1, 8092)  # an interior card on the first page
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [bad_1, _PAGE_2])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_row_that_reads_on_a_reread_allows_the_resync(tmp_path: Path, monkeypatch):
+    flaky_1 = (_without_coins(_PAGE_1, 8092), _PAGE_1)  # unreadable once, then whole
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [flaky_1, _PAGE_2])
+    routine = run(resync=True)
+    assert "re-synced from the game" in routine.last_result["summary"]
+    assert 8092 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_clipped_bottom_card_is_not_counted_unreadable():
+    from towerpilot.routines import history as history_mod
+
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]  # the 11th card sits at the list's bottom edge
+    page = _history_rows(rows)
+    def unreadable(lines):
+        interior, bottom = history_mod.history_page_unreadable(lines)
+        return interior, len(bottom)
+
+    assert unreadable(page) == (0, 0)
+    assert unreadable(_without_coins(page, 110)) == (0, 1)  # the bottom card, counted apart (clipped, or the list's last)
+    assert unreadable(_without_coins(page, 103)) == (1, 0)  # an interior card
+    date_only = _history_rows(rows[:3]) + [(330 + 195 * 3 - 4, 784, "11/30/2026")]  # a date with no Tier line beside it
+    assert unreadable(date_only) == (1, 0)
+    y103 = 330 + 195 * 3
+    metrics_only = [ln for ln in page if ln[0] not in (y103 - 4, y103)]  # its date and Tier did not read; Coins did
+    assert unreadable(metrics_only) == (1, 0)
+    clipped_top = [(250, 185, "Coins: 1.00B Coins/Hour: 1.00T")] + _history_rows(rows[1:4])[1:]  # the card above, cut off
+    assert unreadable(clipped_top) == (0, 0)
+
+
+def test_a_failed_resync_write_aborts_the_routine_and_leaves_the_store(tmp_path: Path, monkeypatch):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
+    path = tmp_path / "battle_history.json"
+    original = b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode()
+    path.write_bytes(original)
+    monkeypatch.setattr("shutil.copy2", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    routine = run(resync=True)
+    assert routine.phase == "aborted"
+    result = routine.last_results["history"]
+    assert result["ok"] is False and "re-sync aborted: backup failed" in result["summary"]
+    assert path.read_bytes() == original
+
+    monkeypatch.undo()
+    run2, hstore2, _ = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2])
+    from towerpilot import storage
+    monkeypatch.setattr(storage, "atomic_write_json", lambda *a, **k: (_ for _ in ()).throw(OSError("read-only")))
+    routine2 = run2(resync=True)
+    assert routine2.phase == "aborted"
+    assert "re-sync aborted: store write failed" in routine2.last_results["history"]["summary"]
+    assert path.read_bytes() == original
+
+
+def test_a_store_with_a_bom_reads_and_an_unreadable_store_is_never_written_over(tmp_path: Path, monkeypatch):
+    path = tmp_path / "battle_history.json"
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode())
+    store = battle_menu.BattleHistoryStore(path)
+    store.merge_runs([{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}])
+    assert [r["wave"] for r in store.snapshot()["runs"]] == [5, 1]  # the BOM store's row survives the merge
+
+    far = _history_rows([("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
+    for broken in (
+        b'{"version": 1, "runs": [{"date": "11/19/2026", "wave": 1',  # cut off mid-write
+        b'{"version": 1, "runs": {"0": {"date": "11/19/2026", "wave": 1}}}',  # runs not a list
+    ):
+        path.write_bytes(broken)
+        run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # a gap: the re-sync falls back
+        routine = run(resync=True)
+        assert routine.phase == "aborted"
+        assert "sync aborted: store unreadable" in routine.last_results["history"]["summary"]
+        assert path.read_bytes() == broken
+        assert not (tmp_path / "battle_history.json.bak").exists()
+        assert hstore.snapshot()["runs"] == []  # readers still get an empty store
+
+
+def test_the_in_memory_history_store_takes_both_sync_writes():
+    from towerpilot.runtime.memory_stores import _MemoryBattleHistoryStore
+
+    store = _MemoryBattleHistoryStore()
+    store.merge_runs([{"date": "11/30/2026", "tier": 10, "wave": 4, "total_coins": 1.0}])
+    store.replace_runs([{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}])
+    assert [r["wave"] for r in store.snapshot()["runs"]] == [5]
+
+
+def test_an_empty_read_after_an_unchanged_page_is_not_the_list_end(tmp_path: Path, monkeypatch):
+    empty = [(114, 33, "BATTLE HISTORY"), (2438, 235, "Tap To Return To Game")]  # OCR read no row
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, _PAGE_2, _PAGE_2, empty])
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert routine.last_result["read"] != "whole list"
+    assert "re-sync skipped" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkeypatch):
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    last_bad = _without_coins(_history_rows(rows), 110)  # the list's end: its last card never shows on a later page
+    y_last = 330 + 195 * 10
+    last_gone = [ln for ln in last_bad if not y_last - 36 <= ln[0] <= y_last + 135]  # the final read missed it entirely
+    y105 = 330 + 195 * 5
+    # The same view read again with another row read differently (a new key) and the last card missed entirely
+    variant_gone = [(y, x, "Coins: 1.01B Coins/Hour: 1.00T" if y == y105 + 73 else t) for y, x, t in last_gone]
+    nudged_gone = [(y - 75, x, t) for y, x, t in last_gone]  # a short last scroll (75 px), the card missed after it
+    for pages in (
+        [last_bad, last_bad, last_gone],
+        [last_bad, variant_gone, last_gone, last_gone],
+        [last_bad, nudged_gone, nudged_gone],
+    ):
+        run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
+        stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+        (tmp_path / "battle_history.json").unlink(missing_ok=True)
+        hstore.merge_runs([stale])
+        routine = run(resync=True)
+        assert "re-sync skipped: a row did not read" in routine.last_result["summary"], len(pages)
+        assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def _pages_with_unplaceable_miss(case: str) -> list:
+    """Reads where a repeated run (same day, wave and coins) makes the scroll uncertain while a bottom miss is pending."""
+    base = [(f"11/{10 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    last = ("11/30/2026", 999, "1.00B")
+
+    def without_card(lines, row):  # OCR missed the card in this row entirely
+        y = 330 + 195 * row
+        return [ln for ln in lines if not (y - 36 <= ln[0] <= y + 135)]
+
+    if case == "copies_across_views":
+        # Runs 11-16 repeat runs 0-5: matched to their copies they read the 1,170 px scroll up as +975 px
+        rows = base + base[:6]
+        first = _without_coins(_history_rows(rows[:11]), 110)
+        second = _history_rows(rows[6:17])
+        return [first, second, second, second]
+    if case == "other_copy_on_a_still_view":
+        # One still view with run 0 in rows 0 and 9; each frame's OCR sees a different copy: +1,755 px against 0 px
+        view = _history_rows(base[:9] + [base[0], last])
+        frame_1 = _without_coins(without_card(view, 9), 999)
+        frame_2 = without_card(view, 0)
+        return [frame_1, frame_2, frame_2, frame_2]
+    # only_repeats_shared: after the swipe the reads share only runs the first read showed twice
+    repeats = _without_coins(_history_rows(base[:5] + base[:5] + [last]), 999)
+    swiped = _history_rows(base[:5] + [last] + [(f"12/0{i}/2026", 900 + i, "1.00B") for i in range(1, 6)])
+    return [repeats, swiped, swiped]
+
+
+def test_ocr_matching_copies_on_a_still_list_does_not_clear_the_last_cards_miss(tmp_path: Path, monkeypatch):
+    # Sol r9: the list never moves, yet OCR reads runs A and B at rows 2-3 on one frame and their copies at rows 0-1 on
+    # the next: both say -390 px, and a card at the shifted spot would clear the unread last card. The frame did not
+    # change, so the list did not move: the miss stays at the bottom, where no whole card ever reads.
+    a, b = ("11/10/2026", 100, "1.00B"), ("11/11/2026", 101, "1.00B")
+    filler = [(f"11/{12 + i}/2026", 102 + i, "1.00B") for i in range(8)]
+    view = _history_rows([a, b, a, b] + filler[:6] + [("11/30/2026", 999, "1.00B")])  # rows 0-3: A B A B; row 10: last
+
+    def only(lines, rows_kept):
+        bands = [(330 + 195 * r - 36, 330 + 195 * r + 135) for r in rows_kept]
+        return [ln for ln in lines if ln[2] == "BATTLE HISTORY" or any(lo <= ln[0] <= hi for lo, hi in bands)]
+
+    frame_1 = _without_coins(only(view, [2, 3, 10]), 999)  # A, B at rows 2-3; the last card did not read
+    frame_2 = only(view, [0, 1, 8])  # the copies at rows 0-1, and row 8 sits where the -390 px shift puts the miss
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [(frame_1, frame_2, frame_2, frame_2)])  # one still page
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_scroll_the_pixels_missed_does_not_clear_the_last_cards_miss(tmp_path: Path, monkeypatch):
+    # Sol r10: a six-row scroll where only card text changed passes the tile check as "still". OCR's four matching
+    # -1,170 px moves conflict with it, so the miss is not placed (and not cleared by the card now at its old y).
+    rows = [(f"11/{10 + i}/2026", 100 + i, "1.00B") for i in range(17)]
+    first = _without_coins(_history_rows(rows[:11]), 110)
+    y110 = 330 + 195 * 4  # wave 110 after the scroll: OCR missed that card entirely
+    scrolled = [ln for ln in _history_rows(rows[6:17]) if not y110 - 36 <= ln[0] <= y110 + 135]
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [(first, scrolled, scrolled, scrolled)])  # same pixels
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+@pytest.mark.parametrize("case", ["copies_across_views", "other_copy_on_a_still_view", "only_repeats_shared"])
+def test_a_pending_miss_that_cannot_be_placed_blocks_the_resync(tmp_path: Path, monkeypatch, case):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, _pages_with_unplaceable_miss(case))
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_last_card_missed_once_then_read_allows_the_resync(tmp_path: Path, monkeypatch):
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    whole = _history_rows(rows)
+    bad = _without_coins(whole, 110)
+    nudged = [(y - 75, x, t) for y, x, t in whole]  # read whole after a short scroll
+    # The still list read again (one page, one frame), or a short scroll (a new frame)
+    for pages, frames in (
+        ([whole, (bad, whole, whole, whole)], None),
+        ([whole, bad, nudged, nudged], [_list_view(0), _list_view(0), _list_view(75), _list_view(75)]),
+    ):
+        (tmp_path / "battle_history.json").unlink(missing_ok=True)
+        run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages, frames=frames)
+        stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+        hstore.merge_runs([stale])
+        routine = run(resync=True)
+        assert "re-synced from the game" in routine.last_result["summary"]
+        assert 1 not in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def _card(row: int, date: str, wave: int, *, dy: int = 0, coins: bool = True) -> list[tuple[int, int, str]]:
+    y = 330 + 195 * row + dy
+    return [(y - 4, 784, date), (y, 184, f"Tier 10 Wave {wave}")] + ([(y + 73, 185, "Coins: 1.00B Coins/Hour: 1.00T")] if coins else [])
+
+
+_HEADER = [(114, 33, "BATTLE HISTORY")]
+
+
+def _resync_over_stale(tmp_path, monkeypatch, pages, frames=None):
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages, frames=frames)
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    return run(resync=True), hstore
+
+
+def test_a_text_only_change_is_not_a_still_list(tmp_path: Path, monkeypatch):
+    # Sol r11 S18: a six-row scroll changes only card text (tile averages unchanged), and OCR matches repeated runs A
+    # and B at their old rows: a nil move. The list's pixels changed, so it is not still: the miss is not placed.
+    first = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "11/30/2026", 110, coins=False)
+    later = _HEADER + _card(1, "11/11/2026", 101) + _card(2, "11/12/2026", 102) + _card(10, "12/02/2026", 214)
+    f1 = np.full((2560, 1080, 3), 40, dtype=np.uint8)  # flat, so the tile check below can be shown fooled
+    f2 = f1.copy()
+    f2[400:2300:80, 50:1050:30] = 200  # new card text: 816 sparse pixels (Sol r12), far under any tile's limit
+    from towerpilot import frame_compare
+    assert frame_compare.same_tiles(f1, f2)  # the tile averages call it the same frame
+    routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [first, (later, later, later)], frames=[f1, f2])
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_short_last_swipe_that_shows_the_clipped_card_allows_the_resync(tmp_path: Path, monkeypatch):
+    # Sol r12 S20: the last swipe moves the list 45 px up and the clipped bottom card reads whole: that is a move
+    # (the pixels changed), so the miss is placed on it and cleared
+    rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
+    whole = _history_rows(rows)
+    clipped = _without_coins(whole, 110)
+    shown = [(y - 45, x, t) for y, x, t in whole]
+    routine, hstore = _resync_over_stale(
+        tmp_path, monkeypatch, [clipped, (shown, shown, shown)], frames=[_list_view(0), _list_view(45)]
+    )
+    assert "re-synced from the game" in routine.last_result["summary"]
+    assert 110 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_an_ocr_move_the_pixels_do_not_show_never_places_a_miss(tmp_path: Path, monkeypatch):
+    # Sol r13 S21: a real 1,200 px swipe up, yet repeated runs and a misread make two rows agree on a 30 px move up.
+    # The list's pixels do not show a 30 px move, so the miss is not placed (nor cleared by the card at that spot).
+    first = _HEADER + _card(3, "11/13/2026", 103) + _card(4, "11/14/2026", 104) + _card(10, "11/30/2026", 116, coins=False)
+    later = _HEADER + _card(3, "11/13/2026", 103, dy=-30) + _card(4, "11/14/2026", 104, dy=-30) + _card(10, "12/02/2026", 122)
+    routine, hstore = _resync_over_stale(
+        tmp_path, monkeypatch, [first, (later, later, later)], frames=[_list_view(0), _list_view(1200)]
+    )
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+def test_a_move_down_never_places_a_miss(tmp_path: Path, monkeypatch):
+    # Sol r11 S19: after a real 145 px scroll up, OCR matches two repeated runs that read as +50 px. The list never
+    # scrolls down, so the miss is not placed (and not cleared by the card that now covers its +50 px spot).
+    first = _HEADER + _card(3, "11/13/2026", 103) + _card(4, "11/14/2026", 104) + _card(10, "11/30/2026", 110, coins=False)
+    later = _HEADER + _card(3, "11/13/2026", 103, dy=50) + _card(4, "11/14/2026", 104, dy=50) + _card(10, "12/01/2026", 111)
+    routine, hstore = _resync_over_stale(tmp_path, monkeypatch, [first, (later, later, later)])
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "misread_once", "misread_every_read", "two_x_misreads_one_and_a_half_confirms", "one_and_a_half_misses_a_card",
+        "two_x_fails_one_and_a_half_confirms",
+    ],
+)
+def test_a_resync_needs_two_ocr_scales_to_agree(tmp_path: Path, monkeypatch, case):
+    # Sol r15 S23: wave 516 shows on the middle page only; the 1.0 pass misreads it as 518. A re-sync must neither drop
+    # the stored 516 nor store 518: the page is read again until another scale agrees, else the re-sync merges.
+    # Sol r16 S24: a scale that misses a card on every read must not block a page another scale confirms.
+    a = ("11/20/2026", 300, "1.00B")
+    x = ("11/21/2026", 516, "1.00B")
+    b = ("11/22/2026", 301, "1.00B")
+    first = _history_rows([("11/19/2026", 299, "1.00B"), a])
+    middle = _history_rows([a, x, b])
+    misread = [(y, xx, t.replace("Wave 516", "Wave 518")) for y, xx, t in middle]
+    y516 = 330 + 195
+    no_516 = [ln for ln in middle if not y516 - 36 <= ln[0] <= y516 + 135]
+    last = _history_rows([b, ("11/23/2026", 302, "1.00B")])
+    misread_at_1 = _ByScale(misread, {2.0: middle, 1.5: middle})  # only the 1.0 pass misread
+    reads = {
+        "misread_once": (misread_at_1, middle),
+        "misread_every_read": (misread_at_1,),
+        "two_x_misreads_one_and_a_half_confirms": (_ByScale(middle, {2.0: misread}),),
+        "one_and_a_half_misses_a_card": (_ByScale(middle, {1.5: no_516}),),
+        # Sol r17 S26: on a large frame the 2.0 pass passes the OCR engine's image size limit and raises
+        "two_x_fails_one_and_a_half_confirms": (_ByScale(middle, {2.0: OSError("image too large")}),),
+    }[case]
+    misread_reads = 3 if case == "misread_every_read" else 1
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [first, reads, last])
+    hstore.merge_runs([
+        {"date": "11/21/2026", "tier": 10, "tournament": False, "wave": 516, "total_coins_raw": "1.00B", "total_coins": 1e9},
+        {"date": "11/18/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0},
+    ])
+    routine = run(resync=True)
+    waves = [r["wave"] for r in hstore.snapshot()["runs"]]
+    assert 516 in waves
+    if misread_reads == 1:  # the re-read agrees: the re-sync goes through, without the misread
+        assert "re-synced from the game" in routine.last_result["summary"]
+        assert 518 not in waves and 1 not in waves
+    else:  # the passes never agree: merge, nothing dropped
+        assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+        assert 1 in waves
+
+
+def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
+    page = _history_rows([("12/01/2026", 10, "1.00B"), ("12/01/2026", 20, "2.00B"), ("12/01/2026", 30, "3.00B")])
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [page])
+    run()
+    assert [r["wave"] for r in hstore.snapshot()["runs"]] == [30, 20, 10]  # the game lists the oldest first
+
+
+def test_resync_backup_is_a_byte_copy_and_a_failed_copy_replaces_nothing(tmp_path: Path, monkeypatch):
+    path = tmp_path / "battle_history.json"
+    original = b"\xef\xbb\xbf" + json.dumps({"version": 1, "runs": [{"date": "11/19/2026", "wave": 1, "total_coins": 1.0}]}).encode()
+    path.write_bytes(original)  # the backup holds the original bytes, BOM and all
+    store = battle_menu.BattleHistoryStore(path)
+    new = [{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}]
+    store.replace_runs(new)
+    assert (tmp_path / "battle_history.json.bak").read_bytes() == original
+
+    path.write_bytes(original)
+    monkeypatch.setattr("shutil.copy2", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        store.replace_runs(new)
+    assert path.read_bytes() == original
+
+
+def test_a_return_tap_whose_reply_was_lost_still_arms_the_hold_still_guard(tmp_path: Path, monkeypatch):
+    taps: list[str] = []
+    shown = [np.full((2560, 1080, 3), v, dtype=np.uint8) for v in (10, 60)]
+    i = {"n": 0}
+
+    def grab():
+        f = shown[min(i["n"], len(shown) - 1)]
+        i["n"] += 1
+        return f, None
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=grab, check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, fr, *, reason="", input_display=None: taps.append(reason),  # sent, reply lost: None
+        swipe=lambda *a, **k: None, log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0,
+        lines_fn=lambda imgs: [[(10, 10, "Tap To Return To Game")]],
+    )
+    routine.start("history", battle_live=True)
+    routine.phase = RoutinePhase.RETURN_TO_GAME
+    routine.step(shown[0], 100.0)  # the first return tap goes out; its reply is lost
+    routine.step(shown[1], 101.0)  # the next frame differs (the battle coming back): no second tap
+    assert taps == ["battle_menu:return_history"]
+
+
+def test_a_second_return_tap_waits_for_the_overlay_to_hold_still(tmp_path: Path, monkeypatch):
+    # Live 2026-12-01: right after a sent return tap a frame mid-transition still read the bar; a second tap then
+    # landed on the battle coming back (its wave panel). A further tap needs the overlay unchanged on two fresh frames.
+    taps: list[str] = []
+    shown = [np.full((2560, 1080, 3), v, dtype=np.uint8) for v in (10, 60, 60)]
+    i = {"n": 0}
+
+    def grab():
+        f = shown[min(i["n"], len(shown) - 1)]
+        i["n"] += 1
+        return f, None
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    routine = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=grab, check_foreground=lambda d: (True, "ok"),
+        tap=lambda pt, fr, *, reason="", input_display=None: taps.append(reason) or {"x": pt[0], "y": pt[1]},
+        swipe=lambda *a, **k: None, log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "h.json"),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"), step_delay_sec=0.0,
+        lines_fn=lambda imgs: [[(10, 10, "Tap To Return To Game")]],
+    )
+    routine.start("history", battle_live=True)
+    routine.phase = RoutinePhase.RETURN_TO_GAME
+    routine._return_taps_sent = 1  # one return tap already sent
+    routine.step(shown[0], 100.0)  # first fresh frame after it: remembered, no tap
+    routine.step(shown[1], 101.0)  # changed since: still moving, no tap
+    assert taps == []
+    routine.step(shown[2], 102.0)  # unchanged across two fresh frames: the tap was missed, tap again
+    assert taps == ["battle_menu:return_history"]
 
 
 def test_routines_api_toggles_and_manual_trigger(tmp_path: Path):

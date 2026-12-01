@@ -552,8 +552,11 @@ def create_app(
                 task = payload.get("task")
                 if not isinstance(task, str):
                     return jsonify({"error": "task must be a string"}), 400
+                resync = payload.get("resync", False)
+                if not isinstance(resync, bool):
+                    return jsonify({"error": "resync must be a boolean"}), 400
                 try:
-                    routine = gem_collector.request_routine(task, trigger="manual")
+                    routine = gem_collector.request_routine(task, trigger="manual", resync=resync)
                 except ValueError as exc:
                     return jsonify({"error": str(exc)}), 400
                 except RuntimeError as exc:

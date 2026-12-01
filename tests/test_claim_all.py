@@ -19,7 +19,7 @@ def col(monkeypatch):
     collector.running = True
     starts: list[tuple] = []
 
-    def fake_start(task, *, battle_live, trigger="manual", entry="battle"):
+    def fake_start(task, *, battle_live, trigger="manual", entry="battle", resync=False):
         starts.append((task, trigger, entry))
         collector._battle_menu.active = True
         collector._battle_menu.task = task
