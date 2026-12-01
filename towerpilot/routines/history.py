@@ -418,18 +418,19 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         rows[k] = None if k in rows else ay
     if cur.tail_misses:
         # A pending miss moves with the list and clears only where this read shows a whole card. The move must be
-        # certain. A frame unchanged since the last read is a list that did not move, whatever OCR matched (a
-        # repeated run can read as its copy elsewhere). A changed frame needs at least two rows shown once on both
-        # reads, all moved alike. Otherwise the miss cannot be placed, and the read is not whole.
+        # certain: at least two rows shown once on both reads, all moved alike. A frame unchanged since the last read
+        # vetoes any such move that is not nil (a repeated run read as its copy elsewhere on a still list); a changed
+        # frame cannot confirm one (text alone may change). Otherwise the miss cannot be placed: the read is not whole.
         moves = sorted(
             ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
         )
         near = int(round(60 * fresh.shape[0] / float(detectors.REF_H)))
         shift: int | None = None
-        if cur.prev_frame is not None and frame_compare.same_tiles(cur.prev_frame, fresh):
-            shift = 0
-        elif len(moves) >= 2 and moves[-1] - moves[0] <= near:
+        if len(moves) >= 2 and moves[-1] - moves[0] <= near:
             shift = moves[len(moves) // 2]
+            still = cur.prev_frame is not None and frame_compare.same_tiles(cur.prev_frame, fresh)
+            if still and abs(shift) > near:
+                shift = None
         if shift is not None:
             cur.tail_misses = [
                 y + shift for y in cur.tail_misses

@@ -614,6 +614,21 @@ def test_ocr_matching_copies_on_a_still_list_does_not_clear_the_last_cards_miss(
     assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
+def test_a_scroll_the_pixels_missed_does_not_clear_the_last_cards_miss(tmp_path: Path, monkeypatch):
+    # Sol r10: a six-row scroll where only card text changed passes the tile check as "still". OCR's four matching
+    # -1,170 px moves conflict with it, so the miss is not placed (and not cleared by the card now at its old y).
+    rows = [(f"11/{10 + i}/2026", 100 + i, "1.00B") for i in range(17)]
+    first = _without_coins(_history_rows(rows[:11]), 110)
+    y110 = 330 + 195 * 4  # wave 110 after the scroll: OCR missed that card entirely
+    scrolled = [ln for ln in _history_rows(rows[6:17]) if not y110 - 36 <= ln[0] <= y110 + 135]
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [(first, scrolled, scrolled, scrolled)])  # same pixels
+    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+    hstore.merge_runs([stale])
+    routine = run(resync=True)
+    assert "re-sync skipped: a row did not read" in routine.last_result["summary"]
+    assert 1 in [r["wave"] for r in hstore.snapshot()["runs"]]
+
+
 @pytest.mark.parametrize("case", ["copies_across_views", "other_copy_on_a_still_view", "only_repeats_shared"])
 def test_a_pending_miss_that_cannot_be_placed_blocks_the_resync(tmp_path: Path, monkeypatch, case):
     run, hstore, _taps = _history_routine(tmp_path, monkeypatch, _pages_with_unplaceable_miss(case))
