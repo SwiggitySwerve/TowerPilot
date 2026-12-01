@@ -27,9 +27,10 @@ _CHEST_CLAIMED_GREEN_MIN = 0.035  # live claimed Weekly Challenge chests read ~0
 # Live 2026-11-30 (120px boxes, 1080x2560): unlocked chest 5 read 0.385, locked chests 10-35 read 0.108-0.111.
 # (The old padlock test read ~0.42 on both, so no chest was ever claimable.)
 _CHEST_UNLOCKED_GLOW_MIN = 0.25
-# The glow must also fill every quadrant of the box's central half (the tapped interior, on both sides of its
-# centre along both axes), so a magenta strip along one side never passes.
-# Live: unlocked chest 5's quadrants read 0.421-0.623, locked chests' 0.062-0.248.
+# The glow must also cover at least this share of each quadrant of the box's central half (the tapped interior,
+# on both sides of its centre along both axes), so a strip along one side that stops short of the far quadrants
+# (up to ~60px of a 120px box) does not pass. Live: unlocked chest 5's quadrants read 0.421-0.623, locked chests'
+# 0.062-0.248.
 _CHEST_CENTRE_QUADRANT_GLOW_MIN = 0.33
 _CHEST_MILESTONES = (5, 10, 15, 20, 25, 30, 35)
 _MAX_CHEST_SWIPES = 3  # the row holds five chests of seven: one swipe reaches either end
