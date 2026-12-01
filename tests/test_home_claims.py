@@ -576,6 +576,22 @@ def test_header_or_bar_ocr_timeouts_after_a_claim_count_as_waits_and_end_in_an_a
     assert ctrl.active is False and ctrl.phase == "aborted" and "OCR failed" in (ctrl.error or "")
 
 
+def test_a_spend_header_aborts_before_the_bar_is_read():
+    """Sol r3 S6 on PR #78: the shared safety check judges the header first, as before."""
+    from towerpilot import ocr
+
+    class _Rt:
+        _forbidden_overlay_text = staticmethod(battle_menu.BattleMenuRoutine._forbidden_overlay_text)
+
+        def _read_header(self, f):
+            return "BUY 500 GEMS"
+
+        def _read_return_bar(self, f):
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+
+    assert "forbidden" in battle_menu.BattleMenuRoutine._frame_has_forbidden_overlay(_Rt(), None)
+
+
 def test_every_skip_attempt_counts_against_the_cap_even_when_the_send_fails(tmp_path, monkeypatch):
     """Sol r1 S3: a send that failed after reaching ADB returns None; it still counts."""
     ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["reveal_stuck"])

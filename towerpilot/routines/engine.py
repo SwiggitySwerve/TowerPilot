@@ -467,7 +467,9 @@ class BattleMenuRoutine:
 
     def _frame_has_forbidden_overlay(self, frame: np.ndarray) -> str | None:
         """Check header & return bar for promo/purchase/game-stats/forbidden text (Rule 2)."""
-        return self._forbidden_overlay_text(self._read_header(frame), self._read_return_bar(frame))
+        hdr = self._read_header(frame)
+        # The header is judged before the bar is read: a spend header aborts even when the bar read fails
+        return self._forbidden_overlay_text(hdr, "") or self._forbidden_overlay_text("", self._read_return_bar(frame))
 
     @staticmethod
     def _forbidden_overlay_text(hdr: str, bar: str) -> str | None:
