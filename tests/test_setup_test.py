@@ -964,7 +964,7 @@ def test_confirm_guard_refuses_unexpected_hit_label(monkeypatch):
 
 
 _DECLINE_HIT = detectors.ButtonHit(
-    rect=(627, 1375, 260, 90), center=(757, 1420), label="YES", screen="surrender_confirm", decline_rect=(304, 1391, 100, 60)
+    rect=(627, 1375, 260, 90), center=(757, 1420), label="YES", screen="surrender_confirm", decline_rect=(324, 1405, 34, 28)
 )
 
 
@@ -998,8 +998,10 @@ def test_a_refused_confirm_without_a_verified_decline_taps_nothing(monkeypatch):
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], True),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], False),  # may leave the battle
         ([(80, 180, "EXIT BATTLE?"), (520, 60, "NO"), (520, 200, "CANCEL"), (520, 500, "SURRENDER")], False),  # ambiguous
-        # closely spaced labels: a press on NO could reach past the dialog centre toward YES, so no decline is offered
-        ([(80, 180, "END ROUND?"), (520, 380, "NO"), (520, 445, "YES")], False),
+        # a NO label starting so near the dialog centre that a press on it could reach the other half
+        ([(80, 180, "END ROUND?"), (520, 420, "NO"), (520, 480, "YES")], False),
+        # a NO label at the crop's right edge: the press could run past the area OCR read
+        ([(80, 180, "END ROUND?"), (520, 100, "YES"), (520, 860, "NO")], False),
     ],
 )
 def test_surrender_confirm_offers_only_a_lone_no_or_cancel_partner(lines, has_decline):
@@ -1007,8 +1009,10 @@ def test_surrender_confirm_offers_only_a_lone_no_or_cancel_partner(lines, has_de
     assert hit is not None
     assert (hit.decline_rect is not None) == has_decline
     if lines[-1][2] == "No":
+        # every press (sampled 12 px in, then up to jitter + drift) lands on the live 'No' glyphs (x 322-380, y 1404-1440)
         x, y, w, h = hit.decline_rect
-        assert 205 <= x and x + w <= 498 and 1365 <= y and y + h <= 1475  # the live No button's extent
+        reach = 12 - detectors.TAP_JITTER_PX - detectors.TAP_DRIFT_PX
+        assert 322 <= x + reach and x + w - reach <= 380 and 1404 <= y + reach and y + h - reach <= 1440
 
 
 def test_confirm_guard_happy_path_taps_once_on_the_fresh_frame(monkeypatch):

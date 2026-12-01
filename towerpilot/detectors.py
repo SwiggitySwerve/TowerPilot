@@ -723,38 +723,37 @@ def detect_surrender_confirm(
         center=(cx, cy),
         label=label,
         screen="surrender_confirm",
-        decline_rect=_confirm_decline_rect(row, confirm_rect, (bx, by), half, sx, sy),
+        decline_rect=_confirm_decline_rect(row, (bx, by, bw, bh), half, sx, sy),
     )
+
+
+_DECLINE_PRESS_REF = (34, 28)  # reference px from the label's top-left: inside the glyphs of a NO / CANCEL label
 
 
 def _confirm_decline_rect(
     row: list[tuple[int, int, str]],
-    confirm_rect: tuple[int, int, int, int],
-    origin: tuple[int, int],
+    crop_rect: tuple[int, int, int, int],
     half: float,
     sx: float,
     sy: float,
 ) -> tuple[int, int, int, int] | None:
-    """The action row's lone NO / CANCEL partner (`row` in crop coordinates, `origin` the crop's frame position), for a
-    Setup Test that aborts on the dialog to back out without ending the run. GO HOME is never offered: it may leave
-    the battle. None unless the whole press, with its jitter and drift reach, stays on the partner's half of the
-    dialog and clear of the confirm button."""
+    """The action row's lone NO / CANCEL partner (`row` in crop coordinates), for a Setup Test that aborts on the
+    dialog to back out without ending the run. GO HOME is never offered: it may leave the battle. The rect starts at
+    the label's OCR top-left and stays within its first glyphs, which are drawn on the button itself (live 'No':
+    label at (324, 1405), glyphs to x~380, y~1440); sampled 12 px in, every press with jitter and drift lands on the
+    label. None unless that press reach also stays on the partner's half of the dialog and inside the OCR crop."""
     partners = [(oy, ox, up) for oy, ox, up in row if up in _CONFIRM_DECLINE_LABELS]
     if len(partners) != 1 or partners[0][2] not in ("NO", "CANCEL"):
         return None
     oy, ox, _ = partners[0]
-    bx, by = origin
-    w, h = int(round(100 * sx)), int(round(60 * sy))
-    x = bx + ox + int(round(30 * sx)) - w // 2
-    y = by + oy + int(round(16 * sy)) - h // 2
+    bx, by, bw, bh = crop_rect
+    x, y = bx + ox, by + oy
+    w, h = int(round(_DECLINE_PRESS_REF[0] * sx)), int(round(_DECLINE_PRESS_REF[1] * sy))
     reach = TAP_JITTER_PX + TAP_DRIFT_PX
     centre = bx + half
     on_own_half = x + w + reach <= centre if ox < half else x - reach >= centre
-    cx, cy, cw, ch = confirm_rect
-    clear_of_confirm = (
-        x + w + reach <= cx or cx + cw <= x - reach or y + h + reach <= cy or cy + ch <= y - reach
-    )
-    return (x, y, w, h) if on_own_half and clear_of_confirm else None
+    in_crop = bx <= x - reach and x + w + reach <= bx + bw and by <= y - reach and y + h + reach <= by + bh
+    return (x, y, w, h) if on_own_half and in_crop else None
 
 
 # --- End-of-run GAME STATS -> HOME and Home -> BATTLE detectors ----------
