@@ -501,15 +501,28 @@ def test_a_store_with_a_bom_reads_and_an_unreadable_store_is_never_written_over(
     store.merge_runs([{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}])
     assert [r["wave"] for r in store.snapshot()["runs"]] == [5, 1]  # the BOM store's row survives the merge
 
-    broken = b'{"version": 1, "runs": [{"date": "11/19/2026", "wave": 1'  # cut off mid-write
-    path.write_bytes(broken)
     far = _history_rows([("11/30/2026", 8100, "18.00T"), ("12/01/2026", 33, "2.00B")])
-    run, _hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # a gap: the re-sync falls back
-    routine = run(resync=True)
-    assert routine.phase == "aborted"
-    assert "sync aborted: store unreadable" in routine.last_results["history"]["summary"]
-    assert path.read_bytes() == broken
-    assert not (tmp_path / "battle_history.json.bak").exists()
+    for broken in (
+        b'{"version": 1, "runs": [{"date": "11/19/2026", "wave": 1',  # cut off mid-write
+        b'{"version": 1, "runs": {"0": {"date": "11/19/2026", "wave": 1}}}',  # runs not a list
+    ):
+        path.write_bytes(broken)
+        run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [_PAGE_1, far])  # a gap: the re-sync falls back
+        routine = run(resync=True)
+        assert routine.phase == "aborted"
+        assert "sync aborted: store unreadable" in routine.last_results["history"]["summary"]
+        assert path.read_bytes() == broken
+        assert not (tmp_path / "battle_history.json.bak").exists()
+        assert hstore.snapshot()["runs"] == []  # readers still get an empty store
+
+
+def test_the_in_memory_history_store_takes_both_sync_writes():
+    from towerpilot.runtime.memory_stores import _MemoryBattleHistoryStore
+
+    store = _MemoryBattleHistoryStore()
+    store.merge_runs([{"date": "11/30/2026", "tier": 10, "wave": 4, "total_coins": 1.0}])
+    store.replace_runs([{"date": "12/01/2026", "tier": 10, "wave": 5, "total_coins": 2.0}])
+    assert [r["wave"] for r in store.snapshot()["runs"]] == [5]
 
 
 def test_an_empty_read_after_an_unchanged_page_is_not_the_list_end(tmp_path: Path, monkeypatch):
@@ -526,7 +539,9 @@ def test_an_empty_read_after_an_unchanged_page_is_not_the_list_end(tmp_path: Pat
 def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkeypatch):
     rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
     last_bad = _without_coins(_history_rows(rows), 110)  # the list's end: its last card never shows on a later page
-    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [last_bad, last_bad, last_bad])
+    y_last = 330 + 195 * 10
+    last_gone = [ln for ln in last_bad if not y_last - 36 <= ln[0] <= y_last + 135]  # the final read missed it entirely
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [last_bad, last_bad, last_gone])
     stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
     hstore.merge_runs([stale])
     routine = run(resync=True)

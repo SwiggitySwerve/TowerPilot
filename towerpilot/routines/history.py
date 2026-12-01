@@ -204,39 +204,33 @@ class BattleHistoryStore:
     def _empty() -> dict[str, Any]:
         return {"version": 1, "synced_at": None, "runs": []}
 
-    def _read_unlocked(self, *, strict: bool = False) -> dict[str, Any]:
-        """The stored runs. A missing file is empty; an unreadable one reads as empty, or with `strict` (before any
-        write) raises HistoryStoreUnreadable so a write never overwrites a store it could not read."""
+    def _read_unlocked(self) -> dict[str, Any]:
+        """The stored runs; a missing file is empty. A file that exists but is not a run store raises
+        HistoryStoreUnreadable, so a write never overwrites a store it could not read."""
         if not self._path.is_file():
             return self._empty()
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8-sig"))
         except Exception as exc:
-            if strict:
-                raise HistoryStoreUnreadable(f"{self._path.name} did not parse ({exc})") from exc
-            return self._empty()
-        if not isinstance(raw, dict):
-            if strict:
-                raise HistoryStoreUnreadable(f"{self._path.name} is not a run store")
-            return self._empty()
-        runs = raw.get("runs")
-        return {
-            "version": 1,
-            "synced_at": raw.get("synced_at"),
-            "runs": list(runs) if isinstance(runs, list) else [],
-        }
+            raise HistoryStoreUnreadable(f"{self._path.name} did not parse ({exc})") from exc
+        if not isinstance(raw, dict) or not isinstance(raw.get("runs"), list):
+            raise HistoryStoreUnreadable(f"{self._path.name} is not a run store")
+        return {"version": 1, "synced_at": raw.get("synced_at"), "runs": list(raw["runs"])}
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
         storage.atomic_write_json(self._path, data, prefix=".history_", indent=2, sort_keys=False)
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
-            return copy.deepcopy(self._read_unlocked())
+            try:
+                return copy.deepcopy(self._read_unlocked())
+            except HistoryStoreUnreadable:
+                return self._empty()
 
     def merge_runs(self, new_runs: list[dict[str, Any]], *, synced_at: float | None = None) -> dict[str, int]:
         """Merge newly scraped Battle History entries, preserving newest-first order."""
         with self._lock:
-            data = self._read_unlocked(strict=True)
+            data = self._read_unlocked()
             existing: list[dict[str, Any]] = data["runs"]
             by_key: dict[tuple[Any, ...], dict[str, Any]] = {
                 history_entry_key(r): dict(r) for r in existing
@@ -281,7 +275,7 @@ class BattleHistoryStore:
         """Re-sync: the store becomes exactly the game's list (`runs` newest first). The file is first copied byte for
         byte to `.bak`; if that copy fails (HistoryBackupError) nothing is replaced. The write itself is atomic."""
         with self._lock:
-            before = {history_entry_key(r) for r in self._read_unlocked(strict=True)["runs"]}
+            before = {history_entry_key(r) for r in self._read_unlocked()["runs"]}
             if self._path.is_file():
                 try:
                     shutil.copy2(self._path, self._path.with_name(self._path.name + ".bak"))
@@ -332,6 +326,7 @@ class HistoryCursor:
     swipe_refused: bool = False
     rereads: int = 0
     unreadable: bool = False  # a card stayed unreadable after the page's re-reads
+    tail_unread: bool = False  # the bottom card of the view the scan is stalled on did not read on some read of it
 
 
 def new_cursor() -> HistoryCursor:
@@ -414,12 +409,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         # Rows read, none new: the end of the list, or a swipe that did not take. Two in a row is the end. A read
         # with no rows is no evidence either way (it stopped the scan above as unreadable).
         cur.stalls += 1
+        cur.tail_unread = cur.tail_unread or bool(bottom_bad)
         if cur.stalls >= 2:
             cur.complete = True
-            if bottom_bad:
+            if cur.tail_unread:
                 cur.unreadable = True  # the list's last card, which no later page shows, did not read
     else:
         cur.stalls = 0
+        cur.tail_unread = bool(bottom_bad)  # a later read that reads it adds it as a new row and resets this
     if not cur.complete and parsed and rt._page < _MAX_HISTORY_PAGES:
         sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
         sent = rt._swipe(
