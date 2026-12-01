@@ -574,8 +574,9 @@ def read_battle_hud_meta(
         except ValueError:
             mantissa = -1.0
         # Reject structurally impossible decimal-drop OCR glitches (e.g. '73096T' instead of '73.96T'):
-        # the game rolls over to the next suffix at 1000.
-        if mantissa >= 0 and not (suffix and mantissa >= 1000.0):
+        # the game rolls over to the next suffix at 1000. A balance under 1000 is a whole number, so a decimal
+        # always carries a suffix: '66.19' is 66.19T with its suffix dropped, never 66.19 coins.
+        if mantissa >= 0 and not (suffix and mantissa >= 1000.0) and (suffix or "." not in num_str):
             raw = f"{num_str}{suffix}"
             val = run_rules.parse_coins(raw)
             if val is not None:

@@ -629,6 +629,16 @@ def test_p2_6_live_coins_per_hour_ignores_single_low_ocr_glitch(tmp_path: Path, 
     assert collector.live_coins_per_hour_fmt == "5.00T"
 
 
+def test_hud_coins_reject_a_decimal_read_without_its_suffix():
+    """The game shows a balance under 1000 as a whole number and rolls over to K at 1000, so a decimal balance
+    always carries a suffix: '66.19' is the live 66.19T with its T dropped, never 66.19 coins (live 2026-11-30)."""
+    frame = _battle_frame()
+    frame[10:200, 10:300] = 200
+    assert detectors.read_battle_hud_meta(frame, ocr_fn=lambda crops: ["Tier 10", "", "66.19"])["coins"] is None
+    assert detectors.read_battle_hud_meta(frame, ocr_fn=lambda crops: ["Tier 10", "", "66.19T"])["coins_raw"] == "66.19T"
+    assert detectors.read_battle_hud_meta(frame, ocr_fn=lambda crops: ["Tier 1", "", "850"])["coins_raw"] == "850"
+
+
 def test_p2_a_live_coins_rejects_impossible_mantissa_and_consecutive_low_dips(tmp_path: Path, monkeypatch):
     """P2-A: Suffixed mantissa >= 1000 ('73096T') and repeated low dips never poison live Coins/hr."""
     frame = _battle_frame()
