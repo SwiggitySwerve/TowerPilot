@@ -35,7 +35,7 @@ class AdbError(RuntimeError):
 
 
 class AdbCommandUnconfirmed(AdbError):
-    """The command was written to the device, then the exchange failed: it may have run."""
+    """The command's write to the local ADB server completed, then the exchange failed: the device may have run it."""
 
 
 def _send(sock: socket.socket, payload: str) -> None:
