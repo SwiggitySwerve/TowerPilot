@@ -574,6 +574,7 @@ def detect_exit_battle_button(
 
 _CONFIRM_DECLINE_LABELS = ("NO", "CANCEL", "GO HOME")
 _CONFIRM_ROW_TOL_PX = 40  # reference px: a button row's labels share a baseline within this
+_HUD_TIER_WAVE_RE = re.compile(r"(?:TIER\s*\d+|WAVE\s*[\d,]+)(?:\s+(?:TIER\s*\d+|WAVE\s*[\d,]+))*")
 
 
 def detect_surrender_confirm(
@@ -607,16 +608,16 @@ def detect_surrender_confirm(
     # (NO, CANCEL or GO HOME) shares its row on the other half of the dialog, with dialog text above the row, nothing
     # read below it (the action row closes the dialog) and nothing but button labels inside the row band. Exactly one
     # confirm label may sit on such a row; none or several (an ambiguous read) means no button, so the Setup Test
-    # fails closed. The battle wave HUD shows through inside the crop, so lines inside its panel are not dialog text.
+    # fails closed. The battle wave HUD shows through inside the crop: a line that starts inside the wave panel and
+    # reads only as Tier / Wave text is exempt from the nothing-below rule, and from nothing else.
     row_tol = max(1, int(round(_CONFIRM_ROW_TOL_PX * sy)))
     half = bw / 2
     wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
     hx, hy = wx - bx, wy - by  # the wave panel in crop coordinates
-    labelled = [
-        (ly, lx, " ".join(text.upper().split()))
-        for ly, lx, text in lines
-        if not (hx <= lx < hx + ww and hy <= ly < hy + wh)
-    ]
+    labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
+
+    def _wave_hud(oy: int, ox: int, up: str) -> bool:
+        return hx <= ox < hx + ww and hy <= oy < hy + wh and _HUD_TIER_WAVE_RE.fullmatch(up) is not None
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     candidates = [
         (ly, lx, up)
@@ -628,7 +629,7 @@ def detect_surrender_confirm(
     if len(candidates) != 1:
         return None
     ly, lx, label = candidates[0]
-    if any(oy > ly + row_tol for oy, _, _ in labelled):
+    if any(oy > ly + row_tol and not _wave_hud(oy, ox, up) for oy, ox, up in labelled):
         return None
     row = [up for oy, _, up in labelled if abs(oy - ly) <= row_tol]
     if sum(1 for up in row if up in ("SURRENDER", "YES")) != 1 or any(

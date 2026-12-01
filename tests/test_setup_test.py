@@ -807,6 +807,12 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 460, "Tier 10"), (930, 460, "Wave 3")], "YES"),
         # HUD-looking text outside the wave panel still vetoes the row
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 60, "Tier 10")], None),
+        # non-HUD text inside the wave panel is dialog text: a prompt continuing below SURRENDER still vetoes
+        ([(780, 120, "ARE YOU SURE YOU WANT TO"), (850, 500, "SURRENDER"), (850, 120, "NO"), (880, 460, "THIS RUN?")], None),
+        # a second confirm label starting inside the panel still makes the row ambiguous
+        ([(80, 180, "EXIT BATTLE?"), (880, 120, "NO"), (880, 820, "YES"), (880, 460, "SURRENDER")], None),
+        # the HUD exemption is for lines below the row only, never inside the row band
+        ([(80, 180, "END ROUND?"), (880, 120, "NO"), (880, 820, "YES"), (900, 460, "Wave 3")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "NO"), (520, 400, "YES"), (520, 700, "SURRENDER")], None),  # ambiguous
         ([(80, 180, "EXIT BATTLE?"), (300, 120, "NO"), (300, 500, "YES"), (520, 120, "CANCEL"), (520, 500, "SURRENDER")], None),
         ([(80, 180, "EXIT BATTLE?"), (520, 120, "GO HOME"), (520, 500, "SURRENDER")], "SURRENDER"),
