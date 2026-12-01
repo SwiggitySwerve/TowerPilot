@@ -72,6 +72,8 @@ _ITER_ATTACH_EVENTS = frozenset({
 })
 # Outside any run: never stamped with the current iteration or profile.
 _UNSCOPED_EVENTS = frozenset({"home_ad_gem_collected"})
+# Written to events.jsonl only: one line per tap would push the dashboard's recent events out
+_FILE_ONLY_EVENTS = frozenset({"tap_sent"})
 _NAV_TAP_EVENTS = frozenset({
     "nav_step", "nav_tap", "end_stats_home_tapped", "end_stats_retry_tapped",
     "home_battle_tapped", "home_resume_tapped", "tournament_entered", "tournament_stats_ok_tapped",
@@ -571,10 +573,11 @@ class EventLogger:
                 "service": SERVICE_NAME, "session_id": self._session_id, "iteration_id": eff_iter,
                 "profile_id": eff_pid, "profile_name": eff_pname, "attributes": attrs, **attrs,
             }
-            self._recent.appendleft({
-                "ts": ts, "iso": iso, "event": event, "otel_event": entry["otel_event"], "severity_text": sev,
-                "msg": msg, "iteration_id": eff_iter, "profile_id": eff_pid, "profile_name": eff_pname,
-            })
+            if event not in _FILE_ONLY_EVENTS:
+                self._recent.appendleft({
+                    "ts": ts, "iso": iso, "event": event, "otel_event": entry["otel_event"], "severity_text": sev,
+                    "msg": msg, "iteration_id": eff_iter, "profile_id": eff_pid, "profile_name": eff_pname,
+                })
             if self._path is not None:
                 try:
                     self._path.parent.mkdir(parents=True, exist_ok=True)

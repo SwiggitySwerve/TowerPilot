@@ -1,0 +1,225 @@
+"""Info popups a stray tap opens over the battle: identified on a fresh frame and closed with one battlefield tap.
+
+The OCR lines are the live reads of the two popups seen on 2026-11-30 (All Coins Bonuses, Black Hole info).
+"""
+from __future__ import annotations
+
+import pytest
+
+from tests.support.fakes import SpyTapper, battle_frame, blank_frame, make_collector, record_adb_taps
+from towerpilot import detectors, ocr, screens
+from towerpilot.runtime import popup_escape
+
+SHAPE = (2560, 1080, 3)
+
+COIN_LINES = [
+    (39, 36, "$ 125.51B"), (114, 27, "@ 55.61T"), (200, 95, "18379"), (683, 996, "TLE"), (699, 886, "x"),
+    (910, 310, "All Coins Bonuses"), (1043, 250, "Disable ads"), (1118, 734, "x2.oo"), (1119, 249, "Starter pack"),
+    (1193, 250, "Epic pack"), (1193, 733, "x3.oo"), (1268, 248, "Active cards"), (1344, 250, "Modules"),
+    (1418, 250, "Difficulty Tier"), (1494, 248, "Themes Bonus"), (1568, 250, "Relics Bonus"),
+    (1644, 250, "Enhancement Bonus"), (1719, 250, "Dissonant Coin Bonus"), (1794, 248, "Total bonus"),
+    (2163, 677, "+1 Health Regen"), (2320, 37, "'2 459.15B F"), (2320, 250, "1.21 T/ s @ xgzo.ag"),
+    (2362, 574, "Wave 4977"), (2369, 850, "223.72Q V"),
+]
+UW_LINES = [
+    (48, 459, "964 / 1016"), (113, 27, "@ 47.91T"), (200, 95, "18331"), (272, 25, "(0"), (521, 786, "o"),
+    (534, 493, "O"), (649, 395, "Black Hole"), (902, 176, "Create a Black Hole for 28s. Pulls Enemies"),
+    (948, 350, "within 58.00m Range."), (1041, 244, "Size"), (1042, 724, "58.00m"), (1085, 245, "Duration"),
+    (1128, 244, "Cooldown"), (1248, 389, "Enhancements"), (1481, 145, "On Kill in Black Hole: Grants Bonus Coins."),
+    (1879, 146, "Black Hole - Size Module Effect"), (2080, 58, "Golden Tower"), (2080, 576, "Poison Swamp"),
+    (2289, 575, "Spotlight"), (2290, 59, "Black Hole"), (2317, 383, "53.00m"),
+]
+FIELD = detectors.scale_rect(screens.REF_INFO_POPUP_FIELD, SHAPE)
+
+
+# ---- identification -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("lines,name,title", [(COIN_LINES, "coin_bonuses", "All Coins Bonuses"), (UW_LINES, "uw_info", "Black Hole")])
+def test_the_live_popups_are_identified_with_the_battlefield_close_target(lines, name, title):
+    scr = screens.identify_battle_info_popup(lines, SHAPE)
+    assert scr.name == name and scr.facts["title"] == title
+    target = scr.targets["close"]
+    assert target.name == "battlefield" and target.rect == FIELD
+    assert screens.validate_target(scr.name, target, SHAPE)
+
+
+def test_the_close_target_is_never_the_x_over_exit_battle():
+    target = screens.identify_battle_info_popup(COIN_LINES, SHAPE).targets["close"]
+    ex, ey, ew, eh = detectors.scale_rect((850, 640, 230, 110), SHAPE)  # REF_FORBIDDEN_EXIT
+    x, y, w, h = target.rect
+    assert x + w < ex or y + h < ey
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        (1300, 300, "BUY"),  # spend text inside the popup
+        (1300, 300, "$4.99"),  # a price outside the HUD counters
+        (1300, 300, "Surrender"),
+        (1300, 300, "Special Offer"),
+        (430, 260, "Wave 12"),  # text in the battlefield spot
+    ],
+)
+def test_any_spend_promo_or_field_text_fails_closed(extra):
+    for base in (COIN_LINES, UW_LINES):
+        assert screens.identify_battle_info_popup(base + [extra], SHAPE).name == "unknown"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        [(910, 310, "All Coins Bonuses"), (1000, 300, "All Coins Bonuses")],  # two titles
+        [(400, 310, "All Coins Bonuses")],  # a dialog this high could cover the battlefield spot
+        [(649, 395, "Black Hole"), (1248, 389, "Enhancements"), (1300, 389, "Enhancements")],
+        [(649, 395, "Black Hole"), (700, 395, "Spotlight"), (1248, 389, "Enhancements")],  # two UW titles
+        [(1248, 389, "Enhancements"), (2290, 59, "Black Hole")],  # UW name only below the dialog (the UW panel)
+        [(910, 310, "All Coins Bonuses"), (1248, 389, "Enhancements"), (649, 395, "Black Hole")],  # both kinds
+        [(900, 300, "GAME STATS"), (1700, 600, "HOME"), (1700, 150, "RETRY")],
+    ],
+)
+def test_anything_but_one_known_popup_is_unknown(lines):
+    assert screens.identify_battle_info_popup(lines, SHAPE).name == "unknown"
+
+
+def test_validate_target_accepts_only_the_exact_battlefield_spot():
+    good = screens.Target("battlefield", FIELD, "battlefield", ("battle",))
+    assert screens.validate_target("coin_bonuses", good, SHAPE)
+    x, y, w, h = FIELD
+    assert not screens.validate_target("coin_bonuses", screens.Target("battlefield", (x, y + 300, w, h), "battlefield", ("battle",)), SHAPE)
+    assert not screens.validate_target("uw_info", screens.Target("close", FIELD, "X", ("battle",)), SHAPE)
+    assert not screens.validate_target("battle", good, SHAPE)
+    assert not screens.validate_target("unknown", good, SHAPE)
+
+
+# ---- the collector step ---------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def col(monkeypatch):
+    record_adb_taps(monkeypatch)
+    collector, frames = make_collector(frame=battle_frame())
+    collector.running = True
+    collector._tapper = SpyTapper()
+    events: list[tuple[str, dict]] = []
+    monkeypatch.setattr(collector, "log", lambda msg, **kw: events.append((msg, kw)))
+    notes: list[str] = []
+    monkeypatch.setattr(collector, "_notify", lambda msg, title="Tower Pilot": notes.append(msg))
+    reads = {"lines": COIN_LINES}
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [list(reads["lines"])])
+    collector._frames_obj = frames
+    collector._events, collector._notes, collector._reads = events, notes, reads
+    return collector
+
+
+def _obscure(col, now=100.0):
+    col._track_popup_watch(True, now - 10.0)  # the battle HUD was on screen
+    col._frames_obj.set_frame(blank_frame())  # then dimmed by a popup
+    col._track_popup_watch(False, now)
+    col._nav.current_screen = "unknown"
+
+
+def test_a_popup_after_the_battle_hud_gets_one_battlefield_tap(col):
+    _obscure(col)
+    assert col._tick_info_popup(blank_frame(), 101.0) is False  # still settling
+    assert col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    (tap,) = col._tapper.calls
+    x, y, w, h = FIELD
+    assert tap["reason"] == "popup_escape:coin_bonuses"
+    assert x + 16 <= tap["x"] <= x + w - 16 and y + 16 <= tap["y"] <= y + h - 16
+    kinds = [kw.get("event") for _m, kw in col._events]
+    assert "tap_sent" in kinds and "info_popup_closed" in kinds
+
+
+def test_taps_are_spaced_and_bounded_then_notify(col):
+    _obscure(col)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(10):
+        col._tick_info_popup(blank_frame(), now)
+        now += 1.0
+    assert len(col._tapper.calls) == 2  # one read per _POPUP_CHECK_SEC
+    for _ in range(30):
+        col._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert len(col._tapper.calls) == popup_escape._POPUP_MAX_TAPS
+    assert len(col._notes) == 1
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        lambda c: setattr(c, "running", False),
+        lambda c: setattr(c._nav, "current_screen", "game_stats"),  # the run ended: nav owns it
+        lambda c: setattr(c._nav, "current_screen", "home"),
+        lambda c: c._reads.update(lines=COIN_LINES + [(1300, 300, "BUY")]),
+        lambda c: c._reads.update(lines=[(900, 300, "GAME STATS")]),
+        lambda c: c._frames_obj.set_frame(battle_frame()),  # the HUD came back on the fresh frame
+        lambda c: setattr(c, "_check_foreground", lambda disp: (False, "com.android.systemui")),
+    ],
+)
+def test_no_tap_unless_a_known_popup_is_up_and_the_game_in_front(col, setup):
+    _obscure(col)
+    setup(col)
+    for i in range(5):
+        col._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert col._tapper.calls == []
+
+
+def test_an_obscured_spell_from_off_battle_is_never_watched(col):
+    col._track_popup_watch(False, 90.0)  # no battle HUD before: Home, GAME STATS, a scan...
+    col._frames_obj.set_frame(blank_frame())
+    col._nav.current_screen = "unknown"
+    for i in range(5):
+        col._tick_info_popup(blank_frame(), 100.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert col._tapper.calls == []
+
+
+def test_the_hud_coming_back_ends_the_episode_and_resets_the_budget(col):
+    _obscure(col)
+    col._popup_taps = popup_escape._POPUP_MAX_TAPS
+    col._track_popup_watch(True, 120.0)
+    assert col._popup_watch_from is None and col._popup_taps == 0
+
+
+def test_step_once_closes_the_popup_before_the_navigator_runs(col, monkeypatch):
+    monkeypatch.setattr(screens, "identify", lambda frame, **kw: screens.Screen("unknown", {}, {}))
+    nav_calls: list[int] = []
+    monkeypatch.setattr(col, "_tick_navigator", lambda frame, now: nav_calls.append(1) or False)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(popup_escape, "_POPUP_SETTLE_SEC", 0.0)
+    import towerpilot.collector as collector_mod
+
+    monkeypatch.setattr(collector_mod.time, "monotonic", lambda: clock["t"])
+    col.step_once()  # battle HUD on screen
+    col._frames_obj.set_frame(blank_frame())
+    clock["t"] += 1.0
+    col.step_once()  # popup up: the escape taps and consumes the tick
+    assert [c["reason"] for c in col._tapper.calls] == ["popup_escape:coin_bonuses"]
+    assert nav_calls == []
+
+
+# ---- every dispatched tap is logged ----------------------------------------------------------------------------
+
+
+def test_every_dispatched_tap_gets_one_log_line(col):
+    frame = battle_frame()
+    col._dispatch_menu_tap((500, 600), frame, reason="nav:home")
+    col._dispatch_tap((500, 1200), frame, "floating_gem:vision", input_display=None, display_resolved=True)
+    sent = [(m, kw) for m, kw in col._events if kw.get("event") == "tap_sent"]
+    assert [kw["reason"] for _m, kw in sent] == ["nav:home", "floating_gem:vision"]
+    assert [kw["gate"] for _m, kw in sent] == ["menu", "battle"]
+    assert sent[0][0].startswith("[tap][nav:home] (")
+
+
+def test_a_refused_tap_is_not_logged_as_sent(col, monkeypatch):
+    from towerpilot.input import TapRefused
+
+    def refuse(*a, **kw):
+        raise TapRefused("rate limit")
+
+    monkeypatch.setattr(col._tapper, "tap", refuse)
+    col._dispatch_tap((540, 1200), battle_frame(), "ad_gem:ocr", display_resolved=True)
+    col._dispatch_menu_tap((540, 1200), battle_frame(), reason="nav:home")
+    kinds = [kw.get("event") for _m, kw in col._events]
+    assert "tap_sent" not in kinds and kinds.count("tap_refused") == 2

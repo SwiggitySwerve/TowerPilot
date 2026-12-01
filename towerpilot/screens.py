@@ -313,6 +313,55 @@ def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
+# "All Coins Bonuses", an Ultimate Weapon card opens that weapon's info. They carry no price, reward or button,
+# and one tap on empty battlefield above the dialog closes either (live, 2026-11-30). Never their X: the open
+# side menu's EXIT BATTLE sits right behind the coin popup's X.
+BATTLE_INFO_POPUPS = ("coin_bonuses", "uw_info")
+REF_INFO_POPUP_FIELD = (220, 380, 160, 120)  # empty battlefield above every known dialog, below the HUD counters
+REF_BATTLE_TOP_HUD = (0, 0, 420, 260)  # cash / coins / gems counters, readable through the dim ("$ 125.51B")
+_INFO_POPUP_MIN_TITLE_Y = 560  # a dialog title this low leaves the battlefield spot uncovered
+_COIN_BONUSES_TITLE = "ALL COINS BONUSES"
+_COIN_BONUSES_INFO_ROWS = frozenset({"DISSONANT COIN BONUS"})  # info rows the denylist would otherwise flag
+_UW_TITLES = frozenset({
+    "DEATH WAVE", "GOLDEN TOWER", "BLACK HOLE", "CHAIN LIGHTNING", "SMART MISSILES",
+    "INNER LAND MINES", "POISON SWAMP", "CHRONO FIELD", "SPOTLIGHT",
+})
+
+
+def identify_battle_info_popup(lines: Sequence[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> Screen:
+    """A known info popup over the battle with its one close target, from full-frame OCR lines `(y_top, x_left,
+    text)`; anything else is "unknown". Fails closed on any spend, surrender or promo text outside the HUD
+    counters, and on any text in the battlefield spot."""
+    if len(frame_shape) < 2:
+        return Screen("unknown", {}, {})
+    sy = frame_shape[0] / REF_H
+    hx, hy, hw, hh = detectors.scale_rect(REF_BATTLE_TOP_HUD, frame_shape)
+    norm = [(int(y), int(x), " ".join(str(t).split())) for y, x, t in lines if str(t).strip()]
+    for y, x, t in norm:
+        if hx <= x < hx + hw and hy <= y < hy + hh:
+            continue
+        if t.upper() in _COIN_BONUSES_INFO_ROWS:
+            continue
+        if is_forbidden_label(t) or _has_promo_text(t):
+            return Screen("unknown", {}, {})
+    field_rect = detectors.scale_rect(REF_INFO_POPUP_FIELD, frame_shape)
+    if text_in_rect(norm, field_rect, frame_shape):
+        return Screen("unknown", {}, {})
+    min_title_y = int(round(_INFO_POPUP_MIN_TITLE_Y * sy))
+    coin = [(y, t) for y, _x, t in norm if t.upper() == _COIN_BONUSES_TITLE]
+    enh = [y for y, _x, t in norm if t.upper() == "ENHANCEMENTS"]
+    uw = [(y, t) for y, _x, t in norm if t.upper() in _UW_TITLES and enh and min_title_y <= y < enh[0]]
+    if len(coin) == 1 and not enh and coin[0][0] >= min_title_y:
+        name, title = "coin_bonuses", coin[0][1]
+    elif len(enh) == 1 and not coin and len(uw) == 1:
+        name, title = "uw_info", uw[0][1]
+    else:
+        return Screen("unknown", {}, {})
+    target = Target("battlefield", field_rect, "battlefield", ("battle",))
+    return Screen(name, {"title": title}, {"close": target})
+
+
 def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tuple[int, ...]) -> bool:
     fh, fw = int(frame_shape[0]), int(frame_shape[1])
     sx, sy = fw / REF_W, fh / REF_H
@@ -373,6 +422,9 @@ def validate_target(
         return False
     if screen_name in RAIL_OVERLAY_HEADERS:
         return _validate_rail_overlay_target(screen_name, target, frame_shape)
+    if screen_name in BATTLE_INFO_POPUPS:
+        # The one close target: exactly the empty-battlefield spot above the dialog
+        return target.name == "battlefield" and target.rect == detectors.scale_rect(REF_INFO_POPUP_FIELD, frame_shape)
     if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
 

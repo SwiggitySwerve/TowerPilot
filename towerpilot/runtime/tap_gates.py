@@ -122,7 +122,7 @@ class TapGatesMixin:
         if self._stop_event.is_set():
             return None
         try:
-            return self._tapper.tap(
+            res = self._tapper.tap(
                 self._cfg["adb"]["serial"],
                 pt[0],
                 pt[1],
@@ -135,6 +135,8 @@ class TapGatesMixin:
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
             return None
+        self._log_tap_sent(res, reason, "battle")
+        return res
 
     def _dispatch_menu_tap(
         self,
@@ -158,7 +160,7 @@ class TapGatesMixin:
         if jitter_px is not None:
             tap_cfg["safety"]["jitter_px"] = max(0, min(int(tap_cfg["safety"]["jitter_px"]), int(jitter_px)))
         try:
-            return self._tapper.tap(
+            res = self._tapper.tap(
                 self._cfg["adb"]["serial"],
                 pt[0],
                 pt[1],
@@ -173,6 +175,8 @@ class TapGatesMixin:
             if raise_if_sent and exc.__cause__ is not None:
                 raise
             return None
+        self._log_tap_sent(res, reason, "menu")
+        return res
 
     def _dispatch_menu_swipe(
         self,
@@ -188,7 +192,7 @@ class TapGatesMixin:
         if self._stop_event.is_set():
             return None
         try:
-            return self._tapper.swipe(
+            res = self._tapper.swipe(
                 self._cfg["adb"]["serial"],
                 start[0],
                 start[1],
@@ -211,3 +215,20 @@ class TapGatesMixin:
                 end=list(end),
             )
             return None
+        if res is not None:
+            self.log(
+                f"[swipe][{reason}] ({start[0]},{start[1]})->({end[0]},{end[1]}) -> sent",
+                event="tap_sent",
+                kind="swipe",
+                reason=reason,
+                start=list(start),
+                end=list(end),
+            )
+        return res
+
+    def _log_tap_sent(self, res: dict[str, Any] | None, reason: str, gate: str) -> None:
+        """One line per tap that reached ADB: who sent it (the reason's prefix), where it landed, which gate."""
+        if res is None or not res.get("dispatched", True) or res.get("dry_run"):
+            return
+        x, y = res.get("x"), res.get("y")
+        self.log(f"[tap][{reason}] ({x},{y}) -> sent", event="tap_sent", kind="tap", gate=gate, reason=reason, x=x, y=y)
