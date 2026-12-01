@@ -1002,7 +1002,20 @@ def test_a_decline_that_leaves_the_dialog_open_is_reported_and_never_repeated(mo
         now += 5.0
     assert taps == ["setup_test:decline"]
     assert tester.phase == SetupPhase.ABORTED
-    assert len(notes) == 1 and "the dialog is still open after the decline tap" in notes[0]
+    assert len(notes) == 1 and "could not verify the dialog closed after the decline tap" in notes[0]
+
+
+def test_a_decline_whose_reply_was_lost_is_still_verified_and_never_repeated(monkeypatch):
+    # The dispatcher returns None when the send went out but its reply was lost: verify anyway, never resend
+    tester, frame, taps, notes = _confirm_rig(monkeypatch, hit=_DECLINE_HIT, wave=5758, phase=SetupPhase.CONFIRM_SURRENDER)
+    record = tester._tap
+    tester._tap = lambda pt, fr, **k: (record(pt, fr, **k), None)[1]
+    tester.step(frame, 100.0)
+    assert tester.phase == SetupPhase.VERIFY_DECLINE
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)
+    tester.step(frame, 101.0)
+    assert taps == ["setup_test:decline"]
+    assert "the decline tap closed the dialog" in notes[0]
 
 
 def test_a_decline_label_area_too_small_for_the_press_gets_no_tap(monkeypatch):

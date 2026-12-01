@@ -379,11 +379,12 @@ class SetupTester:
                             pt = detectors.sample_strict_interior_point(
                                 hit.decline_rect, margin_px=TAP_JITTER_PX + TAP_DRIFT_PX
                             )
-                        if pt is not None and self._tap(
-                            pt, fresh, reason="setup_test:decline", input_display=input_display
-                        ) is not None:
+                        if pt is not None:
+                            # Verify on fresh frames whatever the dispatch reported: a send whose reply was lost
+                            # still reached the device. Never a second decline tap.
+                            self._tap(pt, fresh, reason="setup_test:decline", input_display=input_display)
                             self.phase = SetupPhase.VERIFY_DECLINE
-                            self.detail = "Guard refused; sent the decline tap, verifying the dialog closed"
+                            self.detail = "Guard refused; tried the decline tap, verifying the dialog closed"
                             self._decline_reason = reason
                             self._failures = 0
                             self._next_step_at = now + 1.0
@@ -419,7 +420,10 @@ class SetupTester:
                     return self._abort(f"{self._decline_reason}; the decline tap closed the dialog")
                 self._failures += 1
                 if self._failures >= _MAX_FAILURES:
-                    return self._abort(f"{self._decline_reason}; the dialog is still open after the decline tap")
+                    return self._abort(
+                        f"{self._decline_reason}; could not verify the dialog closed after the decline tap "
+                        "(no battle HUD on fresh frames)"
+                    )
                 self._next_step_at = now + self._cooldown_sec
                 return True
 
