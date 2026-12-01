@@ -795,7 +795,7 @@ def test_no_tap_when_the_rail_label_is_missing(tmp_path, monkeypatch):
     assert ctrl.active is False and ctrl.phase == "aborted"
 
 
-def test_home_entry_is_only_for_event_guild_and_daily():
+def test_home_entry_is_only_for_event_guild_daily_and_the_store_gift():
     import pytest
 
     ctrl = battle_menu.BattleMenuRoutine(
@@ -812,7 +812,7 @@ def test_home_entry_is_only_for_event_guild_and_daily():
             ctrl.start(task, battle_live=False, entry="home")
     with pytest.raises(RuntimeError):
         ctrl.start("event_missions", battle_live=False)  # the battle entry still needs a live battle
-    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards", "daily_quests"}
+    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards", "daily_quests", "store_gift"}
 
 
 # --- Sol round 1 regressions ------------------------------------------------

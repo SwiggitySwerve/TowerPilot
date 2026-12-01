@@ -1,4 +1,4 @@
-"""Claim-all queue: three presses of Run through request_routine, spaced by the one-owner rule."""
+"""Claim-all queue: one press of Run per reward routine through request_routine, spaced by the one-owner rule."""
 from __future__ import annotations
 
 import pytest
@@ -8,7 +8,7 @@ from towerpilot import __version__, owners, screens
 from towerpilot.runtime import routine_scheduler
 from towerpilot.schema.status import StatusModel
 
-REWARDS = ["daily_quests", "guild_rewards", "event_missions"]
+REWARDS = ["daily_quests", "guild_rewards", "event_missions", "store_gift"]
 
 
 @pytest.fixture
@@ -63,6 +63,9 @@ def test_queue_advances_one_routine_at_a_time(col):
     assert [s[0] for s in col._starts] == REWARDS[:2] and col._claim_queue == REWARDS[2:]
     _finish(col)
     col._step_claim_queue(1e9 + 200)
+    assert [s[0] for s in col._starts] == REWARDS[:3] and col._claim_queue == REWARDS[3:]
+    _finish(col)
+    col._step_claim_queue(1e9 + 300)
     assert [s[0] for s in col._starts] == REWARDS and col._claim_queue == []
     assert col._sent == []
 
@@ -191,7 +194,9 @@ def test_claim_all_stays_active_until_the_last_started_routine_finishes(col):
     col._step_claim_queue(1e9)
     _finish(col)
     col._step_claim_queue(1e9 + 100)
-    assert col._claim_queue == [] and col._battle_menu.active is True  # Event Missions running, queue empty
+    _finish(col)
+    col._step_claim_queue(1e9 + 200)
+    assert col._claim_queue == [] and col._battle_menu.active is True  # Store Gift running, queue empty
     assert col.claim_all_active() is True
     assert col.status()["routines"]["claim_all_active"] is True
     res = col.request_claim_all()
@@ -208,8 +213,10 @@ def test_a_manual_rerun_of_the_batch_last_routine_is_not_counted_as_claim_all(co
     col._step_claim_queue(1e9)
     _finish(col)
     col._step_claim_queue(1e9 + 100)
-    assert col._starts[-1] == ("event_missions", "claim_all", "battle")
+    _finish(col)
+    col._step_claim_queue(1e9 + 200)
+    assert col._starts[-1] == ("store_gift", "claim_all", "battle")
     _finish(col)  # no claim-queue step runs in between (e.g. Run Flow took that tick)
-    col._battle_menu.start("event_missions", battle_live=True)  # the person runs the same routine again by hand
+    col._battle_menu.start("store_gift", battle_live=True)  # the person runs the same routine again by hand
     assert col.claim_all_active() is False
     assert col.request_claim_all()["outcome"] == "queued"

@@ -26,6 +26,8 @@ class WorkerContext(Protocol):
     _claim_attempts: int
     _pending_claim: dict[str, Any] | None
     _waiting_dismiss: bool
+    _reward_waits: int
+    _reward_taps: int
     _cancelling: bool
     _seen_items: set[str]
     _seen_keys: set[tuple[Any, ...]]

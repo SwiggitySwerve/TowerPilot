@@ -7,8 +7,8 @@ second fresh frame (game still in front, HUD still dimmed, the popup's title unc
 16px inset. The post-condition is the battle HUD coming back; a popup still showing gets another bounded try, and
 one still showing after the last try is reported once.
 
-The same episode also returns from an Event / Guild / Daily Missions screen a Side Menu routine opened from the battle
-left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
+The same episode also returns from an Event / Guild / Daily Missions / Store screen a Side Menu routine opened from the
+battle left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
 screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To Game" bar is tapped, never anything
 else on that screen.
 
@@ -195,7 +195,7 @@ class PopupEscapeMixin:
         return _Found(popup.name, popup.facts["title"], popup.facts["title_box"], target, "empty battlefield")
 
     def _read_battle_overlay(self, fresh: np.ndarray, lines: list[tuple[int, int, str]] | None) -> _Found | None:
-        """An Event / Guild / Daily Missions screen with its validated return bar, from the header and bar crops.
+        """An Event / Guild / Daily Missions / Store screen with its validated return bar, from the header and bar crops.
 
         `lines` (the full-frame read, when there is one) must show no promo or offer dialog over the screen.
         """

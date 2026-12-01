@@ -28,10 +28,12 @@ routines:
   auto_claim_daily: false
   auto_claim_guild: false
   auto_claim_event: false
+  auto_claim_store: false
   history_interval_min: 60
   daily_interval_min: 30
   guild_interval_min: 60
   event_interval_min: 30
+  store_interval_min: 60
 safety:
   battle_only: true
 adb:

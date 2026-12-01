@@ -21,6 +21,10 @@ REF_MENU_EVENT = (864, 439, 92, 92)  # star icon (Event screen, opens on the Mis
 
 REF_MENU_CLOSE = (969, 19, 92, 92)
 
+# The Store (cart) icon, top-left of the open menu grid (gold; live 2026-12-01). It lies inside REF_FORBIDDEN_STORE:
+# only the Store Gift routine's own open tap is exempt (engine._safe_tap), every other routine keeps the fence.
+REF_MENU_STORE = (872, 22, 76, 82)
+
 # Bottom "Tap To Return To Game" bar shared across in-battle menu overlays
 REF_RETURN_BAR = screens.REF_BATTLE_RETURN_BAR
 
@@ -48,6 +52,7 @@ _TASK_ICON_RECTS: dict[str, tuple[int, int, int, int]] = {
     "daily_quests": REF_MENU_DAILY,
     "guild_rewards": REF_MENU_GUILD,
     "event_missions": REF_MENU_EVENT,
+    "store_gift": REF_MENU_STORE,
 }
 
 
