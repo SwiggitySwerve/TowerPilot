@@ -1041,9 +1041,6 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
         ([(880, 460, "Tier 10 Wave 3"), (930, 120, "NO"), (930, 820, "SURRENDER")], None),
         # a comma-grouped wave with progress-bar underscores after it is still HUD text
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (890, 460, "Tier 10"), (930, 460, "Wave 5,050___")], "YES"),
-        # live END ROUND dialog: the HUD's right-hand HP amount shows through below the row, right of the wave panel
-        ([(296, 280, "END ROUND"), (393, 104, "Are you sure you want to end the"), (446, 370, "round?"),
-          (644, 587, "Yes"), (645, 224, "No"), (934, 756, "133.87K")], "YES"),
         # an amount inside the wave panel is not Tier / Wave text, and one above the HUD row is dialog text
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (934, 460, "133.87K")], None),
         ([(80, 180, "END ROUND?"), (520, 150, "NO"), (520, 500, "YES"), (800, 756, "133.87K")], None),
@@ -1057,6 +1054,37 @@ _REAL_DETECT_SURRENDER_CONFIRM = detectors.detect_surrender_confirm
 def test_surrender_confirm_takes_only_a_bare_button_label_below_the_title(lines, label):
     hit = detectors.detect_surrender_confirm(_confirm_dialog_frame(), lines_fn=lambda c: [lines])
     assert (hit.label if hit else None) == label
+
+
+_LIVE_END_ROUND_LINES = [
+    (296, 280, "END ROUND"), (393, 104, "Are you sure you want to end the"), (446, 370, "round?"),
+    (644, 587, "Yes"), (645, 224, "No"), (934, 756, "133.87K"),
+]
+
+
+@pytest.mark.parametrize("row_peak,label", [(45, "YES"), (255, None)])
+def test_an_amount_right_of_the_wave_panel_is_hud_only_while_that_row_is_dimmed(row_peak, label):
+    # Live END ROUND dialog: the HUD's HP amount shows through below the Yes / No row, dimmed by the modal. The same
+    # text bright in that spot is foreground dialog text and keeps the nothing-below veto.
+    frame = _confirm_dialog_frame()
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    frame[wy : wy + wh, wx + ww :] = 20
+    frame[wy + 40 : wy + 70, wx + ww + 40 : wx + ww + 140] = row_peak
+    hit = detectors.detect_surrender_confirm(frame, lines_fn=lambda c: [_LIVE_END_ROUND_LINES])
+    assert (hit.label if hit else None) == label
+
+
+def test_a_wave_crop_too_dark_to_hold_text_is_not_stretched():
+    # A crop peaking at 6 holds no readable text; a bright pixel elsewhere must not let it be amplified into one
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    wx, wy, ww, wh = detectors.REF_WAVE_PANEL
+    frame[wy + 10 : wy + wh - 10, wx + 10 : wx + ww - 10] = 6
+    frame[wy + detectors.REF_ABILITY_ROW_CLOSED_SHIFT + 50, wx + 50] = 40
+
+    def ocr_fn(crops):
+        return ["Tier 10 Wave 3" if int(crops[0].max()) >= 200 else ""] + [""] * (len(crops) - 1)
+
+    assert detectors.read_wave_strict(frame, ocr_fn=ocr_fn) is None
 
 
 def test_confirm_guard_through_the_real_detector_taps_yes_not_the_title(monkeypatch):

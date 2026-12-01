@@ -461,11 +461,15 @@ def read_wave_ocr(
     return read_wave_reading(frame, ocr_fn=ocr_fn, timeout=timeout, strict=strict)[0]
 
 
+_DIM_PEAK = 128  # a HUD crop peaking below this sits behind a dimming modal (live END ROUND dialog: ~45/255)
+
+
 def _stretch_dim(crop: np.ndarray) -> np.ndarray:
     """Stretch a dimmed crop back to full range: a modal dims the HUD behind it (live END ROUND dialog: wave text peaks
-    near 45/255), which OCR reads as nothing. Crops already near full brightness pass through unchanged."""
+    near 45/255), which OCR reads as nothing. Crops already near full brightness, or too dark to hold text, pass
+    through unchanged."""
     peak = int(crop.max()) if crop.size else 0
-    if 0 < peak < 128:
+    if 40 <= peak < _DIM_PEAK:
         return cv2.convertScaleAbs(crop, alpha=255.0 / peak)
     return crop
 
@@ -677,13 +681,17 @@ def detect_surrender_confirm(
     wx, wy, ww, wh = scale_rect(REF_WAVE_PANEL, frame.shape)
     hx, hy = wx - bx, wy - by  # the wave panel in crop coordinates
     labelled = [(ly, lx, " ".join(text.upper().split())) for ly, lx, text in lines]
+    # An amount right of the wave panel is HUD only while that HUD row is dimmed behind the modal (live peak ~45 vs
+    # 255 in battle): bright text there is foreground dialog text and keeps the nothing-below veto.
+    right_row = frame[wy : wy + wh, wx + ww :]
+    hud_row_dimmed = right_row.size > 0 and int(right_row.max()) < _DIM_PEAK
 
     def _wave_hud(oy: int, ox: int, up: str) -> bool:
         if not (hx <= ox and hy <= oy < hy + wh):
             return False
         if ox < hx + ww:
             return _HUD_TIER_WAVE_RE.fullmatch(up) is not None
-        return _PANEL_AMOUNT_RE.fullmatch(up) is not None
+        return hud_row_dimmed and _PANEL_AMOUNT_RE.fullmatch(up) is not None
     declines = [(ly, lx) for ly, lx, up in labelled if up in _CONFIRM_DECLINE_LABELS]
     candidates = [
         (ly, lx, up)
