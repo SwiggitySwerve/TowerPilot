@@ -572,9 +572,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self._run_started_at = time.time()
             self._run_start_exact = self._saw_non_battle
         if stale_preview and not self._nav.settled_run_credited:
-            # Cleared this tick: later ticks may still reuse the cached stale preview, so the next wave scan waits
-            # until that frame has aged out of the cache.
-            self._wave_last_scan = now + max(0.0, _FRAME_MAX_AGE_SEC - self._wave_scan_interval_sec)
+            # Cleared this tick: later ticks may still reuse the cached stale preview, so the next wave scan waits a
+            # full frame-cache window measured from the moment the guard cleared (not this tick's start, which
+            # precedes a possibly slow capture): any frame a later tick reads was captured after the clear.
+            self._wave_last_scan = time.monotonic() + _FRAME_MAX_AGE_SEC - self._wave_scan_interval_sec
         elif not (stale_preview or self._nav.settled_run_credited):
             self._step_wave_watch(frame, now)
         self._step_hud_meta(frame, now)

@@ -178,19 +178,21 @@ def test_wave_watch_skips_the_stale_preview_of_a_credited_run(tmp_path: Path, mo
     collector._tick_in_battle(frames.frame, 100.0)
     assert collector.current_wave is None
 
-    # A fresh verified battle frame clears the guard mid-tick, but this tick's frame is still the old preview
+    # A fresh verified battle frame clears the guard mid-tick, but this tick's frame is still the old preview.
+    # The clear lands 4.5 s after the tick started (a slow capture).
     monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: setattr(collector._nav, "settled_run_credited", False))
+    monkeypatch.setattr(time, "monotonic", lambda: 204.5)
     collector._tick_in_battle(frames.frame, 200.0)
     assert collector.current_wave is None
 
-    # The next ticks may reuse the same cached preview (up to the frame cache age): still no wave from it
+    # Later ticks may reuse the cached preview until it is a full cache window (1.2 s) past the clear: no wave
     monkeypatch.setattr(collector._nav, "recheck_settled_run", lambda now: None)
-    for t in (200.5, 201.0, 201.2):
+    for t in (205.0, 205.5, 205.6):
         collector._tick_in_battle(frames.frame, t)
     assert collector.current_wave is None
 
-    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # a frame of the new run
-    collector._tick_in_battle(frames.frame, 300.0)
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda frame: (3, False))  # a frame captured after the clear
+    collector._tick_in_battle(frames.frame, 205.8)
     assert collector.current_wave == 3
 
 
