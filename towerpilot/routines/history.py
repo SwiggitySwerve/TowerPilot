@@ -334,8 +334,8 @@ class HistoryCursor:
     swipe_refused: bool = False
     rereads: int = 0
     unreadable: bool = False  # a card stayed unreadable after the page's re-reads
-    # y of each bottom card in the current view that did not read; it stays until a read of the same view shows a
-    # whole card there, and a scroll to a new view replaces the list
+    # y of each bottom card that did not read, moved with the list on each scroll; it stays until a read shows a
+    # whole card there
     tail_misses: list[int] = field(default_factory=list)
 
 
@@ -412,16 +412,17 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if rt._page > 0 and keys and not (set(keys) & cur.prev_rows.keys()):
         cur.gap = True  # the swipe moved past rows this read never saw
     rows = {k: ay for k, (ay, *_rest) in zip(keys, page_runs)}
-    near = int(round(60 * fresh.shape[0] / float(detectors.REF_H)))
-    same_view = any(k in cur.prev_rows and abs(cur.prev_rows[k] - ay) <= near for k, ay in rows.items())
-    if same_view:
-        # A miss stays until a read of this view shows a whole card where it was
-        cur.tail_misses = [
-            y for y in sorted(set(cur.tail_misses + bottom_misses))
-            if not any(lo <= y <= hi for _ay, lo, hi, _run in page_runs)
-        ]
-    else:
-        cur.tail_misses = bottom_misses  # a new view: the old bottom card is now interior and checked as such
+    moves = sorted(ay - cur.prev_rows[k] for k, ay in rows.items() if k in cur.prev_rows)
+    if moves:
+        # The list moved by what its shared rows moved: a pending miss moves with it
+        shift = moves[len(moves) // 2]
+        cur.tail_misses = [y + shift for y in cur.tail_misses]
+    # With no shared row the miss's place cannot be checked: it stays (and the gap above already blocks a re-sync).
+    # A miss clears only when a read shows a whole card where it now is.
+    cur.tail_misses = [
+        y for y in sorted(set(cur.tail_misses + bottom_misses))
+        if not any(lo <= y <= hi for _ay, lo, hi, _run in page_runs)
+    ]
     if keys:
         cur.prev_rows = rows
     rt._page += 1

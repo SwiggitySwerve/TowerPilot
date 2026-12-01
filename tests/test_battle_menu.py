@@ -547,7 +547,12 @@ def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkey
     y105 = 330 + 195 * 5
     # The same view read again with another row read differently (a new key) and the last card missed entirely
     variant_gone = [(y, x, "Coins: 1.01B Coins/Hour: 1.00T" if y == y105 + 73 else t) for y, x, t in last_gone]
-    for pages in ([last_bad, last_bad, last_gone], [last_bad, variant_gone, last_gone, last_gone]):
+    nudged_gone = [(y - 75, x, t) for y, x, t in last_gone]  # a short last scroll (75 px), the card missed after it
+    for pages in (
+        [last_bad, last_bad, last_gone],
+        [last_bad, variant_gone, last_gone, last_gone],
+        [last_bad, nudged_gone, nudged_gone],
+    ):
         run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
         stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
         (tmp_path / "battle_history.json").unlink(missing_ok=True)
@@ -560,12 +565,15 @@ def test_the_lists_last_card_unreadable_blocks_the_resync(tmp_path: Path, monkey
 def test_a_last_card_missed_once_then_read_allows_the_resync(tmp_path: Path, monkeypatch):
     rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
     whole = _history_rows(rows)
-    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [whole, _without_coins(whole, 110), whole])
-    stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
-    hstore.merge_runs([stale])
-    routine = run(resync=True)
-    assert "re-synced from the game" in routine.last_result["summary"]
-    assert 1 not in [r["wave"] for r in hstore.snapshot()["runs"]]
+    nudged = [(y - 75, x, t) for y, x, t in whole]  # read whole after a short scroll
+    for later in (whole, nudged):
+        (tmp_path / "battle_history.json").unlink(missing_ok=True)
+        run, hstore, _taps = _history_routine(tmp_path, monkeypatch, [whole, _without_coins(whole, 110), later, later])
+        stale = {"date": "11/19/2026", "tier": 16, "tournament": False, "wave": 1, "total_coins": 0.0, "coins_per_hour": 0.0}
+        hstore.merge_runs([stale])
+        routine = run(resync=True)
+        assert "re-synced from the game" in routine.last_result["summary"]
+        assert 1 not in [r["wave"] for r in hstore.snapshot()["runs"]]
 
 
 def test_same_day_runs_are_stored_newest_first(tmp_path: Path, monkeypatch):
