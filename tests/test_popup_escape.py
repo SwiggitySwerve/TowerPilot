@@ -547,7 +547,7 @@ LIVE_BAR = "Tap To Return To Game"  # ...and of its return bar crop
 def ovl(col, monkeypatch):
     """The collector with no info popup on screen; the overlay's header and bar crops read from `_texts`."""
     col._reads["lines"] = []
-    col._battle_menu.left_overlay = True  # a routine opened from the battle aborted over its overlay
+    col._battle_menu.left_overlay = "event"  # a routine opened from the battle aborted over its Event overlay
     col._texts = {"header": LIVE_EVENT_HEADER, "bar": LIVE_BAR}
     monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: [col._texts["header"], col._texts["bar"]])
     return col
@@ -556,6 +556,7 @@ def ovl(col, monkeypatch):
 @pytest.mark.parametrize("header,name", [(LIVE_EVENT_HEADER, "event"), ("GUILD", "guild"), ("DAILY MISSIONS", "daily")])
 def test_an_overlay_left_over_the_battle_gets_one_return_bar_tap(ovl, header, name):
     ovl._texts["header"] = header
+    ovl._battle_menu.left_overlay = name
     _obscure(ovl)
     assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
     (tap,) = ovl._tapper.calls
@@ -711,36 +712,80 @@ def test_a_known_screen_ends_the_episode_and_its_notice(ovl):
 
 def test_no_overlay_tap_unless_a_battle_routine_aborted_over_it(ovl):
     """The same screen opened from Home, or by hand, or left by a stop: no routine evidence, no tap."""
-    ovl._battle_menu.left_overlay = False
+    ovl._battle_menu.left_overlay = None
     _obscure(ovl)
     for i in range(5):
         ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
     assert ovl._tapper.calls == []
 
 
-@pytest.mark.parametrize("entry,left", [("battle", True), ("home", False)])
-def test_only_a_battle_routine_abort_leaves_its_overlay_for_the_escape(col, entry, left):
+def test_no_tap_on_a_different_overlay_than_the_routine_opened(ovl):
+    ovl._battle_menu.left_overlay = "daily"  # Daily Missions aborted; the screen shows Event (opened some other way)
+    _obscure(ovl)
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert ovl._tapper.calls == []
+
+
+@pytest.mark.parametrize(
+    "entry,phase,left",
+    [("battle", "work", "event"), ("battle", "open_target", "event"), ("battle", "open_menu", None), ("home", "work", None)],
+)
+def test_only_a_battle_routine_aborting_past_its_open_leaves_that_overlay(col, entry, phase, left):
+    from towerpilot.enums import RoutinePhase
+
     eng = col._battle_menu
     eng.start("event_missions", battle_live=True, entry=entry)
+    eng.phase = RoutinePhase(phase)
     eng._abort("return bar not verified (saw '')")
-    assert eng.left_overlay is left
+    assert eng.left_overlay == left
     eng.start("daily_quests", battle_live=True)  # the next routine starts clean
-    assert eng.left_overlay is False
+    assert eng.left_overlay is None
+
+
+def test_the_abort_handoff_starts_the_episode_without_a_sampled_hud(ovl):
+    """A routine can see the HUD before the collector samples it: the abort itself starts the bounded episode."""
+    ovl._popup_watch_from, ovl._popup_last_hud = None, False
+    ovl._nav.current_screen = "unknown"
+    ovl._frames_obj.set_frame(blank_frame())  # the overlay the routine left open
+    ovl._tick_info_popup(blank_frame(), 100.0)  # arms from the handoff
+    assert ovl._popup_watch_from == 100.0
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+
+
+def test_the_episode_ending_clears_the_left_overlay(ovl):
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_WATCH_SEC + 1.0)
+    assert ovl._battle_menu.left_overlay is None
+
+
+def test_recognition_continues_after_the_stuck_notice(ovl):
+    _obscure(ovl)
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(popup_escape._POPUP_MAX_TAPS + 1):
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert ovl._popup_notified and ovl._popup_seen
+    ovl._texts["header"] = "SOMETHING ELSE"  # the screen changed to one nothing recognises
+    ovl._tick_info_popup(blank_frame(), now)
+    assert ovl._popup_seen is False and len(ovl._tapper.calls) == popup_escape._POPUP_MAX_TAPS
 
 
 def test_the_battle_hud_back_clears_the_left_overlay(ovl):
     _obscure(ovl)
     ovl._track_popup_watch(True, 120.0)
-    assert ovl._battle_menu.left_overlay is False
+    assert ovl._battle_menu.left_overlay is None
 
 
-@pytest.mark.parametrize("final_change", ["small_dialog", "battle_hud"])
+@pytest.mark.parametrize("final_change", ["small_dialog", "corner_dialog", "battle_hud"])
 def test_a_final_frame_with_a_local_dialog_or_the_hud_gets_no_tap(ovl, monkeypatch, final_change):
     calls = {"n": 0}
     final = battle_frame() if final_change == "battle_hud" else blank_frame()
     if final_change == "small_dialog":
         final[1100:1350, 380:700] = 200  # 320x250: too small to move the whole frame's mean past the limit
         assert popup_escape._same_region(blank_frame(), final, (0, 0, SHAPE[1], SHAPE[0]))
+    if final_change == "corner_dialog":
+        final[1155:1405, 110:430] = 200  # 320x250 centred on the corner of four 270x320 tiles
 
     def reread_then_change(crops, **kw):
         calls["n"] += 1

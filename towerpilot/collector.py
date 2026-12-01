@@ -437,7 +437,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             # After a stop the person is in control and may open the same screens from Home: a restart never arms
             # the popup watch on its own, and no routine's left-open overlay carries over
             self._popup_last_hud = False
-            self._battle_menu.left_overlay = False
+            self._battle_menu.left_overlay = None
             if self._scanner.running or self._scanner.queued:
                 self._scanner.cancel(hard=True)
             if self._setup_tester.active:
@@ -495,8 +495,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                 return
             if self._tick_info_popup(frame, now):
                 return
-            self._track_unidentified_screen(False, now)  # after this tick's recognisers declined the screen
-            if self._tick_navigator(frame, now):
+            nav_acted = self._tick_navigator(frame, now)
+            self._track_unidentified_screen(False, now)  # after this tick's recognisers and nav had their turn
+            if nav_acted:
                 return
         else:
             self._track_unidentified_screen(True, now)

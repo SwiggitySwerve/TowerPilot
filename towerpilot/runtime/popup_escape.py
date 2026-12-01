@@ -59,15 +59,16 @@ _TILE_GRID = (8, 4)  # rows, cols: a dialog of about a tile's size moves that ti
 
 
 def _same_tiles(a: np.ndarray, b: np.ndarray) -> bool:
-    """Every tile of a rows x cols grid over the frame unchanged: a local change cannot hide in a whole-frame mean."""
+    """Every tile of a rows x cols grid, and of the same grid shifted by half a tile, unchanged: a local change
+    cannot hide in a whole-frame mean, nor by straddling the corner of four tiles."""
     rows, cols = _TILE_GRID
     h, w = a.shape[:2]
-    for r in range(rows):
-        for c in range(cols):
-            y0, y1 = r * h // rows, (r + 1) * h // rows
-            x0, x1 = c * w // cols, (c + 1) * w // cols
-            if not _same_region(a, b, (x0, y0, x1 - x0, y1 - y0)):
-                return False
+    th, tw = h // rows, w // cols
+    for oy, ox in ((0, 0), (th // 2, tw // 2)):
+        for y0 in range(oy, h - th + 1, th):
+            for x0 in range(ox, w - tw + 1, tw):
+                if not _same_region(a, b, (x0, y0, tw, th)):
+                    return False
     return True
 
 
@@ -87,7 +88,7 @@ class PopupEscapeMixin:
             self._popup_taps = 0
             self._popup_notified = False
             self._popup_seen = False
-            self._battle_menu.left_overlay = False  # whatever a routine left open is gone: the battle HUD is back
+            self._battle_menu.left_overlay = None  # whatever a routine left open is gone: the battle HUD is back
         elif self._popup_watch_from is None and self._popup_last_hud:
             self._popup_watch_from = now
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
@@ -96,15 +97,21 @@ class PopupEscapeMixin:
     def _tick_info_popup(self, frame: np.ndarray, now: float) -> bool:
         """Close a known info popup over the battle with one verified menu tap; True when it tapped."""
         _ = frame  # the decision is made on fresh ADB frames, never on the preview
+        left = self._battle_menu.left_overlay
+        if left is not None and self._popup_watch_from is None:
+            # A battle routine just aborted over its overlay: the bounded episode starts from that handoff
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = now, 0, False, False
+            self._popup_next_check_at = now + _POPUP_SETTLE_SEC
         start = self._popup_watch_from
         if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
             # The run ended or the game is on a menu: not a popup over the battle; the episode is over
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
-            self._battle_menu.left_overlay = False
+            self._battle_menu.left_overlay = None
             return False
         if not self.running or start is None or now < self._popup_next_check_at:
             return False
-        if now - start > _POPUP_WATCH_SEC or self._popup_notified:
+        if now - start > _POPUP_WATCH_SEC:
+            self._battle_menu.left_overlay = None  # the episode is over: no later screen inherits the routine's overlay
             return False
         self._popup_next_check_at = now + _POPUP_CHECK_SEC
         got = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
@@ -118,11 +125,13 @@ class PopupEscapeMixin:
         except ocr.ERRORS:
             return False
         popup = self._read_info_popup(fresh, lines)
-        if popup is None and self._battle_menu.left_overlay:  # only an overlay a battle routine aborted over
-            popup = self._read_battle_overlay(fresh, lines)
+        if popup is None and left is not None:
+            # Only the very overlay a battle routine opened and aborted over
+            found = self._read_battle_overlay(fresh, lines)
+            popup = found if found is not None and found.name == f"overlay_{left}" else None
         self._popup_seen = popup is not None
-        if popup is None:
-            return False
+        if popup is None or self._popup_notified:
+            return False  # nothing known, or already reported stuck: keep only the read-only recognition going
         title, target = popup.title, popup.target
         # OCR takes seconds: everything it decided is re-verified on a second fresh frame, the one acted on
         again = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
