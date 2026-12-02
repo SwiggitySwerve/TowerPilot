@@ -32,9 +32,17 @@ _TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
 REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
 REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize panel (whose "Gems 230" is a prize)
 REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
-REF_TOURNEY_BOARD_PRIZES = (0, 1860, 1080, 230)  # the prize panel: Current / Next Prize, two Gems and two Stones values
-# Words the prize panel shows ("rizes": the "View all prizes" button's text wraps); numbers, ranges and 1-char icons pass
-_TOURNEY_PRIZE_WORDS = frozenset({"CURRENT", "NEXT", "PRIZE", "PRIZES", "RIZES", "RANK", "VIEW", "ALL", "GEMS", "STONES"})
+# The prize panel, read column by column (OCR runs adjacent columns together): each must read exactly as itself
+REF_TOURNEY_PRIZE_CURRENT = (40, 1860, 380, 230)
+REF_TOURNEY_PRIZE_NEXT = (420, 1860, 370, 230)
+REF_TOURNEY_PRIZE_BUTTON = (790, 1860, 290, 230)  # "View all prizes"
+_TOURNEY_PRIZE_COLUMN_RE = r"^{} PRIZE RANK \d+(?: ?- ?\d+)? GEMS \d+ STONES \d+$"
+_TOURNEY_PRIZE_PATTERNS = (
+    re.compile(_TOURNEY_PRIZE_COLUMN_RE.format("CURRENT")),
+    re.compile(_TOURNEY_PRIZE_COLUMN_RE.format("NEXT")),
+    re.compile(r"^VIEW ALL (?:P?R)?IZES$"),  # the button's text wraps; its first letters may be cut
+)
+_TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF_TOURNEY_PRIZE_BUTTON)
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\$\s*\d", re.IGNORECASE
@@ -902,39 +910,35 @@ def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndar
     return Screen("tournament_stats", {}, _filter_targets("tournament_stats", raw, frame.shape))
 
 
-def _is_prize_panel(text: str) -> bool:
-    """The leaderboard's prize panel and nothing over it: only its own words, numbers, ranges and 1-char icon reads,
-    and exactly two "Gems N" and two "Stones N" values (a "50 Gems" price over it breaks the count or the pairing)."""
-    up = (text or "").upper()
-    for tok in up.split():
-        if len(tok) > 1 and tok not in _TOURNEY_PRIZE_WORDS and not re.fullmatch(r"-?\d+(-\d+)?", tok):
+def _is_prize_panel(columns: Sequence[str]) -> bool:
+    """The leaderboard's prize panel and nothing over it: the Current and Next Prize columns each read exactly
+    "<CURRENT|NEXT> Prize Rank N[-M] Gems N Stones N" and the button "View all prizes". One-letter reads of the gem and
+    stone icons are dropped first; anything else, such as a "50 Gems" price over a column, fails the match."""
+    if len(columns) != len(_TOURNEY_PRIZE_PATTERNS):
+        return False
+    for text, pattern in zip(columns, _TOURNEY_PRIZE_PATTERNS):
+        words = [w for w in (text or "").upper().split() if len(w) > 1 or w.isdigit() or w == "-"]
+        if not pattern.match(" ".join(words)):
             return False
-    return (
-        len(re.findall(r"\bGEMS\b", up)) == 2 and len(re.findall(r"\bGEMS\s+\d+\b", up)) == 2
-        and len(re.findall(r"\bSTONES\b", up)) == 2 and len(re.findall(r"\bSTONES\s+\d+\b", up)) == 2
-    )
+    return True
 
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
     """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
     its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
     with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
-    `tournament_offer` fact set. The prize panel's own "Gems 230" values are prizes, so that panel must read exactly as
-    the panel: its known words, two "Gems N" and two "Stones N" values, nothing else."""
+    `tournament_offer` fact set. The prize panel's own "Gems 230" values are prizes, so each of its columns must read
+    exactly as itself (`_is_prize_panel`)."""
     if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
     sr = detectors.scale_rect
-    texts = reader([
-        _crop(frame, bar_rect),
-        _crop(frame, sr(REF_TOURNEY_BOARD_BODY, frame.shape)),
-        _crop(frame, sr(REF_TOURNEY_BOARD_LIST, frame.shape)),
-        _crop(frame, sr(REF_TOURNEY_BOARD_FOOT, frame.shape)),
-        _crop(frame, sr(REF_TOURNEY_BOARD_PRIZES, frame.shape)),
-    ])
-    if len(texts) < 5:
+    regions = (REF_TOURNEY_BOARD_BODY, REF_TOURNEY_BOARD_LIST, REF_TOURNEY_BOARD_FOOT, *_TOURNEY_PRIZE_REGIONS)
+    texts = reader([_crop(frame, bar_rect), *(_crop(frame, sr(r, frame.shape)) for r in regions)])
+    if len(texts) < 1 + len(regions):
         return None
-    bar, body, rank_list, foot, prizes = ((t or "").strip() for t in texts[:5])
+    bar, body, rank_list, foot = ((t or "").strip() for t in texts[:4])
+    prizes = texts[4 : 1 + len(regions)]
     # Offer text first, so a dialog that also hides the return bar is still reported
     if (
         _has_promo_text(body) or has_modal_offer_text([body]) or _TOURNEY_BOARD_OBSTRUCTED_RE.search(body)
@@ -943,7 +947,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         return Screen("unknown", {"tournament_offer": True}, {})
     if not is_return_bar_label(bar) or not _is_prize_panel(prizes):  # anything else over the panel: no target
         return None
-    anchors = ((rank_list, r"\bRANK\b"), (rank_list, r"\bWAVE\b"), (body, r"\bCURRENT\s+PRIZE\b"), (body, r"\bNEXT\s+PRIZE\b"), (foot, r"\bTIME\s+LEFT\b"))
+    anchors = ((rank_list, r"\bRANK\b"), (rank_list, r"\bWAVE\b"), (foot, r"\bTIME\s+LEFT\b"))
     if not all(re.search(pat, txt, re.IGNORECASE) for txt, pat in anchors):
         return None
     raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}

@@ -428,15 +428,16 @@ _BOARD_FOOT = "BATTLE Time left to join: 16h 29m Tournament ID: FEEHFIEUCHVTSFDR
 _BOARD_BODY = _BOARD_LIST + " Current Prize Next Prize Rank 11 - 12 Gems 230 Gems 245 Stones 56 View all prizes " + _BOARD_FOOT
 
 
-_BOARD_PRIZES = "Current Prize Next Prize Rank 11 - 12 Rank 9-10 View all Gems 230 Gems 245 rizes A Stones 56 A Stones 60"
+# Real OCR of the captured leaderboard's prize columns ("A": the stone icon)
+_BOARD_PRIZES = ("Current Prize Rank 11 - 12 Gems 230 A Stones 56", "Next Prize Rank 9-10 Gems 245 A Stones 60", "View all rizes")
 
 
 def _tourney_board_ocr(
     hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST, foot: str = _BOARD_FOOT,
-    prizes: str = _BOARD_PRIZES,
+    prizes: tuple[str, str, str] = _BOARD_PRIZES,
 ):
     sizes = {
-        (screens.REF_TOURNEY_BOARD_PRIZES[3], screens.REF_TOURNEY_BOARD_PRIZES[2]): prizes,
+        **{(r[3], r[2]): text for r, text in zip(screens._TOURNEY_PRIZE_REGIONS, prizes)},
         (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
         (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): bar,
         (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]): body,
@@ -490,7 +491,6 @@ def test_a_dialog_over_the_tournament_board_holds_with_no_target(body, rank_list
     [
         (_BOARD_BODY, "", _BOARD_FOOT),  # the rank list unread
         (_BOARD_BODY, "Platinum League Diedeldei 2303", _BOARD_FOOT),  # its column titles hidden
-        (_BOARD_LIST + " " + _BOARD_FOOT, _BOARD_LIST, _BOARD_FOOT),  # the prize panel hidden
         (_BOARD_BODY, _BOARD_LIST, "BATTLE"),  # the time line hidden
     ],
 )
@@ -502,10 +502,13 @@ def test_tournament_board_needs_its_own_text_readable_top_to_bottom(body, rank_l
 @pytest.mark.parametrize(
     "prizes",
     [
-        "Current Prize Next Prize Rank 11 - View all Gems 23t 50 Gems rizes A Stones SE",  # real OCR of a "50 Gems" overlay
-        _BOARD_PRIZES + " 50 Gems",  # a third Gems
-        _BOARD_PRIZES.replace("Gems 245", "Gems 245 Ticket"),  # a word the panel never shows
-        "",  # unread
+        # Real OCR of "50 Gems" overlays: over the middle of the panel, and over the Next Prize label
+        ("Current Prize Rank 11 -12 Gems 23t A Stones 5E", "Next Prize Gems", "View all rizes"),
+        (_BOARD_PRIZES[0], "50 Gems Gems 245 A Stones 60", _BOARD_PRIZES[2]),
+        (_BOARD_PRIZES[0], "50 Gems 245 A Stones 60", _BOARD_PRIZES[2]),  # the label hidden, its amount left (Sol S2)
+        (_BOARD_PRIZES[0], "Next Prize Rank 9-10 Gems 245 A Stones 60 50 Gems", _BOARD_PRIZES[2]),
+        (_BOARD_PRIZES[0], _BOARD_PRIZES[1], "View all prizes 50 Gems"),
+        ("", _BOARD_PRIZES[1], _BOARD_PRIZES[2]),  # unread
     ],
 )
 def test_anything_over_the_prize_panel_leaves_no_target(prizes):

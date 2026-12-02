@@ -1191,3 +1191,23 @@ def test_an_unread_frame_inside_one_offer_does_not_notify_twice(tmp_path: Path, 
     for _ in range(3):
         _tick_now(collector)
     assert len(toasts) == 1
+
+
+def test_a_battle_between_two_offers_rearms_the_notice(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    offer = screens.Screen("unknown", {"tournament_offer": True}, {})
+    monkeypatch.setattr(screens, "identify", lambda _f: offer)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    toasts: list[tuple[str, str]] = []
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=SpyTapper(), flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        on_notify=lambda m, t: toasts.append((m, t)), profile_store=store,
+    )
+    collector.running = True
+    _tick_now(collector)
+    collector.navigator.on_enter_battle(flow_enabled=True)
+    _tick_now(collector)
+    assert len(toasts) == 2

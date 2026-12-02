@@ -355,7 +355,7 @@ class MenuNavigator:
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
-        self._home_since_battle, self._tourney_ok_tapped = False, False
+        self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified = False, False, False
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
         self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
