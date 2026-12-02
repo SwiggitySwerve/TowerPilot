@@ -40,7 +40,7 @@ class RunObserverMixin:
             hist = self._history_store.snapshot().get("runs") or []
             if not hist:
                 return {"runs": base["runs"][:limit], "by_tier": base["by_tier"]}
-            merged = run_rules.merge_battle_history_runs(base["runs"], hist)
+            merged = run_rules.newest_first(run_rules.merge_battle_history_runs(base["runs"], hist))
             return {
                 "runs": merged[:limit],
                 "by_tier": run_rules.summarize_by_tier(merged),

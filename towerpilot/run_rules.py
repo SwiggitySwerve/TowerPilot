@@ -336,6 +336,33 @@ def load_run_ledger(event_log_path: Path | None, *, limit: int = 100) -> list[di
     return records[:limit]
 
 
+def date_sort_key(date_str: str | None) -> tuple[int, int, int]:
+    """A Battle History date (M/D/YYYY) as (year, month, day); (0, 0, 0) when missing or unreadable."""
+    if not date_str:
+        return (0, 0, 0)
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})$", date_str.strip())
+    if not m:
+        return (0, 0, 0)
+    mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if yr < 100:
+        yr += 2000
+    return (yr, mo, dy)
+
+
+def newest_first(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ledger rows newest first: by the run's day (its `ts`, else its Battle History date), then its `ts`; undated
+    rows last. The sort is stable, so rows the key cannot tell apart keep their order."""
+
+    def key(run: dict[str, Any]) -> tuple[tuple[int, int, int], float]:
+        ts = run.get("ts")
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:
+            day = datetime.fromtimestamp(ts)
+            return (day.year, day.month, day.day), float(ts)
+        return date_sort_key(run.get("date")), 0.0
+
+    return sorted(runs, key=key, reverse=True)
+
+
 def merge_battle_history_runs(
     live_runs: list[dict[str, Any]],
     history_runs: list[dict[str, Any]],

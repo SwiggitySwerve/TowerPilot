@@ -44,16 +44,7 @@ _CELLS_RE = re.compile(r"\bCells\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.
 
 
 
-def _date_sort_key(date_str: str | None) -> tuple[int, int, int]:
-    if not date_str:
-        return (0, 0, 0)
-    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})$", date_str.strip())
-    if not m:
-        return (0, 0, 0)
-    mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
-    if yr < 100:
-        yr += 2000
-    return (yr, mo, dy)
+_date_sort_key = run_rules.date_sort_key
 
 
 
