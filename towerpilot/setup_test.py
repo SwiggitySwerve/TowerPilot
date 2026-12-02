@@ -188,6 +188,15 @@ class SetupTester:
                 pass
         return False
 
+    def _charge_stats_home_tap(self) -> bool:
+        """Count one HOME tap on a GAME STATS screen. Once the budget is spent (checked on a fresh frame that still
+        shows GAME STATS), abort and return False."""
+        if self._stats_home_taps >= _MAX_FAILURES:
+            self._abort(f"GAME STATS still showing after {self._stats_home_taps} HOME taps")
+            return False
+        self._stats_home_taps += 1
+        return True
+
     def _verified_grab_and_fg(self) -> tuple[np.ndarray, int | None] | None:
         res = gates.verified_frame(self._grab, self._check_fg, self._stop_event)
         if isinstance(res, gates.FrameRefusal):
@@ -282,12 +291,12 @@ class SetupTester:
                         self.phase = SetupPhase.WAIT_BATTLE
                         self.detail = "Tapped BATTLE; waiting for wave"
                         self._failures = 0
+                        self._stats_home_taps = 0  # the GAME STATS after this run's surrender gets its own budget
                         self._next_step_at = now + 2.0
                     return True
                 if scr.name == "game_stats" and "home" in scr.targets:
-                    if self._stats_home_taps >= _MAX_FAILURES:
-                        return self._abort(f"GAME STATS still showing after {self._stats_home_taps} HOME taps")
-                    self._stats_home_taps += 1
+                    if not self._charge_stats_home_tap():
+                        return False
                     target = scr.targets["home"]
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     self._tap(pt, fresh, reason="setup_test:clear_stats", input_display=input_display)
@@ -480,11 +489,9 @@ class SetupTester:
                     )
                     return False
                 if scr.name == "game_stats" and "home" in scr.targets:
-                    # A sent HOME tap resets _failures, so the taps themselves are counted: a GAME STATS that never
-                    # clears ends the test, checked on a fresh frame after the last tap.
-                    if self._stats_home_taps >= _MAX_FAILURES:
-                        return self._abort(f"GAME STATS still showing after {self._stats_home_taps} HOME taps")
-                    self._stats_home_taps += 1
+                    # A sent HOME tap resets _failures, so the taps themselves are counted
+                    if not self._charge_stats_home_tap():
+                        return False
                     target = scr.targets["home"]
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     res = self._tap(pt, fresh, reason="setup_test:stats_home", input_display=input_display)

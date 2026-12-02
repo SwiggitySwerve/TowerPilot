@@ -267,3 +267,74 @@ def test_scan_ends_when_the_equipped_modules_read_keeps_failing(tmp_path):
 
     assert scanner.running is False
     assert "Modules equipped parse failed: no slots read" in (scanner.error or "")
+
+
+def test_setup_test_gives_each_game_stats_screen_its_own_home_budget(monkeypatch):
+    """Three HOME taps to clear GAME STATS before the battle leave the post-surrender GAME STATS a full budget."""
+    seen = {"screen": "game_stats", "stats_taps": 0}
+
+    def identify(_f):
+        if seen["screen"] == "home":
+            return screens.Screen("home", {}, {"battle": screens.Target("battle", (400, 1800, 280, 120), "BATTLE", ("battle",))})
+        return _stats_screen()
+
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: False)
+    monkeypatch.setattr(screens, "identify", identify)
+    monkeypatch.setattr(screens, "validate_target", lambda *a, **kw: True)
+    taps: list[str] = []
+    tester = _setup_tester(taps, [])
+
+    def tap(pt, frame, *, reason="", input_display=None, **_kw):
+        taps.append(reason)
+        if reason == "setup_test:clear_stats":
+            seen["stats_taps"] += 1
+            if seen["stats_taps"] == 3:
+                seen["screen"] = "home"
+        return {"x": pt[0], "y": pt[1]}
+
+    tester._tap = tap
+    tester.start_iteration(battle_live=False, current_wave=None, max_wave=50)
+    now = 100.0
+    while tester.active and tester.phase != SetupPhase.WAIT_BATTLE:
+        tester.step(_FRAME, now)
+        now += 2.0
+    assert taps == ["setup_test:clear_stats"] * 3 + ["setup_test:enter_battle"]
+
+    seen["screen"] = "game_stats"
+    tester.phase = SetupPhase.TAP_HOME  # surrendered; GAME STATS is up again
+    _drive(lambda t: tester.step(_FRAME, t), lambda: tester.active)
+    assert taps[4:] == ["setup_test:stats_home"] * 4
+
+
+def test_scan_failures_reset_once_the_equipped_read_succeeds(tmp_path):
+    """Two failed equipped reads then a good one: a later single refused slot tap must not end the scan."""
+    modules = screens.Screen("modules", {"active_preset": "Preset 1", "presets": ["Preset 1"]}, {})
+    reads = {"n": 0}
+
+    def parse(_f):
+        reads["n"] += 1
+        if reads["n"] <= 2:
+            raise ValueError("no slots read")
+        return {"slots": {}}
+
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_FRAME, None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=lambda *a, **kw: None,  # refused
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        notify=lambda *a, **kw: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(5),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=lambda f: modules,
+        parse_modules_fn=parse,
+    )
+    scanner.request_scan(scope="modules", battle_live=False)
+    now = 100.0
+    while scanner.running and reads["n"] < 3:
+        scanner.step(_FRAME, now)
+        now += 1.0
+    # Only the refused slot tap after the good read counts (before the fix: 2 + 1 = the abort limit)
+    assert scanner.running is True and scanner._failures == 1

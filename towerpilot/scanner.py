@@ -705,6 +705,7 @@ class InventoryScanner:
                 return True
             self._mod_slots = dict(eq.get("slots") or {})
             self._mod_slot_idx = 0
+            self._failures = 0  # the equipped read succeeded: earlier failed reads are behind us
             self._substate = "tap_slot"
 
         if self._substate == "tap_slot":
