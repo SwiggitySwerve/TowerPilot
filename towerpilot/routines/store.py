@@ -81,8 +81,8 @@ def _box(line: tuple[int, int, str], frame_shape: tuple[int, ...]) -> tuple[int,
 def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, screens.Target | None]:
     """The free gift tile from full-frame OCR lines `(y_top, x_left, text)`: ('claimable', its CLAIM REWARDS button
     target), ('cooldown', None) when a countdown shows in place of the button, ('foreign', None) when anything else
-    reads in or across the tile, ('partial', None) when the tile holds only its own text but not a whole button or
-    countdown, else ('unknown', None): no tile found.
+    reads in or across the tile, ('partial', None) when the tile holds only its own text but part of its button, else
+    ('unknown', None): no tile found, or one that contradicts itself (a countdown with claim text).
 
     Anchored on the one exact 'FREE' label in the tile's column; every line touching the tile must be the tile's own
     text (the 'x N' amount, FREE, CLAIM, REWARDS, a countdown), so a price, BUY, the website tile's text or anything
@@ -105,7 +105,9 @@ def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, sc
     countdown = [ln for ln in on_button if _COUNTDOWN_RE.match(ln[2])]
     if countdown and not claim and not rewards:
         return "cooldown", None
-    if len(claim) == 1 and len(rewards) == 1 and not countdown:
+    if countdown or len(claim) > 1 or len(rewards) > 1:
+        return "unknown", None  # a countdown with claim text, or doubled labels: a tile that contradicts itself
+    if len(claim) == 1 and len(rewards) == 1:
         target = screens.Target("store_gift", button, "CLAIM REWARDS", ("store_reveal",), label_box=_box(claim[0], frame_shape))
         return "claimable", target
     return "partial", None
@@ -137,7 +139,7 @@ def _tile_text(lines: Lines, frame_shape: tuple[int, ...]) -> str:
     """What the gift tile read, for an abort's log line."""
     found = _tile_lines(lines, frame_shape)
     if found is None:
-        return "no one FREE label in the tile's column"
+        return "no gift tile anchored inside the Store"
     return "; ".join(t for _y, _x, t in found[1]) or "no text"
 
 

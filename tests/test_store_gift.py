@@ -64,7 +64,8 @@ def test_a_countdown_on_the_gift_tile_is_nothing_to_claim():
         pytest.param(_without(_STORE_CLAIMABLE, "FREE"), "unknown", id="no-free"),
         pytest.param(_without(_STORE_CLAIMABLE, "REWARDS"), "partial", id="no-rewards"),
         pytest.param(_without(_STORE_CLAIMABLE, "CLAIM"), "partial", id="no-claim"),
-        pytest.param(_STORE_CLAIMABLE + [(1714, 256, "7h 19m")], "partial", id="claim-and-countdown"),
+        pytest.param(_STORE_CLAIMABLE + [(1714, 256, "7h 19m")], "unknown", id="claim-and-countdown"),
+        pytest.param(_STORE_CLAIMABLE + [(1700, 300, "CLAIM")], "unknown", id="two-claim-labels"),
         pytest.param(_STORE_CLAIMABLE + [(1572, 300, "FREE")], "unknown", id="two-free-labels"),
         pytest.param([(y, x + 440, t) for y, x, t in _STORE_CLAIMABLE], "unknown", id="free-in-the-website-column"),
     ],
@@ -149,7 +150,8 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
     """A fake game: Home or the battle HUD, the Store, the gem reveal. `gift` is the tile's state on first open
     ('settling': one partial read, then claimable; 'price_once': one read with a price in the tile, then claimable;
     'ocr_fails': two failed reads, one partial, then claimable; 'price_no_free_once': one read with a price in the
-    tile and FREE missed, then claimable). After a return tap the Store keeps showing, still moving, for
+    tile and FREE missed, then claimable; 'countdown_once': one read with a countdown beside CLAIM REWARDS, then
+    claimable). After a return tap the Store keeps showing, still moving, for
     `return_lag` grabs; the first `drop_returns` return taps never reach the game."""
     frame = np.full(_SHAPE, (40, 20, 20), dtype=np.uint8)
     if cart:
@@ -183,6 +185,9 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
             if state["gift"] == "price_no_free_once":  # FREE missed once with the price; later reads miss the price
                 state["gift"] = "claimable"
                 return [_without(claimable, "FREE") + [(1500, 300, "$4.99")]]
+            if state["gift"] == "countdown_once":  # later reads miss the countdown
+                state["gift"] = "claimable"
+                return [claimable + [(1714, 256, "7h 19m")]]
             if state["gift"] == "price_once":  # later reads miss the price
                 state["gift"] = "claimable"
                 return [claimable + [(1500, 300, "$4.99")]]
@@ -347,8 +352,8 @@ def test_a_tile_half_read_while_the_store_settles_is_read_again(monkeypatch, tmp
 
 
 @pytest.mark.parametrize("battle", [False, True])
-@pytest.mark.parametrize("gift", ["price_once", "price_no_free_once"])
-def test_a_price_read_once_in_the_tile_leaves_at_once_even_if_later_reads_miss_it(monkeypatch, tmp_path, battle, gift):
+@pytest.mark.parametrize("gift", ["price_once", "price_no_free_once", "countdown_once"])
+def test_a_tile_read_once_with_a_price_or_a_countdown_leaves_at_once_even_if_later_reads_miss_it(monkeypatch, tmp_path, battle, gift):
     ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift=gift)
     _run(ctrl, frame)
 
