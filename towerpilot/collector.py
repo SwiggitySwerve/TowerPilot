@@ -518,9 +518,13 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             return
         self._last_capture_error = None
 
-        if self._tick_setup_test(frame, now) or self._tick_routine(frame, now):
+        if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
-            # ...and no earlier popup episode outlives it: a routine's abort handoff starts a fresh one
+            return
+        if self._tick_routine(frame, now):
+            self._unidentified_since = None
+            # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
+            # abort handoff starts a fresh one
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             return
 

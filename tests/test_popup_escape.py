@@ -879,8 +879,13 @@ def home_ovl(ovl, monkeypatch):
     _open_from_home(eng, monkeypatch)
     eng._abort("return bar not verified (saw '')")
     assert eng.left_overlay == "event"
-    ovl._screen = {"name": "unknown"}
-    monkeypatch.setattr(screens, "identify", lambda frame, **kw: screens.Screen(ovl._screen["name"], {}, {}))
+    ovl._screen = {"name": "unknown", "reads": 0}
+
+    def identify(frame, **kw):
+        ovl._screen["reads"] += 1
+        return screens.Screen(ovl._screen["name"], {}, {})
+
+    monkeypatch.setattr(screens, "identify", identify)
     ovl._popup_watch_from, ovl._popup_last_hud = None, False  # off the battle all along: only the abort arms it
     ovl._nav.current_screen = "home"  # nav's last read, from before the routine opened the overlay
     ovl._frames_obj.set_frame(blank_frame())
@@ -968,6 +973,29 @@ def test_nav_seeing_a_known_screen_after_the_handoff_ends_a_home_episode_with_no
         home_ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
     assert home_ovl._tapper.calls == [] and home_ovl._battle_menu.left_overlay is None
     assert "info_popup_closed" not in [kw.get("event") for _m, kw in home_ovl._events]  # no fresh ADB read of Home
+
+
+@pytest.mark.parametrize("fresh_reads,logged", [("home", True), ("unknown", False)])
+def test_nav_seeing_home_after_a_tap_ends_the_tapping_but_home_is_still_read_on_a_fresh_frame(home_ovl, fresh_reads, logged):
+    t = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    assert home_ovl._tick_info_popup(blank_frame(), t) is True
+    home_ovl._nav.current_screen = "home"  # nav saw Home on the preview right after the tap
+    home_ovl._screen["name"] = fresh_reads  # what the fresh ADB frame shows (the overlay reopened by hand: unknown)
+    reads = home_ovl._screen["reads"]
+    assert home_ovl._tick_info_popup(blank_frame(), t + 1.0) is False  # at once, not at the next check
+    closed = [kw for _m, kw in home_ovl._events if kw.get("event") == "info_popup_closed"]
+    assert bool(closed) is logged
+    assert len(home_ovl._tapper.calls) == 1 and home_ovl._battle_menu.left_overlay is None
+    assert home_ovl._popup_watch_from is None and home_ovl._screen["reads"] == reads + 1  # one fresh-frame read
+
+
+def test_a_setup_test_tick_keeps_the_episode_and_its_tap_budget(col, monkeypatch):
+    """Only a routine starts clean (start() clears left_overlay); the Setup Test leaves the same handoff armed."""
+    col._battle_menu.left_overlay = "event"
+    col._popup_watch_from, col._popup_taps, col._popup_notified = 50.0, popup_escape._POPUP_MAX_TAPS, True
+    monkeypatch.setattr(col, "_tick_setup_test", lambda frame, now: True)
+    col.step_once()
+    assert (col._popup_watch_from, col._popup_taps, col._popup_notified) == (50.0, popup_escape._POPUP_MAX_TAPS, True)
 
 
 def test_an_owned_tick_drops_an_earlier_episode_so_the_abort_handoff_starts_fresh(col, monkeypatch):
