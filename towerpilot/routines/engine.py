@@ -145,6 +145,7 @@ class BattleMenuRoutine:
         self.last_completed_at: dict[str, float] = {}
         self._next_step_at: float = 0.0
         self._failures: int = 0
+        self._toggle_taps: int = 0
         self._return_attempts: int = 0
         self._return_taps_sent: int = 0
         self._return_prev: np.ndarray | None = None
@@ -220,6 +221,7 @@ class BattleMenuRoutine:
             self.error = None
             self._next_step_at = 0.0
             self._failures = 0
+            self._toggle_taps = 0
             self._return_attempts = 0
             self._return_taps_sent = 0
             self._return_prev = None
@@ -661,7 +663,28 @@ class BattleMenuRoutine:
         return cx, cy
 
     def step(self, frame: np.ndarray, now: float) -> bool:
-        """Execute at most one verified step. Returns True while owning the loop."""
+        """Execute at most one verified step. Returns True while owning the loop. A step that raises (an OCR timeout,
+        a parse error) counts as a failure, so a step that keeps raising aborts instead of owning every tick."""
+        with self._lock:
+            try:
+                return self._step_phase(frame, now)
+            except Exception as exc:
+                if not self.active:
+                    return False
+                self._failures += 1
+                self._log(
+                    f"Battle Menu routine step failed ({self._failures}/{_MAX_FAILURES}): {exc}",
+                    event="battle_menu_step_error",
+                    task=self.task,
+                    phase=str(self.phase),
+                    error=str(exc),
+                )
+                if self._failures >= _MAX_FAILURES:
+                    return self._abort(f"step kept failing: {exc}")
+                self._next_step_at = now + self._step_delay_sec
+                return True
+
+    def _step_phase(self, frame: np.ndarray, now: float) -> bool:
         with self._lock:
             if not self.active or self.task is None:
                 return False
@@ -681,6 +704,12 @@ class BattleMenuRoutine:
                     self._next_step_at = now + 0.3
                     return True
                 if mstate == "closed":
+                    # Each sent toggle tap resets _failures, and a menu seen closed again in OPEN_TARGET comes back
+                    # here, so every toggle attempt is counted (sent, refused, or dispatched with no reply): a menu
+                    # that never opens ends the routine.
+                    if self._toggle_taps >= _MAX_FAILURES:
+                        return self._abort(f"side menu did not open after {self._toggle_taps} toggle attempts")
+                    self._toggle_taps += 1
                     rect = detectors.scale_rect(detectors.REF_SIDE_MENU_TOGGLE, fresh.shape)
                     pt = detectors.sample_interior_point(rect, inset_px=12)
                     res = self._safe_tap(pt, fresh, reason="battle_menu:open", input_display=disp, allow_close_toggle=True)

@@ -57,6 +57,8 @@ class SetupTester:
         self.iterations_completed: int = 0
         self._next_step_at: float = 0.0
         self._failures: int = 0
+        self._toggle_taps: int = 0
+        self._stats_home_taps: int = 0
         self._decline_reason: str = ""
 
     def status(self) -> dict[str, Any]:
@@ -114,6 +116,8 @@ class SetupTester:
             self.error = None
             self._next_step_at = 0.0
             self._failures = 0
+            self._toggle_taps = 0
+            self._stats_home_taps = 0
             self._log(
                 f"Setup test surrender armed at Wave {current_wave} (cap {cap})",
                 event="setup_test_started",
@@ -148,6 +152,8 @@ class SetupTester:
             self.error = None
             self._next_step_at = 0.0
             self._failures = 0
+            self._toggle_taps = 0
+            self._stats_home_taps = 0
             self._log(
                 f"Setup test iteration armed (cap Wave {cap})",
                 event="setup_test_started",
@@ -181,6 +187,15 @@ class SetupTester:
             except Exception:
                 pass
         return False
+
+    def _charge_stats_home_tap(self) -> bool:
+        """Count one HOME tap on a GAME STATS screen. Once the budget is spent (checked on a fresh frame that still
+        shows GAME STATS), abort and return False."""
+        if self._stats_home_taps >= _MAX_FAILURES:
+            self._abort(f"GAME STATS still showing after {self._stats_home_taps} HOME taps")
+            return False
+        self._stats_home_taps += 1
+        return True
 
     def _verified_grab_and_fg(self) -> tuple[np.ndarray, int | None] | None:
         res = gates.verified_frame(self._grab, self._check_fg, self._stop_event)
@@ -222,7 +237,27 @@ class SetupTester:
         return self._check_wave_and_tourney_guard(fresh)
 
     def step(self, frame: np.ndarray, now: float, *, known_wave: int | None = None) -> bool:
-        """Execute at most one verified setup-test step; returns True when owning control."""
+        """Execute at most one verified setup-test step; returns True when owning control. A step that raises counts
+        as a failure, so a step that keeps raising aborts instead of owning every tick."""
+        with self._lock:
+            try:
+                return self._step_phase(frame, now, known_wave=known_wave)
+            except Exception as exc:
+                if not self.active:
+                    return False
+                self._failures += 1
+                self._log(
+                    f"Setup test step failed ({self._failures}/{_MAX_FAILURES}): {exc}",
+                    event="setup_test_step_error",
+                    phase=str(self.phase),
+                    error=str(exc),
+                )
+                if self._failures >= _MAX_FAILURES:
+                    return self._abort(f"step kept failing: {exc}")
+                self._next_step_at = now + self._cooldown_sec
+                return True
+
+    def _step_phase(self, frame: np.ndarray, now: float, *, known_wave: int | None = None) -> bool:
         with self._lock:
             if not self.active:
                 return False
@@ -259,6 +294,8 @@ class SetupTester:
                         self._next_step_at = now + 2.0
                     return True
                 if scr.name == "game_stats" and "home" in scr.targets:
+                    if not self._charge_stats_home_tap():
+                        return False
                     target = scr.targets["home"]
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     self._tap(pt, fresh, reason="setup_test:clear_stats", input_display=input_display)
@@ -283,6 +320,7 @@ class SetupTester:
                 self.phase = SetupPhase.OPEN_MENU
                 self.detail = f"Verified {info}; opening side menu"
                 self._failures = 0
+                self._stats_home_taps = 0  # a verified battle: the GAME STATS after its surrender gets its own budget
                 self._next_step_at = now + 0.5
                 return True
 
@@ -307,6 +345,11 @@ class SetupTester:
                     self._next_step_at = now + 0.4
                     return True
                 if mstate == "closed":
+                    # A menu seen closed again in TAP_EXIT comes back here, and a sent tap resets _failures, so every
+                    # toggle attempt is counted: a menu that never opens ends the test.
+                    if self._toggle_taps >= _MAX_FAILURES:
+                        return self._abort(f"side menu did not open after {self._toggle_taps} toggle attempts")
+                    self._toggle_taps += 1
                     rect = detectors.scale_rect(detectors.REF_SIDE_MENU_TOGGLE, fresh.shape)
                     pt = detectors.sample_interior_point(rect, inset_px=12)
                     res = self._tap(pt, fresh, reason="setup_test:open_side_menu", input_display=input_display)
@@ -446,6 +489,9 @@ class SetupTester:
                     )
                     return False
                 if scr.name == "game_stats" and "home" in scr.targets:
+                    # A sent HOME tap resets _failures, so the taps themselves are counted
+                    if not self._charge_stats_home_tap():
+                        return False
                     target = scr.targets["home"]
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     res = self._tap(pt, fresh, reason="setup_test:stats_home", input_display=input_display)

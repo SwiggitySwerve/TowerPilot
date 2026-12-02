@@ -172,7 +172,7 @@ EXPECTED_TAP_INVENTORY = {
     ("_step_module_inv_read", "_tap"): 1,
     ("_step_module_read_detail", "_tap"): 1,
     # setup_test
-    ("step", "_tap"): 7,  # includes the verified NO / CANCEL decline on a refused confirm
+    ("_step_phase", "_tap"): 7,  # includes the verified NO / CANCEL decline on a refused confirm
     # collector dispatchers (Tapper) and nav's verified-tap context
     ("_dispatch_tap", "tap"): 1,
     ("_dispatch_menu_tap", "tap"): 1,
@@ -252,8 +252,8 @@ EXPECTED_GATED_INVENTORY = {
     ("_tap_verified_return_to_game", "_safe_tap"): 1,
     ("_tap_reward_skip", "_safe_tap"): 1,
     ("_step_work", "_step_reward_screen"): 1,
-    ("step", "_safe_tap"): 3,
-    ("step", "_tap_verified_return_to_game"): 1,
+    ("_step_phase", "_safe_tap"): 3,
+    ("_step_phase", "_tap_verified_return_to_game"): 1,
     ("_step_open_home_target", "_tap_point"): 1,
     ("_step_open_home_target", "_safe_tap"): 1,
     # was _step_work (reward_dismiss 2, safe_tap 3, tap_point 2) + _step_modules_work (safe_tap 6)
