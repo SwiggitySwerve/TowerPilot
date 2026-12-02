@@ -1105,3 +1105,43 @@ def test_a_leaderboard_seen_at_startup_waits_for_proof_it_follows_a_run(tmp_path
         collector.navigator.on_enter_battle(flow_enabled=True)
     _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == (["run_flow:tournament_board_return"] if battle_first else [])
+
+
+def test_one_leaderboard_return_per_run_end(tmp_path: Path, monkeypatch):
+    """The return tap spends the run-end proof: the board seen again (a missed tap, or reopened) is not tapped again."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("tournament_board", {}, {"return": bar}))
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    tapper = SpyTapper()
+    collector = GemCollector(SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store)
+    collector.running = True
+    collector.navigator.on_enter_battle(flow_enabled=True)
+    for _ in range(4):
+        collector.navigator.cooldown_until = 0.0
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_board_return"]
+
+
+def test_an_offer_over_the_leaderboard_holds_and_notifies_once(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("unknown", {"tournament_offer": True}, {}))
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    toasts: list[tuple[str, str]] = []
+    tapper = SpyTapper()
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        on_notify=lambda m, t: toasts.append((m, t)), profile_store=store,
+    )
+    collector.running = True
+    collector.navigator.on_enter_battle(flow_enabled=True)
+    for _ in range(3):
+        _tick_now(collector)
+    assert tapper.calls == []
+    assert len(toasts) == 1 and "Tournament leaderboard" in toasts[0][0]

@@ -249,6 +249,7 @@ class MenuNavigator:
         # closed only when it follows a battle with no Home between, or nav's own verified TOURNAMENT STATS OK tap.
         self._home_since_battle: bool | None = None
         self._tourney_ok_tapped: bool = False
+        self._tourney_offer_notified: bool = False  # once per dialog
         self._last_capture_at: float = float("-inf")
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
@@ -672,10 +673,12 @@ class MenuNavigator:
             return ok
 
         if action_key == "tournament_board_return":
-            ok, _, _ = self._execute_verified_tap(
+            ok, res, _ = self._execute_verified_tap(
                 expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
                 profile_id=eff_pid, dst_screen="home",
             )
+            if ok or (res or {}).get("outcome_unknown"):  # one return per run end: a reopened board is the user's
+                self._tourney_ok_tapped, self._home_since_battle = False, True
             return ok
 
         if action_key == "end_stats_home":
@@ -1036,6 +1039,12 @@ class MenuNavigator:
 
         if screen.name == "unknown":
             self._capture_tournament_reference(frame, now, profile_store)
+            if screen.facts.get("tournament_offer") and not self._tourney_offer_notified:
+                self._tourney_offer_notified = True
+                self._ctx.log("Ticket or purchase dialog over the Tournament leaderboard: holding, no tap", event="tournament_offer_hold")
+                self._ctx.notify("A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot will not tap it.", "Tower Pilot")
+            elif not screen.facts.get("tournament_offer"):
+                self._tourney_offer_notified = False
             self.nav_state = (
                 self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)
                 if self.hold_reason else "watching"
