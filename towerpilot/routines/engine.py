@@ -705,14 +705,15 @@ class BattleMenuRoutine:
                     return True
                 if mstate == "closed":
                     # Each sent toggle tap resets _failures, and a menu seen closed again in OPEN_TARGET comes back
-                    # here, so the toggle taps themselves are counted: a menu that never opens ends the routine.
+                    # here, so every toggle attempt is counted (sent, refused, or dispatched with no reply): a menu
+                    # that never opens ends the routine.
                     if self._toggle_taps >= _MAX_FAILURES:
-                        return self._abort(f"side menu did not open after {self._toggle_taps} toggle taps")
+                        return self._abort(f"side menu did not open after {self._toggle_taps} toggle attempts")
+                    self._toggle_taps += 1
                     rect = detectors.scale_rect(detectors.REF_SIDE_MENU_TOGGLE, fresh.shape)
                     pt = detectors.sample_interior_point(rect, inset_px=12)
                     res = self._safe_tap(pt, fresh, reason="battle_menu:open", input_display=disp, allow_close_toggle=True)
                     if res is not None:
-                        self._toggle_taps += 1
                         self.phase = RoutinePhase.OPEN_TARGET
                         self.detail = f"Opening {_TASK_LABELS[self.task]}"
                         self._failures = 0

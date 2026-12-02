@@ -8,7 +8,8 @@ from pathlib import Path
 
 import numpy as np
 
-from towerpilot import battle_menu, detectors, loadouts
+from towerpilot import battle_menu, detectors, loadouts, screens
+from towerpilot.enums import SetupPhase
 from towerpilot.scanner import InventoryScanner
 from towerpilot.setup_test import SetupTester
 
@@ -55,7 +56,7 @@ def test_routine_aborts_when_the_side_menu_never_opens(tmp_path, monkeypatch):
 
     assert routine.active is False
     assert routine.phase == "aborted"
-    assert "side menu did not open after 4 toggle taps" in (routine.error or "")
+    assert "side menu did not open after 4 toggle attempts" in (routine.error or "")
     assert taps == ["battle_menu:open"] * 4
     assert len(notices) == 1
 
@@ -130,7 +131,7 @@ def test_setup_test_aborts_when_the_side_menu_never_opens(monkeypatch):
     _drive(lambda now: tester.step(_FRAME, now, known_wave=10), lambda: tester.active)
 
     assert tester.active is False
-    assert "side menu did not open after 4 toggle taps" in (tester.error or "")
+    assert "side menu did not open after 4 toggle attempts" in (tester.error or "")
     assert taps == ["setup_test:open_side_menu"] * 4
     assert len(notices) == 1
 
@@ -188,3 +189,81 @@ def test_scan_aborts_when_its_step_keeps_raising(tmp_path, monkeypatch):
     assert "step error: OCR timed out" in (scanner.error or "")
     assert taps == []
     assert len(notices) == 1
+
+
+def test_routine_counts_toggle_attempts_the_dispatcher_refuses(tmp_path, monkeypatch):
+    """A dispatcher that returns None (refused, or sent with no reply) is charged too."""
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed")
+    attempts: list[str] = []
+    routine = _routine(tmp_path, [], [])
+    routine._tap = lambda pt, frame, *, reason="", **_kw: attempts.append(reason)  # always None
+    routine.start("history", battle_live=True)
+
+    _drive(lambda now: routine.step(_FRAME, now), lambda: routine.active)
+
+    assert routine.active is False
+    assert "side menu did not open after 4 toggle attempts" in (routine.error or "")
+    assert attempts == ["battle_menu:open"] * 4
+
+
+def _stats_screen() -> screens.Screen:
+    home = screens.Target("home", (400, 2200, 280, 120), "HOME", ("home",))
+    return screens.Screen("game_stats", {}, {"home": home})
+
+
+def test_setup_test_ends_when_game_stats_never_clears_before_battle(monkeypatch):
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: False)
+    monkeypatch.setattr(screens, "identify", lambda f: _stats_screen())
+    taps: list[str] = []
+    tester = _setup_tester(taps, [])
+    tester.start_iteration(battle_live=False, current_wave=None, max_wave=50)
+
+    _drive(lambda now: tester.step(_FRAME, now), lambda: tester.active)
+
+    assert tester.active is False
+    assert "GAME STATS still showing after 4 HOME taps" in (tester.error or "")
+    assert taps == ["setup_test:clear_stats"] * 4
+
+
+def test_setup_test_ends_when_game_stats_never_clears_after_surrender(monkeypatch):
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: False)
+    monkeypatch.setattr(screens, "identify", lambda f: _stats_screen())
+    taps: list[str] = []
+    tester = _setup_tester(taps, [])
+    tester.start_surrender(battle_live=True, current_wave=10, max_wave=50)
+    tester.phase = SetupPhase.TAP_HOME  # the surrender was confirmed; GAME STATS is up
+
+    _drive(lambda now: tester.step(_FRAME, now), lambda: tester.active)
+
+    assert tester.active is False
+    assert "GAME STATS still showing after 4 HOME taps" in (tester.error or "")
+    assert taps == ["setup_test:stats_home"] * 4
+
+
+def test_scan_ends_when_the_equipped_modules_read_keeps_failing(tmp_path):
+    """The active preset already selected is not progress: the parse failures add up to an abort."""
+    modules = screens.Screen("modules", {"active_preset": "Preset 1", "presets": ["Preset 1"]}, {})
+
+    def parse(_f):
+        raise ValueError("no slots read")
+
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_FRAME, None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=lambda *a, **kw: {"dispatched": True},
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        notify=lambda *a, **kw: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(5),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=lambda f: modules,
+        parse_modules_fn=parse,
+    )
+    scanner.request_scan(scope="modules", battle_live=False)
+
+    _drive(lambda now: scanner.step(_FRAME, now), lambda: scanner.running)
+
+    assert scanner.running is False
+    assert "Modules equipped parse failed: no slots read" in (scanner.error or "")

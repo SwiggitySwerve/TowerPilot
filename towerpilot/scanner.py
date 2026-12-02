@@ -9,7 +9,6 @@ label allowlists, and 3-strike abort on unexpected screens.
 from __future__ import annotations
 
 import random
-import sys
 import re
 import threading
 import time
@@ -421,8 +420,9 @@ class InventoryScanner:
         """Return True when already on target_preset; otherwise tap pill and return False."""
         active_preset = screen.facts.get("active_preset")
         if self._run_paused or not target_preset or active_preset == target_preset:  # paused: presets are locked
+            if self._awaiting_preset is not None:
+                self._failures = 0  # a preset switch verified; a preset already in place is no progress of its own
             self._awaiting_preset = None
-            self._failures = 0
             return True
         if self._awaiting_preset == target_preset:
             if self._record_failure(f"{screen.name.title()} preset did not switch to {target_preset}"):
@@ -516,10 +516,9 @@ class InventoryScanner:
         step that keeps raising aborts instead of owning every tick."""
         try:
             return self._step_phase(frame, now)
-        except Exception:
+        except Exception as exc:
             if not self.running:
                 raise  # a queued scan that has not started: the collector logs it, as before
-            exc = sys.exc_info()[1]
             if not self._record_failure(f"step error: {exc}"):
                 self._arm_delay(now)
             return self.running

@@ -58,6 +58,7 @@ class SetupTester:
         self._next_step_at: float = 0.0
         self._failures: int = 0
         self._toggle_taps: int = 0
+        self._stats_home_taps: int = 0
         self._decline_reason: str = ""
 
     def status(self) -> dict[str, Any]:
@@ -116,6 +117,7 @@ class SetupTester:
             self._next_step_at = 0.0
             self._failures = 0
             self._toggle_taps = 0
+            self._stats_home_taps = 0
             self._log(
                 f"Setup test surrender armed at Wave {current_wave} (cap {cap})",
                 event="setup_test_started",
@@ -151,6 +153,7 @@ class SetupTester:
             self._next_step_at = 0.0
             self._failures = 0
             self._toggle_taps = 0
+            self._stats_home_taps = 0
             self._log(
                 f"Setup test iteration armed (cap Wave {cap})",
                 event="setup_test_started",
@@ -282,13 +285,12 @@ class SetupTester:
                         self._next_step_at = now + 2.0
                     return True
                 if scr.name == "game_stats" and "home" in scr.targets:
+                    if self._stats_home_taps >= _MAX_FAILURES:
+                        return self._abort(f"GAME STATS still showing after {self._stats_home_taps} HOME taps")
+                    self._stats_home_taps += 1
                     target = scr.targets["home"]
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     self._tap(pt, fresh, reason="setup_test:clear_stats", input_display=input_display)
-                    # A GAME STATS that stays after its HOME tap must not be tapped forever
-                    self._failures += 1
-                    if self._failures >= _MAX_FAILURES:
-                        return self._abort("GAME STATS did not clear after tapping HOME")
                     self._next_step_at = now + 1.5
                     return True
                 self._failures += 1
@@ -334,15 +336,15 @@ class SetupTester:
                     self._next_step_at = now + 0.4
                     return True
                 if mstate == "closed":
-                    # A menu seen closed again in TAP_EXIT comes back here, and a sent tap resets _failures, so the
-                    # toggle taps themselves are counted: a menu that never opens ends the test.
+                    # A menu seen closed again in TAP_EXIT comes back here, and a sent tap resets _failures, so every
+                    # toggle attempt is counted: a menu that never opens ends the test.
                     if self._toggle_taps >= _MAX_FAILURES:
-                        return self._abort(f"side menu did not open after {self._toggle_taps} toggle taps")
+                        return self._abort(f"side menu did not open after {self._toggle_taps} toggle attempts")
+                    self._toggle_taps += 1
                     rect = detectors.scale_rect(detectors.REF_SIDE_MENU_TOGGLE, fresh.shape)
                     pt = detectors.sample_interior_point(rect, inset_px=12)
                     res = self._tap(pt, fresh, reason="setup_test:open_side_menu", input_display=input_display)
                     if res is not None:
-                        self._toggle_taps += 1
                         self.phase = SetupPhase.TAP_EXIT
                         self.detail = "Opening side menu"
                         self._failures = 0
@@ -478,6 +480,11 @@ class SetupTester:
                     )
                     return False
                 if scr.name == "game_stats" and "home" in scr.targets:
+                    # A sent HOME tap resets _failures, so the taps themselves are counted: a GAME STATS that never
+                    # clears ends the test, checked on a fresh frame after the last tap.
+                    if self._stats_home_taps >= _MAX_FAILURES:
+                        return self._abort(f"GAME STATS still showing after {self._stats_home_taps} HOME taps")
+                    self._stats_home_taps += 1
                     target = scr.targets["home"]
                     pt = detectors.sample_interior_point(target.rect, inset_px=target.inset_px)
                     res = self._tap(pt, fresh, reason="setup_test:stats_home", input_display=input_display)
