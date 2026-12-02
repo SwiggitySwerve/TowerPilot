@@ -603,3 +603,24 @@ def test_collector_auto_resume_and_expected_tier_guard(tmp_path: Path, monkeypat
     assert collector.flow_status == "tapped RESUME"
     assert collector.runs_restarted == 0
     assert collector._run_start_exact is False
+
+
+def test_a_newer_battle_history_run_leads_the_default_run_ledger(tmp_path: Path, monkeypatch):
+    """With 50 older live runs, the default ledger used to cut off a newer run imported from game history."""
+    collector = GemCollector(FakeFrames(_battle_frame()), copy.deepcopy(DEFAULT_CONFIG), event_log_path=tmp_path / "events.jsonl")
+    old = datetime(2026, 11, 20, 12).timestamp()
+    live = [{"ts": old - i * 3600, "tier": 9, "wave": 1000 + i} for i in range(50)]  # newest first, as telemetry gives
+    hist = [{"date": "12/1/2026", "tier": 10, "wave": 399}, {"tier": 8, "wave": 7}]  # one newer, one undated
+    monkeypatch.setattr(collector._telemetry, "runs_ledger", lambda limit=50: {"runs": live[:limit], "by_tier": []})
+    monkeypatch.setattr(collector._history_store, "snapshot", lambda: {"runs": hist})
+
+    runs = collector.runs_ledger()["runs"]
+
+    assert len(runs) == 50
+    assert runs[0]["wave"] == 399
+    assert [r["wave"] for r in runs[1:]] == [1000 + i for i in range(49)]  # live runs keep their order behind it
+
+
+def test_a_timestamp_out_of_range_falls_back_to_the_history_date():
+    runs = [{"ts": 1e20, "date": "11/2/2026", "wave": 1}, {"date": "12/1/2026", "wave": 2}]
+    assert [r["wave"] for r in run_rules.newest_first(runs)] == [2, 1]

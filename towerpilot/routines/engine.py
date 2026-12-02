@@ -522,6 +522,16 @@ class BattleMenuRoutine:
             return f"forbidden or purchase prompt in bottom bar ({bar[:48]})"
         return None
 
+    def _return_tap_ready(self, fresh: np.ndarray) -> bool:
+        """After a sent return tap the overlay may still show while it closes: tap again only once it has held still
+        across two fresh frames, so a second tap never lands on the screen coming back behind it."""
+        return not self._return_taps_sent or self._overlay_held_still(fresh)
+
+    def _arm_return_tap(self) -> None:
+        """Armed before the send: a tap whose reply is lost may still have reached the device."""
+        self._return_taps_sent += 1
+        self._return_prev = None
+
     def _overlay_held_still(self, fresh: np.ndarray) -> bool:
         """True when `fresh` matches the previous fresh frame tile by tile; otherwise remember it and wait."""
         prev, self._return_prev = self._return_prev, fresh
@@ -545,9 +555,7 @@ class BattleMenuRoutine:
             self._abort("return bar too small for an inset tap")
             return False
         target = screens.Target("return", scaled, bar_text, ("home",))
-        # Armed before the send: a tap whose reply is lost may still have reached the device
-        self._return_taps_sent += 1
-        self._return_prev = None
+        self._arm_return_tap()
         return self._safe_tap(pt, frame, reason=reason, input_display=disp, target=target) is not None
 
     def _step_reward_screen(self, frame: np.ndarray, disp: int | None, now: float) -> bool:
@@ -758,9 +766,7 @@ class BattleMenuRoutine:
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
                     return self._abort("could not return to battle from overlay")
-                # After a sent return tap the overlay may still show while it closes: tap again only once it has held
-                # still across two fresh frames, so a second tap never lands on the battle coming back behind it.
-                if self._return_taps_sent and not self._overlay_held_still(fresh):
+                if not self._return_tap_ready(fresh):
                     self._next_step_at = now + self._step_delay_sec
                     return True
                 ok = self._tap_verified_return_to_game(fresh, disp, reason=f"battle_menu:return_{self.task}")
