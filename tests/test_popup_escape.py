@@ -5,7 +5,6 @@ The OCR lines are the live reads of the two popups seen on 2026-11-30 (All Coins
 from __future__ import annotations
 
 import sys
-
 import time
 
 import pytest
