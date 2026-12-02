@@ -619,3 +619,8 @@ def test_a_newer_battle_history_run_leads_the_default_run_ledger(tmp_path: Path,
     assert len(runs) == 50
     assert runs[0]["wave"] == 399
     assert [r["wave"] for r in runs[1:]] == [1000 + i for i in range(49)]  # live runs keep their order behind it
+
+
+def test_a_timestamp_out_of_range_falls_back_to_the_history_date():
+    runs = [{"ts": 1e20, "date": "11/2/2026", "wave": 1}, {"date": "12/1/2026", "wave": 2}]
+    assert [r["wave"] for r in run_rules.newest_first(runs)] == [2, 1]

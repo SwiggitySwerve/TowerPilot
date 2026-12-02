@@ -356,8 +356,12 @@ def newest_first(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def key(run: dict[str, Any]) -> tuple[tuple[int, int, int], float]:
         ts = run.get("ts")
         if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:
-            day = datetime.fromtimestamp(ts)
-            return (day.year, day.month, day.day), float(ts)
+            try:
+                day = datetime.fromtimestamp(ts)
+            except (OverflowError, OSError, ValueError):  # a timestamp out of range: fall back to the date
+                pass
+            else:
+                return (day.year, day.month, day.day), float(ts)
         return date_sort_key(run.get("date")), 0.0
 
     return sorted(runs, key=key, reverse=True)

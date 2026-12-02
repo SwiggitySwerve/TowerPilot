@@ -56,21 +56,21 @@ def test_a_countdown_on_the_gift_tile_is_nothing_to_claim():
 
 
 @pytest.mark.parametrize(
-    "lines",
+    ("lines", "state"),
     [
-        pytest.param(_STORE_CLAIMABLE + [(1500, 300, "$4.99")], id="price-in-tile"),
-        pytest.param(_STORE_CLAIMABLE + [(1700, 250, "BUY")], id="buy-on-button"),
-        pytest.param(_STORE_CLAIMABLE + [(1535, 140, "VISIT OUR WEBSITE")], id="website-text-in-tile"),
-        pytest.param(_without(_STORE_CLAIMABLE, "FREE"), id="no-free"),
-        pytest.param(_without(_STORE_CLAIMABLE, "REWARDS"), id="no-rewards"),
-        pytest.param(_without(_STORE_CLAIMABLE, "CLAIM"), id="no-claim"),
-        pytest.param(_STORE_CLAIMABLE + [(1714, 256, "7h 19m")], id="claim-and-countdown"),
-        pytest.param(_STORE_CLAIMABLE + [(1572, 300, "FREE")], id="two-free-labels"),
-        pytest.param([(y, x + 440, t) for y, x, t in _STORE_CLAIMABLE], id="free-in-the-website-column"),
+        pytest.param(_STORE_CLAIMABLE + [(1500, 300, "$4.99")], "foreign", id="price-in-tile"),
+        pytest.param(_STORE_CLAIMABLE + [(1700, 250, "BUY")], "foreign", id="buy-on-button"),
+        pytest.param(_STORE_CLAIMABLE + [(1535, 140, "VISIT OUR WEBSITE")], "foreign", id="website-text-in-tile"),
+        pytest.param(_without(_STORE_CLAIMABLE, "FREE"), "unknown", id="no-free"),
+        pytest.param(_without(_STORE_CLAIMABLE, "REWARDS"), "unknown", id="no-rewards"),
+        pytest.param(_without(_STORE_CLAIMABLE, "CLAIM"), "unknown", id="no-claim"),
+        pytest.param(_STORE_CLAIMABLE + [(1714, 256, "7h 19m")], "unknown", id="claim-and-countdown"),
+        pytest.param(_STORE_CLAIMABLE + [(1572, 300, "FREE")], "unknown", id="two-free-labels"),
+        pytest.param([(y, x + 440, t) for y, x, t in _STORE_CLAIMABLE], "unknown", id="free-in-the-website-column"),
     ],
 )
-def test_the_gift_tile_is_refused_unless_it_holds_only_its_own_text(lines):
-    assert store.store_gift_tile(lines, _SHAPE) == ("unknown", None)
+def test_the_gift_tile_is_refused_unless_it_holds_only_its_own_text(lines, state):
+    assert store.store_gift_tile(lines, _SHAPE) == (state, None)
 
 
 def test_the_website_tile_alone_never_reads_as_the_gift():
@@ -147,7 +147,8 @@ def test_the_store_is_identified_by_header_and_entry():
 def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimable", store_lines=None, reveal=None,
                    cart: bool = True, reveal_sticks: bool = False, return_lag: int = 0, drop_returns: int = 0):
     """A fake game: Home or the battle HUD, the Store, the gem reveal. `gift` is the tile's state on first open
-    ('settling': one partial read, then claimable). After a return tap the Store keeps showing, still moving, for
+    ('settling': one partial read, then claimable; 'price_once': one read with a price in the tile, then claimable;
+    'ocr_fails': two failed reads, one partial, then claimable). After a return tap the Store keeps showing, still moving, for
     `return_lag` grabs; the first `drop_returns` return taps never reach the game."""
     frame = np.full(_SHAPE, (40, 20, 20), dtype=np.uint8)
     if cart:
@@ -170,9 +171,17 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
         if w == bar_w:
             return [[(10, 10, _BAR)]] if scr == "store" and battle else [[]]
         if scr == "store":
+            if state["gift"] == "ocr_fails":
+                state["fails"] = state.get("fails", 0) + 1
+                if state["fails"] <= 2:
+                    raise OSError("ocr down")
+                state["gift"] = "settling"
             if state["gift"] == "settling":  # the tile half read while the Store settles
                 state["gift"] = "claimable"
                 return [_without(claimable, "REWARDS")]
+            if state["gift"] == "price_once":  # later reads miss the price
+                state["gift"] = "claimable"
+                return [claimable + [(1500, 300, "$4.99")]]
             return [claimable if state["gift"] == "claimable" else _STORE_COOLDOWN]
         if scr == "reveal":
             return [revealed]
@@ -327,6 +336,24 @@ def test_a_price_in_the_tile_gets_no_gift_tap_and_the_routine_leaves(monkeypatch
 def test_a_tile_half_read_while_the_store_settles_is_read_again(monkeypatch, tmp_path, battle):
     """Live 2026-12-01 12:41 and 15:41: one read of the tile on opening, not verified, and the routine left."""
     ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="settling")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None and ctrl.last_result["claimed"] == 1
+    assert [r for _pt, r in taps].count("battle_menu:claim_store_gift") == 1
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_price_read_once_in_the_tile_leaves_at_once_even_if_later_reads_miss_it(monkeypatch, tmp_path, battle):
+    ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="price_once")
+    _run(ctrl, frame)
+
+    assert "battle_menu:claim_store_gift" not in [r for _pt, r in taps]
+    assert "free gift tile not verified" in (ctrl.error or "") and "$4.99" in ctrl.error
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_failed_ocr_reads_do_not_use_up_the_tile_rereads(monkeypatch, tmp_path, battle):
+    ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="ocr_fails")
     _run(ctrl, frame)
 
     assert ctrl.active is False and ctrl.error is None and ctrl.last_result["claimed"] == 1

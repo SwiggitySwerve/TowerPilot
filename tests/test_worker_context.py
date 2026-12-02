@@ -122,7 +122,7 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     assert dataclasses.is_dataclass(daily.DailyCursor)
     assert dataclasses.asdict(daily.new_cursor()) == {"chest_swipes": 0, "chest_seen": set(), "chest_last_visible": None}
     assert dataclasses.is_dataclass(store.StoreCursor)
-    assert dataclasses.asdict(store.new_cursor()) == {"stage": "tile"}
+    assert dataclasses.asdict(store.new_cursor()) == {"stage": "tile", "tile_reads": 0}
 
 
 # 5
