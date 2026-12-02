@@ -5,6 +5,7 @@ Covers every PNG under ``logs/captures/`` (the tournament reference frames and a
 """
 from __future__ import annotations
 
+import os
 import tempfile
 import threading
 import time
@@ -78,18 +79,58 @@ def _own_pngs(root: Path) -> list[Path]:
 
 
 def _delete_if_old(path: Path, cutoff: float, anchor: Path) -> int:
-    """Delete ``path`` if it is old, and only while it still resolves inside ``anchor``, the folder's real path taken
-    before the walk (a folder on its way, or the folder itself, may have been swapped for a link since)."""
+    """Delete ``path`` if it is old, and only if it lies inside ``anchor``, the folder's real path taken before the
+    walk (a folder on its way, or the folder itself, may have been swapped for a link since)."""
     try:
-        if (
-            not _is_link(path) and path.is_file() and path.stat().st_mtime < cutoff
-            and path.resolve().is_relative_to(anchor)
-        ):
-            path.unlink()
-            return 1
+        if not _is_link(path) and path.is_file() and path.stat().st_mtime < cutoff:
+            return int(_delete_inside(path, anchor))
     except OSError:
         pass  # in use or already gone: the next pass tries again
     return 0
+
+
+def _delete_inside(path: Path, anchor: Path) -> bool:
+    """Delete ``path`` if its real location is inside ``anchor``. On Windows the check and the delete use one open
+    handle, so a folder swapped for a link in between cannot redirect the delete."""
+    if os.name != "nt":
+        if not path.resolve().is_relative_to(anchor):
+            return False
+        path.unlink()
+        return True
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k32.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    k32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    delete_access, read_attributes, share_all, open_existing, open_reparse_point = 0x10000, 0x80, 0x7, 3, 0x200000
+    handle = k32.CreateFileW(str(path), delete_access | read_attributes, share_all, None, open_existing,
+                             open_reparse_point, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        if not k32.GetFinalPathNameByHandleW(handle, buf, len(buf), 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        real = buf.value
+        real = "\\\\" + real[8:] if real.startswith("\\\\?\\UNC\\") else real.removeprefix("\\\\?\\")
+        if not _handle_path_hook(Path(real)).is_relative_to(anchor):
+            return False
+        delete = ctypes.c_ubyte(1)  # FILE_DISPOSITION_INFO.DeleteFile
+        if not k32.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), 1):  # 4 = FileDispositionInfo
+            raise ctypes.WinError(ctypes.get_last_error())
+        return True
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _handle_path_hook(real: Path) -> Path:
+    """The open file's real path; a seam for the swap-after-open test."""
+    return real
 
 
 def start_capture_cleanup(

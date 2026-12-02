@@ -150,3 +150,31 @@ def test_the_capture_folder_itself_swapped_for_a_junction_after_the_walk(tmp_pat
     monkeypatch.setattr(maintenance, "_own_pngs", walk_then_swap)
     assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
     assert victim.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS junctions")
+def test_a_swap_after_the_file_is_opened_cannot_redirect_the_delete(tmp_path: Path, monkeypatch):
+    import _winapi
+
+    now = time.time()
+    victim = _png(tmp_path / "outside" / "sub" / "precious.png", 100, now)
+    captures = tmp_path / "captures"
+    inside = _png(captures / "sub" / "precious.png", 100, now)
+    swaps: list[bool] = []
+
+    def swap_while_open(real: Path) -> Path:
+        try:  # the folder holding the open file is moved aside and replaced by a junction to the outside
+            os.rename(captures / "sub", tmp_path / "moved")
+            _winapi.CreateJunction(str(tmp_path / "outside" / "sub"), str(captures / "sub"))
+            swaps.append(True)
+        except OSError:
+            swaps.append(False)  # Windows refused to move a folder with an open file inside: also safe
+        return real
+
+    monkeypatch.setattr(maintenance, "_handle_path_hook", swap_while_open)
+    deleted = maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now)
+    assert swaps and victim.exists()
+    if swaps[0]:
+        assert deleted == 1 and not (tmp_path / "moved" / "precious.png").exists()  # the opened file went, not the victim
+    else:
+        assert deleted == 1 and not inside.exists()
