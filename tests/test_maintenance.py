@@ -1,0 +1,59 @@
+"""Hourly capture cleanup: screen captures older than 48 hours are deleted, everything else is kept."""
+from __future__ import annotations
+
+import os
+import threading
+import time
+from pathlib import Path
+
+from towerpilot.runtime import maintenance
+
+_HOUR = 3600.0
+
+
+def _png(path: Path, age_hours: float, now: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"png")
+    os.utime(path, (now - age_hours * _HOUR, now - age_hours * _HOUR))
+    return path
+
+
+def test_captures_older_than_48_hours_are_deleted(tmp_path: Path):
+    now = time.time()
+    captures, temp = tmp_path / "captures", tmp_path / "temp"
+    old = _png(captures / "tournament" / "a_unidentified.png", 49, now)
+    fresh = _png(captures / "tournament" / "b_unidentified.png", 47, now)
+    nested_old = _png(captures / "other" / "deep" / "c.png", 100, now)
+    not_png = captures / "notes.txt"
+    not_png.write_text("keep")
+    os.utime(not_png, (now - 100 * _HOUR, now - 100 * _HOUR))
+    stale_ocr = _png(temp / "tp_ocr_abc.png", 49, now)
+    fresh_ocr = _png(temp / "tp_ocr_def.png", 1, now)
+    foreign = _png(temp / "someone_else.png", 100, now)
+
+    assert maintenance.prune_old_captures(captures, temp_dir=temp, now=now) == 3
+
+    assert not old.exists() and not nested_old.exists() and not stale_ocr.exists()
+    assert fresh.exists() and fresh_ocr.exists() and not_png.exists() and foreign.exists()
+
+
+def test_missing_folders_are_fine(tmp_path: Path):
+    assert maintenance.prune_old_captures(tmp_path / "none", temp_dir=tmp_path / "nothing") == 0
+
+
+def test_the_cleanup_runs_at_start_and_then_every_interval(tmp_path: Path):
+    calls: list[int] = []
+    stop = threading.Event()
+    done = threading.Event()
+
+    def fake_prune(*_a, **_kw) -> int:
+        calls.append(1)
+        if len(calls) == 2:
+            done.set()
+        return 0
+
+    thread = maintenance.start_capture_cleanup(tmp_path, stop, interval_sec=0.01, prune=fake_prune)
+    assert done.wait(5)
+    stop.set()
+    thread.join(5)
+    assert not thread.is_alive() and len(calls) >= 2
