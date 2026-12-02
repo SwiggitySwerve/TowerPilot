@@ -414,6 +414,11 @@ def merge_battle_history_runs(
                 item["cells"] = h.get("cells")
             if h.get("date") and not item.get("date"):
                 item["date"] = h["date"]
+            # GAME STATS coin read missed: take the coins from the matched Battle History row
+            if item.get("total_coins") is None and isinstance(h.get("total_coins"), (int, float)):
+                item["total_coins"] = h["total_coins"]
+                item["total_coins_raw"] = h.get("total_coins_raw")
+                item["coins_verified"] = bool(h.get("coins_verified", True))
             if h.get("tournament"):
                 item["tournament"] = True
             # Repair inexact/missing or materially drifted (>5%) duration & Coins/hr from authoritative Battle History
