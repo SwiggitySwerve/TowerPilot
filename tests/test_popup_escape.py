@@ -4,6 +4,8 @@ The OCR lines are the live reads of the two popups seen on 2026-11-30 (All Coins
 """
 from __future__ import annotations
 
+import sys
+
 import time
 
 import pytest
@@ -1008,6 +1010,7 @@ def _captures_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "captures")
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="reference frames are saved on Windows only")
 def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path):
     """The screen the bot held on is kept, so an escape for it can be written from the real frame."""
     hold = popup_escape._UNIDENTIFIED_HOLD_SEC
