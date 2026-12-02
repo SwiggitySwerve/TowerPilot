@@ -989,6 +989,24 @@ def test_nav_seeing_home_after_a_tap_ends_the_tapping_but_home_is_still_read_on_
     assert home_ovl._popup_watch_from is None and home_ovl._screen["reads"] == reads + 1  # one fresh-frame read
 
 
+def test_nav_seeing_home_after_a_tap_ends_the_tapping_for_good_even_if_nav_then_reads_unknown(home_ovl, monkeypatch):
+    """The fresh read is refused, nav's next scan reads the hand-reopened overlay as unknown: still no second tap."""
+    t = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    assert home_ovl._tick_info_popup(blank_frame(), t) is True
+    home_ovl._nav.current_screen = "home"
+    front = {"ok": False}
+    monkeypatch.setattr(home_ovl, "_check_foreground", lambda disp: (front["ok"], "ok" if front["ok"] else "systemui"))
+    assert home_ovl._tick_info_popup(blank_frame(), t + 1.0) is False  # the fresh-frame check is refused
+    home_ovl._nav.current_screen = "unknown"  # nav's next scan: the Event screen, reopened by hand
+    front["ok"] = True
+    now = t + 1.0
+    for _ in range(5):
+        now += popup_escape._POPUP_CHECK_SEC
+        home_ovl._tick_info_popup(blank_frame(), now)
+    assert len(home_ovl._tapper.calls) == 1 and home_ovl._battle_menu.left_overlay is None
+    assert "info_popup_closed" not in [kw.get("event") for _m, kw in home_ovl._events]
+
+
 def test_a_setup_test_tick_keeps_the_episode_and_its_tap_budget(col, monkeypatch):
     """Only a routine starts clean (start() clears left_overlay); the Setup Test leaves the same handoff armed."""
     col._battle_menu.left_overlay = "event"

@@ -91,20 +91,25 @@ class PopupEscapeMixin:
             # A routine just aborted over its overlay: the bounded episode starts from that handoff
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = now, 0, False, False
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
+            self._popup_verify_only = False
             if from_home:
                 # Nav's last read (Home, before the routine took the screen) predates the overlay: only a read after
                 # this handoff may end the episode
                 self._nav.current_screen = "unknown"
         start = self._popup_watch_from
-        nav_known = start is not None and self._nav.current_screen in _KNOWN_SCREENS
-        # After a tap over Home, nav's read (of the preview) only ends the tapping: the post-condition is still read on
-        # a fresh ADB frame below, at once
-        if nav_known and not (from_home and self._popup_taps):
-            # The run ended or the game is on a menu: not a popup over the battle; the episode is over
-            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
-            self._battle_menu.left_overlay = None
-            return False
-        if not self.running or start is None or (now < self._popup_next_check_at and not nav_known):
+        if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
+            if from_home and self._popup_taps:
+                # After a tap over Home, nav's read (of the preview) ends the tapping for good, whatever nav reads
+                # next; the post-condition is still read on a fresh ADB frame below, at once and then retried
+                if not self._popup_verify_only:
+                    self._popup_verify_only, self._popup_next_check_at = True, now
+            else:
+                # The run ended or the game is on a menu: not a popup over the battle; the episode is over
+                self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+                self._battle_menu.left_overlay = None
+                return False
+        verify_only = from_home and self._popup_verify_only
+        if not self.running or start is None or now < self._popup_next_check_at:
             return False
         if now - start > _POPUP_WATCH_SEC:
             self._battle_menu.left_overlay = None  # the episode is over: no later screen inherits the routine's overlay
@@ -121,8 +126,8 @@ class PopupEscapeMixin:
                 seen = screens.identify(fresh).name
             except ocr.ERRORS:
                 return False
-            if seen in _KNOWN_SCREENS or nav_known:
-                # Home identified is the post-condition; any other known screen, here or nav's, ends the tapping too
+            if seen in _KNOWN_SCREENS or verify_only:
+                # Home identified is the post-condition; any other known screen, here or nav's, ends the episode too
                 if seen == "home" and self._popup_taps:
                     self.log(
                         f"Overlay left over Home closed ({self._popup_taps} tap(s)); Home back",
