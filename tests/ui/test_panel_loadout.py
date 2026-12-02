@@ -103,8 +103,10 @@ def _walk(pair, subtabs: tuple[str, ...]) -> None:
             _same_tree(pair, f"{sub}/{flt}")
 
 
-# The filter narrows the account's catalog, which only the scan scenarios change (their account scan state)
-@pytest.mark.parametrize("scenario", ("base", "scan_queued", "scan_running", "scan_error"))
+# Base plus every scenario whose Loadout differs from base (its golden): the rest render the same tab
+@pytest.mark.parametrize(
+    "scenario", ("base", "claim_all_running", "routine_active", "scan_queued", "scan_running", "scan_error")
+)
 def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard, scenario):
     with pixel_pair(dashboard, scenario) as pair:
         _equalise_scans(pair)
