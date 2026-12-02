@@ -420,8 +420,9 @@ class InventoryScanner:
         """Return True when already on target_preset; otherwise tap pill and return False."""
         active_preset = screen.facts.get("active_preset")
         if self._run_paused or not target_preset or active_preset == target_preset:  # paused: presets are locked
+            if self._awaiting_preset is not None:
+                self._failures = 0  # a preset switch verified; a preset already in place is no progress of its own
             self._awaiting_preset = None
-            self._failures = 0
             return True
         if self._awaiting_preset == target_preset:
             if self._record_failure(f"{screen.name.title()} preset did not switch to {target_preset}"):
@@ -511,7 +512,18 @@ class InventoryScanner:
         return self._tap_validated_target(fresh, input_display, screen, edge.target_name, reason=f"scan:nav_{dst}", now=now)
 
     def step(self, frame: np.ndarray, now: float) -> bool:
-        """Advance the inventory scan by at most one verified ADB action."""
+        """Advance the inventory scan by at most one verified ADB action. A step that raises counts as a failure, so a
+        step that keeps raising aborts instead of owning every tick."""
+        try:
+            return self._step_phase(frame, now)
+        except Exception as exc:
+            if not self.running:
+                raise  # a queued scan that has not started: the collector logs it, as before
+            if not self._record_failure(f"step error: {exc}"):
+                self._arm_delay(now)
+            return self.running
+
+    def _step_phase(self, frame: np.ndarray, now: float) -> bool:
         if self._stop_event.is_set():
             if self.running:
                 self.cancel()
@@ -693,6 +705,7 @@ class InventoryScanner:
                 return True
             self._mod_slots = dict(eq.get("slots") or {})
             self._mod_slot_idx = 0
+            self._failures = 0  # the equipped read succeeded: earlier failed reads are behind us
             self._substate = "tap_slot"
 
         if self._substate == "tap_slot":
