@@ -284,3 +284,17 @@ def test_reference_frames_never_write_through_a_junction(tmp_path: Path, monkeyp
         assert reference_frames.save_reference_frame(frame, "unidentified") is None, linked
         assert not real.exists() or not any(real.glob("*.png"))
     assert list(outside.rglob("*")) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the handle check is the Windows path")
+def test_a_folder_swapped_after_the_checks_cannot_redirect_the_write(tmp_path: Path, monkeypatch):
+    """The open file's real path is read from its handle before a byte is written: one that lands outside (a folder
+    swapped for a junction after the checks, simulated through the handle-path seam) is deleted, not written."""
+    import numpy as np
+
+    from towerpilot import reference_frames
+
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
+    monkeypatch.setattr(maintenance, "_handle_path_hook", lambda real: tmp_path / "outside" / real.name)
+    assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None
+    assert list((tmp_path / "logs" / "captures" / "unidentified").iterdir()) == []
