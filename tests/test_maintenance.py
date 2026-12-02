@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from pathlib import Path
+
+import pytest
 
 from towerpilot.runtime import maintenance
 
@@ -57,3 +60,33 @@ def test_the_cleanup_runs_at_start_and_then_every_interval(tmp_path: Path):
     stop.set()
     thread.join(5)
     assert not thread.is_alive() and len(calls) >= 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS junctions")
+def test_junctions_are_never_followed(tmp_path: Path):
+    import _winapi
+
+    now = time.time()
+    outside = tmp_path / "outside"
+    victim = _png(outside / "precious.png", 100, now)
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    _winapi.CreateJunction(str(outside), str(captures / "linked"))  # a junction inside the capture folder
+    root_link = tmp_path / "root_link"
+    _winapi.CreateJunction(str(outside), str(root_link))  # and a capture folder that is itself a junction
+
+    assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
+    assert maintenance.prune_old_captures(root_link, temp_dir=tmp_path / "none", now=now) == 0
+    assert victim.exists()
+
+
+def test_a_missing_temp_folder_still_prunes_the_captures(tmp_path: Path, monkeypatch):
+    now = time.time()
+    old = _png(tmp_path / "captures" / "a.png", 49, now)
+
+    def broken() -> str:
+        raise OSError("no usable temporary directory")
+
+    monkeypatch.setattr(maintenance.tempfile, "gettempdir", broken)
+    assert maintenance.prune_old_captures(tmp_path / "captures", now=now) == 1
+    assert not old.exists()

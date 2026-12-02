@@ -22,20 +22,54 @@ def prune_old_captures(
     now: float | None = None,
     max_age_sec: float = CAPTURE_MAX_AGE_SEC,
 ) -> int:
-    """Delete capture PNGs (and stale OCR temp crops) last written more than ``max_age_sec`` ago; returns how many."""
+    """Delete capture PNGs (and stale OCR temp crops) last written more than ``max_age_sec`` ago; returns how many.
+
+    Never leaves the capture folder: a symlink or junction (the folder itself or anything inside it) is not followed."""
     cutoff = (time.time() if now is None else now) - max_age_sec
-    temp = Path(tempfile.gettempdir()) if temp_dir is None else temp_dir
-    candidates = [*(Path(captures_dir).rglob("*.png") if Path(captures_dir).is_dir() else ()),
-                  *(temp.glob("tp_ocr_*.png") if temp.is_dir() else ())]
-    deleted = 0
-    for path in candidates:
-        try:
-            if path.is_file() and path.stat().st_mtime < cutoff:
-                path.unlink()
-                deleted += 1
-        except OSError:
-            continue  # in use or already gone: the next pass tries again
+    deleted = sum(_delete_if_old(path, cutoff) for path in _own_pngs(Path(captures_dir)))
+    try:
+        temp = Path(tempfile.gettempdir()) if temp_dir is None else temp_dir
+    except OSError:
+        return deleted  # no temp folder to look in; the captures are done either way
+    if temp.is_dir():
+        deleted += sum(_delete_if_old(path, cutoff) for path in temp.glob("tp_ocr_*.png"))
     return deleted
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def _own_pngs(root: Path) -> list[Path]:
+    """PNGs under ``root``, walking real folders only."""
+    if _is_link(root) or not root.is_dir():
+        return []
+    found: list[Path] = []
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        try:
+            entries = list(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if _is_link(entry):
+                continue
+            if entry.is_dir():
+                pending.append(entry)
+            elif entry.suffix.lower() == ".png":
+                found.append(entry)
+    return found
+
+
+def _delete_if_old(path: Path, cutoff: float) -> int:
+    try:
+        if not _is_link(path) and path.is_file() and path.stat().st_mtime < cutoff:
+            path.unlink()
+            return 1
+    except OSError:
+        pass  # in use or already gone: the next pass tries again
+    return 0
 
 
 def start_capture_cleanup(
