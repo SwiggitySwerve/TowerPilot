@@ -81,7 +81,8 @@ def _box(line: tuple[int, int, str], frame_shape: tuple[int, ...]) -> tuple[int,
 def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, screens.Target | None]:
     """The free gift tile from full-frame OCR lines `(y_top, x_left, text)`: ('claimable', its CLAIM REWARDS button
     target), ('cooldown', None) when a countdown shows in place of the button, ('foreign', None) when anything else
-    reads in or across the tile, else ('unknown', None): a partial read.
+    reads in or across the tile, ('partial', None) when the tile holds only its own text but not a whole button or
+    countdown, else ('unknown', None): no tile found.
 
     Anchored on the one exact 'FREE' label in the tile's column; every line touching the tile must be the tile's own
     text (the 'x N' amount, FREE, CLAIM, REWARDS, a countdown), so a price, BUY, the website tile's text or anything
@@ -107,7 +108,7 @@ def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, sc
     if len(claim) == 1 and len(rewards) == 1 and not countdown:
         target = screens.Target("store_gift", button, "CLAIM REWARDS", ("store_reveal",), label_box=_box(claim[0], frame_shape))
         return "claimable", target
-    return "unknown", None
+    return "partial", None
 
 
 def _tile_lines(
@@ -224,10 +225,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         if state == "claimable" and target is not None:
             return _tap_gift(rt, fresh, disp, now, target)
         cursor.tile_reads += 1
-        if state == "unknown" and cursor.tile_reads < _TILE_READS:  # a partial read: read it again on a later frame
+        if state == "partial" and cursor.tile_reads < _TILE_READS:  # the tile found, only its own text: read it again
             rt._next_step_at = now + rt._step_delay_sec
             return True
-        # Foreign text (a price, BUY, ...) in the tile leaves at once: no later read can outvote it
+        # Foreign text in the tile (a price, BUY, ...) or no tile found leaves at once: a later read cannot outvote it
         seen = _tile_text(lines, fresh.shape)
         return rt._abort_via_return(f"free gift tile not verified (FREE + CLAIM REWARDS, nothing else; read {seen[:80]}); not tapping")
     if state == "cooldown":
