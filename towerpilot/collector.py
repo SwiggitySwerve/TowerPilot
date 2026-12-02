@@ -113,6 +113,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self.battle_live = False
         self.menu_state = "unknown"
         self.foreground_blocker: str | None = None
+        self._reset_tap_path()
         self._last_battle_state: tuple[bool, str] | None = None
         self._last_capture_error: str | None = None
         now_mono = time.monotonic()
@@ -405,6 +406,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             now_mono = time.monotonic()
             self._reset_timers(now_mono)
             self.foreground_blocker = None
+            self._reset_tap_path()
             self._last_battle_state = None
             self._last_capture_error = None
             self.ad_pending_due_at = None
