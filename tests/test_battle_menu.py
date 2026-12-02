@@ -2208,3 +2208,30 @@ def test_r1_s1_text_in_the_chest_box_refuses_a_battle_entry_chest_tap(tmp_path: 
     routine.phase = "work"
     routine.step(frame, 100.0)
     assert not any("claim_weekly" in r for _pt, r in taps)
+
+
+def test_merge_fills_missing_coins_from_battle_history():
+    """A run_ended whose GAME STATS coin read failed takes the coins from its Battle History match (T10 W265, 12/1)."""
+    live_runs = [
+        {"event": "run_ended", "tier": 10, "wave": 265, "total_coins": None, "total_coins_raw": None,
+         "coins_verified": False, "duration_sec": 1524.9, "duration_exact": True, "coins_per_hour": None},
+    ]
+    hist_runs = [
+        {"source": "battle_history", "date": "12/1/2026", "tier": 10, "tournament": False, "wave": 265,
+         "total_coins_raw": "18.44B", "total_coins": 18.44e9, "coins_verified": True,
+         "coins_per_hour": 43.63e9, "coins_per_hour_fmt": "43.63B", "cells_raw": "0", "cells": 0.0,
+         "duration_sec": 1521.5, "duration_exact": True, "profile": ""},
+    ]
+    merged = run_rules.merge_battle_history_runs(live_runs, hist_runs)
+    assert len(merged) == 1
+    assert merged[0]["total_coins"] == pytest.approx(18.44e9)
+    assert merged[0]["total_coins_raw"] == "18.44B"
+    assert merged[0]["coins_verified"] is True
+    assert run_rules.summarize_by_tier(merged)[0]["coins_per_hour"] is not None
+
+
+def test_merge_keeps_live_coins_when_read():
+    live_runs = [{"tier": 10, "wave": 265, "total_coins": 18.5e9, "total_coins_raw": "18.50B", "coins_verified": True}]
+    hist_runs = [{"tier": 10, "wave": 265, "total_coins": 18.44e9, "total_coins_raw": "18.44B", "coins_verified": True}]
+    merged = run_rules.merge_battle_history_runs(live_runs, hist_runs)
+    assert merged[0]["total_coins_raw"] == "18.50B"
