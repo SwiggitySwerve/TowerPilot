@@ -35,6 +35,7 @@ from towerpilot.runtime.memory_stores import _MemoryAccountStore, _MemoryBattleH
 from towerpilot.runtime.routine_scheduler import ROUTINE_PATHS, RoutineSchedulerMixin, _ROUTINE_REFUSALS  # noqa: F401  (re-exported)
 from towerpilot.runtime.run_observer import RunObserverMixin
 from towerpilot.runtime.status import StatusMixin, _OFF_BATTLE_SCREENS
+from towerpilot.runtime.stuck_watch import StuckWatchMixin
 from towerpilot.runtime.tap_gates import TapGatesMixin
 from towerpilot.runtime.harvest import _FAILURE_BACKOFF_SEC
 
@@ -48,7 +49,9 @@ _WAVE_SCAN_INTERVAL_SEC = 5.0
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
-class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):
+class GemCollector(
+    TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin, StuckWatchMixin
+):
     """Owns the background gem-collection thread, timers, detection state, and telemetry."""
 
     def __init__(
@@ -224,6 +227,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._home_auto_check_at: float = 0.0
         self._claim_queue: list[str] = []
         self._claim_next_try_at: float = 0.0
+        self._claim_head: str | None = None
+        self._claim_head_since: float = 0.0
+        self._reset_stuck_watch()
         self._avail_home: bool = False
         self._avail_home_frame: np.ndarray | None = None
 
@@ -397,6 +403,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             # A fresh start: no episode or notice carries over from before the stop
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             self._unidentified_since, self._unidentified_notified = None, False
+            self._reset_stuck_watch()
             self._wave_last_scan = now_mono
             self._wave_changed_at = now_mono
             self.frozen = False
@@ -461,6 +468,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
     def step_once(self) -> None:
         """Execute one observation + decision pass (directly unit-testable)."""
         now = time.monotonic()
+        self._track_stuck(now)  # first: a capture that keeps failing is watched too
         try:
             frame, _backend = self._frames.latest_or_grab(max_age_sec=1.2)
         except Exception as exc:

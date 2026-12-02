@@ -16,6 +16,8 @@ from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import validate_scope as validate_scan_scope
 
 _HOME_AUTO_CHECK_SEC = 5.0
+# A Claim all head refused this long (another owner, not on Home, ...) is dropped with the rest of the batch
+_CLAIM_GIVE_UP_SEC = 300.0
 
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
@@ -146,14 +148,34 @@ class RoutineSchedulerMixin:
         return bool(self._claim_queue) or (self._battle_menu.owns_screen() and self._battle_menu.trigger == "claim_all")
 
     def _step_claim_queue(self, now: float) -> None:
-        """Press Run for the head of the claim-all queue; a transient refusal keeps it and retries later."""
+        """Press Run for the head of the claim-all queue; a transient refusal keeps it and retries later, for up to
+        _CLAIM_GIVE_UP_SEC, after which the batch is dropped and reported."""
         if not self._claim_queue or now < self._claim_next_try_at:
             return
-        res = self.request_routine(self._claim_queue[0], trigger="claim_all")
+        head = self._claim_queue[0]
+        if head != self._claim_head:
+            self._claim_head, self._claim_head_since = head, now
+        res = self.request_routine(head, trigger="claim_all")
         if res["outcome"] in ("started", "queued") or res.get("reason") == "battle_only":
             self._claim_queue.pop(0)
+            self._claim_head = None
         elif res.get("reason") == "harvesting_off":
             self._claim_queue.clear()
+            self._claim_head = None
+        elif now - self._claim_head_since >= _CLAIM_GIVE_UP_SEC:
+            waited = int(now - self._claim_head_since)
+            reason = res.get("reason") or res.get("message")
+            dropped = list(self._claim_queue)
+            self._claim_queue.clear()
+            self._claim_head = None
+            self.log(
+                f"Claim all gave up: {head} refused for {waited}s ({reason}); dropped {', '.join(dropped)}",
+                event="claim_all_gave_up",
+                task=head,
+                reason=reason,
+                dropped=dropped,
+            )
+            self._notify(f"Claim all gave up: {head} could not start for {waited // 60} min ({reason})")
         else:
             self._claim_next_try_at = now + _HOME_AUTO_CHECK_SEC
 
