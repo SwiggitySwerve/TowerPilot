@@ -40,7 +40,8 @@ _TOURNEY_PRIZE_COLUMN_RE = r"^{} PRIZE RANK \d+(?: ?- ?\d+)? GEMS \d+ STONES \d+
 _TOURNEY_PRIZE_PATTERNS = (
     re.compile(_TOURNEY_PRIZE_COLUMN_RE.format("CURRENT")),
     re.compile(_TOURNEY_PRIZE_COLUMN_RE.format("NEXT")),
-    re.compile(r"^VIEW ALL (?:P?R)?IZES$"),  # the button's text wraps; its first letters may be cut
+    # The button's text wraps, so "prizes" may lose its first letters; "all" may read "att" or "ali" (letters only)
+    re.compile(r"^VIEW A[A-Z]{2} (?:P?R)?IZES$"),
 )
 _TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF_TOURNEY_PRIZE_BUTTON)
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")

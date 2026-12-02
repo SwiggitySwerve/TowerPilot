@@ -519,3 +519,19 @@ def test_anything_over_the_prize_panel_leaves_no_target(prizes):
 def test_an_offer_is_reported_even_when_it_also_hides_the_return_bar():
     scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "", _BOARD_BODY + " GET ANOTHER TICKET"))
     assert (scr.name, scr.facts.get("tournament_offer")) == ("unknown", True)
+
+
+@pytest.mark.parametrize("button", ["View all rizes", "View att rizes", "View all prizes", "VIEW ALI IZES"])
+def test_the_view_all_prizes_button_tolerates_ocr_letter_slips(button):
+    scr = screens.identify(
+        _blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=(*_BOARD_PRIZES[:2], button))
+    )
+    assert scr.name == "tournament_board"
+
+
+@pytest.mark.parametrize("button", ["View a50 rizes", "View all rizes 50", "View all"])
+def test_the_view_all_prizes_button_still_refuses_numbers_or_extra_text(button):
+    scr = screens.identify(
+        _blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=(*_BOARD_PRIZES[:2], button))
+    )
+    assert (scr.name, scr.targets) == ("unknown", {})
