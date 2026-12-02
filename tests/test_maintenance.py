@@ -225,3 +225,12 @@ def test_a_capture_folder_that_is_a_junction_deletes_nothing_even_if_every_link_
     monkeypatch.setattr(maintenance, "_is_link", lambda _path: False)
     assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
     assert victim.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="case-insensitive Windows folders")
+def test_folders_named_with_another_case_are_still_pruned(tmp_path: Path):
+    now = time.time()
+    old = _png(tmp_path / "Captures" / "a.png", 49, now)
+    stale_ocr = _png(tmp_path / "Temp" / "tp_ocr_abc.png", 49, now)
+    assert maintenance.prune_old_captures(tmp_path / "captures", temp_dir=tmp_path / "TEMP", now=now) == 2
+    assert not old.exists() and not stale_ocr.exists()

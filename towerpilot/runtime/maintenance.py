@@ -45,10 +45,14 @@ def prune_old_captures(
 
 
 def _anchor(folder: Path) -> Path:
-    """The folder's real parent plus its own name, never the folder resolved: if the folder is (or becomes) a link,
-    its files' real paths fall outside the anchor and nothing is deleted."""
+    """The folder's real parent plus its own name as spelled on disk, never the folder resolved: if the folder is (or
+    becomes) a link, its files' real paths fall outside the anchor and nothing is deleted."""
     folder = Path(folder).absolute()
-    return folder.parent.resolve() / folder.name
+    parent = folder.parent.resolve()
+    names = [entry.name for entry in os.scandir(parent)]  # the listing names the folder without following it
+    if folder.name not in names:
+        folder = folder.with_name(next((n for n in names if n.casefold() == folder.name.casefold()), folder.name))
+    return parent / folder.name
 
 
 def _is_link(path: Path) -> bool:
