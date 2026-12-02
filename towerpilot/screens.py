@@ -32,6 +32,9 @@ _TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
 REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
 REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize panel (whose "Gems 230" is a prize)
 REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
+REF_TOURNEY_BOARD_PRIZES = (0, 1860, 1080, 230)  # the prize panel: Current / Next Prize, two Gems and two Stones values
+# Words the prize panel shows ("rizes": the "View all prizes" button's text wraps); numbers, ranges and 1-char icons pass
+_TOURNEY_PRIZE_WORDS = frozenset({"CURRENT", "NEXT", "PRIZE", "PRIZES", "RIZES", "RANK", "VIEW", "ALL", "GEMS", "STONES"})
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\$\s*\d", re.IGNORECASE
@@ -899,11 +902,25 @@ def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndar
     return Screen("tournament_stats", {}, _filter_targets("tournament_stats", raw, frame.shape))
 
 
+def _is_prize_panel(text: str) -> bool:
+    """The leaderboard's prize panel and nothing over it: only its own words, numbers, ranges and 1-char icon reads,
+    and exactly two "Gems N" and two "Stones N" values (a "50 Gems" price over it breaks the count or the pairing)."""
+    up = (text or "").upper()
+    for tok in up.split():
+        if len(tok) > 1 and tok not in _TOURNEY_PRIZE_WORDS and not re.fullmatch(r"-?\d+(-\d+)?", tok):
+            return False
+    return (
+        len(re.findall(r"\bGEMS\b", up)) == 2 and len(re.findall(r"\bGEMS\s+\d+\b", up)) == 2
+        and len(re.findall(r"\bSTONES\b", up)) == 2 and len(re.findall(r"\bSTONES\s+\d+\b", up)) == 2
+    )
+
+
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
     """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
     its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
     with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
-    `tournament_offer` fact set. Prices are checked everywhere but the prize panel, whose "Gems 230" is a prize."""
+    `tournament_offer` fact set. The prize panel's own "Gems 230" values are prizes, so that panel must read exactly as
+    the panel: its known words, two "Gems N" and two "Stones N" values, nothing else."""
     if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
@@ -913,15 +930,19 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         _crop(frame, sr(REF_TOURNEY_BOARD_BODY, frame.shape)),
         _crop(frame, sr(REF_TOURNEY_BOARD_LIST, frame.shape)),
         _crop(frame, sr(REF_TOURNEY_BOARD_FOOT, frame.shape)),
+        _crop(frame, sr(REF_TOURNEY_BOARD_PRIZES, frame.shape)),
     ])
-    if len(texts) < 4 or not is_return_bar_label(texts[0]):
+    if len(texts) < 5:
         return None
-    body, rank_list, foot = ((t or "").strip() for t in texts[1:4])
+    bar, body, rank_list, foot, prizes = ((t or "").strip() for t in texts[:5])
+    # Offer text first, so a dialog that also hides the return bar is still reported
     if (
         _has_promo_text(body) or has_modal_offer_text([body]) or _TOURNEY_BOARD_OBSTRUCTED_RE.search(body)
         or is_forbidden_label(rank_list) or is_forbidden_label(foot)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
+    if not is_return_bar_label(bar) or not _is_prize_panel(prizes):  # anything else over the panel: no target
+        return None
     anchors = ((rank_list, r"\bRANK\b"), (rank_list, r"\bWAVE\b"), (body, r"\bCURRENT\s+PRIZE\b"), (body, r"\bNEXT\s+PRIZE\b"), (foot, r"\bTIME\s+LEFT\b"))
     if not all(re.search(pat, txt, re.IGNORECASE) for txt, pat in anchors):
         return None

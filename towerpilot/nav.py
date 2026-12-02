@@ -309,12 +309,15 @@ class MenuNavigator:
 
     def _note_screen(self, screen: screens.Screen) -> None:
         self.current_screen = screen.name
-        # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard
-        offer = bool(screen.facts.get("tournament_offer"))
-        if offer and not self._tourney_offer_notified:
-            self._ctx.log("Ticket or purchase dialog over the Tournament leaderboard: holding, no tap", event="tournament_offer_hold")
-            self._ctx.notify("A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot will not tap it.", "Tower Pilot")
-        self._tourney_offer_notified = offer
+        # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
+        # recognised screen re-arms it, so an unread frame between two reads of one dialog is not a new dialog.
+        if screen.facts.get("tournament_offer"):
+            if not self._tourney_offer_notified:
+                self._ctx.log("Ticket or purchase dialog over the Tournament leaderboard: holding, no tap", event="tournament_offer_hold")
+                self._ctx.notify("A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot will not tap it.", "Tower Pilot")
+            self._tourney_offer_notified = True
+        elif screen.name != "unknown":
+            self._tourney_offer_notified = False
         if screen.name == "home":
             self._home_since_battle, self._tourney_ok_tapped = True, False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)

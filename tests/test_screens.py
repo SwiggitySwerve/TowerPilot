@@ -428,8 +428,15 @@ _BOARD_FOOT = "BATTLE Time left to join: 16h 29m Tournament ID: FEEHFIEUCHVTSFDR
 _BOARD_BODY = _BOARD_LIST + " Current Prize Next Prize Rank 11 - 12 Gems 230 Gems 245 Stones 56 View all prizes " + _BOARD_FOOT
 
 
-def _tourney_board_ocr(hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST, foot: str = _BOARD_FOOT):
+_BOARD_PRIZES = "Current Prize Next Prize Rank 11 - 12 Rank 9-10 View all Gems 230 Gems 245 rizes A Stones 56 A Stones 60"
+
+
+def _tourney_board_ocr(
+    hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST, foot: str = _BOARD_FOOT,
+    prizes: str = _BOARD_PRIZES,
+):
     sizes = {
+        (screens.REF_TOURNEY_BOARD_PRIZES[3], screens.REF_TOURNEY_BOARD_PRIZES[2]): prizes,
         (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
         (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): bar,
         (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]): body,
@@ -490,3 +497,22 @@ def test_a_dialog_over_the_tournament_board_holds_with_no_target(body, rank_list
 def test_tournament_board_needs_its_own_text_readable_top_to_bottom(body, rank_list, foot):
     scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list, foot))
     assert scr.name == "unknown" and not scr.facts.get("tournament_offer")
+
+
+@pytest.mark.parametrize(
+    "prizes",
+    [
+        "Current Prize Next Prize Rank 11 - View all Gems 23t 50 Gems rizes A Stones SE",  # real OCR of a "50 Gems" overlay
+        _BOARD_PRIZES + " 50 Gems",  # a third Gems
+        _BOARD_PRIZES.replace("Gems 245", "Gems 245 Ticket"),  # a word the panel never shows
+        "",  # unread
+    ],
+)
+def test_anything_over_the_prize_panel_leaves_no_target(prizes):
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=prizes))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
+def test_an_offer_is_reported_even_when_it_also_hides_the_return_bar():
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "", _BOARD_BODY + " GET ANOTHER TICKET"))
+    assert (scr.name, scr.facts.get("tournament_offer")) == ("unknown", True)
