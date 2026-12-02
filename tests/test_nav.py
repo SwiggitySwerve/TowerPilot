@@ -1086,3 +1086,22 @@ def test_a_leaderboard_opened_from_home_is_left_alone(tmp_path: Path, monkeypatc
     for _ in range(3):
         _tick_now(collector)
     assert tapper.calls == []
+
+
+@pytest.mark.parametrize("battle_first", [False, True])
+def test_a_leaderboard_seen_at_startup_waits_for_proof_it_follows_a_run(tmp_path: Path, monkeypatch, battle_first):
+    """Nothing seen since startup: origin unknown, left alone. After a battle with no Home between: closed."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("tournament_board", {}, {"return": bar}))
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    tapper = SpyTapper()
+    collector = GemCollector(SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store)
+    collector.running = True
+    if battle_first:
+        collector.navigator.on_enter_battle(flow_enabled=True)
+    _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == (["run_flow:tournament_board_return"] if battle_first else [])

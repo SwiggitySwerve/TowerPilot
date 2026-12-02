@@ -29,7 +29,7 @@ _TOURNEY_STATS_TITLE_RE = re.compile(r"^\s*TOURNAMENT\s+STATS\s*$", re.IGNORECAS
 _TOURNEY_STATS_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
 # The Tournament leaderboard it opens next: closed only by its "Tap To Return To Game" bar, never its ticket BATTLE
 _TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
-_TOURNEY_BOARD_BAR_RE = re.compile(r"^\s*TAP\s+TO\s+RETURN\s+TO\s+GAME\s*$", re.IGNORECASE)
+REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
 REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
 _RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
@@ -126,9 +126,6 @@ class NavEdge:
 NAV_EDGES: tuple[NavEdge, ...] = (
     NavEdge("game_stats", "home", "home"),
     NavEdge("game_stats", "battle", "retry"),
-    NavEdge("tournament_stats", "home", "ok"),
-    NavEdge("tournament_stats", "tournament_board", "ok"),
-    NavEdge("tournament_board", "home", "return"),
     NavEdge("home", "cards", "nav_cards"),
     NavEdge("home", "modules", "nav_modules"),
     NavEdge("home", "battle", "battle"),
@@ -897,12 +894,16 @@ def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndar
 
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
-    """The Tournament leaderboard: header exactly "TOURNAMENT" and its bottom bar exactly "Tap To Return To Game"."""
+    """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
+    a readable body with no ticket or purchase dialog over it (that one means hold, with no tap)."""
     if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
-    bar = reader([_crop(frame, bar_rect)])
-    if not bar or not _TOURNEY_BOARD_BAR_RE.match(bar[0] or ""):
+    texts = reader([_crop(frame, bar_rect), _crop(frame, detectors.scale_rect(REF_TOURNEY_BOARD_BODY, frame.shape))])
+    if len(texts) < 2 or not is_return_bar_label(texts[0]):
+        return None
+    body = (texts[1] or "").strip()
+    if not body or _has_promo_text(body) or has_modal_offer_text([body]):
         return None
     raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
     return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))

@@ -405,7 +405,8 @@ def test_tournament_stats_dialog_offers_only_its_ok_button():
     assert scr.name == "tournament_stats"
     assert list(scr.targets) == ["ok"]
     assert scr.targets["ok"].rect == screens.REF_TOURNEY_STATS_OK
-    assert screens.plan_path("tournament_stats", "home") == [screens.NavEdge("tournament_stats", "home", "ok")]
+    # Only nav's dedicated handlers leave these screens: the shared graph (scanner, nav routing) has no edge out
+    assert screens.plan_path("tournament_stats", "home") is None
 
 
 @pytest.mark.parametrize(
@@ -422,10 +423,14 @@ def test_tournament_stats_refuses_any_other_target():
     assert not screens.validate_target("tournament_stats", screens.Target("more_stats", screens.REF_TOURNEY_STATS_OK, "OK", ("home",)))
 
 
-def _tourney_board_ocr(hdr: str, bar: str):
+_BOARD_BODY = "Platinum League Rank Name Wave 2 Diedeldei 2303 Current Prize Gems 230 BATTLE Time left to join"
+
+
+def _tourney_board_ocr(hdr: str, bar: str, body: str = _BOARD_BODY):
     sizes = {
         (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
         (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): bar,
+        (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]): body,
     }
     return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
 
@@ -440,6 +445,16 @@ def test_tournament_board_offers_only_its_return_bar():
     assert not screens.validate_target("tournament_board", battle)
 
 
-@pytest.mark.parametrize(("hdr", "bar"), [("TOURNAMENT", "BATTLE"), ("TOURNAMENT 8", "Tap To Return To Game"), ("TOURNAMENT", "")])
-def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar):
-    assert screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr(hdr, bar)).name == "unknown"
+@pytest.mark.parametrize(
+    ("hdr", "bar", "body"),
+    [
+        ("TOURNAMENT", "BATTLE", _BOARD_BODY),
+        ("TOURNAMENT 8", "Tap To Return To Game", _BOARD_BODY),
+        ("TOURNAMENT", "", _BOARD_BODY),
+        ("TOURNAMENT", "Tap To Return To Game", _BOARD_BODY + " GET ANOTHER TICKET 50 Gems"),  # a ticket offer over it
+        ("TOURNAMENT", "Tap To Return To Game", "Platinum League SPECIAL OFFER $4.99"),
+        ("TOURNAMENT", "Tap To Return To Game", ""),  # body unread: no proof nothing is over it
+    ],
+)
+def test_tournament_board_needs_its_exact_header_bar_and_a_clean_body(hdr, bar, body):
+    assert screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr(hdr, bar, body)).name == "unknown"

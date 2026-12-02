@@ -245,8 +245,10 @@ class MenuNavigator:
         self._tier_steps_taken: int = 0
         self._tournament_notified: bool = False
         self._last_tournament_open: bool = False
-        # Home seen since the last battle: a Tournament leaderboard then is one the user opened, not a finished run's
-        self._home_since_battle: bool = False
+        # Whether Home was seen since the last battle (None: neither seen since startup). A Tournament leaderboard is
+        # closed only when it follows a battle with no Home between, or nav's own verified TOURNAMENT STATS OK tap.
+        self._home_since_battle: bool | None = None
+        self._tourney_ok_tapped: bool = False
         self._last_capture_at: float = float("-inf")
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
@@ -306,7 +308,8 @@ class MenuNavigator:
 
     def _note_screen(self, screen: screens.Screen) -> None:
         self.current_screen = screen.name
-        self._home_since_battle = self._home_since_battle or screen.name == "home"
+        if screen.name == "home":
+            self._home_since_battle, self._tourney_ok_tapped = True, False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
@@ -342,7 +345,7 @@ class MenuNavigator:
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
-        self._home_since_battle = False
+        self._home_since_battle, self._tourney_ok_tapped = False, False
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
         self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
@@ -665,6 +668,7 @@ class MenuNavigator:
                 expected_screen="tournament_stats", target_name="ok", reason="run_flow:tournament_stats_ok",
                 profile_id=eff_pid, dst_screen="home",
             )
+            self._tourney_ok_tapped = self._tourney_ok_tapped or ok
             return ok
 
         if action_key == "tournament_board_return":
@@ -1007,9 +1011,10 @@ class MenuNavigator:
             return False
 
         # A tournament run is over: its stats dialog's OK, then the leaderboard it opens, go Home (End Stats -> Home).
-        # A leaderboard opened from Home (seen Home since the last battle) is the user's and is left alone.
+        # One of unknown origin (Home seen since the last battle, or nothing seen since startup) is left alone.
         if screen.name == "tournament_board":
-            if self._home_since_battle or not (auto_home or must_go_home) or "return" not in screen.targets:
+            after_run = self._tourney_ok_tapped or self._home_since_battle is False
+            if not after_run or not (auto_home or must_go_home) or "return" not in screen.targets:
                 self.nav_state = "watching (tournament)"
                 return False
             return self._schedule_or_execute(
