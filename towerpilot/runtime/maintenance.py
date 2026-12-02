@@ -26,13 +26,14 @@ def prune_old_captures(
 
     Never leaves the capture folder: a symlink or junction (the folder itself or anything inside it) is not followed."""
     cutoff = (time.time() if now is None else now) - max_age_sec
-    deleted = sum(_delete_if_old(path, cutoff) for path in _own_pngs(Path(captures_dir)))
+    root = Path(captures_dir)
+    deleted = sum(_delete_if_old(path, cutoff, root) for path in _own_pngs(root))
     try:
         temp = Path(tempfile.gettempdir()) if temp_dir is None else temp_dir
+        if temp.is_dir():
+            deleted += sum(_delete_if_old(path, cutoff, temp) for path in temp.glob("tp_ocr_*.png"))
     except OSError:
-        return deleted  # no temp folder to look in; the captures are done either way
-    if temp.is_dir():
-        deleted += sum(_delete_if_old(path, cutoff) for path in temp.glob("tp_ocr_*.png"))
+        pass  # no usable temp folder: the captures are done either way
     return deleted
 
 
@@ -41,8 +42,11 @@ def _is_link(path: Path) -> bool:
 
 
 def _own_pngs(root: Path) -> list[Path]:
-    """PNGs under ``root``, walking real folders only."""
-    if _is_link(root) or not root.is_dir():
+    """PNGs under ``root``, walking real folders only. An entry that cannot be read is skipped, not the whole pass."""
+    try:
+        if _is_link(root) or not root.is_dir():
+            return []
+    except OSError:
         return []
     found: list[Path] = []
     pending = [root]
@@ -53,18 +57,26 @@ def _own_pngs(root: Path) -> list[Path]:
         except OSError:
             continue
         for entry in entries:
-            if _is_link(entry):
+            try:
+                if _is_link(entry):
+                    continue
+                if entry.is_dir():
+                    pending.append(entry)
+                elif entry.suffix.lower() == ".png":
+                    found.append(entry)
+            except OSError:
                 continue
-            if entry.is_dir():
-                pending.append(entry)
-            elif entry.suffix.lower() == ".png":
-                found.append(entry)
     return found
 
 
-def _delete_if_old(path: Path, cutoff: float) -> int:
+def _delete_if_old(path: Path, cutoff: float, root: Path) -> int:
+    """Delete ``path`` if it is old, and only while it still resolves inside ``root`` (a folder on its way may have
+    been swapped for a link since the walk)."""
     try:
-        if not _is_link(path) and path.is_file() and path.stat().st_mtime < cutoff:
+        if (
+            not _is_link(path) and path.is_file() and path.stat().st_mtime < cutoff
+            and path.resolve().is_relative_to(root.resolve())
+        ):
             path.unlink()
             return 1
     except OSError:

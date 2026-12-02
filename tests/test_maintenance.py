@@ -90,3 +90,41 @@ def test_a_missing_temp_folder_still_prunes_the_captures(tmp_path: Path, monkeyp
     monkeypatch.setattr(maintenance.tempfile, "gettempdir", broken)
     assert maintenance.prune_old_captures(tmp_path / "captures", now=now) == 1
     assert not old.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS junctions")
+def test_a_folder_swapped_for_a_junction_after_the_walk_is_not_followed(tmp_path: Path, monkeypatch):
+    import _winapi
+    import shutil
+
+    now = time.time()
+    victim = _png(tmp_path / "outside" / "sub" / "precious.png", 100, now)
+    captures = tmp_path / "captures"
+    _png(captures / "sub" / "precious.png", 100, now)  # the walk finds this one...
+    real_walk = maintenance._own_pngs
+
+    def walk_then_swap(root: Path) -> list[Path]:
+        found = real_walk(root)
+        shutil.rmtree(captures / "sub")  # ...then its folder becomes a junction to the outside before the delete
+        _winapi.CreateJunction(str(tmp_path / "outside" / "sub"), str(captures / "sub"))
+        return found
+
+    monkeypatch.setattr(maintenance, "_own_pngs", walk_then_swap)
+    assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
+    assert victim.exists()
+
+
+def test_an_unreadable_entry_does_not_stop_the_pass(tmp_path: Path, monkeypatch):
+    now = time.time()
+    old = _png(tmp_path / "captures" / "a.png", 49, now)
+    bad = _png(tmp_path / "captures" / "b.png", 49, now)
+    real_is_link = maintenance._is_link
+
+    def flaky_is_link(path: Path) -> bool:
+        if path.name == "b.png":
+            raise PermissionError("denied")
+        return real_is_link(path)
+
+    monkeypatch.setattr(maintenance, "_is_link", flaky_is_link)
+    assert maintenance.prune_old_captures(tmp_path / "captures", temp_dir=tmp_path / "none", now=now) == 1
+    assert not old.exists() and bad.exists()
