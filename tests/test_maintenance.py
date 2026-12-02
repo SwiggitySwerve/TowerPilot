@@ -211,3 +211,17 @@ def test_a_sibling_folder_differing_only_by_case_is_outside(tmp_path: Path, monk
     monkeypatch.setattr(maintenance, "_handle_path_hook", lambda real: real.parent.parent / "Captures" / real.name)
     assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
     assert inside.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS junctions")
+def test_a_capture_folder_that_is_a_junction_deletes_nothing_even_if_every_link_check_is_fooled(tmp_path: Path, monkeypatch):
+    import _winapi
+
+    now = time.time()
+    victim = _png(tmp_path / "outside" / "precious.png", 100, now)
+    captures = tmp_path / "captures"
+    _winapi.CreateJunction(str(tmp_path / "outside"), str(captures))
+    # every link check races and loses: the anchor alone must keep the delete inside the capture folder
+    monkeypatch.setattr(maintenance, "_is_link", lambda _path: False)
+    assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
+    assert victim.exists()

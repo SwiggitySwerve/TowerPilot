@@ -30,20 +30,25 @@ def prune_old_captures(
     root = Path(captures_dir)
     deleted = 0
     try:
-        # Fixed before the walk: if the folder itself became a link later, its files would no longer resolve inside
-        anchor = None if _is_link(root) else root.resolve()
-    except OSError:
-        anchor = None
-    if anchor is not None:
+        anchor = _anchor(root)
         deleted += sum(_delete_if_old(path, cutoff, anchor) for path in _own_pngs(root))
+    except OSError:
+        pass
     try:
         temp = Path(tempfile.gettempdir()) if temp_dir is None else temp_dir
         if temp.is_dir():
-            temp_anchor = temp.resolve()
+            temp_anchor = _anchor(temp)
             deleted += sum(_delete_if_old(path, cutoff, temp_anchor) for path in temp.glob("tp_ocr_*.png"))
     except OSError:
         pass  # no usable temp folder: the captures are done either way
     return deleted
+
+
+def _anchor(folder: Path) -> Path:
+    """The folder's real parent plus its own name, never the folder resolved: if the folder is (or becomes) a link,
+    its files' real paths fall outside the anchor and nothing is deleted."""
+    folder = Path(folder).absolute()
+    return folder.parent.resolve() / folder.name
 
 
 def _is_link(path: Path) -> bool:
