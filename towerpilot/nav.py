@@ -199,6 +199,7 @@ def _identify_via_legacy_detectors(
 TOURNAMENT_CAPTURE_DIR = Path(__file__).resolve().parents[1] / "logs" / "captures" / "tournament"
 _CAPTURE_MIN_GAP_SEC = 10.0
 _CAPTURE_SAME_FRAME_DIFF = 4.0  # mean grey-level difference of 36x80 thumbnails below which a frame is a repeat
+_CAPTURE_KEEP = 200  # newest frames kept; older ones are deleted after each save (about 2 MB each)
 
 
 class MenuNavigator:
@@ -271,6 +272,11 @@ class MenuNavigator:
         if saved:
             self._last_capture_at, self._last_capture_thumb = now, thumb
             self._ctx.log(f"Tournament reference frame saved: {path.name}", event="tournament_frame_saved", path=str(path))
+            try:
+                for old in sorted(TOURNAMENT_CAPTURE_DIR.glob("*_unidentified.png"))[:-_CAPTURE_KEEP]:
+                    old.unlink(missing_ok=True)
+            except OSError:
+                pass  # a file in use stays until the next save
 
     @property
     def last_tournament_open(self) -> bool:

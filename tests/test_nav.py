@@ -1014,4 +1014,13 @@ def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monke
     collector.navigator._last_capture_at = float("-inf")
     _tick_now(collector)  # the same screen again: a repeat, not saved
     assert len(list(capture_dir.glob("*.png"))) == 1
+
+    # Only the newest frames are kept
+    monkeypatch.setattr(nav, "_CAPTURE_KEEP", 1)
+    (capture_dir / "20000101_000000_unidentified.png").write_bytes(b"old")
+    frames.frame = np.full_like(frames.frame, 200)
+    collector.navigator._last_capture_at = float("-inf")
+    _tick_now(collector)
+    kept = list(capture_dir.glob("*.png"))
+    assert len(kept) == 1 and not kept[0].name.startswith("2000")
     assert tapper.calls == []
