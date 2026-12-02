@@ -31,7 +31,7 @@ def _describe(key: tuple[Any, ...], nav_state: str | None = None) -> str:
     if kind == "scan":
         return f"inventory scan in phase {key[1]}"
     _, screen, hold, scan_queued, claim_head, fg_blocker, capture_error = key
-    parts = [f"screen {screen or 'unknown'}"]
+    parts = [f"last screen nav identified {screen or 'unknown'}"]
     if hold:
         parts.append(f"hold {hold}")
     if nav_state:
@@ -57,8 +57,8 @@ class StuckWatchMixin:
             return ("routine", self._battle_menu.task, str(self._battle_menu.phase))
         if self._scanner.running:
             return ("scan", str(self._scanner.phase), self._scanner.progress)
-        if self.menu_state in ("closed", "open"):
-            return None
+        if self.menu_state in ("closed", "open") and self._last_capture_error is None:
+            return None  # a live battle HUD (a failing capture leaves the last HUD state behind, so it is watched)
         return (
             "screen",
             self._nav.current_screen,
@@ -92,25 +92,31 @@ class StuckWatchMixin:
             return
         if key[0] == "screen":
             if self.stuck_reason is None:
-                self._report_stuck(f"no progress for {int(held)}s: {_describe(key, self._nav.nav_state)}", key, action="none")
+                # An unknown screen already had its one notice from the unidentified-screen hold: report, no second toast
+                toast = not (key[1] == "unknown" and self._unidentified_notified)
+                self._report_stuck(
+                    f"no progress for {int(held)}s: {_describe(key, self._nav.nav_state)}", key, action="none", toast=toast
+                )
             return
         owner = key[:2]  # the kind (and the routine's task): a new phase of the same owner is not a new owner
         hard = self._stuck_soft_cancelled == owner
-        self._report_stuck(
-            f"{_describe(key)} for {int(held)}s; {'hard' if hard else 'soft'} cancel",
-            key,
-            action="hard_cancel" if hard else "soft_cancel",
-        )
+        action = "hard_cancel" if hard else "soft_cancel"
+        if self.stuck_reason is None:  # one report per unchanged key; a later hard cancel is only logged
+            self._report_stuck(f"{_describe(key)} for {int(held)}s; {'hard' if hard else 'soft'} cancel", key, action=action)
+        else:
+            self.log(f"Stuck: {_describe(key)}; hard cancel", event="stuck_cancel", kind=key[0], action=action)
         self._stuck_soft_cancelled = owner
         self._stuck_since = now  # the cancel gets its own deadline
         if key[0] == "setup_test":
             self._setup_tester.cancel()
+            self._clear_setup_test_run_state()
         elif key[0] == "routine":
             self._battle_menu.cancel(hard=hard)
         else:
             self._scanner.cancel(hard=hard)
 
-    def _report_stuck(self, reason: str, key: tuple[Any, ...], *, action: str) -> None:
+    def _report_stuck(self, reason: str, key: tuple[Any, ...], *, action: str, toast: bool = True) -> None:
         self.stuck_reason = reason
         self.log(f"Stuck: {reason}", event="stuck_detected", reason=reason, kind=key[0], action=action)
-        self._notify(f"Tower Pilot looks stuck: {reason}")
+        if toast:
+            self._notify(f"Tower Pilot looks stuck: {reason}")

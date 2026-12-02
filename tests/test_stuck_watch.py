@@ -65,7 +65,7 @@ def test_an_unchanged_off_battle_state_is_reported_once_and_cleared_when_it_move
     col._track_stuck(_STUCK)
     col._track_stuck(_STUCK + 100)
     assert len(col.notices) == 1
-    assert "screen home" in col.stuck_reason and "hold ticket_dialog" in col.stuck_reason
+    assert "last screen nav identified home" in col.stuck_reason and "hold ticket_dialog" in col.stuck_reason
     assert _events(col, "stuck_detected")[0]["action"] == "none"
 
     col._nav.current_screen = "game_stats"
@@ -161,6 +161,7 @@ def test_claim_all_gives_up_on_a_head_refused_too_long(col):
 
     t = 0.0
     while col._claim_queue and t <= routine_scheduler._CLAIM_GIVE_UP_SEC + 10:
+        col._expire_claim_queue(t)
         col._step_claim_queue(t)
         t += routine_scheduler._HOME_AUTO_CHECK_SEC
     assert col._claim_queue == []
@@ -176,6 +177,7 @@ def test_claim_all_head_clock_restarts_for_each_task(col):
     col.request_routine = lambda task, trigger: replies[task]
     col._step_claim_queue(0.0)  # daily starts
     col._step_claim_queue(routine_scheduler._CLAIM_GIVE_UP_SEC)  # guild's first refusal: its own clock starts now
+    col._expire_claim_queue(routine_scheduler._CLAIM_GIVE_UP_SEC + 1)
     assert col._claim_queue == ["guild_rewards"]
 
 
@@ -192,3 +194,69 @@ def test_health_reports_the_stuck_watch(col):
     col._track_stuck(0.0)
     col._track_stuck(_STUCK)
     assert col.heartbeat()["no_progress"] == col.stuck_reason is not None
+
+
+def test_a_capture_failing_after_a_battle_is_watched(col):
+    """A failing capture leaves the last HUD state behind; the error is what the watch sees."""
+    col.menu_state = "closed"
+    col._last_capture_error = "adb socket closed"
+    col._track_stuck(0.0)
+    col._track_stuck(_STUCK)
+    assert "capture failing (adb socket closed)" in col.stuck_reason
+
+
+def test_claim_all_expires_on_ticks_that_never_retry(col):
+    """Once refused, the batch expires even when owners or a failing capture take every later tick."""
+    col._claim_queue = ["daily_quests"]
+    col.request_routine = lambda task, trigger: {"outcome": "refused", "reason": "routine_active"}
+    col._step_claim_queue(0.0)
+    col._expire_claim_queue(routine_scheduler._CLAIM_GIVE_UP_SEC - 1)
+    assert col._claim_queue == ["daily_quests"]
+    col._expire_claim_queue(routine_scheduler._CLAIM_GIVE_UP_SEC)
+    assert col._claim_queue == [] and len(_events(col, "claim_all_gave_up")) == 1
+
+
+def test_a_new_claim_all_batch_starts_its_own_clock(col):
+    col.running = True
+    col._claim_refused_since = 0.0  # left over from a cancelled batch
+    col.request_routine = lambda task, trigger: {"outcome": "refused", "reason": "not_home"}
+    col.request_claim_all()
+    assert col._claim_refused_since is not None and col._claim_refused_since > 0.0
+
+
+def test_a_hard_cancel_after_a_soft_one_on_the_same_state_is_not_reported_twice(col):
+    scan = Owner(running=True, queued=False, phase="cards", progress="Page 2", cancels=[])
+    col._scanner = scan
+    col._track_stuck(0.0)
+    col._track_stuck(stuck_watch.OWNER_STUCK_SEC)
+    col._track_stuck(2 * stuck_watch.OWNER_STUCK_SEC)  # the soft cancel left the same phase and progress
+    assert scan.cancels == ["soft", "hard"]
+    assert len(_events(col, "stuck_detected")) == 1 and len(col.notices) == 1
+    assert _events(col, "stuck_cancel")[0]["action"] == "hard_cancel"
+
+
+def test_a_watchdog_cancelled_setup_test_clears_its_run_state(col):
+    col._setup_tester = Owner(active=True, phase="confirm_surrender", cancels=[])
+    col.current_wave, col._run_started_at = 42, 123.0
+    col._track_stuck(0.0)
+    col._track_stuck(stuck_watch.OWNER_STUCK_SEC)
+    assert col._setup_tester.cancels == ["soft"]
+    assert col.current_wave is None and col._run_started_at is None
+
+
+def test_harvest_off_clears_the_stuck_report(col):
+    col.running = True
+    col._track_stuck(0.0)
+    col._track_stuck(_STUCK)
+    assert col.stuck_reason is not None
+    col.stop()
+    assert col.stuck_reason is None and col.heartbeat()["no_progress"] is None
+
+
+def test_an_unknown_screen_already_notified_gets_no_second_toast(col):
+    col._nav.current_screen = "unknown"
+    col._unidentified_notified = True  # the one-minute unidentified-screen notice already went out
+    col._track_stuck(0.0)
+    col._track_stuck(_STUCK)
+    assert col.stuck_reason is not None and col.notices == []
+    assert len(_events(col, "stuck_detected")) == 1
