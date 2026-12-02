@@ -177,11 +177,16 @@ def test_dispatch_tap_stop_event_sends_nothing(monkeypatch):
 
 
 def test_check_safety_guard_reports_hud_obscured_without_the_hud(monkeypatch):
-    # No foreground lookup may happen once the HUD is already unreadable.
-    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: pytest.fail("foreground checked on an obscured HUD"))
+    # The HUD refusal stands; the foreground is still read (an app over the game also hides the HUD), so the tap path
+    # watch counts it. With check_foreground=False nothing is read.
+    looked: list[int] = []
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: looked.append(1) or ["com.android.chrome/Main"])
     collector, _ = make_collector()
     assert collector._check_safety_guard(blank_frame()) == (False, "hud_obscured")
     assert collector.menu_state == "obscured" and collector.battle_live is False
+    assert looked == [1] and collector.foreground_blocker is not None
+    assert collector._check_safety_guard(blank_frame(), check_foreground=False) == (False, "hud_obscured")
+    assert looked == [1]
 
 
 def test_check_safety_guard_battle_only_off_skips_every_check(monkeypatch):
