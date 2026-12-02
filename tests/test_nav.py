@@ -1145,3 +1145,29 @@ def test_an_offer_over_the_leaderboard_holds_and_notifies_once(tmp_path: Path, m
         _tick_now(collector)
     assert tapper.calls == []
     assert len(toasts) == 1 and "Tournament leaderboard" in toasts[0][0]
+
+
+def test_each_new_offer_dialog_notifies_again(tmp_path: Path, monkeypatch):
+    """Offer -> clean board -> Home -> offer again: two notices (the flag resets on any frame without the offer)."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    seq = iter([
+        screens.Screen("unknown", {"tournament_offer": True}, {}),
+        screens.Screen("tournament_board", {}, {"return": bar}),
+        _make_home_screen(),
+        screens.Screen("unknown", {"tournament_offer": True}, {}),
+    ])
+    monkeypatch.setattr(screens, "identify", lambda _f: next(seq))
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    toasts: list[tuple[str, str]] = []
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=SpyTapper(), flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        on_notify=lambda m, t: toasts.append((m, t)), profile_store=store,
+    )
+    collector.running = True
+    for _ in range(4):
+        _tick_now(collector)
+    assert len(toasts) == 2

@@ -424,15 +424,17 @@ def test_tournament_stats_refuses_any_other_target():
 
 
 _BOARD_LIST = "Platinum League Rank Name Wave 2 Diedeldei 2303 11 Swiggity 1664"
-_BOARD_BODY = _BOARD_LIST + " Current Prize Rank 11 - 12 Gems 230 Stones 56 View all prizes BATTLE Time left to join"
+_BOARD_FOOT = "BATTLE Time left to join: 16h 29m Tournament ID: FEEHFIEUCHVTSFDR"
+_BOARD_BODY = _BOARD_LIST + " Current Prize Next Prize Rank 11 - 12 Gems 230 Gems 245 Stones 56 View all prizes " + _BOARD_FOOT
 
 
-def _tourney_board_ocr(hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST):
+def _tourney_board_ocr(hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST, foot: str = _BOARD_FOOT):
     sizes = {
         (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
         (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): bar,
         (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]): body,
         (screens.REF_TOURNEY_BOARD_LIST[3], screens.REF_TOURNEY_BOARD_LIST[2]): rank_list,
+        (screens.REF_TOURNEY_BOARD_FOOT[3], screens.REF_TOURNEY_BOARD_FOOT[2]): foot,
     }
     return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
 
@@ -460,22 +462,31 @@ def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar, body):
 
 
 @pytest.mark.parametrize(
-    ("body", "rank_list"),
+    ("body", "rank_list", "foot"),
     [
-        (_BOARD_BODY + " GET ANOTHER TICKET", _BOARD_LIST),  # a ticket offer over it
-        (_BOARD_BODY + " GET ANOTHER T1CKET", _BOARD_LIST),  # ...read partly
-        (_BOARD_BODY + " CANCEL", _BOARD_LIST + " 50 Gems"),  # a gem price over the rank list
-        (_BOARD_BODY, _BOARD_LIST + " 50 Gems"),
-        ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST),
-        (_BOARD_BODY + " BUY", _BOARD_LIST),
+        (_BOARD_BODY + " GET ANOTHER TICKET", _BOARD_LIST, _BOARD_FOOT),  # a ticket offer over it
+        (_BOARD_BODY + " GET ANOTHER T1CKET", _BOARD_LIST, _BOARD_FOOT),  # ...read partly
+        (_BOARD_BODY + " CANCEL", _BOARD_LIST + " 50 Gems", _BOARD_FOOT),  # a gem price over the rank list
+        (_BOARD_BODY, _BOARD_LIST + " 50 Gems", _BOARD_FOOT),
+        (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT + " 50 Gems"),  # ...or over the lower half
+        ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST, _BOARD_FOOT),
+        (_BOARD_BODY + " BUY", _BOARD_LIST, _BOARD_FOOT),
     ],
 )
-def test_a_dialog_over_the_tournament_board_holds_with_no_target(body, rank_list):
-    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list))
+def test_a_dialog_over_the_tournament_board_holds_with_no_target(body, rank_list, foot):
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list, foot))
     assert (scr.name, scr.targets, scr.facts.get("tournament_offer")) == ("unknown", {}, True)
 
 
-@pytest.mark.parametrize("rank_list", ["", "Platinum League Diedeldei 2303"])  # unread, or its column titles hidden
-def test_tournament_board_needs_its_rank_list_readable(rank_list):
-    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", _BOARD_BODY, rank_list))
+@pytest.mark.parametrize(
+    ("body", "rank_list", "foot"),
+    [
+        (_BOARD_BODY, "", _BOARD_FOOT),  # the rank list unread
+        (_BOARD_BODY, "Platinum League Diedeldei 2303", _BOARD_FOOT),  # its column titles hidden
+        (_BOARD_LIST + " " + _BOARD_FOOT, _BOARD_LIST, _BOARD_FOOT),  # the prize panel hidden
+        (_BOARD_BODY, _BOARD_LIST, "BATTLE"),  # the time line hidden
+    ],
+)
+def test_tournament_board_needs_its_own_text_readable_top_to_bottom(body, rank_list, foot):
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list, foot))
     assert scr.name == "unknown" and not scr.facts.get("tournament_offer")

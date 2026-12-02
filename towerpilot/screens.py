@@ -31,6 +31,7 @@ _TOURNEY_STATS_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
 _TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
 REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
 REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize panel (whose "Gems 230" is a prize)
+REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\$\s*\d", re.IGNORECASE
@@ -899,9 +900,10 @@ def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndar
 
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
-    """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", its
-    rank list readable (RANK and WAVE column titles) and nothing over it. A ticket or purchase dialog over it means
-    hold with no tap: the screen is unknown with the `tournament_offer` fact set."""
+    """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
+    its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
+    with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
+    `tournament_offer` fact set. Prices are checked everywhere but the prize panel, whose "Gems 230" is a prize."""
     if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
@@ -910,16 +912,18 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         _crop(frame, bar_rect),
         _crop(frame, sr(REF_TOURNEY_BOARD_BODY, frame.shape)),
         _crop(frame, sr(REF_TOURNEY_BOARD_LIST, frame.shape)),
+        _crop(frame, sr(REF_TOURNEY_BOARD_FOOT, frame.shape)),
     ])
-    if len(texts) < 3 or not is_return_bar_label(texts[0]):
+    if len(texts) < 4 or not is_return_bar_label(texts[0]):
         return None
-    body, rank_list = (texts[1] or "").strip(), (texts[2] or "").strip()
+    body, rank_list, foot = ((t or "").strip() for t in texts[1:4])
     if (
         _has_promo_text(body) or has_modal_offer_text([body]) or _TOURNEY_BOARD_OBSTRUCTED_RE.search(body)
-        or is_forbidden_label(rank_list)
+        or is_forbidden_label(rank_list) or is_forbidden_label(foot)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
-    if not (re.search(r"\bRANK\b", rank_list, re.IGNORECASE) and re.search(r"\bWAVE\b", rank_list, re.IGNORECASE)):
+    anchors = ((rank_list, r"\bRANK\b"), (rank_list, r"\bWAVE\b"), (body, r"\bCURRENT\s+PRIZE\b"), (body, r"\bNEXT\s+PRIZE\b"), (foot, r"\bTIME\s+LEFT\b"))
+    if not all(re.search(pat, txt, re.IGNORECASE) for txt, pat in anchors):
         return None
     raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
     return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))
