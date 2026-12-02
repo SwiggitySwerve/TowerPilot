@@ -3,9 +3,10 @@
 Saved under ``logs/captures/<kind>/`` (git-ignored); the hourly maintenance deletes PNGs there older than 48 hours, so
 nothing here deletes an existing file. Each folder from ``logs`` down is checked before anything is created inside it,
 and one that is a link or junction refuses the save. The file is created exclusively (never an existing name) and,
-before a byte is written, its real path is read from the open handle and must lie inside the kind folder's anchor
-(taken like the maintenance pruner's): a folder swapped for a junction between the checks and the open cannot redirect
-the write, and the file it made out there is deleted through the same handle. Never raises.
+before a byte is written, its real path is read from the open handle and must lie inside the literal capture path
+built from the repository root (resolved once, at import): any folder on the way swapped for a junction after the
+checks moves the real path outside it, and the file made out there is deleted through the same handle. Windows only,
+where the tray runs; elsewhere nothing is saved. Never raises.
 """
 from __future__ import annotations
 
@@ -31,14 +32,6 @@ def _real_folder(folder: Path) -> bool:
 
 def _write_new_inside(path: Path, data: bytes, anchor: Path) -> bool:
     """Create ``path`` (never an existing one) and write ``data``, only if the created file lies inside ``anchor``."""
-    if os.name != "nt":
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
-        with os.fdopen(fd, "wb") as fh:
-            if not Path(os.path.realpath(path)).is_relative_to(anchor):
-                os.unlink(path)
-                return False
-            fh.write(data)
-        return True
     import msvcrt
 
     k32 = maintenance._kernel32()
@@ -62,16 +55,17 @@ def _write_new_inside(path: Path, data: bytes, anchor: Path) -> bool:
 
 def save_reference_frame(frame: np.ndarray, kind: str) -> Path | None:
     """Write ``frame`` as ``logs/captures/<kind>/<timestamp>_<kind>.png``; the path, or None when it was not saved."""
+    if os.name != "nt":
+        return None
     folder = CAPTURE_ROOT / kind
     try:
         for level in (CAPTURE_ROOT.parent, CAPTURE_ROOT, folder):  # logs, captures, kind: outermost first
             if not _real_folder(level):
                 return None
-        anchor = maintenance._anchor(folder)
         ok, png = cv2.imencode(".png", frame)
         if not ok:
             return None
         path = folder / f"{datetime.now():%Y%m%d_%H%M%S}_{kind}.png"
-        return path if _write_new_inside(path, png.tobytes(), anchor) else None
+        return path if _write_new_inside(path, png.tobytes(), folder) else None
     except (OSError, cv2.error):
         return None

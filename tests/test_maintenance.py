@@ -249,6 +249,7 @@ def test_a_drive_root_anchors_to_itself():
     assert maintenance._anchor(root) == root.resolve()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="reference frames are saved on Windows only")
 def test_reference_frames_write_a_png_under_a_unicode_path(tmp_path: Path, monkeypatch):
     import numpy as np
 
@@ -298,3 +299,22 @@ def test_a_folder_swapped_after_the_checks_cannot_redirect_the_write(tmp_path: P
     monkeypatch.setattr(maintenance, "_handle_path_hook", lambda real: tmp_path / "outside" / real.name)
     assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None
     assert list((tmp_path / "logs" / "captures" / "unidentified").iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_a_parent_swapped_for_a_junction_after_the_checks_cannot_redirect_the_write(tmp_path: Path, monkeypatch):
+    """`logs` turned into a junction after the folder checks (simulated by letting the checks pass on a junction
+    already in place): the created file's real path is outside the literal capture path, so it is deleted unwritten."""
+    import _winapi
+
+    import numpy as np
+
+    from towerpilot import reference_frames
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _winapi.CreateJunction(str(outside), str(tmp_path / "logs"))
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
+    monkeypatch.setattr(reference_frames, "_real_folder", lambda folder: folder.mkdir(exist_ok=True) or True)
+    assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None
+    assert list(outside.rglob("*.png")) == []
