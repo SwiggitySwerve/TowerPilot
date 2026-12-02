@@ -27,11 +27,19 @@ def prune_old_captures(
     Never leaves the capture folder: a symlink or junction (the folder itself or anything inside it) is not followed."""
     cutoff = (time.time() if now is None else now) - max_age_sec
     root = Path(captures_dir)
-    deleted = sum(_delete_if_old(path, cutoff, root) for path in _own_pngs(root))
+    deleted = 0
+    try:
+        # Fixed before the walk: if the folder itself became a link later, its files would no longer resolve inside
+        anchor = None if _is_link(root) else root.resolve()
+    except OSError:
+        anchor = None
+    if anchor is not None:
+        deleted += sum(_delete_if_old(path, cutoff, anchor) for path in _own_pngs(root))
     try:
         temp = Path(tempfile.gettempdir()) if temp_dir is None else temp_dir
         if temp.is_dir():
-            deleted += sum(_delete_if_old(path, cutoff, temp) for path in temp.glob("tp_ocr_*.png"))
+            temp_anchor = temp.resolve()
+            deleted += sum(_delete_if_old(path, cutoff, temp_anchor) for path in temp.glob("tp_ocr_*.png"))
     except OSError:
         pass  # no usable temp folder: the captures are done either way
     return deleted
@@ -69,13 +77,13 @@ def _own_pngs(root: Path) -> list[Path]:
     return found
 
 
-def _delete_if_old(path: Path, cutoff: float, root: Path) -> int:
-    """Delete ``path`` if it is old, and only while it still resolves inside ``root`` (a folder on its way may have
-    been swapped for a link since the walk)."""
+def _delete_if_old(path: Path, cutoff: float, anchor: Path) -> int:
+    """Delete ``path`` if it is old, and only while it still resolves inside ``anchor``, the folder's real path taken
+    before the walk (a folder on its way, or the folder itself, may have been swapped for a link since)."""
     try:
         if (
             not _is_link(path) and path.is_file() and path.stat().st_mtime < cutoff
-            and path.resolve().is_relative_to(root.resolve())
+            and path.resolve().is_relative_to(anchor)
         ):
             path.unlink()
             return 1

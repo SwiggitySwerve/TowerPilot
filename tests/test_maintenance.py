@@ -128,3 +128,25 @@ def test_an_unreadable_entry_does_not_stop_the_pass(tmp_path: Path, monkeypatch)
     monkeypatch.setattr(maintenance, "_is_link", flaky_is_link)
     assert maintenance.prune_old_captures(tmp_path / "captures", temp_dir=tmp_path / "none", now=now) == 1
     assert not old.exists() and bad.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS junctions")
+def test_the_capture_folder_itself_swapped_for_a_junction_after_the_walk(tmp_path: Path, monkeypatch):
+    import _winapi
+    import shutil
+
+    now = time.time()
+    victim = _png(tmp_path / "outside" / "precious.png", 100, now)
+    captures = tmp_path / "captures"
+    _png(captures / "precious.png", 100, now)
+    real_walk = maintenance._own_pngs
+
+    def walk_then_swap(root: Path) -> list[Path]:
+        found = real_walk(root)
+        shutil.rmtree(captures)  # the capture folder itself becomes a junction to the outside before the delete
+        _winapi.CreateJunction(str(tmp_path / "outside"), str(captures))
+        return found
+
+    monkeypatch.setattr(maintenance, "_own_pngs", walk_then_swap)
+    assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
+    assert victim.exists()
