@@ -9,6 +9,7 @@ label allowlists, and 3-strike abort on unexpected screens.
 from __future__ import annotations
 
 import random
+import sys
 import re
 import threading
 import time
@@ -511,7 +512,19 @@ class InventoryScanner:
         return self._tap_validated_target(fresh, input_display, screen, edge.target_name, reason=f"scan:nav_{dst}", now=now)
 
     def step(self, frame: np.ndarray, now: float) -> bool:
-        """Advance the inventory scan by at most one verified ADB action."""
+        """Advance the inventory scan by at most one verified ADB action. A step that raises counts as a failure, so a
+        step that keeps raising aborts instead of owning every tick."""
+        try:
+            return self._step_phase(frame, now)
+        except Exception:
+            if not self.running:
+                raise  # a queued scan that has not started: the collector logs it, as before
+            exc = sys.exc_info()[1]
+            if not self._record_failure(f"step error: {exc}"):
+                self._arm_delay(now)
+            return self.running
+
+    def _step_phase(self, frame: np.ndarray, now: float) -> bool:
         if self._stop_event.is_set():
             if self.running:
                 self.cancel()

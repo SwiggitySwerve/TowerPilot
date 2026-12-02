@@ -1,0 +1,190 @@
+"""Every screen owner (Battle Menu routine, Setup Test, inventory scan) ends on its own when it stops making progress:
+a side menu that never opens, or a step that raises on every tick, aborts instead of owning the screen forever."""
+from __future__ import annotations
+
+import random
+import threading
+from pathlib import Path
+
+import numpy as np
+
+from towerpilot import battle_menu, detectors, loadouts
+from towerpilot.scanner import InventoryScanner
+from towerpilot.setup_test import SetupTester
+
+_FRAME = np.zeros((2560, 1080, 3), dtype=np.uint8)
+
+
+def _routine(tmp_path: Path, taps: list[str], notices: list[str]) -> battle_menu.BattleMenuRoutine:
+    def tap(pt, frame, *, reason="", input_display=None, **_kw):
+        taps.append(reason)
+        return {"x": pt[0], "y": pt[1]}
+
+    return battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (_FRAME, None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=tap,
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "battle_history.json"),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        notify=notices.append,
+        step_delay_sec=0.0,
+        lines_fn=lambda imgs: [[]],
+    )
+
+
+def _drive(owner_step, is_active, ticks: int = 60) -> int:
+    now = 100.0
+    for n in range(ticks):
+        if not is_active():
+            return n
+        owner_step(now)
+        now += 2.0
+    return ticks
+
+
+def test_routine_aborts_when_the_side_menu_never_opens(tmp_path, monkeypatch):
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed")
+    taps: list[str] = []
+    notices: list[str] = []
+    routine = _routine(tmp_path, taps, notices)
+    routine.start("history", battle_live=True)
+
+    _drive(lambda now: routine.step(_FRAME, now), lambda: routine.active)
+
+    assert routine.active is False
+    assert routine.phase == "aborted"
+    assert "side menu did not open after 4 toggle taps" in (routine.error or "")
+    assert taps == ["battle_menu:open"] * 4
+    assert len(notices) == 1
+
+
+def test_routine_aborts_when_its_step_keeps_raising(tmp_path, monkeypatch):
+    def boom(_f):
+        raise TimeoutError("OCR timed out")
+
+    monkeypatch.setattr(detectors, "side_menu_state", boom)
+    taps: list[str] = []
+    notices: list[str] = []
+    routine = _routine(tmp_path, taps, notices)
+    routine.start("history", battle_live=True)
+
+    steps = _drive(lambda now: routine.step(_FRAME, now), lambda: routine.active)
+
+    assert routine.active is False
+    assert steps == 4
+    assert "step kept failing: OCR timed out" in (routine.error or "")
+    assert taps == []
+    assert len(notices) == 1
+
+
+def test_routine_step_error_counts_reset_by_progress(tmp_path, monkeypatch):
+    """A step that raises once and then succeeds keeps the routine going."""
+    calls = {"n": 0}
+
+    def flaky(_f):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TimeoutError("OCR timed out")
+        return "open"
+
+    monkeypatch.setattr(detectors, "side_menu_state", flaky)
+    routine = _routine(tmp_path, [], [])
+    routine.start("history", battle_live=True)
+    assert routine.step(_FRAME, 100.0) is True
+    assert routine.active is True
+    routine.step(_FRAME, 102.0)
+    assert routine.phase == "open_target"
+
+
+def _setup_tester(taps: list[str], notices: list[str]) -> SetupTester:
+    def tap(pt, frame, *, reason="", input_display=None, **_kw):
+        taps.append(reason)
+        return {"x": pt[0], "y": pt[1]}
+
+    return SetupTester(
+        grab_verified_frame=lambda: (_FRAME, None),
+        check_foreground=lambda d: (True, "ok"),
+        tap=tap,
+        log=lambda *a, **kw: None,
+        notify=notices.append,
+        step_cooldown_sec=0.0,
+    )
+
+
+def _battle_hud(monkeypatch) -> None:
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: True)
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda f: {"readable": True, "tier": 5, "tournament": False})
+    monkeypatch.setattr(detectors, "read_wave_strict", lambda f: 10)
+
+
+def test_setup_test_aborts_when_the_side_menu_never_opens(monkeypatch):
+    _battle_hud(monkeypatch)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed")
+    taps: list[str] = []
+    notices: list[str] = []
+    tester = _setup_tester(taps, notices)
+    tester.start_surrender(battle_live=True, current_wave=10, max_wave=50)
+
+    _drive(lambda now: tester.step(_FRAME, now, known_wave=10), lambda: tester.active)
+
+    assert tester.active is False
+    assert "side menu did not open after 4 toggle taps" in (tester.error or "")
+    assert taps == ["setup_test:open_side_menu"] * 4
+    assert len(notices) == 1
+
+
+def test_setup_test_aborts_when_its_step_keeps_raising(monkeypatch):
+    _battle_hud(monkeypatch)
+
+    def boom(_f):
+        raise TimeoutError("OCR timed out")
+
+    monkeypatch.setattr(detectors, "side_menu_state", boom)
+    taps: list[str] = []
+    notices: list[str] = []
+    tester = _setup_tester(taps, notices)
+    tester.start_surrender(battle_live=True, current_wave=10, max_wave=50)
+
+    steps = _drive(lambda now: tester.step(_FRAME, now, known_wave=10), lambda: tester.active)
+
+    assert tester.active is False
+    assert steps == 4
+    assert "step kept failing: OCR timed out" in (tester.error or "")
+    assert taps == []
+
+
+def test_scan_aborts_when_its_step_keeps_raising(tmp_path, monkeypatch):
+    """Reads the scan guards itself (identify, parse) already count as failures; anything else that raises must too."""
+
+    def boom(_f):
+        raise TimeoutError("OCR timed out")
+
+    monkeypatch.setattr(detectors, "menu_toggle_visible", boom)
+
+    taps: list[str] = []
+    notices: list[tuple] = []
+    scanner = InventoryScanner(
+        grab_verified_frame=lambda: (_FRAME, None),
+        check_foreground=lambda disp: (True, "ok"),
+        tap=lambda pt, frame, *, reason="", input_display=None: taps.append(reason) or {"dispatched": True},
+        swipe=lambda *a, **kw: None,
+        log=lambda *a, **kw: None,
+        notify=lambda msg, title="Tower Pilot": notices.append((msg, title)),
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        rng=random.Random(3),
+        step_delay_sec=(0.0, 0.0),
+        identify_fn=lambda f: None,
+    )
+    scanner.request_scan(scope="cards", battle_live=False)
+    assert scanner.running is True
+
+    steps = _drive(lambda now: scanner.step(_FRAME, now), lambda: scanner.running)
+
+    assert scanner.running is False
+    assert steps == 3
+    assert "step error: OCR timed out" in (scanner.error or "")
+    assert taps == []
+    assert len(notices) == 1
