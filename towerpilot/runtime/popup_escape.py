@@ -10,7 +10,8 @@ one still showing after the last try is reported once.
 The same episode also returns from an Event / Guild / Daily Missions / Store screen a Side Menu routine opened from the
 battle left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
 screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To Game" bar is tapped, never anything
-else on that screen.
+else on that screen. An Event / Guild / Daily Missions screen a routine opened from Home gets the same episode; its
+post-condition is Home identified on a fresh frame (nav's last read predates the overlay), not the battle HUD.
 
 Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
 minute while harvesting is on is logged and notified once: harvesting holds there with no tap.
@@ -22,6 +23,7 @@ from typing import NamedTuple
 import numpy as np
 
 from towerpilot import detectors, frame_compare, gates, ocr, screens
+from towerpilot.enums import RoutineEntry
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
@@ -51,12 +53,17 @@ _same_tiles = frame_compare.same_tiles
 
 
 class PopupEscapeMixin:
-    """Collector step that closes a known info popup or a left-open overlay over the battle; see the module docstring."""
+    """Collector step that closes a known info popup or a left-open overlay over the battle or Home; see the module
+    docstring."""
+
+    def _left_from_home(self) -> bool:
+        """A routine opened the overlay it left open from Home: the way back ends on Home, not the battle HUD."""
+        return self._battle_menu.left_overlay is not None and self._battle_menu.entry == RoutineEntry.HOME
 
     def _track_popup_watch(self, in_battle_hud: bool, now: float) -> None:
         """An obscured spell that starts right after the battle HUD was on screen may be a stray popup."""
         if in_battle_hud:
-            if self._popup_watch_from is not None and self._popup_taps:
+            if self._popup_watch_from is not None and self._popup_taps and not self._left_from_home():
                 self.log(
                     f"Stray popup over the battle closed ({self._popup_taps} tap(s)); battle HUD back",
                     event="info_popup_closed",
@@ -76,12 +83,16 @@ class PopupEscapeMixin:
         """Close a known info popup over the battle with one verified menu tap; True when it tapped."""
         _ = frame  # the decision is made on fresh ADB frames, never on the preview
         left = self._battle_menu.left_overlay
+        from_home = self._left_from_home()
+        where = "Home" if from_home else "the battle"
         if left is not None and self._popup_watch_from is None:
-            # A battle routine just aborted over its overlay: the bounded episode starts from that handoff
+            # A routine just aborted over its overlay: the bounded episode starts from that handoff
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = now, 0, False, False
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
         start = self._popup_watch_from
-        if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
+        # Nav's last read predates an overlay opened from Home (it read Home before the routine): that episode reads
+        # the screen itself on its fresh frame below
+        if start is not None and not from_home and self._nav.current_screen in _KNOWN_SCREENS:
             # The run ended or the game is on a menu: not a popup over the battle; the episode is over
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             self._battle_menu.left_overlay = None
@@ -98,13 +109,30 @@ class PopupEscapeMixin:
         fresh = got.frame
         if detectors.side_menu_state(fresh) in ("closed", "open"):
             return False  # the HUD is back; the next tick ends the episode
+        if from_home:
+            try:
+                seen = screens.identify(fresh).name
+            except ocr.ERRORS:
+                return False
+            if seen in _KNOWN_SCREENS:
+                # Home identified is the post-condition; any other known screen is not this overlay either
+                if seen == "home" and self._popup_taps:
+                    self.log(
+                        f"Overlay left over Home closed ({self._popup_taps} tap(s)); Home back",
+                        event="info_popup_closed",
+                        attempts=self._popup_taps,
+                        where="home",
+                    )
+                self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+                self._battle_menu.left_overlay = None
+                return False
         try:
             lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
         except ocr.ERRORS:
             return False
-        popup = self._read_info_popup(fresh, lines)
+        popup = None if from_home else self._read_info_popup(fresh, lines)  # info popups belong to the battle
         if popup is None and left is not None:
-            # Only the very overlay a battle routine opened and aborted over
+            # Only the very overlay the routine opened and aborted over
             found = self._read_battle_overlay(fresh, lines)
             popup = found if found is not None and found.name == f"overlay_{left}" else None
         self._popup_seen = popup is not None
@@ -143,8 +171,8 @@ class PopupEscapeMixin:
             again = final
         if self._popup_taps >= _POPUP_MAX_TAPS:
             self._popup_notified = True
-            self.log(f"Stray '{title}' popup still over the battle after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
-            self._notify(f"A '{title}' popup over the battle did not close after {self._popup_taps} taps; harvesting waits")
+            self.log(f"Stray '{title}' popup still over {where} after {self._popup_taps} taps", event="info_popup_stuck", popup=popup.name)
+            self._notify(f"A '{title}' popup over {where} did not close after {self._popup_taps} taps; harvesting waits")
             return False
         # The 16px inset holds wherever the press lands: the margin covers jitter and drift; too small a target: no tap
         pt = detectors.sample_strict_interior_point(target.rect, margin_px=_MENU_TAP_INSET_PX + _TAP_REACH_PX, rng=self._rng)
@@ -159,7 +187,7 @@ class PopupEscapeMixin:
             return False  # the patch the tap lands in changed since the read
         self._popup_taps += 1  # every attempt counts, even one whose ADB send fails after it may have landed
         self.log(
-            f"Stray '{title}' popup over the battle: tapping {popup.action} (try {self._popup_taps}/{_POPUP_MAX_TAPS})",
+            f"Stray '{title}' popup over {where}: tapping {popup.action} (try {self._popup_taps}/{_POPUP_MAX_TAPS})",
             event="info_popup_tap",
             popup=popup.name,
             title=title,

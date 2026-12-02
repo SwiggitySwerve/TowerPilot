@@ -161,9 +161,10 @@ class BattleMenuRoutine:
         self._reward_taps: int = 0
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
-        # The overlay ('event' / 'guild' / 'daily' / 'store') a routine opened from the battle may have left open when it aborted
-        # past opening it. The collector's popup escape may return from that one screen only while this names it
-        # (cleared on the next start, the battle HUD back, a known screen, the episode's end, or a stop).
+        # The overlay ('event' / 'guild' / 'daily' / 'store') a routine opened from the battle, or from Home (not the
+        # Store), may have left open when it aborted past opening it; `entry` says which. The collector's popup escape
+        # may return from that one screen only while this names it (cleared on the next start, the battle HUD back, a
+        # known screen, the episode's end, or a stop).
         self.left_overlay: str | None = None
         self.cursor: Any = None
         self.last_results: dict[str, dict[str, Any]] = {}
@@ -331,13 +332,12 @@ class BattleMenuRoutine:
 
     def _abort(self, reason: str) -> bool:
         task = self.task
-        # Only phases entered after the overlay was verified open (OPEN_TARGET can abort before its tap is sent)
+        # Only phases entered after the overlay was verified open (OPEN_TARGET can abort before its tap is sent). From
+        # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape.
         opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
-        self.left_overlay = (
-            _HOME_RAIL_ENTRY[task][0]
-            if task in _HOME_RAIL_ENTRY and self.entry == RoutineEntry.BATTLE and opened and not self._stop_event.is_set()
-            else None
-        )
+        rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else None
+        has_bar = self.entry == RoutineEntry.BATTLE or rail != "store"
+        self.left_overlay = rail if rail is not None and has_bar and opened and not self._stop_event.is_set() else None
         self.active = False
         self.phase = RoutinePhase.ABORTED
         self.detail = reason

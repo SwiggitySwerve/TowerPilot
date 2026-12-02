@@ -750,10 +750,13 @@ def test_no_tap_on_a_different_overlay_than_the_routine_opened(ovl):
         ("battle", "return_to_game", "event"),
         ("battle", "open_target", None),  # may abort before its opening tap is sent
         ("battle", "open_menu", None),
-        ("home", "work", None),
+        ("home", "work", "event"),
+        ("home", "return_to_game", "event"),
+        ("home", "verify_home_target", None),  # its header not verified yet
+        ("home", "open_home_target", None),
     ],
 )
-def test_only_a_battle_routine_aborting_past_its_open_leaves_that_overlay(col, entry, phase, left):
+def test_only_a_routine_aborting_past_its_verified_open_leaves_that_overlay(col, entry, phase, left):
     from towerpilot.enums import RoutinePhase
 
     eng = col._battle_menu
@@ -827,6 +830,122 @@ def test_the_event_screens_own_boost_panel_does_not_block_the_return(ovl):
     _obscure(ovl)
     assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
     assert [t["reason"] for t in ovl._tapper.calls] == ["popup_escape:overlay_event"]
+
+
+# ---- the same screens opened from Home and left open by an abort -------------------------------------------------
+
+
+@pytest.fixture
+def home_ovl(ovl, monkeypatch):
+    """A routine started from Home aborted in WORK over the Event screen it opened; `_screen` is what identify reads."""
+    from towerpilot.enums import RoutinePhase
+
+    eng = ovl._battle_menu
+    eng.start("event_missions", battle_live=False, entry="home")
+    eng.phase = RoutinePhase.WORK
+    eng._abort("return bar not verified (saw '')")
+    assert eng.left_overlay == "event"
+    ovl._screen = {"name": "unknown"}
+    monkeypatch.setattr(screens, "identify", lambda frame, **kw: screens.Screen(ovl._screen["name"], {}, {}))
+    ovl._popup_watch_from, ovl._popup_last_hud = None, False  # off the battle all along: only the abort arms it
+    ovl._nav.current_screen = "home"  # nav's last read, from before the routine opened the overlay
+    ovl._frames_obj.set_frame(blank_frame())
+    ovl._tick_info_popup(blank_frame(), 100.0)  # the abort handoff arms the episode
+    assert ovl._popup_watch_from == 100.0
+    return ovl
+
+
+def test_an_overlay_left_over_home_returns_via_the_bar_with_post_condition_home(home_ovl):
+    t = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    assert home_ovl._tick_info_popup(blank_frame(), t) is True
+    (tap,) = home_ovl._tapper.calls
+    x, y, w, h = BAR
+    assert tap["reason"] == "popup_escape:overlay_event"
+    assert x + 16 <= tap["x"] <= x + w - 16 and y + 16 <= tap["y"] <= y + h - 16
+    assert "info_popup_closed" not in [kw.get("event") for _m, kw in home_ovl._events]  # not until Home is seen
+    home_ovl._screen["name"] = "home"  # the bar took the game back to Home
+    assert home_ovl._tick_info_popup(blank_frame(), t + popup_escape._POPUP_CHECK_SEC) is False
+    closed = [kw for _m, kw in home_ovl._events if kw.get("event") == "info_popup_closed"]
+    assert len(closed) == 1 and closed[0]["where"] == "home"
+    assert home_ovl._popup_watch_from is None and home_ovl._battle_menu.left_overlay is None
+    assert len(home_ovl._tapper.calls) == 1
+
+
+def test_an_overlay_still_over_home_after_a_tap_gets_another_bounded_try(home_ovl):
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    for _ in range(10):
+        home_ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert len(home_ovl._tapper.calls) == popup_escape._POPUP_MAX_TAPS
+    assert len(home_ovl._notes) == 1 and "Home" in home_ovl._notes[0]
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        lambda c: c._reads.update(lines=[(1200, 300, LIVE_EVENT_HEADER), (1250, 300, "SPECIAL OFFER"), (2450, 540, LIVE_BAR)]),
+        lambda c: c._texts.update(header="EVENT BOOST $14.99"),  # the paid promo over it
+        lambda c: c._texts.update(header="SOMETHING ELSE"),  # a screen nothing recognises
+        lambda c: c._texts.update(header="GUILD"),  # not the screen the routine opened
+        lambda c: c._texts.update(bar="Tap To Return"),  # partial bar label
+        lambda c: c._reads.update(lines=COIN_LINES) or c._texts.update(header="SOMETHING ELSE"),  # a battle popup
+        lambda c: c._screen.update(name="game_stats"),  # a known screen: the episode is over
+        lambda c: c._frames_obj.set_frame(battle_frame()),  # a battle HUD is not this episode's to act on
+        lambda c: setattr(c, "running", False),
+        lambda c: setattr(c, "_check_foreground", lambda disp: (False, "com.android.systemui")),
+    ],
+)
+def test_no_tap_over_home_unless_the_left_overlay_is_verified(home_ovl, setup):
+    setup(home_ovl)
+    for i in range(5):
+        home_ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert home_ovl._tapper.calls == []
+
+
+def test_a_dialog_opening_before_the_final_frame_over_home_gets_no_tap(home_ovl, monkeypatch):
+    calls = {"n": 0}
+
+    def reread_then_dialog(crops, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:  # while the dispatch-frame bar was re-read, a dialog opened mid-screen
+            dialog = blank_frame()
+            dialog[900:1600, 100:980] = 200
+            home_ovl._frames_obj.set_frame(dialog)
+        return [LIVE_EVENT_HEADER, LIVE_BAR]
+
+    monkeypatch.setattr(ocr, "read_texts", reread_then_dialog)
+    home_ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert home_ovl._tapper.calls == []
+
+
+def test_the_battle_hud_ending_a_home_episode_is_not_logged_as_its_return(home_ovl):
+    home_ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert len(home_ovl._tapper.calls) == 1
+    home_ovl._track_popup_watch(True, 120.0)
+    assert "info_popup_closed" not in [kw.get("event") for _m, kw in home_ovl._events]
+    assert home_ovl._popup_watch_from is None and home_ovl._battle_menu.left_overlay is None
+
+
+def test_the_home_store_left_open_is_never_escaped(col):
+    """From Home the Store is a bottom-bar tab with no return bar: no left overlay, no tap."""
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start("store_gift", battle_live=False, entry="home")
+    eng.phase = RoutinePhase.WORK
+    eng._abort("gift tile not verified")
+    assert eng.left_overlay is None
+
+
+def test_a_home_routine_aborting_on_a_stop_leaves_no_overlay(col):
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start("guild_rewards", battle_live=False, entry="home")
+    eng.phase = RoutinePhase.WORK
+    col._stop_event.set()
+    eng._abort("stopped")
+    assert eng.left_overlay is None
 
 
 # ---- a restart re-arms the watch --------------------------------------------------------------------------------
