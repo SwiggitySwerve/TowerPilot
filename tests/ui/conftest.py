@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 import pytest
 from flask import Flask
+from playwright.sync_api import Error as PlaywrightError
 from werkzeug.serving import WSGIRequestHandler, make_server
 
 from app import create_app
@@ -50,6 +51,18 @@ def pytest_collection_modifyitems(items):
             item.add_marker(pytest.mark.ui)
 
 
+def pause_clock(page, ahead_ms: int = 100) -> None:
+    """Pause the page's fake clock ``ahead_ms`` from now. The clock keeps running between reading it and pausing it,
+    and on a loaded machine more than ``ahead_ms`` can pass; pause_at refuses a time already gone, so read and retry."""
+    for attempt in range(5):
+        try:
+            page.clock.pause_at((page.evaluate("Date.now()") + ahead_ms) / 1000)
+            return
+        except PlaywrightError as exc:
+            if "Cannot fast-forward to the past" not in str(exc) or attempt == 4:
+                raise
+
+
 class DummyFrames:
     def __init__(self) -> None:
         self.active_backend = "mumu"
@@ -71,6 +84,15 @@ class DummyFrames:
 
     def grab_adb(self):
         return self._frame.copy()
+
+
+@pytest.fixture(scope="session")
+def browser_type_launch_args(browser_type_launch_args):
+    """Deterministic rasterizing for the pixel comparisons: under full CPU load (parallel workers) Chromium picks LCD
+    subpixel text or partial raster per layer by timing, so a handful of glyph edges could differ between the current
+    and the legacy page. Both pages use these same flags, so they still compare like for like."""
+    args = [*browser_type_launch_args.get("args", []), "--disable-lcd-text", "--disable-partial-raster", "--force-color-profile=srgb"]
+    return {**browser_type_launch_args, "args": args}
 
 
 @pytest.fixture(scope="session")

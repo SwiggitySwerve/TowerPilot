@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from . import scenarios
+from .conftest import pause_clock
 
 pytestmark = pytest.mark.ui
 
@@ -66,7 +67,7 @@ class Harness:
     def start(self) -> None:
         page = self.page
         page.wait_for_function("window.__ready === true")
-        page.clock.pause_at((page.evaluate("Date.now()") + 100) / 1000)
+        pause_clock(page)
 
     def serve(self, **changes) -> dict:
         """Serve a deep copy of the base status with the dotted-path changes applied; returns it."""

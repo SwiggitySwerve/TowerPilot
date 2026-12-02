@@ -19,6 +19,7 @@ import pytest
 from . import scenarios
 from .domsnap import snapshot
 from .panels import PANELS
+from .visual import wait_for_ledger
 
 pytestmark = pytest.mark.ui
 
@@ -37,7 +38,7 @@ def _wait_for_data(page, scenario: str) -> None:
     if scenario == "offline":
         page.wait_for_function("!document.getElementById('connPill').hidden")
     page.wait_for_selector("#profilesList .profile-row")
-    page.wait_for_selector("#runLedgerList > *")
+    wait_for_ledger(page, scenario)
     page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
 
 

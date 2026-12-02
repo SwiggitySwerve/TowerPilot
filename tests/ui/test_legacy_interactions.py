@@ -21,6 +21,7 @@ _STATIC = Path(__file__).resolve().parents[2] / "towerpilot" / "static"
 @pytest.mark.parametrize("entry", INTERACTIONS, ids=entry_id)
 def test_dashboard_sends_exactly_the_pinned_requests(dashboard, entry):
     run_interaction(dashboard, entry)
+    assert dashboard.console_errors == []
     assert dashboard.page_errors == []
 
 

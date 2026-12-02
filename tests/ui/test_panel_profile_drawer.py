@@ -1,4 +1,7 @@
-"""The Preact profile editor drawer against the legacy goldens, the legacy pixels and the pinned requests."""
+"""The Preact profile editor drawer against the legacy goldens and the legacy pixels.
+
+Requests: test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 import json
@@ -9,7 +12,6 @@ import pytest
 
 from . import scenarios
 from .domsnap import snapshot
-from .interactions import run_interactions
 from .panels import PANELS
 from .visual import pixel_pair
 
@@ -88,12 +90,6 @@ def test_new_profile_is_pixel_identical_to_the_legacy_page(dashboard):
         pair.each(lambda page: page.click("#newProfileBtn"))
         pair.each(lambda page: page.wait_for_selector(f"{DRAWER}:not([hidden])"))
         pair.assert_same(DRAWER, "new profile_drawer")
-
-
-def test_every_pinned_drawer_request_is_sent_identically(dashboard):
-    assert run_interactions(dashboard, panel="profile_drawer") > 0
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 def test_escape_closes_the_drawer_and_sends_nothing(dashboard):

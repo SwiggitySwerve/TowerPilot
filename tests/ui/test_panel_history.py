@@ -1,77 +1,17 @@
-"""The Preact History panel (#tabRuns) matches the legacy one: DOM goldens, pixels, pinned requests, live refresh."""
-from __future__ import annotations
+"""The Preact History panel (#tabRuns): live refresh and paging.
 
-import json
-from pathlib import Path
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
+"""
+from __future__ import annotations
 
 import pytest
 
-from . import scenarios
-from .domsnap import snapshot
-from .interactions import run_interactions
 from .panels import PANELS
-from .visual import pixel_pair
 
 pytestmark = pytest.mark.ui
 
-GOLDEN_DIR = Path(__file__).parent / "golden"
 SELECTOR = PANELS["history"]
-# The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
-EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
-
-
-def _golden(scenario: str) -> dict:
-    return json.loads((GOLDEN_DIR / scenario / "history.json").read_text(encoding="utf-8"))
-
-
-def _ledger_count(tree: dict) -> str:
-    """The text of #ledgerCount in a golden tree (the ledger is loaded once the page shows it)."""
-    if tree.get("id") == "ledgerCount":
-        return tree["children"][0]
-    for child in tree["children"]:
-        if isinstance(child, dict):
-            found = _ledger_count(child)
-            if found:
-                return found
-    return ""
-
-
-def _wait_for_ledger(page, scenario: str) -> None:
-    if scenario == "offline":
-        page.wait_for_function("!document.getElementById('connPill').hidden")
-    page.wait_for_selector("#profilesList .profile-row")
-    page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
-    page.wait_for_function(
-        "text => document.getElementById('ledgerCount').textContent.trim() === text", arg=_ledger_count(_golden(scenario))
-    )
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_history_dom_matches_the_legacy_golden(dashboard, scenario):
-    dashboard.open(scenario, wait=scenario != "offline")
-    _wait_for_ledger(dashboard.page, scenario)
-
-    assert snapshot(dashboard.page, SELECTOR) == _golden(scenario)
-
-    allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
-    assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
-    assert dashboard.page_errors == []
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_history_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
-    with pixel_pair(dashboard, scenario) as pair:
-        pair.each(lambda page: _wait_for_ledger(page, scenario))
-        pair.assert_same(SELECTOR, "history")
-        allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
-        assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
-        assert dashboard.page_errors == []
-
-
-def test_history_sends_exactly_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, "history") >= 1
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 def test_show_more_runs_pages_by_six_and_keeps_its_count_across_refreshes(dashboard):

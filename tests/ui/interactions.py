@@ -721,12 +721,14 @@ def _load(dashboard, entry: dict[str, Any]) -> None:
     }
 
 
-def _wait_until(predicate, timeout: float = 5.0) -> bool:
+def _wait_until(page, predicate, timeout: float = 5.0) -> bool:
+    """Poll predicate while letting Playwright deliver events: the sync API dispatches route and request handlers only
+    inside its own calls, so a plain sleep would wait out the whole timeout for a request that already happened."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
             return True
-        time.sleep(0.02)
+        page.wait_for_timeout(20)
     return predicate()
 
 
@@ -798,7 +800,7 @@ class _Run:
         elif "await_polls" in step:
             target = self.status_polls() + step["await_polls"]
             page.clock.run_for(1100)
-            assert _wait_until(lambda: self.status_polls() >= target), "no status poll was issued"
+            assert _wait_until(page, lambda: self.status_polls() >= target), "no status poll was issued"
             page.wait_for_timeout(250)  # let the poll response reach (and be refused by) the page
         elif "expect_state" in step:
             self.check_state(step["expect_state"])
@@ -824,13 +826,13 @@ class _Run:
                     wanted = check[key]
                     seen = lambda: wanted in page.evaluate("(sel) => window.__hist[sel]", check["sel"])  # noqa: E731
                     if present:
-                        assert _wait_until(seen), f"{check['sel']} never showed {wanted!r}"
+                        assert _wait_until(page, seen), f"{check['sel']} never showed {wanted!r}"
                     else:
                         assert not seen(), f"{check['sel']} showed {wanted!r} while a POST was in flight"
 
     def check_requests(self, expected: list[dict[str, Any]]) -> None:
         want = [(r["method"], r["path"], r["body"]) for r in expected]
-        _wait_until(lambda: len(self.dashboard.posts) >= len(want))
+        _wait_until(self.page, lambda: len(self.dashboard.posts) >= len(want))
         self.page.wait_for_timeout(150)  # a request that must NOT happen needs a moment to show up
         got = [(p["method"], p["path"], p["body"]) for p in self.dashboard.posts]
         assert got == want
@@ -844,7 +846,7 @@ class _Run:
             found = lambda: any(  # noqa: E731
                 p == path and (query is None or q == query) for p, q in parsed()
             )
-            assert _wait_until(found), f"no GET {path} {query or ''} among {parsed()}"
+            assert _wait_until(self.page, found), f"no GET {path} {query or ''} among {parsed()}"
 
 
 def run_interaction(dashboard, entry: dict[str, Any], *, first: bool = True) -> None:

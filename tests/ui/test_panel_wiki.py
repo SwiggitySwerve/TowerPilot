@@ -1,4 +1,7 @@
-"""The Preact wiki drawer reproduces the legacy drawer: DOM, pixels, requests, and it renders wiki text as text only."""
+"""The Preact wiki drawer reproduces the legacy drawer: DOM, pixels, and it renders wiki text as text only.
+
+Requests: test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 import json
@@ -7,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from .domsnap import snapshot
-from .interactions import run_interactions
 from .panels import PANELS
 from .visual import pixel_pair
 
@@ -72,12 +74,6 @@ def test_search_list_pixels_match_the_legacy_drawer(dashboard):
     with pixel_pair(dashboard, "base") as pair:
         pair.each(_open_search_list)
         pair.assert_same(PANELS["wiki"], "wiki search list")
-
-
-def test_wiki_interactions_send_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, panel="wiki") > 0
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 def test_loading_and_error_states_use_the_legacy_text(dashboard):

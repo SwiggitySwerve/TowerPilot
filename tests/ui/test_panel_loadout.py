@@ -1,4 +1,5 @@
-"""The Preact Loadout panel against the legacy page: DOM goldens, legacy-vs-current DOM and pixels, requests, store links.
+"""The Preact Loadout panel against the legacy page: DOM goldens, legacy-vs-current DOM and pixels,
+scan request bodies, store links. Pinned requests: test_legacy_interactions.py.
 
 Goldens (``golden/<scenario>/loadout.json``) pin the default state (Cards sub-tab, filter All). The other states (both
 sub-tabs with each ownership filter, the Workshop / UWs sub-tabs, the preset pills and the equipped-module bar) are
@@ -7,7 +8,6 @@ checked against the legacy page served from the pinned git ref, in a second brow
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -19,7 +19,6 @@ from .visual import pixel_pair
 
 pytestmark = pytest.mark.ui
 
-GOLDEN_DIR = Path(__file__).parent / "golden"
 SELECTOR = PANELS["loadout"]
 # The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
 EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
@@ -77,25 +76,6 @@ def _equalise_scans(pair) -> None:
         side.scenario["account"]["scan"] = dict(side.scenario["status"]["scan"])
 
 
-def _open_loadout(dashboard, scenario: str) -> None:
-    dashboard.open(scenario, wait=scenario != "offline")
-    page = dashboard.page
-    if scenario == "offline":
-        page.wait_for_function("!document.getElementById('connPill').hidden")
-    page.wait_for_selector("#profilesList .profile-row")
-    page.click(_TAB)
-    page.wait_for_selector("#tabLoadout .catalog-cell")
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_loadout_dom_matches_the_golden(dashboard, scenario):
-    _open_loadout(dashboard, scenario)
-    golden = json.loads((GOLDEN_DIR / scenario / "loadout.json").read_text(encoding="utf-8"))
-    _assert_same_tree(snapshot(dashboard.page, SELECTOR), golden, "current vs golden")
-    assert _stray_errors(dashboard, scenario) == []
-    assert dashboard.page_errors == []
-
-
 @pytest.mark.parametrize("scenario", scenarios.names())
 def test_loadout_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
     with pixel_pair(dashboard, scenario) as pair:
@@ -103,6 +83,9 @@ def test_loadout_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
         pair.each(lambda page: page.click(_TAB))
         pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
         pair.assert_same(SELECTOR, "loadout")
+        # the scan controls follow the sub-tab as well as the status, so Modules is checked in every scenario too
+        pair.each(lambda page: page.click("#loadoutSubTabs button[data-subtab='modules']"))
+        _same_tree(pair, "modules")
         assert _stray_errors(dashboard, scenario) == []
         assert dashboard.page_errors == []
 
@@ -120,15 +103,25 @@ def _walk(pair, subtabs: tuple[str, ...]) -> None:
             _same_tree(pair, f"{sub}/{flt}")
 
 
-@pytest.mark.parametrize("scenario", scenarios.names())
+# Base plus every scenario whose Loadout differs from base (its golden): the rest render the same tab
+@pytest.mark.parametrize(
+    "scenario", ("base", "claim_all_running", "routine_active", "scan_queued", "scan_running", "scan_error")
+)
 def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard, scenario):
     with pixel_pair(dashboard, scenario) as pair:
         _equalise_scans(pair)
         pair.each(lambda page: page.click(_TAB))
         pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
         _walk(pair, ("cards", "modules"))
-        assert _stray_errors(dashboard, scenario) == []
+        assert dashboard.console_errors == []
         assert dashboard.page_errors == []
+
+
+def test_loadout_interactions_replay_in_order_on_one_page(dashboard):
+    # One page across entries: a sub-tab left open by one entry must not leak into the next (UWs hides the presets)
+    assert run_interactions(dashboard, panel="loadout") >= 8
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
 
 
 def test_workshop_and_uws_sub_tabs_match_the_legacy_page(dashboard):
@@ -179,12 +172,6 @@ def test_preset_pills_the_equipped_bar_and_the_slots_badge_match_the_legacy_page
         assert dashboard.page_errors == []
 
 
-def test_loadout_interactions_send_the_same_requests_as_the_legacy_table(dashboard):
-    assert run_interactions(dashboard, panel="loadout") >= 8
-    assert dashboard.page_errors == []
-    assert dashboard.console_errors == []
-
-
 def test_scan_request_bodies(dashboard):
     """Cards, Modules and Observe send exactly the bodies the legacy page sent; nothing opts into a paused run."""
     dashboard.open("base")
@@ -211,6 +198,8 @@ def test_scan_request_bodies(dashboard):
         ("scan_error", "Read Cards", False, "Scan error: Scan stopped: Home not reached", False),
     ],
 )
+
+
 def test_primary_button_and_banner_follow_the_scan_state(dashboard, scenario, label, disabled, banner, cancel_visible):
     _open_with_account_scan(dashboard, scenario)
     page = dashboard.page

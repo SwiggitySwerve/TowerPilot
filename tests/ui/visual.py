@@ -19,11 +19,13 @@ from urllib.parse import urlsplit
 import pytest
 from PIL import Image, ImageChops
 
+from . import scenarios
 from .conftest import CLOCK, Dashboard
 from .panels import PANELS
 
 _REPO = Path(__file__).resolve().parents[2]
 _REF_FILE = Path(__file__).with_name("legacy_ref.txt")
+_LEDGER_STEP = 6  # history.js LEDGER_STEP: runs shown before "Show more runs"
 _STATIC = "towerpilot/static"
 
 
@@ -109,8 +111,21 @@ def _wait_ready(page, scenario: str) -> None:
     else:
         page.wait_for_function("document.getElementById('versionTag').textContent.trim() !== ''")
     page.wait_for_selector("#profilesList .profile-row")
-    page.wait_for_selector("#runLedgerList > *")
+    wait_for_ledger(page, scenario)
     page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
+
+
+def wait_for_ledger(page, scenario: str) -> None:
+    """The run ledger shows its final runs: "<shown> of <total>" from /api/runs, or, offline (no status, so no runs
+    fetch), from the metrics' iterations that stand in for it. A rendered list is not enough: the "No completed runs"
+    placeholder is a list child, and the metrics stand-in shows before /api/runs answers."""
+    data = scenarios.load(scenario)
+    runs = data["metrics"].get("iterations") if scenario == "offline" else data["runs"].get("runs")
+    if not runs:
+        page.wait_for_selector("#runLedgerList > *")
+        return
+    text = f"{min(_LEDGER_STEP, len(runs))} of {len(runs)}"
+    page.wait_for_function("text => document.getElementById('ledgerCount').textContent.trim() === text", arg=text)
 
 
 @dataclass
