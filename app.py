@@ -259,6 +259,9 @@ def create_app(
         running, cfg_patch = _parse_harvest_patch(payload)
         if running is not None:
             cfg_patch["running"] = running
+        if running is False:
+            # Before anything that waits on the collector lock: a blocked tick sends no further tap once it returns
+            gem_collector.request_stop()
         with cfg_lock:
             if cfg_patch:
                 merged = deep_merge(state["cfg"], cfg_patch)
@@ -319,6 +322,11 @@ def create_app(
     @app.route("/api/status")
     def api_status() -> Response:
         return jsonify(status_payload())
+
+    @app.route("/api/health")
+    def api_health() -> Response:
+        """Lock-free: answers while a collector tick is blocked (/api/status waits for it)."""
+        return jsonify(gem_collector.heartbeat())
 
     @app.route("/api/harvest", methods=["POST"])
     def api_harvest() -> tuple[Response, int] | Response:

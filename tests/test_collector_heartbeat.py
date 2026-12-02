@@ -1,0 +1,154 @@
+"""A collector tick that blocks (ADB socket, OCR subprocess) is visible without the collector lock, Harvest OFF takes
+effect at once, and Harvest ON never starts a second loop beside the blocked one."""
+from __future__ import annotations
+
+import copy
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from app import create_app
+from towerpilot import collector as collector_mod
+from towerpilot.collector import GemCollector
+from towerpilot.config import DEFAULT_CONFIG
+
+
+class BlockingFrames:
+    """Frames whose grab blocks while `gate` is clear, as a wedged ADB socket would."""
+
+    def __init__(self) -> None:
+        self.gate = threading.Event()
+        self.entered = threading.Event()
+        self.active_backend = "adb"
+        self.last_error = None
+        self.last_frame_size = (1080, 2560)
+        self.input_display = None
+        self._frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+        self.last_frame = self._frame
+
+    def latest_or_grab(self, max_age_sec: float = 1.2):
+        self.entered.set()
+        self.gate.wait(timeout=10.0)
+        return self._frame.copy(), "adb"
+
+    read_frame = latest_or_grab
+
+    def grab_adb(self):
+        return self._frame.copy()
+
+    def close(self) -> None:
+        self.gate.set()
+
+
+def _until(pred, timeout: float = 3.0) -> bool:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(0.01)
+    return pred()
+
+
+@pytest.fixture
+def fast_watch(monkeypatch):
+    monkeypatch.setattr(collector_mod, "TICK_HUNG_SEC", 0.2)
+    monkeypatch.setattr(collector_mod, "_STOP_JOIN_SEC", 0.1)
+
+
+def _collector(tmp_path: Path, frames: BlockingFrames) -> GemCollector:
+    return GemCollector(frames, copy.deepcopy(DEFAULT_CONFIG), event_log_path=tmp_path / "events.jsonl")
+
+
+def test_heartbeat_names_a_hung_tick_while_it_holds_the_lock(tmp_path, fast_watch):
+    frames = BlockingFrames()
+    col = _collector(tmp_path, frames)
+    try:
+        assert col.heartbeat()["stuck"] is None  # not running
+        col.start()
+        assert frames.entered.wait(2.0)
+        assert _until(lambda: col.heartbeat()["stuck"] is not None)
+        beat = col.heartbeat()
+        assert beat["stuck"].startswith("collector tick stuck for")
+        assert beat["thread_alive"] is True and beat["tick_busy_sec"] >= 0.2
+        assert col._lock.acquire(blocking=False) is False  # read without the lock the tick holds
+
+        col.request_stop()
+        assert col.heartbeat()["stuck"] is None  # a stop is on its way; nothing more to report
+    finally:
+        frames.gate.set()
+        col.stop()
+
+
+def test_heartbeat_names_a_dead_loop(tmp_path):
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    col.running = True  # Harvesting on, but no thread ever ran
+    assert col.heartbeat()["stuck"] == "collector thread is not running"
+
+
+def test_harvest_off_returns_while_a_tick_is_blocked_and_the_loop_finishes_it(tmp_path, fast_watch):
+    frames = BlockingFrames()
+    col = _collector(tmp_path, frames)
+    try:
+        col.start()
+        assert frames.entered.wait(2.0)
+        old = col._thread
+        began = time.monotonic()
+        assert col.stop() is True
+        assert time.monotonic() - began < 1.0  # did not wait for the blocked tick
+        assert old is not None and old.is_alive()
+        # Still marked running until the loop finishes the stop, so Harvesting ON cannot clear the stop event and
+        # start a second loop beside the blocked one
+        assert col.running is True
+        began = time.monotonic()
+        assert col.start() is False
+        assert time.monotonic() - began < 1.0  # nor did Harvesting ON
+
+        frames.gate.set()
+        assert _until(lambda: not col.running)
+        old.join(timeout=3.0)
+        assert not old.is_alive()
+        assert col._thread is None
+        assert col.start() is True
+    finally:
+        frames.gate.set()
+        col.stop()
+
+
+def test_stop_cleans_up_inline_when_the_loop_exits_in_time(tmp_path):
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    col.start()
+    assert frames.entered.wait(2.0)
+    assert col.stop() is True
+    assert col.running is False and col._thread is None
+    assert col.stop() is False
+
+
+def test_health_answers_and_harvest_off_registers_while_a_tick_is_blocked(tmp_path, fast_watch):
+    frames = BlockingFrames()
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=frames)
+    client = app.test_client()
+    col = app.extensions["towerpilot"]["collector"]
+    try:
+        client.post("/api/harvest", json={"running": True})
+        assert frames.entered.wait(2.0)
+        assert _until(lambda: client.get("/api/health").get_json()["stuck"] is not None)
+
+        off = threading.Thread(target=lambda: client.post("/api/harvest", json={"running": False}), daemon=True)
+        off.start()
+        # The request waits on the blocked tick's lock, but the stop is already in force
+        assert _until(lambda: col._stop_event.is_set(), timeout=1.0)
+        assert off.is_alive()
+        frames.gate.set()
+        off.join(timeout=5.0)
+        assert not off.is_alive()
+        assert client.get("/api/health").get_json()["running"] is False
+    finally:
+        frames.gate.set()
+        app.extensions["towerpilot"]["shutdown"]()
