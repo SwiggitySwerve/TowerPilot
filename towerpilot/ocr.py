@@ -66,11 +66,8 @@ class WarmOCR:
         proc, self._proc, self._lines = self._proc, None, None
         if proc is None:
             return
-        if proc.stdin is not None:
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
+        # Terminate first: a recognize() blocked writing to stdin holds its buffer, and closing stdin would wait on it.
+        # With the worker gone that write fails and lets go.
         try:
             proc.terminate()
             proc.wait(timeout=1.0)
@@ -78,6 +75,11 @@ class WarmOCR:
             try:
                 proc.kill()
             except OSError:
+                pass
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError):
                 pass
 
     def recognize(self, entries: list[dict], deadline: float) -> list[str]:

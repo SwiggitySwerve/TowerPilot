@@ -218,3 +218,49 @@ def test_an_invalid_harvest_off_request_changes_nothing(tmp_path):
         assert col.running is True and col._thread is not None and col._thread.is_alive()
     finally:
         app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_a_late_stop_cleanup_does_not_wait_on_a_later_loops_tick(tmp_path, fast_watch):
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    try:
+        col.start()
+        old = col._thread
+        assert col.stop() is True
+        col.start()
+        frames.block_next_tick()
+        assert frames.entered.wait(2.0)  # the new loop's tick holds the lock
+        began = time.monotonic()
+        assert col._finish_stop(old) is False
+        assert time.monotonic() - began < 0.5
+    finally:
+        frames.gate.set()
+        col.stop()
+
+
+def test_ocr_close_does_not_wait_on_a_write_blocked_in_the_worker_pipe():
+    """Closing stdin waits for a write blocked on the pipe; terminating the worker first lets that write fail."""
+    from towerpilot.ocr import WarmOCR
+
+    terminated = threading.Event()
+
+    class Stdin:
+        def close(self) -> None:
+            if not terminated.wait(timeout=3.0):
+                raise AssertionError("stdin closed before the worker was terminated")
+
+    class Proc:
+        stdin = Stdin()
+
+        def terminate(self) -> None:
+            terminated.set()
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+    warm = WarmOCR()
+    warm._proc = Proc()
+    began = time.monotonic()
+    warm.close()
+    assert time.monotonic() - began < 0.5

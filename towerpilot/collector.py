@@ -428,9 +428,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         loop finishes its own stop as it exits, so a loop that outlives the join (a blocked tick) finishes it when the
         tick returns; until then `running` stays True, so start() cannot clear the stop event and run a second loop
         beside the blocked one."""
-        self._stop_event.set()
-        was_running = bool(self.running)
+        was_running = bool(self.running)  # read before the signal: the loop may finish the stop right after it
         thread = self._thread
+        self._stop_event.set()
         if thread is threading.current_thread():
             return was_running  # this loop finishes the stop as it exits
         if thread is not None:
@@ -446,7 +446,11 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         return was_running
 
     def _finish_stop(self, thread: threading.Thread | None) -> bool:
-        """The stop's cleanup, only for the loop it belongs to: never for a loop a later start() began."""
+        """The stop's cleanup, only for the loop it belongs to: never for a loop a later start() began. Ownership is
+        checked before the lock, so a late caller never waits on a later loop's tick; while `running` and this
+        loop's `_thread` hold, start() refuses, so no later loop can begin in between."""
+        if not self.running or self._thread is not thread:
+            return False
         with self._lock:
             if not self.running or self._thread is not thread:
                 return False
