@@ -11,20 +11,7 @@ from .panels import PANELS
 
 pytestmark = pytest.mark.ui
 
-
 SELECTOR = PANELS["history"]
-
-
-def _ledger_count(tree: dict) -> str:
-    """The text of #ledgerCount in a golden tree (the ledger is loaded once the page shows it)."""
-    if tree.get("id") == "ledgerCount":
-        return tree["children"][0]
-    for child in tree["children"]:
-        if isinstance(child, dict):
-            found = _ledger_count(child)
-            if found:
-                return found
-    return ""
 
 
 def test_show_more_runs_pages_by_six_and_keeps_its_count_across_refreshes(dashboard):

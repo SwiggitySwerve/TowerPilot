@@ -13,6 +13,7 @@ import pytest
 
 from . import scenarios
 from .domsnap import snapshot
+from .interactions import run_interactions
 from .panels import PANELS
 from .visual import pixel_pair
 
@@ -102,14 +103,23 @@ def _walk(pair, subtabs: tuple[str, ...]) -> None:
             _same_tree(pair, f"{sub}/{flt}")
 
 
-def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard):
-    # The filter only narrows the account's catalog, which no scenario changes, so one scenario covers it
-    with pixel_pair(dashboard, "base") as pair:
+# The filter narrows the account's catalog, which only the scan scenarios change (their account scan state)
+@pytest.mark.parametrize("scenario", ("base", "scan_queued", "scan_running", "scan_error"))
+def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard, scenario):
+    with pixel_pair(dashboard, scenario) as pair:
+        _equalise_scans(pair)
         pair.each(lambda page: page.click(_TAB))
         pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
         _walk(pair, ("cards", "modules"))
         assert dashboard.console_errors == []
         assert dashboard.page_errors == []
+
+
+def test_loadout_interactions_replay_in_order_on_one_page(dashboard):
+    # One page across entries: a sub-tab left open by one entry must not leak into the next (UWs hides the presets)
+    assert run_interactions(dashboard, panel="loadout") >= 8
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
 
 
 def test_workshop_and_uws_sub_tabs_match_the_legacy_page(dashboard):

@@ -59,7 +59,7 @@ def pause_clock(page, ahead_ms: int = 100) -> None:
             page.clock.pause_at((page.evaluate("Date.now()") + ahead_ms) / 1000)
             return
         except PlaywrightError as exc:
-            if "to the past" not in str(exc) or attempt == 4:
+            if "Cannot fast-forward to the past" not in str(exc) or attempt == 4:
                 raise
 
 

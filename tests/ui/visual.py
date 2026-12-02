@@ -8,6 +8,7 @@ scenario. Screenshots are taken as bytes, decoded with Pillow and compared in me
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from .panels import PANELS
 
 _REPO = Path(__file__).resolve().parents[2]
 _REF_FILE = Path(__file__).with_name("legacy_ref.txt")
+_GOLDEN_DIR = Path(__file__).with_name("golden")
 _STATIC = "towerpilot/static"
 
 
@@ -109,8 +111,29 @@ def _wait_ready(page, scenario: str) -> None:
     else:
         page.wait_for_function("document.getElementById('versionTag').textContent.trim() !== ''")
     page.wait_for_selector("#profilesList .profile-row")
-    page.wait_for_selector("#runLedgerList > *")
+    wait_for_ledger(page, scenario)
     page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
+
+
+def _ledger_count(tree: dict) -> str:
+    """The text of #ledgerCount in a golden tree."""
+    if tree.get("id") == "ledgerCount":
+        return tree["children"][0]
+    for child in tree["children"]:
+        if isinstance(child, dict):
+            found = _ledger_count(child)
+            if found:
+                return found
+    return ""
+
+
+def wait_for_ledger(page, scenario: str) -> None:
+    """The run ledger shows the scenario's runs: its count reads as in the History golden. A rendered list is not
+    enough, because the "No completed runs" placeholder is a list child before /api/runs answers."""
+    golden = json.loads((_GOLDEN_DIR / scenario / "history.json").read_text(encoding="utf-8"))
+    page.wait_for_function(
+        "text => document.getElementById('ledgerCount').textContent.trim() === text", arg=_ledger_count(golden)
+    )
 
 
 @dataclass

@@ -15,12 +15,16 @@ from .panels import PANELS
 from .visual import LEGACY_DIVERGED, assert_all_panels_same, assert_same_pixels, pixel_pair
 
 pytestmark = pytest.mark.ui
+# The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
+EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
 
 
 @pytest.mark.parametrize("scenario", scenarios.names())
 def test_every_panel_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
     with pixel_pair(dashboard, scenario) as pair:
         assert_all_panels_same(pair, scenario)
+        allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
+        assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
         assert dashboard.page_errors == []
 
 
