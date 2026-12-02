@@ -166,6 +166,7 @@ class BattleMenuRoutine:
         # may return from that one screen only while this names it (cleared on the next start, the battle HUD back, a
         # known screen, the episode's end, or a stop).
         self.left_overlay: str | None = None
+        self._home_overlay_verified: bool = False  # a cancel or wrong header reaches RETURN_TO_GAME without it
         self.cursor: Any = None
         self.last_results: dict[str, dict[str, Any]] = {}
         self._trigger: str = "manual"
@@ -239,6 +240,7 @@ class BattleMenuRoutine:
             self._cancelling = False
             self._abort_reason_after_return = None
             self.left_overlay = None
+            self._home_overlay_verified = False
             cursor_factory = WORKER_CURSORS.get(task)
             self.cursor = cursor_factory() if cursor_factory else None
             if resync:
@@ -333,11 +335,12 @@ class BattleMenuRoutine:
     def _abort(self, reason: str) -> bool:
         task = self.task
         # Only phases entered after the overlay was verified open (OPEN_TARGET can abort before its tap is sent). From
-        # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape.
+        # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape; the other Home
+        # screens only once their header was verified.
         opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
         rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else None
-        has_bar = self.entry == RoutineEntry.BATTLE or rail != "store"
-        self.left_overlay = rail if rail is not None and has_bar and opened and not self._stop_event.is_set() else None
+        escapable = self.entry == RoutineEntry.BATTLE or (rail != "store" and self._home_overlay_verified)
+        self.left_overlay = rail if rail is not None and escapable and opened and not self._stop_event.is_set() else None
         self.active = False
         self.phase = RoutinePhase.ABORTED
         self.detail = reason
@@ -901,6 +904,7 @@ class BattleMenuRoutine:
         else:
             opened = screens.identify_rail_overlay(hdr, bar) == rail_entry
         if opened:
+            self._home_overlay_verified = True
             self.phase = RoutinePhase.WORK
             self.detail = f"Reading {_TASK_LABELS[task]}"
             self._failures = 0

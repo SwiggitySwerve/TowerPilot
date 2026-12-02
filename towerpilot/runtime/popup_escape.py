@@ -91,10 +91,12 @@ class PopupEscapeMixin:
             # A routine just aborted over its overlay: the bounded episode starts from that handoff
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = now, 0, False, False
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
+            if from_home:
+                # Nav's last read (Home, before the routine took the screen) predates the overlay: only a read after
+                # this handoff may end the episode
+                self._nav.current_screen = "unknown"
         start = self._popup_watch_from
-        # Nav's last read predates an overlay opened from Home (it read Home before the routine): that episode reads
-        # the screen itself on its fresh frame below
-        if start is not None and not from_home and self._nav.current_screen in _KNOWN_SCREENS:
+        if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
             # The run ended or the game is on a menu: not a popup over the battle; the episode is over
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             self._battle_menu.left_overlay = None

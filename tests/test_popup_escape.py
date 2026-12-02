@@ -757,15 +757,51 @@ def test_no_tap_on_a_different_overlay_than_the_routine_opened(ovl):
         ("home", "open_home_target", None),
     ],
 )
-def test_only_a_routine_aborting_past_its_verified_open_leaves_that_overlay(col, entry, phase, left):
+def test_only_a_routine_aborting_past_its_verified_open_leaves_that_overlay(col, monkeypatch, entry, phase, left):
     from towerpilot.enums import RoutinePhase
 
     eng = col._battle_menu
-    eng.start("event_missions", battle_live=True, entry=entry)
+    if entry == "home" and phase in ("work", "return_to_game"):
+        _open_from_home(eng, monkeypatch)
+    else:
+        eng.start("event_missions", battle_live=True, entry=entry)
     eng.phase = RoutinePhase(phase)
     eng._abort("return bar not verified (saw '')")
     assert eng.left_overlay == left
     eng.start("daily_quests", battle_live=True)  # the next routine starts clean
+    assert eng.left_overlay is None
+
+
+def _open_from_home(eng, monkeypatch, task="event_missions", header=LIVE_EVENT_HEADER, bar=LIVE_BAR):
+    """Start a Home-entry routine and pass its real VERIFY_HOME_TARGET step on the opened screen's crops."""
+    from towerpilot.enums import RoutinePhase
+
+    eng.start(task, battle_live=False, entry="home")
+    eng.phase = RoutinePhase.VERIFY_HOME_TARGET
+    monkeypatch.setattr(eng, "_verified_grab_and_fg", lambda: (blank_frame(), None))
+    monkeypatch.setattr(eng, "_read_header", lambda frame: header)
+    monkeypatch.setattr(eng, "_read_return_bar", lambda frame: bar)
+    assert eng._step_verify_home_target(100.0) is True
+    assert eng.phase == RoutinePhase.WORK
+
+
+@pytest.mark.parametrize("how", ["cancel", "wrong_header"])
+def test_a_home_routine_leaving_an_unverified_screen_leaves_no_overlay(col, monkeypatch, how):
+    """Cancel during VERIFY_HOME_TARGET, or a wrong header there, reaches RETURN_TO_GAME with nothing verified."""
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start("event_missions", battle_live=False, entry="home")
+    eng.phase = RoutinePhase.VERIFY_HOME_TARGET
+    if how == "cancel":
+        eng.cancel()
+    else:
+        monkeypatch.setattr(eng, "_verified_grab_and_fg", lambda: (blank_frame(), None))
+        monkeypatch.setattr(eng, "_read_header", lambda frame: "GUILD")
+        monkeypatch.setattr(eng, "_read_return_bar", lambda frame: LIVE_BAR)
+        eng._step_verify_home_target(100.0)
+    assert eng.phase == RoutinePhase.RETURN_TO_GAME
+    eng._abort("Home not confirmed after leaving the overlay")
     assert eng.left_overlay is None
 
 
@@ -839,11 +875,8 @@ def test_the_event_screens_own_boost_panel_does_not_block_the_return(ovl):
 @pytest.fixture
 def home_ovl(ovl, monkeypatch):
     """A routine started from Home aborted in WORK over the Event screen it opened; `_screen` is what identify reads."""
-    from towerpilot.enums import RoutinePhase
-
     eng = ovl._battle_menu
-    eng.start("event_missions", battle_live=False, entry="home")
-    eng.phase = RoutinePhase.WORK
+    _open_from_home(eng, monkeypatch)
     eng._abort("return bar not verified (saw '')")
     assert eng.left_overlay == "event"
     ovl._screen = {"name": "unknown"}
@@ -927,23 +960,34 @@ def test_the_battle_hud_ending_a_home_episode_is_not_logged_as_its_return(home_o
     assert home_ovl._popup_watch_from is None and home_ovl._battle_menu.left_overlay is None
 
 
-def test_the_home_store_left_open_is_never_escaped(col):
-    """From Home the Store is a bottom-bar tab with no return bar: no left overlay, no tap."""
-    from towerpilot.enums import RoutinePhase
+def test_nav_seeing_a_known_screen_after_the_handoff_ends_a_home_episode_with_no_tap(home_ovl):
+    """Closed by hand, and maybe reopened by hand before the next check: that screen is the user's."""
+    assert home_ovl._nav.current_screen == "unknown"  # the handoff dropped nav's read from before the overlay
+    home_ovl._nav.current_screen = "home"  # nav read Home after the handoff
+    for i in range(5):
+        home_ovl._tick_info_popup(blank_frame(), 110.0 + i * popup_escape._POPUP_CHECK_SEC)
+    assert home_ovl._tapper.calls == [] and home_ovl._battle_menu.left_overlay is None
+    assert "info_popup_closed" not in [kw.get("event") for _m, kw in home_ovl._events]  # no fresh ADB read of Home
 
+
+def test_an_owned_tick_drops_an_earlier_episode_so_the_abort_handoff_starts_fresh(col, monkeypatch):
+    col._popup_watch_from, col._popup_taps, col._popup_notified, col._popup_seen = 1.0, 3, True, True  # long expired
+    monkeypatch.setattr(col, "_tick_routine", lambda frame, now: True)
+    col.step_once()
+    assert (col._popup_watch_from, col._popup_taps, col._popup_notified, col._popup_seen) == (None, 0, False, False)
+
+
+def test_the_home_store_left_open_is_never_escaped(col, monkeypatch):
+    """From Home the Store is a bottom-bar tab with no return bar: no left overlay, no tap."""
     eng = col._battle_menu
-    eng.start("store_gift", battle_live=False, entry="home")
-    eng.phase = RoutinePhase.WORK
+    _open_from_home(eng, monkeypatch, task="store_gift", header="STORE USD", bar="")  # Home Store: no bar
     eng._abort("gift tile not verified")
     assert eng.left_overlay is None
 
 
-def test_a_home_routine_aborting_on_a_stop_leaves_no_overlay(col):
-    from towerpilot.enums import RoutinePhase
-
+def test_a_home_routine_aborting_on_a_stop_leaves_no_overlay(col, monkeypatch):
     eng = col._battle_menu
-    eng.start("guild_rewards", battle_live=False, entry="home")
-    eng.phase = RoutinePhase.WORK
+    _open_from_home(eng, monkeypatch, task="guild_rewards", header="GUILD")
     col._stop_event.set()
     eng._abort("stopped")
     assert eng.left_overlay is None
