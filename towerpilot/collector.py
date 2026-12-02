@@ -91,8 +91,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
-        # Set by stop() before it joins the loop: a loop that outlives the join (a blocked tick) finishes the stop itself
-        self._stop_in_loop = False
         # Written by the loop outside the lock, so heartbeat() can tell a hung tick from a busy one without waiting
         self._tick_started_at: float | None = None
         self._tick_done_at: float | None = None
@@ -275,8 +273,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         return self._scanner
 
     def set_notifier(self, fn: Callable[[str, str], None] | None) -> None:
-        with self._lock:
-            self._on_notify = fn
+        self._on_notify = fn  # one attribute write: no lock, so the tray can detach while a tick is blocked
 
     def _notify(self, message: str, title: str = "Tower Pilot") -> None:
         fn = self._on_notify
@@ -395,7 +392,6 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             if self.running:
                 return False
             self._stop_event.clear()
-            self._stop_in_loop = False
             self.running = True
             now_mono = time.monotonic()
             self._reset_timers(now_mono)
@@ -428,14 +424,16 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             return True
 
     def stop(self) -> bool:
-        """Never waits on a blocked tick: the stop event takes effect at once (no further tick, no owner tap), and when
-        the loop outlives the join, the loop finishes the stop as its tick returns. Until then `running` stays True, so
-        start() cannot clear the stop event and run a second loop beside the blocked one."""
+        """Never waits on a blocked tick. The stop event takes effect at once (no further tick, no owner tap) and each
+        loop finishes its own stop as it exits, so a loop that outlives the join (a blocked tick) finishes it when the
+        tick returns; until then `running` stays True, so start() cannot clear the stop event and run a second loop
+        beside the blocked one."""
         self._stop_event.set()
         was_running = bool(self.running)
         thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
-            self._stop_in_loop = True
+        if thread is threading.current_thread():
+            return was_running  # this loop finishes the stop as it exits
+        if thread is not None:
             thread.join(timeout=_STOP_JOIN_SEC)
             if thread.is_alive():
                 self.log(
@@ -443,9 +441,15 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                     event="harvest_stop_deferred",
                 )
                 return was_running
+        # No loop, or one that ended without its own cleanup; a no-op when the loop already finished it
+        self._finish_stop(thread)
+        return was_running
+
+    def _finish_stop(self, thread: threading.Thread | None) -> bool:
+        """The stop's cleanup, only for the loop it belongs to: never for a loop a later start() began."""
         with self._lock:
-            if not self.running:
-                return was_running  # the loop already finished this stop
+            if not self.running or self._thread is not thread:
+                return False
             self.running = False
             self._claim_queue.clear()
             self._thread = None
@@ -627,7 +631,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
 
     def heartbeat(self) -> dict[str, Any]:
         """Lock-free liveness of the collector thread, readable while a tick holds the lock. `stuck` names the
-        problem when Harvesting is on but the loop is dead or one tick has run past TICK_HUNG_SEC, else None."""
+        problem when one tick has run past TICK_HUNG_SEC (until it returns, a pending stop included) or Harvesting is on
+        but its loop is dead, else None."""
         now = time.monotonic()
         thread = self._thread
         started, done = self._tick_started_at, self._tick_done_at
@@ -635,11 +640,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         alive = thread is not None and thread.is_alive()
         busy_sec = now - started if busy and started is not None else None
         stuck = None
-        if self.running and not self._stop_event.is_set():
-            if not alive:
-                stuck = "collector thread is not running"
-            elif busy_sec is not None and busy_sec >= TICK_HUNG_SEC:
-                stuck = f"collector tick stuck for {int(busy_sec)}s"
+        if alive and busy_sec is not None and busy_sec >= TICK_HUNG_SEC:
+            stuck = f"collector tick stuck for {int(busy_sec)}s"
+        elif self.running and not alive and not self._stop_event.is_set():
+            stuck = "collector thread is not running"
         return {
             "running": bool(self.running),
             "thread_alive": alive,
@@ -654,12 +658,11 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             self._tick_started_at = started
             try:
                 with self._lock:
-                    self.step_once()
+                    if not self._stop_event.is_set():  # a stop that came while this tick waited for the lock
+                        self.step_once()
             except Exception as exc:
                 self.log(f"Collector error: {exc}", event="collector_error", error=str(exc))
             self._tick_done_at = time.monotonic()
             elapsed = time.monotonic() - started
             self._stop_event.wait(max(0.05, 0.5 - elapsed))
-        if self._stop_in_loop:
-            self._stop_in_loop = False
-            self.stop()  # on this thread: no join, just the cleanup a stop() that stopped waiting left to the loop
+        self._finish_stop(threading.current_thread())

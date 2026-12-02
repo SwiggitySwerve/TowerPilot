@@ -259,14 +259,15 @@ def create_app(
         running, cfg_patch = _parse_harvest_patch(payload)
         if running is not None:
             cfg_patch["running"] = running
-        if running is False:
-            # Before anything that waits on the collector lock: a blocked tick sends no further tap once it returns
-            gem_collector.request_stop()
         with cfg_lock:
             if cfg_patch:
                 merged = deep_merge(state["cfg"], cfg_patch)
                 saved = save_config(merged, config_path)
                 state["cfg"] = saved
+                if running is False:
+                    # Validated and saved; before anything that waits on the collector lock, so a blocked tick sends
+                    # no further tap once it returns
+                    gem_collector.request_stop()
                 gem_collector.reconfigure(saved)
         if running is True:
             gem_collector.start()
@@ -282,7 +283,12 @@ def create_app(
             gem_collector.stop()
         finally:
             try:
-                frames.close()
+                if gem_collector.heartbeat()["thread_alive"]:
+                    # A blocked tick still holds the capture (its lock and handles): closing it would wait on that
+                    # tick, and the process is exiting anyway
+                    gem_collector.log("Shutdown left the capture open: a collector tick still holds it", event="capture_close_skipped")
+                else:
+                    frames.close()
             finally:
                 ocr.shutdown()
 
