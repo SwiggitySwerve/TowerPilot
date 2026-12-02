@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from .conftest import Dashboard
+from .conftest import Dashboard, pause_clock
 from .domsnap import snapshot
 from .visual import _legacy_sources, _wait_ready
 
@@ -43,7 +43,7 @@ def _importmap() -> str:
 
 def _freeze(page) -> None:
     """Stop the clock flowing so timers only move with page.clock.run_for."""
-    page.clock.pause_at((page.evaluate("Date.now()") + 100) / 1000)
+    pause_clock(page)
 
 
 @pytest.fixture

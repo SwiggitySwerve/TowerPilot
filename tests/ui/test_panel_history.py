@@ -1,27 +1,15 @@
-"""The Preact History panel (#tabRuns) matches the legacy one: DOM goldens, pixels, pinned requests, live refresh."""
+"""The Preact History panel (#tabRuns): pinned requests and live refresh. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
 from __future__ import annotations
-
-import json
-from pathlib import Path
 
 import pytest
 
-from . import scenarios
-from .domsnap import snapshot
 from .interactions import run_interactions
 from .panels import PANELS
-from .visual import pixel_pair
 
 pytestmark = pytest.mark.ui
 
-GOLDEN_DIR = Path(__file__).parent / "golden"
+
 SELECTOR = PANELS["history"]
-# The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
-EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
-
-
-def _golden(scenario: str) -> dict:
-    return json.loads((GOLDEN_DIR / scenario / "history.json").read_text(encoding="utf-8"))
 
 
 def _ledger_count(tree: dict) -> str:
@@ -34,38 +22,6 @@ def _ledger_count(tree: dict) -> str:
             if found:
                 return found
     return ""
-
-
-def _wait_for_ledger(page, scenario: str) -> None:
-    if scenario == "offline":
-        page.wait_for_function("!document.getElementById('connPill').hidden")
-    page.wait_for_selector("#profilesList .profile-row")
-    page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
-    page.wait_for_function(
-        "text => document.getElementById('ledgerCount').textContent.trim() === text", arg=_ledger_count(_golden(scenario))
-    )
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_history_dom_matches_the_legacy_golden(dashboard, scenario):
-    dashboard.open(scenario, wait=scenario != "offline")
-    _wait_for_ledger(dashboard.page, scenario)
-
-    assert snapshot(dashboard.page, SELECTOR) == _golden(scenario)
-
-    allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
-    assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
-    assert dashboard.page_errors == []
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_history_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
-    with pixel_pair(dashboard, scenario) as pair:
-        pair.each(lambda page: _wait_for_ledger(page, scenario))
-        pair.assert_same(SELECTOR, "history")
-        allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
-        assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
-        assert dashboard.page_errors == []
 
 
 def test_history_sends_exactly_the_pinned_requests(dashboard):

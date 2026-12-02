@@ -1,33 +1,12 @@
-"""The Preact alerts panel reproduces the legacy #alertStrip: DOM golden, pixels and every request it sends."""
+"""The Preact alerts panel (#alertStrip): its run verdict line and every request it sends. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
 from __future__ import annotations
-
-import json
-from pathlib import Path
 
 import pytest
 
-from . import scenarios
-from .domsnap import snapshot
 from .interactions import run_interactions
-from .panels import PANELS
-from .test_legacy_dom import EXPECTED_CONSOLE_ERRORS, _wait_for_data
+from .test_legacy_dom import _wait_for_data
 
 pytestmark = pytest.mark.ui
-
-GOLDEN_DIR = Path(__file__).parent / "golden"
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_alerts_dom_matches_the_legacy_golden(dashboard, scenario):
-    dashboard.open(scenario, wait=scenario != "offline")
-    _wait_for_data(dashboard.page, scenario)
-    tree = snapshot(dashboard.page, PANELS["alerts"])
-    golden = json.loads((GOLDEN_DIR / scenario / "alerts.json").read_text(encoding="utf-8"))
-    assert json.dumps(tree, indent=1, sort_keys=True) == json.dumps(golden, indent=1, sort_keys=True)
-    allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
-    assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
-    assert dashboard.page_errors == []
-
 
 # The run verdict line, written by hand from each scenario's status (the oracle the golden must agree with).
 # (scenario, tone, text, keep running, stop button, fix button or None)

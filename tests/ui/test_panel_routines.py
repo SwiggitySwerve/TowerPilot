@@ -1,48 +1,27 @@
-"""The Preact routines panel: DOM goldens, row sentences, Claim all, interval fields, pinned requests and the catalog-driven seventh row."""
+"""The Preact routines panel: row sentences, Claim all, interval fields, pinned requests and the catalog-driven seventh row.
+
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py.
+"""
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
 
-from . import scenarios
-from .domsnap import snapshot
 from .interactions import run_interactions
 from .panels import PANELS
 
 pytestmark = pytest.mark.ui
 
-GOLDEN_DIR = Path(__file__).parent / "golden"
 # The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
 EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
-
-
-def _wait_for_data(page, scenario: str) -> None:
-    if scenario == "offline":
-        page.wait_for_function("!document.getElementById('connPill').hidden")
-    page.wait_for_selector("#profilesList .profile-row")
-    page.wait_for_selector("#runLedgerList > *")
-    page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
 
 
 def _assert_clean(dashboard, scenario: str) -> None:
     allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
     assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
     assert dashboard.page_errors == []
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_routines_dom_equals_the_legacy_golden(dashboard, scenario):
-    dashboard.open(scenario, wait=scenario != "offline")
-    _wait_for_data(dashboard.page, scenario)
-    dashboard.page.wait_for_selector(f"{PANELS['routines']} .routine-row")
-    tree = snapshot(dashboard.page, PANELS["routines"])
-    golden = json.loads((GOLDEN_DIR / scenario / "routines.json").read_text(encoding="utf-8"))
-    assert tree == golden
-    _assert_clean(dashboard, scenario)
 
 
 def test_routines_send_the_pinned_requests(dashboard):

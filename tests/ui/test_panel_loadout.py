@@ -7,7 +7,6 @@ checked against the legacy page served from the pinned git ref, in a second brow
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -19,7 +18,6 @@ from .visual import pixel_pair
 
 pytestmark = pytest.mark.ui
 
-GOLDEN_DIR = Path(__file__).parent / "golden"
 SELECTOR = PANELS["loadout"]
 # The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
 EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
@@ -75,25 +73,6 @@ def _equalise_scans(pair) -> None:
     the tab click, so editing the scenario now is enough)."""
     for side in (pair.current, pair.legacy):
         side.scenario["account"]["scan"] = dict(side.scenario["status"]["scan"])
-
-
-def _open_loadout(dashboard, scenario: str) -> None:
-    dashboard.open(scenario, wait=scenario != "offline")
-    page = dashboard.page
-    if scenario == "offline":
-        page.wait_for_function("!document.getElementById('connPill').hidden")
-    page.wait_for_selector("#profilesList .profile-row")
-    page.click(_TAB)
-    page.wait_for_selector("#tabLoadout .catalog-cell")
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_loadout_dom_matches_the_golden(dashboard, scenario):
-    _open_loadout(dashboard, scenario)
-    golden = json.loads((GOLDEN_DIR / scenario / "loadout.json").read_text(encoding="utf-8"))
-    _assert_same_tree(snapshot(dashboard.page, SELECTOR), golden, "current vs golden")
-    assert _stray_errors(dashboard, scenario) == []
-    assert dashboard.page_errors == []
 
 
 @pytest.mark.parametrize("scenario", scenarios.names())
@@ -211,6 +190,8 @@ def test_scan_request_bodies(dashboard):
         ("scan_error", "Read Cards", False, "Scan error: Scan stopped: Home not reached", False),
     ],
 )
+
+
 def test_primary_button_and_banner_follow_the_scan_state(dashboard, scenario, label, disabled, banner, cancel_visible):
     _open_with_account_scan(dashboard, scenario)
     page = dashboard.page

@@ -1,21 +1,13 @@
-"""The Preact Profiles panel renders what the legacy panel rendered: DOM goldens, pixels, requests and the drawer signal."""
+"""The Preact Profiles panel: a clean console, requests and the drawer signal. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
 from __future__ import annotations
-
-import json
-from pathlib import Path
 
 import pytest
 
 from . import scenarios
-from .domsnap import snapshot
 from .interactions import run_interactions
-from .panels import PANELS
-from .visual import assert_same_pixels
 
 pytestmark = pytest.mark.ui
 
-GOLDEN_DIR = Path(__file__).parent / "golden"
-SELECTOR = PANELS["profiles"]
 # The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
 EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
 
@@ -30,20 +22,6 @@ def _assert_no_console_errors(dashboard, scenario: str) -> None:
     allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
     assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
     assert dashboard.page_errors == []
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_profiles_dom_matches_the_legacy_golden(dashboard, scenario):
-    dashboard.open(scenario, wait=scenario != "offline")
-    _wait_for_profiles(dashboard.page, scenario)
-    golden = json.loads((GOLDEN_DIR / scenario / "profiles.json").read_text(encoding="utf-8"))
-    assert snapshot(dashboard.page, SELECTOR) == golden
-    _assert_no_console_errors(dashboard, scenario)
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_profiles_pixels_match_the_legacy_page(dashboard, scenario):
-    assert_same_pixels(dashboard, scenario, SELECTOR)
 
 
 @pytest.mark.parametrize("scenario", scenarios.names())
