@@ -22,6 +22,32 @@ REF_H = detectors.REF_H
 
 # Reference 1080x2560 layout regions (x, y, w, h)
 REF_SCREEN_HEADER = (10, 85, 620, 110)
+# End-of-tournament "TOURNAMENT STATS" dialog (shown over the battle after the run is over): its title and OK button
+REF_TOURNEY_STATS_TITLE = (140, 650, 800, 100)
+REF_TOURNEY_STATS_OK = (384, 1719, 312, 154)
+_TOURNEY_STATS_TITLE_RE = re.compile(r"^\s*TOURNAMENT\s+STATS\s*$", re.IGNORECASE)
+_TOURNEY_STATS_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
+# The Tournament leaderboard it opens next: closed only by its "Tap To Return To Game" bar, never its ticket BATTLE
+_TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
+REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
+REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize panel (whose "Gems 230" is a prize)
+REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
+# The prize panel, read column by column (OCR runs adjacent columns together): each must read exactly as itself
+REF_TOURNEY_PRIZE_CURRENT = (40, 1860, 380, 230)
+REF_TOURNEY_PRIZE_NEXT = (420, 1860, 370, 230)
+REF_TOURNEY_PRIZE_BUTTON = (790, 1860, 290, 230)  # "View all prizes"
+_TOURNEY_PRIZE_COLUMN_RE = r"^{} PRIZE RANK \d+(?: ?- ?\d+)? GEMS \d+ STONES \d+$"
+_TOURNEY_PRIZE_PATTERNS = (
+    re.compile(_TOURNEY_PRIZE_COLUMN_RE.format("CURRENT")),
+    re.compile(_TOURNEY_PRIZE_COLUMN_RE.format("NEXT")),
+    # The button's text wraps, so "prizes" may lose its first letters; "all" may read "att" or "ali" (letters only)
+    re.compile(r"^VIEW A[A-Z]{2} (?:P?R)?IZES$"),
+)
+_TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF_TOURNEY_PRIZE_BUTTON)
+# Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
+_TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
+    r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\$\s*\d", re.IGNORECASE
+)
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
 REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
 _RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
@@ -575,6 +601,11 @@ def validate_target(
         return target.name in ("nav_home", "nav_modules") and y >= int(round(2400 * sy))
     if screen_name == "game_stats":
         return target.name in ("home", "retry") and y >= int(round(1500 * sy)) and y + h <= int(round(2050 * sy))
+    if screen_name == "tournament_stats":
+        # The dialog's one button, at its fixed place; its label is re-read on the tap frame by identify
+        return target.name == "ok" and target.rect == detectors.scale_rect(REF_TOURNEY_STATS_OK, frame_shape)
+    if screen_name == "tournament_board":
+        return target.name == "return" and target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
     return False
 
 
@@ -870,6 +901,60 @@ def identify_from_ocr(
     return Screen("unknown", {}, {})
 
 
+def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The end-of-tournament dialog: exactly "TOURNAMENT STATS" in its title and exactly "OK" on its button."""
+    ok_rect = detectors.scale_rect(REF_TOURNEY_STATS_OK, frame.shape)
+    texts = reader([_crop(frame, detectors.scale_rect(REF_TOURNEY_STATS_TITLE, frame.shape)), _crop(frame, ok_rect)])
+    if len(texts) < 2 or not _TOURNEY_STATS_TITLE_RE.match(texts[0] or "") or not _TOURNEY_STATS_OK_RE.match(texts[1] or ""):
+        return None
+    raw = {"ok": Target("ok", ok_rect, "OK", ("home", "tournament_board"))}
+    return Screen("tournament_stats", {}, _filter_targets("tournament_stats", raw, frame.shape))
+
+
+def _is_prize_panel(columns: Sequence[str]) -> bool:
+    """The leaderboard's prize panel and nothing over it: the Current and Next Prize columns each read exactly
+    "<CURRENT|NEXT> Prize Rank N[-M] Gems N Stones N" and the button "View all prizes". One-letter reads of the gem and
+    stone icons are dropped first; anything else, such as a "50 Gems" price over a column, fails the match."""
+    if len(columns) != len(_TOURNEY_PRIZE_PATTERNS):
+        return False
+    for text, pattern in zip(columns, _TOURNEY_PRIZE_PATTERNS):
+        words = [w for w in (text or "").upper().split() if len(w) > 1 or w.isdigit() or w == "-"]
+        if not pattern.match(" ".join(words)):
+            return False
+    return True
+
+
+def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
+    its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
+    with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
+    `tournament_offer` fact set. The prize panel's own "Gems 230" values are prizes, so each of its columns must read
+    exactly as itself (`_is_prize_panel`)."""
+    if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
+        return None
+    bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
+    sr = detectors.scale_rect
+    regions = (REF_TOURNEY_BOARD_BODY, REF_TOURNEY_BOARD_LIST, REF_TOURNEY_BOARD_FOOT, *_TOURNEY_PRIZE_REGIONS)
+    texts = reader([_crop(frame, bar_rect), *(_crop(frame, sr(r, frame.shape)) for r in regions)])
+    if len(texts) < 1 + len(regions):
+        return None
+    bar, body, rank_list, foot = ((t or "").strip() for t in texts[:4])
+    prizes = texts[4 : 1 + len(regions)]
+    # Offer text first, so a dialog that also hides the return bar is still reported
+    if (
+        _has_promo_text(body) or has_modal_offer_text([body]) or _TOURNEY_BOARD_OBSTRUCTED_RE.search(body)
+        or is_forbidden_label(rank_list) or is_forbidden_label(foot)
+    ):
+        return Screen("unknown", {"tournament_offer": True}, {})
+    if not is_return_bar_label(bar) or not _is_prize_panel(prizes):  # anything else over the panel: no target
+        return None
+    anchors = ((rank_list, r"\bRANK\b"), (rank_list, r"\bWAVE\b"), (foot, r"\bTIME\s+LEFT\b"))
+    if not all(re.search(pat, txt, re.IGNORECASE) for txt, pat in anchors):
+        return None
+    raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
+    return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))
+
+
 def identify(
     frame: np.ndarray,
     *,
@@ -905,8 +990,14 @@ def identify(
 
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
-    if not hdr or "TOURNAMENT" in hdr or _has_promo_text(hdr):
+    if _has_promo_text(hdr):
         return Screen("unknown", {}, {})
+    if not hdr or "TOURNAMENT" in hdr:
+        return (
+            _identify_tournament_board(frame, hdr, reader)
+            or _identify_tournament_stats(frame, reader)
+            or Screen("unknown", {}, {})
+        )
 
     if re.search(r"\bBATTLE\b", hdr):
         home_hit = detectors.detect_home_battle(frame, allow_resume=True, ocr_fn=ocr_fn, timeout=timeout)
@@ -949,7 +1040,7 @@ def identify(
         pills = [(rect, is_act, txt) for (rect, is_act), txt in zip(detected, pill_texts)]
         return _build_loadout_screen(screen_name, pills, frame.shape)
 
-    return Screen("unknown", {}, {})
+    return _identify_tournament_stats(frame, reader) or Screen("unknown", {}, {})
 
 
 def plan_path(

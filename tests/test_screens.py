@@ -389,3 +389,149 @@ def test_identify_synthetic_frames_battle_cards_modules_home():
     assert h_scr.facts["highest_wave"] == 4321
     assert h_scr.facts["tournament_open"] is True
     assert "tournament" in h_scr.targets
+
+
+def _tourney_stats_ocr(title: str, ok: str):
+    """OCR fake keyed by crop size: the dialog's title and OK crops read as given, everything else empty."""
+    sizes = {
+        (screens.REF_TOURNEY_STATS_TITLE[3], screens.REF_TOURNEY_STATS_TITLE[2]): title,
+        (screens.REF_TOURNEY_STATS_OK[3], screens.REF_TOURNEY_STATS_OK[2]): ok,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_tournament_stats_dialog_offers_only_its_ok_button():
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_stats_ocr("TOURNAMENT STATS", "0K"))
+    assert scr.name == "tournament_stats"
+    assert list(scr.targets) == ["ok"]
+    assert scr.targets["ok"].rect == screens.REF_TOURNEY_STATS_OK
+    # Only nav's dedicated handlers leave these screens: the shared graph (scanner, nav routing) has no edge out
+    assert screens.plan_path("tournament_stats", "home") is None
+
+
+@pytest.mark.parametrize(
+    ("title", "ok"),
+    [("TOURNAMENT STATS", "BUY"), ("TOURNAMENT STATS", "OK 5 GEMS"), ("TOURNAMENT", "OK"), ("TOURNAMENT STATS SPECIAL OFFER", "OK"), ("", "OK")],
+)
+def test_tournament_stats_needs_its_exact_title_and_ok(title, ok):
+    assert screens.identify(_blank_frame(), ocr_fn=_tourney_stats_ocr(title, ok)).name == "unknown"
+
+
+def test_tournament_stats_refuses_any_other_target():
+    stray = screens.Target("ok", (384, 1500, 312, 154), "OK", ("home",))
+    assert not screens.validate_target("tournament_stats", stray)
+    assert not screens.validate_target("tournament_stats", screens.Target("more_stats", screens.REF_TOURNEY_STATS_OK, "OK", ("home",)))
+
+
+_BOARD_LIST = "Platinum League Rank Name Wave 2 Diedeldei 2303 11 Swiggity 1664"
+_BOARD_FOOT = "BATTLE Time left to join: 16h 29m Tournament ID: FEEHFIEUCHVTSFDR"
+_BOARD_BODY = _BOARD_LIST + " Current Prize Next Prize Rank 11 - 12 Gems 230 Gems 245 Stones 56 View all prizes " + _BOARD_FOOT
+
+
+# Real OCR of the captured leaderboard's prize columns ("A": the stone icon)
+_BOARD_PRIZES = ("Current Prize Rank 11 - 12 Gems 230 A Stones 56", "Next Prize Rank 9-10 Gems 245 A Stones 60", "View all rizes")
+
+
+def _tourney_board_ocr(
+    hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST, foot: str = _BOARD_FOOT,
+    prizes: tuple[str, str, str] = _BOARD_PRIZES,
+):
+    sizes = {
+        **{(r[3], r[2]): text for r, text in zip(screens._TOURNEY_PRIZE_REGIONS, prizes)},
+        (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
+        (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): bar,
+        (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]): body,
+        (screens.REF_TOURNEY_BOARD_LIST[3], screens.REF_TOURNEY_BOARD_LIST[2]): rank_list,
+        (screens.REF_TOURNEY_BOARD_FOOT[3], screens.REF_TOURNEY_BOARD_FOOT[2]): foot,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_tournament_board_offers_only_its_return_bar():
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game"))
+    assert scr.name == "tournament_board"
+    assert list(scr.targets) == ["return"]
+    assert scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
+    # The ticket BATTLE button is never a target, whatever it is named
+    battle = screens.Target("battle", (290, 2109, 510, 140), "BATTLE", ("battle",))
+    assert not screens.validate_target("tournament_board", battle)
+
+
+@pytest.mark.parametrize(
+    ("hdr", "bar", "body"),
+    [
+        ("TOURNAMENT", "BATTLE", _BOARD_BODY),
+        ("TOURNAMENT 8", "Tap To Return To Game", _BOARD_BODY),
+        ("TOURNAMENT", "", _BOARD_BODY),
+    ],
+)
+def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar, body):
+    assert screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr(hdr, bar, body)).name == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("body", "rank_list", "foot"),
+    [
+        (_BOARD_BODY + " GET ANOTHER TICKET", _BOARD_LIST, _BOARD_FOOT),  # a ticket offer over it
+        (_BOARD_BODY + " GET ANOTHER T1CKET", _BOARD_LIST, _BOARD_FOOT),  # ...read partly
+        (_BOARD_BODY + " CANCEL", _BOARD_LIST + " 50 Gems", _BOARD_FOOT),  # a gem price over the rank list
+        (_BOARD_BODY, _BOARD_LIST + " 50 Gems", _BOARD_FOOT),
+        (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT + " 50 Gems"),  # ...or over the lower half
+        ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST, _BOARD_FOOT),
+        (_BOARD_BODY + " BUY", _BOARD_LIST, _BOARD_FOOT),
+    ],
+)
+def test_a_dialog_over_the_tournament_board_holds_with_no_target(body, rank_list, foot):
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list, foot))
+    assert (scr.name, scr.targets, scr.facts.get("tournament_offer")) == ("unknown", {}, True)
+
+
+@pytest.mark.parametrize(
+    ("body", "rank_list", "foot"),
+    [
+        (_BOARD_BODY, "", _BOARD_FOOT),  # the rank list unread
+        (_BOARD_BODY, "Platinum League Diedeldei 2303", _BOARD_FOOT),  # its column titles hidden
+        (_BOARD_BODY, _BOARD_LIST, "BATTLE"),  # the time line hidden
+    ],
+)
+def test_tournament_board_needs_its_own_text_readable_top_to_bottom(body, rank_list, foot):
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list, foot))
+    assert scr.name == "unknown" and not scr.facts.get("tournament_offer")
+
+
+@pytest.mark.parametrize(
+    "prizes",
+    [
+        # Real OCR of "50 Gems" overlays: over the middle of the panel, and over the Next Prize label
+        ("Current Prize Rank 11 -12 Gems 23t A Stones 5E", "Next Prize Gems", "View all rizes"),
+        (_BOARD_PRIZES[0], "50 Gems Gems 245 A Stones 60", _BOARD_PRIZES[2]),
+        (_BOARD_PRIZES[0], "50 Gems 245 A Stones 60", _BOARD_PRIZES[2]),  # the label hidden, its amount left (Sol S2)
+        (_BOARD_PRIZES[0], "Next Prize Rank 9-10 Gems 245 A Stones 60 50 Gems", _BOARD_PRIZES[2]),
+        (_BOARD_PRIZES[0], _BOARD_PRIZES[1], "View all prizes 50 Gems"),
+        ("", _BOARD_PRIZES[1], _BOARD_PRIZES[2]),  # unread
+    ],
+)
+def test_anything_over_the_prize_panel_leaves_no_target(prizes):
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=prizes))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
+def test_an_offer_is_reported_even_when_it_also_hides_the_return_bar():
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "", _BOARD_BODY + " GET ANOTHER TICKET"))
+    assert (scr.name, scr.facts.get("tournament_offer")) == ("unknown", True)
+
+
+@pytest.mark.parametrize("button", ["View all rizes", "View att rizes", "View all prizes", "VIEW ALI IZES"])
+def test_the_view_all_prizes_button_tolerates_ocr_letter_slips(button):
+    scr = screens.identify(
+        _blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=(*_BOARD_PRIZES[:2], button))
+    )
+    assert scr.name == "tournament_board"
+
+
+@pytest.mark.parametrize("button", ["View a50 rizes", "View all rizes 50", "View all"])
+def test_the_view_all_prizes_button_still_refuses_numbers_or_extra_text(button):
+    scr = screens.identify(
+        _blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=(*_BOARD_PRIZES[:2], button))
+    )
+    assert (scr.name, scr.targets) == ("unknown", {})
