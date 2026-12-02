@@ -479,3 +479,40 @@ def test_run_tray_notifies_once_when_farm_stalls(monkeypatch):
     assert rc == 0
     assert len(notified) == 1
     assert "10+ minutes" in notified[0][0]
+
+
+def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
+    """A blocked tick (read from the lock-free heartbeat) gets its own notice, once, and no stale stall notice."""
+    _install_fake_pystray(monkeypatch)
+    notified: list[tuple[str, str]] = []
+    logged: list[str] = []
+
+    app = FakeApp(with_shutdown=True)
+    app.collector.running = True
+    app.collector.battle_live = False
+    app.collector.heartbeat = lambda: {"stuck": "collector tick stuck for 75s"}
+    app.collector.log = lambda msg, **kw: logged.append(kw.get("event", ""))
+
+    monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
+    monkeypatch.setattr(tray, "STALL_NOTIFY_SEC", 0.02)
+
+    orig_build = tray.build_icon
+
+    def fake_build(*args: Any, **kwargs: Any):
+        icon = orig_build(*args, **kwargs)
+        icon.notify = lambda msg, title="": notified.append((msg, title))
+        done = threading.Event()
+        icon.run = lambda: done.wait(timeout=0.15)
+
+        def fake_stop() -> None:
+            icon.stopped += 1
+            done.set()
+
+        icon.stop = fake_stop
+        return icon
+
+    monkeypatch.setattr(tray, "build_icon", fake_build)
+    assert tray.run_tray(app, port=8620, stopped=threading.Event()) == 0
+    assert len(notified) == 1
+    assert "collector tick stuck for 75s" in notified[0][0]
+    assert logged == ["collector_stuck"]
