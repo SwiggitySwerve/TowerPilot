@@ -2,8 +2,9 @@
 
 Every tick forms a progress key. With an owner on the screen (Setup Test, Battle Menu routine, inventory scan) it is
 that owner and its phase; with none and no live battle HUD it is what the tick sees off battle: the screen nav last
-identified, nav's hold and state, a queued scan, the Claim all head, the foreground blocker and the last capture error.
-A live battle HUD has no key: the wave watch (run_observer) covers a frozen battle.
+identified, nav's hold, a queued scan, the Claim all head, the foreground blocker and the last capture error (nav's
+status text is left out: it carries live countdowns). A live battle HUD has no key: the wave watch (run_observer)
+covers a frozen battle.
 
 A key that stays the same past its deadline is reported once (`stuck_detected` and a notice naming the state) and kept
 in `stuck_reason` until the key changes (`stuck_cleared`). An owner stuck in one phase is also ended through its own
@@ -21,7 +22,7 @@ OWNER_STUCK_SEC = 600.0
 SCREEN_STUCK_SEC = 600.0
 
 
-def _describe(key: tuple[Any, ...]) -> str:
+def _describe(key: tuple[Any, ...], nav_state: str | None = None) -> str:
     kind = key[0]
     if kind == "setup_test":
         return f"Setup Test in phase {key[1]}"
@@ -29,7 +30,7 @@ def _describe(key: tuple[Any, ...]) -> str:
         return f"routine {key[1]} in phase {key[2]}"
     if kind == "scan":
         return f"inventory scan in phase {key[1]}"
-    _, screen, hold, nav_state, scan_queued, claim_head, fg_blocker, capture_error = key
+    _, screen, hold, scan_queued, claim_head, fg_blocker, capture_error = key
     parts = [f"screen {screen or 'unknown'}"]
     if hold:
         parts.append(f"hold {hold}")
@@ -62,7 +63,6 @@ class StuckWatchMixin:
             "screen",
             self._nav.current_screen,
             self._nav.hold_reason,
-            self._nav.nav_state,
             bool(self._scanner.queued),
             self._claim_queue[0] if self._claim_queue else None,
             self.foreground_blocker,
@@ -92,7 +92,7 @@ class StuckWatchMixin:
             return
         if key[0] == "screen":
             if self.stuck_reason is None:
-                self._report_stuck(f"no progress for {int(held)}s: {_describe(key)}", key, action="none")
+                self._report_stuck(f"no progress for {int(held)}s: {_describe(key, self._nav.nav_state)}", key, action="none")
             return
         owner = key[:2]  # the kind (and the routine's task): a new phase of the same owner is not a new owner
         hard = self._stuck_soft_cancelled == owner

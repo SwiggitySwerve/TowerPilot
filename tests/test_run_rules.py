@@ -361,7 +361,6 @@ def test_tray_suppresses_stall_toast_when_intentionally_holding(monkeypatch):
         }
 
     monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
-    monkeypatch.setattr(tray, "STALL_NOTIFY_SEC", 0.02)
     orig_build = tray.build_icon
 
     def fake_build(*args: Any, **kwargs: Any):

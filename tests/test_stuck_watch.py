@@ -177,3 +177,18 @@ def test_claim_all_head_clock_restarts_for_each_task(col):
     col._step_claim_queue(0.0)  # daily starts
     col._step_claim_queue(routine_scheduler._CLAIM_GIVE_UP_SEC)  # guild's first refusal: its own clock starts now
     assert col._claim_queue == ["guild_rewards"]
+
+
+def test_nav_status_countdowns_do_not_reset_the_clock(col):
+    """nav's status text carries live countdowns; only what it is doing counts as progress."""
+    col._nav.hold_reason = None
+    for i, t in enumerate((0.0, _STUCK / 2, _STUCK)):
+        col._nav.nav_state = f"cooldown ({30 - i}s)"
+        col._track_stuck(t)
+    assert len(col.notices) == 1 and "nav cooldown (28s)" in col.stuck_reason
+
+
+def test_health_reports_the_stuck_watch(col):
+    col._track_stuck(0.0)
+    col._track_stuck(_STUCK)
+    assert col.heartbeat()["no_progress"] == col.stuck_reason is not None

@@ -444,7 +444,8 @@ def test_toggle_harvesting_persists_via_update_harvest():
     assert calls == [{"running": True}, {"running": False}]
 
 
-def test_run_tray_notifies_once_when_farm_stalls(monkeypatch):
+def test_run_tray_leaves_a_farm_with_no_battle_to_the_collectors_stuck_watch(monkeypatch):
+    """No generic "no live battle" notice from the tray: the collector's stuck watch names the state instead."""
     _install_fake_pystray(monkeypatch)
     notified: list[tuple[str, str]] = []
 
@@ -453,7 +454,6 @@ def test_run_tray_notifies_once_when_farm_stalls(monkeypatch):
     app.collector.battle_live = False
 
     monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
-    monkeypatch.setattr(tray, "STALL_NOTIFY_SEC", 0.02)
 
     orig_build = tray.build_icon
 
@@ -477,8 +477,7 @@ def test_run_tray_notifies_once_when_farm_stalls(monkeypatch):
     stopped = threading.Event()
     rc = tray.run_tray(app, port=8620, stopped=stopped)
     assert rc == 0
-    assert len(notified) == 1
-    assert "10+ minutes" in notified[0][0]
+    assert notified == []
 
 
 def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
@@ -494,7 +493,6 @@ def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
     app.collector.log = lambda msg, **kw: logged.append(kw.get("event", ""))
 
     monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
-    monkeypatch.setattr(tray, "STALL_NOTIFY_SEC", 0.02)
 
     orig_build = tray.build_icon
 
