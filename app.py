@@ -264,6 +264,10 @@ def create_app(
                 merged = deep_merge(state["cfg"], cfg_patch)
                 saved = save_config(merged, config_path)
                 state["cfg"] = saved
+                if running is False:
+                    # Validated and saved; before anything that waits on the collector lock, so a blocked tick sends
+                    # no further tap once it returns
+                    gem_collector.request_stop()
                 gem_collector.reconfigure(saved)
         if running is True:
             gem_collector.start()
@@ -276,10 +280,15 @@ def create_app(
             return
         shutdown_event.set()
         try:
-            gem_collector.stop()
+            gem_collector.stop(final=True)
         finally:
             try:
-                frames.close()
+                if gem_collector.heartbeat()["thread_alive"]:
+                    # A blocked tick still holds the capture (its lock and handles): closing it would wait on that
+                    # tick, and the process is exiting anyway
+                    gem_collector.log("Shutdown left the capture open: a collector tick still holds it", event="capture_close_skipped")
+                else:
+                    frames.close()
             finally:
                 ocr.shutdown()
 
@@ -319,6 +328,11 @@ def create_app(
     @app.route("/api/status")
     def api_status() -> Response:
         return jsonify(status_payload())
+
+    @app.route("/api/health")
+    def api_health() -> Response:
+        """Lock-free: answers while a collector tick is blocked (/api/status waits for it)."""
+        return jsonify(gem_collector.heartbeat())
 
     @app.route("/api/harvest", methods=["POST"])
     def api_harvest() -> tuple[Response, int] | Response:
