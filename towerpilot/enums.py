@@ -18,6 +18,8 @@ class ScreenName(StrEnum):
     HOME = "home"
     BATTLE = "battle"
     GAME_STATS = "game_stats"
+    TOURNAMENT_STATS = "tournament_stats"  # the end-of-tournament dialog; its OK goes Home
+    TOURNAMENT_BOARD = "tournament_board"  # the leaderboard that OK opens; left by its return bar only
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"
