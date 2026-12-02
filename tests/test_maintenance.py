@@ -249,7 +249,22 @@ def test_a_drive_root_anchors_to_itself():
     assert maintenance._anchor(root) == root.resolve()
 
 
-def test_reference_frames_are_written_inside_the_capture_tree_only(tmp_path: Path, monkeypatch):
+def test_reference_frames_write_a_png_under_a_unicode_path(tmp_path: Path, monkeypatch):
+    import numpy as np
+
+    from towerpilot import reference_frames
+
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs \u00e9\u6f22" / "captures")
+    path = reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified")
+    assert path is not None and path.read_bytes()[:4] == b"\x89PNG"
+
+    (tmp_path / "file.txt").write_text("not a folder")
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "file.txt" / "captures")
+    assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions are Windows-only")
+def test_reference_frames_never_write_through_a_junction(tmp_path: Path, monkeypatch):
     import _winapi
 
     import numpy as np
@@ -257,24 +272,15 @@ def test_reference_frames_are_written_inside_the_capture_tree_only(tmp_path: Pat
     from towerpilot import reference_frames
 
     frame = np.zeros((8, 8, 3), dtype=np.uint8)
-    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "captures \u00e9\u6f22")  # a Unicode path
-    path = reference_frames.save_reference_frame(frame, "unidentified")
-    assert path is not None and path.read_bytes()[:4] == b"\x89PNG"
-
     outside = tmp_path / "outside"
     outside.mkdir()
-    linked_root = tmp_path / "linked_root"
-    _winapi.CreateJunction(str(outside), str(linked_root))
-    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", linked_root)
-    assert reference_frames.save_reference_frame(frame, "unidentified") is None
-
-    root = tmp_path / "captures"
-    root.mkdir()
-    _winapi.CreateJunction(str(outside), str(root / "unidentified"))
-    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", root)
-    assert reference_frames.save_reference_frame(frame, "unidentified") is None
-    assert list(outside.rglob("*.png")) == []
-
-    (tmp_path / "file.txt").write_text("not a folder")
-    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "file.txt")
-    assert reference_frames.save_reference_frame(frame, "unidentified") is None
+    for linked in ("logs", "logs/captures", "logs/captures/unidentified"):  # each level in turn
+        base = tmp_path / linked.replace("/", "_")
+        real = base / "logs" / "captures" / "unidentified"
+        link_at = base / linked
+        link_at.parent.mkdir(parents=True, exist_ok=True)
+        _winapi.CreateJunction(str(outside), str(link_at))
+        monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", base / "logs" / "captures")
+        assert reference_frames.save_reference_frame(frame, "unidentified") is None, linked
+        assert not real.exists() or not any(real.glob("*.png"))
+    assert list(outside.rglob("*")) == []

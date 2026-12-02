@@ -14,8 +14,7 @@ else on that screen.
 
 Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
 minute while harvesting is on is logged and notified once, and the frame is saved under logs/captures/unidentified/
-(unless nav already keeps it as a tournament frame) so an escape for it can be written from the real screen:
-harvesting holds there with no tap.
+so an escape for it can be written from the real screen: harvesting holds there with no tap.
 """
 from __future__ import annotations
 
@@ -249,9 +248,7 @@ class PopupEscapeMixin:
             return
         self._unidentified_notified = True
         held = int(now - self._unidentified_since)
-        saved = None
-        if frame is not None and not self._nav.captures_tournament_frames(self._profile_store):
-            saved = save_reference_frame(frame, "unidentified")
+        saved = save_reference_frame(frame, "unidentified") if frame is not None else None
         self.log(
             f"Unrecognised screen for {held}s with harvesting on; holding with no tap"
             + (f" (frame {saved.name})" if saved is not None else ""),

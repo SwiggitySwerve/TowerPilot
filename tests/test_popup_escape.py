@@ -1019,12 +1019,3 @@ def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path):
     assert _holds(unid)[0]["frame"] == str(saved[0])
     assert any(saved[0].name in msg for msg, kw in unid._events if kw.get("event") == "screen_unidentified_hold")
     assert unid._tapper.calls == []
-
-
-def test_a_tournament_unidentified_hold_is_left_to_navs_tournament_capture(unid, tmp_path, monkeypatch):
-    monkeypatch.setattr(unid._nav, "captures_tournament_frames", lambda store: True)
-    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
-    for t in (1000.0, 1000.0 + hold):
-        unid._track_unidentified_screen(False, t, blank_frame())
-    assert len(_holds(unid)) == 1 and _holds(unid)[0]["frame"] is None
-    assert not (tmp_path / "captures" / "unidentified").exists()

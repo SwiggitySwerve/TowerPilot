@@ -257,17 +257,12 @@ class MenuNavigator:
 
     name = "navigator"
 
-    def captures_tournament_frames(self, profile_store: ProfileStore) -> bool:
-        """A tournament is in play (open, or a tournament profile active or queued): its unidentified frames are saved
-        here, under logs/captures/tournament."""
+    def _capture_tournament_reference(self, frame: np.ndarray, now: float, profile_store: ProfileStore) -> None:
+        """Save an unidentified frame while a tournament is in play, skipping repeats; never taps."""
         snap = profile_store.snapshot()
         wanted = {snap.get("active_id"), snap.get("queued_id")}
         tournament_profile = any(p.get("kind") == "tournament" and p.get("id") in wanted for p in snap.get("profiles", []))
-        return self._last_tournament_open or tournament_profile
-
-    def _capture_tournament_reference(self, frame: np.ndarray, now: float, profile_store: ProfileStore) -> None:
-        """Save an unidentified frame while a tournament is in play, skipping repeats; never taps."""
-        if not self.captures_tournament_frames(profile_store) or now - self._last_capture_at < _CAPTURE_MIN_GAP_SEC:
+        if not (self._last_tournament_open or tournament_profile) or now - self._last_capture_at < _CAPTURE_MIN_GAP_SEC:
             return
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         thumb = cv2.resize(grey, (36, 80), interpolation=cv2.INTER_AREA).astype(np.int16)
