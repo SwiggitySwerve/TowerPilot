@@ -4,6 +4,7 @@ Moved verbatim from towerpilot/collector.py; every method keeps `self` and its a
 """
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import numpy as np
@@ -16,6 +17,11 @@ from towerpilot.input import TAP_JITTER_PX, TapRefused
 _TAP_JITTER_PX = TAP_JITTER_PX
 
 _TAP_PRESS_MS = (65, 130)
+
+# Verified grabs or foreground checks failing this many times in a row, over at least this long, mean no tap can reach
+# the game (the MuMu preview may still show a live battle): reported once, until one succeeds again
+_TAP_PATH_FAILS = 5
+_TAP_PATH_SEC = 120.0
 
 
 class TapGatesMixin:
@@ -36,11 +42,46 @@ class TapGatesMixin:
 
     def _grab_verified_frame(self) -> tuple[np.ndarray, int | None]:
         """Capture a fresh ADB frame atomically paired with its logical input display."""
-        grab_paired = getattr(self._frames, "grab_adb_with_display", None)
-        if callable(grab_paired):
-            return grab_paired()
-        frame = self._frames.grab_adb()
-        return frame, self._frames.input_display
+        try:
+            grab_paired = getattr(self._frames, "grab_adb_with_display", None)
+            if callable(grab_paired):
+                result = grab_paired()
+            else:
+                result = self._frames.grab_adb(), self._frames.input_display
+        except Exception as exc:
+            self._note_tap_path(f"ADB capture failing: {exc}")
+            raise
+        return result
+
+    def _note_tap_path(self, failure: str | None) -> None:
+        """Count consecutive failures of the verified tap path (ADB capture, the foreground check). Every tap needs
+        both, so a run of them means harvesting and every routine are blind: report it once (`tap_path_failing`)
+        and again when it recovers. `failure` None is a success."""
+        if failure is None:
+            if self._tap_path_notified:
+                self.log("Tap path recovered", event="tap_path_recovered", failures=self._tap_path_failures)
+            self._tap_path_failing_since, self._tap_path_failures, self._tap_path_notified = None, 0, False
+            return
+        now = time.monotonic()
+        if self._tap_path_failing_since is None:
+            self._tap_path_failing_since = now
+        self._tap_path_failures += 1
+        if (
+            self._tap_path_notified
+            or self._tap_path_failures < _TAP_PATH_FAILS
+            or now - self._tap_path_failing_since < _TAP_PATH_SEC
+        ):
+            return
+        self._tap_path_notified = True
+        held = int(now - self._tap_path_failing_since)
+        self.log(
+            f"No tap can reach the game: {failure} ({self._tap_path_failures} times in {held}s)",
+            event="tap_path_failing",
+            failure=failure,
+            failures=self._tap_path_failures,
+            seconds=held,
+        )
+        self._notify(f"Tower Pilot cannot tap the game: {failure} (for {held // 60} min)")
 
     def _resolve_input_display(self) -> tuple[bool, int | None, str]:
         try:
@@ -58,10 +99,13 @@ class TapGatesMixin:
             blocker = adb.foreground_blocker(wins)
         except Exception as exc:
             self.foreground_blocker = f"windows_unreadable:{type(exc).__name__}"
+            self._note_tap_path(f"window list unreadable ({type(exc).__name__})")
             return False, self.foreground_blocker
         self.foreground_blocker = blocker
         if blocker is not None:
+            self._note_tap_path(f"game not in front ({blocker})")
             return False, blocker
+        self._note_tap_path(None)
         return True, "ok"
 
     def _check_safety_guard(
