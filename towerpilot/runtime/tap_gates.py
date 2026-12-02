@@ -127,19 +127,15 @@ class TapGatesMixin:
             self.battle_live = True
             return True, "guard_disabled"
 
+        # Read even when the HUD is hidden (an app over the game hides it too), so the tap path watch counts it while
+        # the MuMu preview still shows the battle; the HUD refusal takes precedence
+        fg_ok, fg_why = self._check_foreground(input_display) if check_foreground else (True, "ok")
         if self.menu_state == "obscured":
             self.battle_live = False
-            if check_foreground:
-                # Another app over the game also hides the HUD on the fresh frame: check it, so the tap path watch
-                # counts it even while the MuMu preview still shows the battle
-                self._check_foreground(input_display)
             return False, "hud_obscured"
-
-        if check_foreground:
-            fg_ok, fg_why = self._check_foreground(input_display)
-            if not fg_ok:
-                self.battle_live = False
-                return False, fg_why
+        if not fg_ok:
+            self.battle_live = False
+            return False, fg_why
 
         self.battle_live = True
         return True, "ok"
