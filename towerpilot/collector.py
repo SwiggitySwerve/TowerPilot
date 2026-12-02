@@ -90,6 +90,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
 
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
+        # Lifecycle lock, never held across a tick: start() publishes `running` and its started thread under it, and
+        # stop() reads them and signals under it, so a stop never sees a half-started loop
+        self._life_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         # Written by the loop outside the lock, so heartbeat() can tell a hung tick from a busy one without waiting
         self._tick_started_at: float | None = None
@@ -387,7 +390,11 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
 
     def start(self) -> bool:
         if self.running:
-            return False  # read before the lock: a stop still waiting on a blocked tick keeps `running` True
+            return False  # read before the locks: a stop still waiting on a blocked tick keeps `running` True
+        with self._life_lock:
+            return self._start_locked()
+
+    def _start_locked(self) -> bool:
         with self._lock:
             if self.running:
                 return False
@@ -428,9 +435,10 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         loop finishes its own stop as it exits, so a loop that outlives the join (a blocked tick) finishes it when the
         tick returns; until then `running` stays True, so start() cannot clear the stop event and run a second loop
         beside the blocked one."""
-        was_running = bool(self.running)  # read before the signal: the loop may finish the stop right after it
-        thread = self._thread
-        self._stop_event.set()
+        with self._life_lock:  # read before the signal (the loop may finish the stop right after it), never mid-start
+            was_running = bool(self.running)
+            thread = self._thread
+            self._stop_event.set()
         if thread is threading.current_thread():
             return was_running  # this loop finishes the stop as it exits
         if thread is not None:
@@ -441,17 +449,19 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                     event="harvest_stop_deferred",
                 )
                 return was_running
-        # No loop, or one that ended without its own cleanup; a no-op when the loop already finished it
-        self._finish_stop(thread)
+        # No loop, or one that died without its own cleanup; a no-op when the loop already finished it
+        self._finish_stop(thread, wait=False)
         return was_running
 
-    def _finish_stop(self, thread: threading.Thread | None) -> bool:
-        """The stop's cleanup, only for the loop it belongs to: never for a loop a later start() began. Ownership is
-        checked before the lock, so a late caller never waits on a later loop's tick; while `running` and this
-        loop's `_thread` hold, start() refuses, so no later loop can begin in between."""
+    def _finish_stop(self, thread: threading.Thread | None, *, wait: bool = True) -> bool:
+        """The stop's cleanup, only for the loop it belongs to: never for a loop a later start() began. The loop runs
+        it as it exits (`wait`); a caller's fallback for a loop that died without it never waits on the lock."""
         if not self.running or self._thread is not thread:
             return False
-        with self._lock:
+        if not self._lock.acquire(timeout=-1 if wait else 0.5):
+            self.log("Harvesting OFF cleanup skipped: the collector lock is held", event="harvest_stop_cleanup_skipped")
+            return False
+        try:
             if not self.running or self._thread is not thread:
                 return False
             self.running = False
@@ -486,6 +496,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                 floating_count=self.fg_count,
             )
             return True
+        finally:
+            self._lock.release()
 
     def step_once(self) -> None:
         """Execute one observation + decision pass (directly unit-testable)."""

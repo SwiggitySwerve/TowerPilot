@@ -264,3 +264,52 @@ def test_ocr_close_does_not_wait_on_a_write_blocked_in_the_worker_pipe():
     began = time.monotonic()
     warm.close()
     assert time.monotonic() - began < 0.5
+
+
+def test_a_stop_during_start_waits_for_the_published_loop_and_stops_it(tmp_path, fast_watch):
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    results: list = []
+    stopper: list[threading.Thread] = []
+    real_reset = col._reset_timers
+
+    def reset_timers(now):  # runs inside start(), before the loop thread exists
+        t = threading.Thread(target=lambda: results.append(col.stop()), daemon=True)
+        t.start()
+        t.join(0.2)
+        results.append("stop waiting" if t.is_alive() else "stop ran mid-start")
+        stopper.append(t)
+        real_reset(now)
+
+    col._reset_timers = reset_timers
+    assert col.start() is True
+    stopper[0].join(3.0)
+    assert results == ["stop waiting", True]  # no join of an unstarted thread, no False for a live run
+    assert _until(lambda: not col.running)
+
+
+def test_fallback_cleanup_for_a_dead_loop_never_waits_on_the_lock(tmp_path):
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    dead = threading.Thread(target=lambda: None)
+    dead.start()
+    dead.join()
+    col.running, col._thread = True, dead  # a loop that died without its own cleanup
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_lock():
+        with col._lock:
+            held.set()
+            release.wait(5.0)
+
+    threading.Thread(target=hold_lock, daemon=True).start()
+    assert held.wait(2.0)
+    try:
+        began = time.monotonic()
+        col.stop()
+        assert time.monotonic() - began < 1.5
+    finally:
+        release.set()
