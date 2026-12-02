@@ -48,11 +48,17 @@ def _anchor(folder: Path) -> Path:
     """The folder's real parent plus its own name as spelled on disk, never the folder resolved: if the folder is (or
     becomes) a link, its files' real paths fall outside the anchor and nothing is deleted."""
     folder = Path(folder).absolute()
+    if not folder.name:  # a drive root has no parent entry to name it
+        return folder.resolve()
     parent = folder.parent.resolve()
-    names = [entry.name for entry in os.scandir(parent)]  # the listing names the folder without following it
-    if folder.name not in names:
-        folder = folder.with_name(next((n for n in names if n.casefold() == folder.name.casefold()), folder.name))
-    return parent / folder.name
+    own = os.lstat(folder)  # the folder's own entry, not followed if it is a link
+    for entry in os.scandir(parent):  # the same entry as listed, under its on-disk spelling
+        try:
+            if os.path.samestat(os.lstat(entry.path), own):
+                return parent / entry.name
+        except OSError:
+            continue  # an unreadable sibling is not the folder
+    raise FileNotFoundError(folder)  # swapped while being named: skip this pass
 
 
 def _is_link(path: Path) -> bool:

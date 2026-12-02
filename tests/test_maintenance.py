@@ -234,3 +234,16 @@ def test_folders_named_with_another_case_are_still_pruned(tmp_path: Path):
     stale_ocr = _png(tmp_path / "Temp" / "tp_ocr_abc.png", 49, now)
     assert maintenance.prune_old_captures(tmp_path / "captures", temp_dir=tmp_path / "TEMP", now=now) == 2
     assert not old.exists() and not stale_ocr.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="case-insensitive Windows folders")
+def test_the_anchor_is_the_folder_itself_not_a_sibling_that_folds_to_the_same_name(tmp_path: Path):
+    real = tmp_path / "Straße"
+    real.mkdir()
+    (tmp_path / "STRASSE").mkdir()  # a distinct folder that full case folding would also match
+    assert maintenance._anchor(tmp_path / "straße") == tmp_path.resolve() / "Straße"
+
+
+def test_a_drive_root_anchors_to_itself():
+    root = Path(Path.cwd().anchor)
+    assert maintenance._anchor(root) == root.resolve()
