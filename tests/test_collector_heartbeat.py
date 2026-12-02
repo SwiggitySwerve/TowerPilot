@@ -341,3 +341,29 @@ def test_a_harvest_on_waiting_on_the_lock_never_blocks_a_stop(tmp_path, fast_wat
         release.set()
         starter.join(3.0)
         col.stop()
+
+
+def test_a_harvest_on_waiting_out_the_shutdown_starts_nothing(tmp_path, fast_watch):
+    frames = BlockingFrames()
+    frames.gate.set()
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=frames)
+    col = app.extensions["towerpilot"]["collector"]
+    held, release = threading.Event(), threading.Event()
+
+    def hold_lock():
+        with col._lock:
+            held.set()
+            release.wait(5.0)
+
+    threading.Thread(target=hold_lock, daemon=True).start()
+    assert held.wait(2.0)
+    results: list[bool] = []
+    starter = threading.Thread(target=lambda: results.append(col.start()), daemon=True)
+    starter.start()
+    starter.join(0.2)
+    assert starter.is_alive()  # queued behind the lock
+    app.extensions["towerpilot"]["shutdown"]()
+    release.set()
+    starter.join(3.0)
+    assert results == [False]
+    assert col.running is False and col._thread is None

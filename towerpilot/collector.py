@@ -93,6 +93,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         # Lifecycle lock, never held across a tick: start() publishes `running` and its started thread under it, and
         # stop() reads them and signals under it, so a stop never sees a half-started loop
         self._life_lock = threading.Lock()
+        self._shut_down = False  # set under _life_lock by the final stop: no later start() runs a loop
         self._thread: threading.Thread | None = None
         # Written by the loop outside the lock, so heartbeat() can tell a hung tick from a busy one without waiting
         self._tick_started_at: float | None = None
@@ -397,7 +398,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
 
     def _start_locked(self) -> bool:
         with self._lock:
-            if self.running:
+            if self.running or self._shut_down:  # a Harvest ON that waited out the app's shutdown starts nothing
                 return False
             self._stop_event.clear()
             self.running = True
@@ -431,12 +432,13 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             )
             return True
 
-    def stop(self) -> bool:
+    def stop(self, *, final: bool = False) -> bool:
         """Never waits on a blocked tick. The stop event takes effect at once (no further tick, no owner tap) and each
         loop finishes its own stop as it exits, so a loop that outlives the join (a blocked tick) finishes it when the
         tick returns; until then `running` stays True, so start() cannot clear the stop event and run a second loop
         beside the blocked one."""
         with self._life_lock:  # read before the signal (the loop may finish the stop right after it), never mid-start
+            self._shut_down = self._shut_down or final
             was_running = bool(self.running)
             thread = self._thread
             self._stop_event.set()

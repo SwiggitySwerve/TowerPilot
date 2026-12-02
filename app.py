@@ -280,7 +280,7 @@ def create_app(
             return
         shutdown_event.set()
         try:
-            gem_collector.stop()
+            gem_collector.stop(final=True)
         finally:
             try:
                 if gem_collector.heartbeat()["thread_alive"]:
