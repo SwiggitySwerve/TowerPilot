@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from app import create_app
-from towerpilot import adb, detectors, run_rules, screens
+from towerpilot import adb, detectors, nav, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import ProfileStore
@@ -989,3 +989,38 @@ def test_outlook_reads_resume_from_the_stored_home_fact(tmp_path: Path, monkeypa
     sim["resume"] = False
     _tick_now(collector)
     assert collector.navigator.resume_pending is False
+
+
+def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monkeypatch):
+    """With the Tournament profile queued, an unidentified screen is saved once as a reference and never tapped."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    capture_dir = tmp_path / "captures"
+    monkeypatch.setattr(nav, "TOURNAMENT_CAPTURE_DIR", capture_dir)
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    frames = SpyFrames()
+    tapper = SpyTapper()
+    collector = GemCollector(frames, cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), profile_store=store)
+
+    _tick_now(collector)  # farm profile only: nothing saved
+    assert not capture_dir.exists()
+
+    store.queue_next("tournament")
+    _tick_now(collector)
+    assert len(list(capture_dir.glob("*.png"))) == 1
+    collector.navigator._last_capture_at = float("-inf")
+    _tick_now(collector)  # the same screen again: a repeat, not saved
+    assert len(list(capture_dir.glob("*.png"))) == 1
+
+    # Only the newest frames are kept
+    monkeypatch.setattr(nav, "_CAPTURE_KEEP", 1)
+    (capture_dir / "20000101_000000_unidentified.png").write_bytes(b"old")
+    frames.frame = np.full_like(frames.frame, 200)
+    collector.navigator._last_capture_at = float("-inf")
+    _tick_now(collector)
+    kept = list(capture_dir.glob("*.png"))
+    assert len(kept) == 1 and not kept[0].name.startswith("2000")
+    assert tapper.calls == []

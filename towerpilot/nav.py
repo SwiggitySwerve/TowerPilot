@@ -12,8 +12,10 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 
+import cv2
 import numpy as np
 
 from towerpilot import detectors, profiles, run_rules, screens
@@ -192,6 +194,14 @@ def _identify_via_legacy_detectors(
     return screens.Screen("unknown", {}, {})
 
 
+# Off-battle frames nav cannot identify while a tournament is in play (open on Home, or the Tournament profile
+# active or queued) are saved here, never tapped: references for the tournament ticket popup. Git-ignored (logs/).
+TOURNAMENT_CAPTURE_DIR = Path(__file__).resolve().parents[1] / "logs" / "captures" / "tournament"
+_CAPTURE_MIN_GAP_SEC = 10.0
+_CAPTURE_SAME_FRAME_DIFF = 4.0  # mean grey-level difference of 36x80 thumbnails below which a frame is a repeat
+_CAPTURE_KEEP = 200  # newest frames kept; older ones are deleted after each save (about 2 MB each)
+
+
 class MenuNavigator:
     """State machine owning out-of-battle screen tracking and verified menu taps."""
 
@@ -235,10 +245,38 @@ class MenuNavigator:
         self._tier_steps_taken: int = 0
         self._tournament_notified: bool = False
         self._last_tournament_open: bool = False
+        self._last_capture_at: float = float("-inf")
+        self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
 
     name = "navigator"
+
+    def _capture_tournament_reference(self, frame: np.ndarray, now: float, profile_store: ProfileStore) -> None:
+        """Save an unidentified frame while a tournament is in play, skipping repeats; never taps."""
+        snap = profile_store.snapshot()
+        wanted = {snap.get("active_id"), snap.get("queued_id")}
+        tournament_profile = any(p.get("kind") == "tournament" and p.get("id") in wanted for p in snap.get("profiles", []))
+        if not (self._last_tournament_open or tournament_profile) or now - self._last_capture_at < _CAPTURE_MIN_GAP_SEC:
+            return
+        grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        thumb = cv2.resize(grey, (36, 80), interpolation=cv2.INTER_AREA).astype(np.int16)
+        if self._last_capture_thumb is not None and float(np.abs(thumb - self._last_capture_thumb).mean()) < _CAPTURE_SAME_FRAME_DIFF:
+            return
+        path = TOURNAMENT_CAPTURE_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_unidentified.png"
+        try:
+            TOURNAMENT_CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
+            saved = cv2.imwrite(str(path), frame)
+        except (OSError, cv2.error):
+            saved = False
+        if saved:
+            self._last_capture_at, self._last_capture_thumb = now, thumb
+            self._ctx.log(f"Tournament reference frame saved: {path.name}", event="tournament_frame_saved", path=str(path))
+            try:
+                for old in sorted(TOURNAMENT_CAPTURE_DIR.glob("*_unidentified.png"))[:-_CAPTURE_KEEP]:
+                    old.unlink(missing_ok=True)
+            except OSError:
+                pass  # a file in use stays until the next save
 
     @property
     def last_tournament_open(self) -> bool:
@@ -949,6 +987,7 @@ class MenuNavigator:
             return False
 
         if screen.name == "unknown":
+            self._capture_tournament_reference(frame, now, profile_store)
             self.nav_state = (
                 self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)
                 if self.hold_reason else "watching"
