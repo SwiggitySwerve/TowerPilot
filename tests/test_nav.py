@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 
 from app import create_app
 from towerpilot import adb, detectors, nav, run_rules, screens
@@ -1023,4 +1024,65 @@ def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monke
     _tick_now(collector)
     kept = list(capture_dir.glob("*.png"))
     assert len(kept) == 1 and not kept[0].name.startswith("2000")
+    assert tapper.calls == []
+
+
+@pytest.mark.parametrize("auto_home", [True, False])
+def test_tournament_stats_ok_then_the_leaderboard_return_bar_reach_home(tmp_path: Path, monkeypatch, auto_home):
+    """A finished tournament: TOURNAMENT STATS' OK opens the leaderboard, whose return bar goes Home (End Stats -> Home)."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": auto_home, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    sim = {"screen": "tournament_stats"}
+    ok = screens.Target("ok", screens.REF_TOURNEY_STATS_OK, "OK", ("home", "tournament_board"))
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+
+    def fake_identify(_frame):
+        if sim["screen"] == "tournament_stats":
+            return screens.Screen("tournament_stats", {}, {"ok": ok})
+        if sim["screen"] == "tournament_board":
+            return screens.Screen("tournament_board", {}, {"return": bar})
+        return _make_home_screen()
+
+    def on_tap(rec):
+        if sim["screen"] == "tournament_stats" and _point_in_rect(rec["x"], rec["y"], screens.REF_TOURNEY_STATS_OK):
+            sim["screen"] = "tournament_board"
+        elif sim["screen"] == "tournament_board" and _point_in_rect(rec["x"], rec["y"], screens.REF_BATTLE_RETURN_BAR):
+            sim["screen"] = "home"
+        else:
+            raise AssertionError(f"Unexpected tap {rec}")
+
+    monkeypatch.setattr(screens, "identify", fake_identify)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store)
+    collector.running = True
+    for _ in range(4):
+        _tick_now(collector)
+    expected = ["run_flow:tournament_stats_ok", "run_flow:tournament_board_return"] if auto_home else []
+    assert [c["reason"] for c in tapper.calls] == expected
+    assert sim["screen"] == ("home" if auto_home else "tournament_stats")
+    assert collector.navigator.step_failures == 0
+
+
+def test_a_leaderboard_opened_from_home_is_left_alone(tmp_path: Path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    sim = {"screen": "home"}
+    monkeypatch.setattr(
+        screens, "identify",
+        lambda _f: _make_home_screen() if sim["screen"] == "home" else screens.Screen("tournament_board", {}, {"return": bar}),
+    )
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    tapper = SpyTapper()
+    collector = GemCollector(SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store)
+    collector.running = True
+    _tick_now(collector)  # Home seen (auto_battle off: nothing to tap)
+    sim["screen"] = "tournament_board"
+    for _ in range(3):
+        _tick_now(collector)
     assert tapper.calls == []

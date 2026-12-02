@@ -245,6 +245,8 @@ class MenuNavigator:
         self._tier_steps_taken: int = 0
         self._tournament_notified: bool = False
         self._last_tournament_open: bool = False
+        # Home seen since the last battle: a Tournament leaderboard then is one the user opened, not a finished run's
+        self._home_since_battle: bool = False
         self._last_capture_at: float = float("-inf")
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
@@ -304,6 +306,7 @@ class MenuNavigator:
 
     def _note_screen(self, screen: screens.Screen) -> None:
         self.current_screen = screen.name
+        self._home_since_battle = self._home_since_battle or screen.name == "home"
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
@@ -339,6 +342,7 @@ class MenuNavigator:
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
+        self._home_since_battle = False
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
         self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
@@ -656,6 +660,20 @@ class MenuNavigator:
             if rec is not None and eff_pid:
                 self._record_profile_run(profile_store, eff_pid, rec)
 
+        if action_key == "tournament_stats_ok":
+            ok, _, _ = self._execute_verified_tap(
+                expected_screen="tournament_stats", target_name="ok", reason="run_flow:tournament_stats_ok",
+                profile_id=eff_pid, dst_screen="home",
+            )
+            return ok
+
+        if action_key == "tournament_board_return":
+            ok, _, _ = self._execute_verified_tap(
+                expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
+                profile_id=eff_pid, dst_screen="home",
+            )
+            return ok
+
         if action_key == "end_stats_home":
             ok, res, _ = self._execute_verified_tap(
                 expected_screen="game_stats", target_name="home", reason="run_flow:end_stats_home",
@@ -922,6 +940,8 @@ class MenuNavigator:
                 "end_stats_retry": auto_retry and not must_go_home,
                 "home_battle": auto_battle and not must_go_home,
                 "home_resume": auto_resume,
+                "tournament_stats_ok": auto_home or must_go_home,
+                "tournament_board_return": auto_home or must_go_home,
             }
             if key in enabled_map and not enabled_map[key]:
                 self.pending_action = None
@@ -985,6 +1005,29 @@ class MenuNavigator:
         if self.resume_pending:
             self.nav_state = "watching (resume pending)"
             return False
+
+        # A tournament run is over: its stats dialog's OK, then the leaderboard it opens, go Home (End Stats -> Home).
+        # A leaderboard opened from Home (seen Home since the last battle) is the user's and is left alone.
+        if screen.name == "tournament_board":
+            if self._home_since_battle or not (auto_home or must_go_home) or "return" not in screen.targets:
+                self.nav_state = "watching (tournament)"
+                return False
+            return self._schedule_or_execute(
+                action_key="tournament_board_return", target=screen.targets["return"], now=now,
+                status_prefix="tapping Return To Game", detect_event="tournament_board_detected",
+                detect_msg="Tournament leaderboard after the run -> Tap To Return To Game",
+                execute_fn=lambda: self._dispatch_boundary("tournament_board_return", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+            )
+        if screen.name == "tournament_stats":
+            if not (auto_home or must_go_home) or "ok" not in screen.targets:
+                self.nav_state = "watching (tournament stats)"
+                return False
+            return self._schedule_or_execute(
+                action_key="tournament_stats_ok", target=screen.targets["ok"], now=now,
+                status_prefix="tapping OK", detect_event="tournament_stats_detected",
+                detect_msg="Tournament over (TOURNAMENT STATS) -> OK",
+                execute_fn=lambda: self._dispatch_boundary("tournament_stats_ok", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+            )
 
         if screen.name == "unknown":
             self._capture_tournament_reference(frame, now, profile_store)

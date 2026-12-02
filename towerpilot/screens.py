@@ -22,6 +22,14 @@ REF_H = detectors.REF_H
 
 # Reference 1080x2560 layout regions (x, y, w, h)
 REF_SCREEN_HEADER = (10, 85, 620, 110)
+# End-of-tournament "TOURNAMENT STATS" dialog (shown over the battle after the run is over): its title and OK button
+REF_TOURNEY_STATS_TITLE = (140, 650, 800, 100)
+REF_TOURNEY_STATS_OK = (384, 1719, 312, 154)
+_TOURNEY_STATS_TITLE_RE = re.compile(r"^\s*TOURNAMENT\s+STATS\s*$", re.IGNORECASE)
+_TOURNEY_STATS_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
+# The Tournament leaderboard it opens next: closed only by its "Tap To Return To Game" bar, never its ticket BATTLE
+_TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
+_TOURNEY_BOARD_BAR_RE = re.compile(r"^\s*TAP\s+TO\s+RETURN\s+TO\s+GAME\s*$", re.IGNORECASE)
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
 REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
 _RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
@@ -118,6 +126,9 @@ class NavEdge:
 NAV_EDGES: tuple[NavEdge, ...] = (
     NavEdge("game_stats", "home", "home"),
     NavEdge("game_stats", "battle", "retry"),
+    NavEdge("tournament_stats", "home", "ok"),
+    NavEdge("tournament_stats", "tournament_board", "ok"),
+    NavEdge("tournament_board", "home", "return"),
     NavEdge("home", "cards", "nav_cards"),
     NavEdge("home", "modules", "nav_modules"),
     NavEdge("home", "battle", "battle"),
@@ -575,6 +586,11 @@ def validate_target(
         return target.name in ("nav_home", "nav_modules") and y >= int(round(2400 * sy))
     if screen_name == "game_stats":
         return target.name in ("home", "retry") and y >= int(round(1500 * sy)) and y + h <= int(round(2050 * sy))
+    if screen_name == "tournament_stats":
+        # The dialog's one button, at its fixed place; its label is re-read on the tap frame by identify
+        return target.name == "ok" and target.rect == detectors.scale_rect(REF_TOURNEY_STATS_OK, frame_shape)
+    if screen_name == "tournament_board":
+        return target.name == "return" and target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
     return False
 
 
@@ -870,6 +886,28 @@ def identify_from_ocr(
     return Screen("unknown", {}, {})
 
 
+def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The end-of-tournament dialog: exactly "TOURNAMENT STATS" in its title and exactly "OK" on its button."""
+    ok_rect = detectors.scale_rect(REF_TOURNEY_STATS_OK, frame.shape)
+    texts = reader([_crop(frame, detectors.scale_rect(REF_TOURNEY_STATS_TITLE, frame.shape)), _crop(frame, ok_rect)])
+    if len(texts) < 2 or not _TOURNEY_STATS_TITLE_RE.match(texts[0] or "") or not _TOURNEY_STATS_OK_RE.match(texts[1] or ""):
+        return None
+    raw = {"ok": Target("ok", ok_rect, "OK", ("home", "tournament_board"))}
+    return Screen("tournament_stats", {}, _filter_targets("tournament_stats", raw, frame.shape))
+
+
+def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The Tournament leaderboard: header exactly "TOURNAMENT" and its bottom bar exactly "Tap To Return To Game"."""
+    if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
+        return None
+    bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
+    bar = reader([_crop(frame, bar_rect)])
+    if not bar or not _TOURNEY_BOARD_BAR_RE.match(bar[0] or ""):
+        return None
+    raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
+    return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))
+
+
 def identify(
     frame: np.ndarray,
     *,
@@ -905,8 +943,14 @@ def identify(
 
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
-    if not hdr or "TOURNAMENT" in hdr or _has_promo_text(hdr):
+    if _has_promo_text(hdr):
         return Screen("unknown", {}, {})
+    if not hdr or "TOURNAMENT" in hdr:
+        return (
+            _identify_tournament_board(frame, hdr, reader)
+            or _identify_tournament_stats(frame, reader)
+            or Screen("unknown", {}, {})
+        )
 
     if re.search(r"\bBATTLE\b", hdr):
         home_hit = detectors.detect_home_battle(frame, allow_resume=True, ocr_fn=ocr_fn, timeout=timeout)
@@ -949,7 +993,7 @@ def identify(
         pills = [(rect, is_act, txt) for (rect, is_act), txt in zip(detected, pill_texts)]
         return _build_loadout_screen(screen_name, pills, frame.shape)
 
-    return Screen("unknown", {}, {})
+    return _identify_tournament_stats(frame, reader) or Screen("unknown", {}, {})
 
 
 def plan_path(

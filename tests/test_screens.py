@@ -389,3 +389,57 @@ def test_identify_synthetic_frames_battle_cards_modules_home():
     assert h_scr.facts["highest_wave"] == 4321
     assert h_scr.facts["tournament_open"] is True
     assert "tournament" in h_scr.targets
+
+
+def _tourney_stats_ocr(title: str, ok: str):
+    """OCR fake keyed by crop size: the dialog's title and OK crops read as given, everything else empty."""
+    sizes = {
+        (screens.REF_TOURNEY_STATS_TITLE[3], screens.REF_TOURNEY_STATS_TITLE[2]): title,
+        (screens.REF_TOURNEY_STATS_OK[3], screens.REF_TOURNEY_STATS_OK[2]): ok,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_tournament_stats_dialog_offers_only_its_ok_button():
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_stats_ocr("TOURNAMENT STATS", "0K"))
+    assert scr.name == "tournament_stats"
+    assert list(scr.targets) == ["ok"]
+    assert scr.targets["ok"].rect == screens.REF_TOURNEY_STATS_OK
+    assert screens.plan_path("tournament_stats", "home") == [screens.NavEdge("tournament_stats", "home", "ok")]
+
+
+@pytest.mark.parametrize(
+    ("title", "ok"),
+    [("TOURNAMENT STATS", "BUY"), ("TOURNAMENT STATS", "OK 5 GEMS"), ("TOURNAMENT", "OK"), ("TOURNAMENT STATS SPECIAL OFFER", "OK"), ("", "OK")],
+)
+def test_tournament_stats_needs_its_exact_title_and_ok(title, ok):
+    assert screens.identify(_blank_frame(), ocr_fn=_tourney_stats_ocr(title, ok)).name == "unknown"
+
+
+def test_tournament_stats_refuses_any_other_target():
+    stray = screens.Target("ok", (384, 1500, 312, 154), "OK", ("home",))
+    assert not screens.validate_target("tournament_stats", stray)
+    assert not screens.validate_target("tournament_stats", screens.Target("more_stats", screens.REF_TOURNEY_STATS_OK, "OK", ("home",)))
+
+
+def _tourney_board_ocr(hdr: str, bar: str):
+    sizes = {
+        (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
+        (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): bar,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_tournament_board_offers_only_its_return_bar():
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game"))
+    assert scr.name == "tournament_board"
+    assert list(scr.targets) == ["return"]
+    assert scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
+    # The ticket BATTLE button is never a target, whatever it is named
+    battle = screens.Target("battle", (290, 2109, 510, 140), "BATTLE", ("battle",))
+    assert not screens.validate_target("tournament_board", battle)
+
+
+@pytest.mark.parametrize(("hdr", "bar"), [("TOURNAMENT", "BATTLE"), ("TOURNAMENT 8", "Tap To Return To Game"), ("TOURNAMENT", "")])
+def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar):
+    assert screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr(hdr, bar)).name == "unknown"
