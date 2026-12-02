@@ -313,3 +313,31 @@ def test_fallback_cleanup_for_a_dead_loop_never_waits_on_the_lock(tmp_path):
         assert time.monotonic() - began < 1.5
     finally:
         release.set()
+
+
+def test_a_harvest_on_waiting_on_the_lock_never_blocks_a_stop(tmp_path, fast_watch):
+    """A start queued behind a held collector lock (a blocked tick, a slow request) must not hold up stop or quit."""
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    held, release = threading.Event(), threading.Event()
+
+    def hold_lock():
+        with col._lock:
+            held.set()
+            release.wait(5.0)
+
+    threading.Thread(target=hold_lock, daemon=True).start()
+    assert held.wait(2.0)
+    starter = threading.Thread(target=col.start, daemon=True)
+    starter.start()
+    starter.join(0.2)
+    assert starter.is_alive()  # waiting for the lock
+    try:
+        began = time.monotonic()
+        col.stop()
+        assert time.monotonic() - began < 1.0
+    finally:
+        release.set()
+        starter.join(3.0)
+        col.stop()

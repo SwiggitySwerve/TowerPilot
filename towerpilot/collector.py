@@ -391,7 +391,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
     def start(self) -> bool:
         if self.running:
             return False  # read before the locks: a stop still waiting on a blocked tick keeps `running` True
-        with self._life_lock:
+        # The tick lock first: a start waiting on a blocked tick must not hold the lifecycle lock stop() needs
+        with self._lock, self._life_lock:
             return self._start_locked()
 
     def _start_locked(self) -> bool:
