@@ -107,8 +107,9 @@ def _delete_inside(path: Path, anchor: Path) -> bool:
     k32.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
     k32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    delete_access, read_attributes, share_all, open_existing, open_reparse_point = 0x10000, 0x80, 0x7, 3, 0x200000
-    handle = k32.CreateFileW(str(path), delete_access | read_attributes, share_all, None, open_existing,
+    # No FILE_SHARE_DELETE: while the handle is open nobody else can move or delete the file
+    delete_access, read_attributes, share_read_write, open_existing, open_reparse_point = 0x10000, 0x80, 0x3, 3, 0x200000
+    handle = k32.CreateFileW(str(path), delete_access | read_attributes, share_read_write, None, open_existing,
                              open_reparse_point, None)
     if handle in (None, wintypes.HANDLE(-1).value):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -118,7 +119,8 @@ def _delete_inside(path: Path, anchor: Path) -> bool:
             raise ctypes.WinError(ctypes.get_last_error())
         real = buf.value
         real = "\\\\" + real[8:] if real.startswith("\\\\?\\UNC\\") else real.removeprefix("\\\\?\\")
-        if not _handle_path_hook(Path(real)).is_relative_to(anchor):
+        # Exact case: both paths are the filesystem's own names, and a case-sensitive folder may hold "Captures" too
+        if not str(_handle_path_hook(Path(real))).startswith(str(anchor).rstrip("\\") + "\\"):
             return False
         delete = ctypes.c_ubyte(1)  # FILE_DISPOSITION_INFO.DeleteFile
         if not k32.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), 1):  # 4 = FileDispositionInfo

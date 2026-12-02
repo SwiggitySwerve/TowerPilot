@@ -178,3 +178,36 @@ def test_a_swap_after_the_file_is_opened_cannot_redirect_the_delete(tmp_path: Pa
         assert deleted == 1 and not (tmp_path / "moved" / "precious.png").exists()  # the opened file went, not the victim
     else:
         assert deleted == 1 and not inside.exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file handles")
+def test_the_open_file_itself_cannot_be_moved_out_before_the_delete(tmp_path: Path, monkeypatch):
+    now = time.time()
+    captures = tmp_path / "captures"
+    inside = _png(captures / "a.png", 100, now)
+    (tmp_path / "outside").mkdir()
+    moved: list[bool] = []
+
+    def move_while_open(real: Path) -> Path:
+        try:
+            os.rename(inside, tmp_path / "outside" / "a.png")
+            moved.append(True)
+        except OSError:
+            moved.append(False)
+        return real
+
+    monkeypatch.setattr(maintenance, "_handle_path_hook", move_while_open)
+    assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 1
+    assert moved == [False]  # the handle locks the file against moves until it is deleted
+    assert not inside.exists() and not (tmp_path / "outside" / "a.png").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows file handles")
+def test_a_sibling_folder_differing_only_by_case_is_outside(tmp_path: Path, monkeypatch):
+    now = time.time()
+    captures = tmp_path / "captures"
+    inside = _png(captures / "a.png", 100, now)
+    # as if a case-sensitive parent held a distinct "Captures" sibling the handle really points into
+    monkeypatch.setattr(maintenance, "_handle_path_hook", lambda real: real.parent.parent / "Captures" / real.name)
+    assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
+    assert inside.exists()
