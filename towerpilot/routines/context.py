@@ -29,6 +29,8 @@ class WorkerContext(Protocol):
     _reward_waits: int
     _reward_taps: int
     _return_attempts: int
+    _return_taps_sent: int
+    _return_prev: np.ndarray | None
     _cancelling: bool
     _seen_items: set[str]
     _seen_keys: set[tuple[Any, ...]]
@@ -74,3 +76,5 @@ class WorkerContext(Protocol):
     def _abort(self, reason: str) -> bool: ...
 
     def _abort_via_return(self, reason: str) -> bool: ...
+
+    def _overlay_held_still(self, fresh: np.ndarray) -> bool: ...

@@ -145,13 +145,15 @@ def test_the_store_is_identified_by_header_and_entry():
 
 
 def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimable", store_lines=None, reveal=None,
-                   cart: bool = True, reveal_sticks: bool = False):
-    """A fake game: Home or the battle HUD, the Store, the gem reveal. `gift` is the tile's state on first open."""
+                   cart: bool = True, reveal_sticks: bool = False, return_lag: int = 0, drop_returns: int = 0):
+    """A fake game: Home or the battle HUD, the Store, the gem reveal. `gift` is the tile's state on first open
+    ('settling': one partial read, then claimable). After a return tap the Store keeps showing, still moving, for
+    `return_lag` grabs; the first `drop_returns` return taps never reach the game."""
     frame = np.full(_SHAPE, (40, 20, 20), dtype=np.uint8)
     if cart:
         x, y, w, h = REF_MENU_STORE
         frame[y : y + h, x : x + w] = (0, 200, 255)  # the gold cart icon
-    state = {"screen": "hud_closed" if battle else "home", "gift": gift}
+    state = {"screen": "hud_closed" if battle else "home", "gift": gift, "lag": 0, "drop": drop_returns}
     claimable = list(_STORE_CLAIMABLE if store_lines is None else store_lines)
     revealed = list(_REVEAL if reveal is None else reveal)
     hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, _SHAPE)[2]
@@ -168,6 +170,9 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
         if w == bar_w:
             return [[(10, 10, _BAR)]] if scr == "store" and battle else [[]]
         if scr == "store":
+            if state["gift"] == "settling":  # the tile half read while the Store settles
+                state["gift"] = "claimable"
+                return [_without(claimable, "REWARDS")]
             return [claimable if state["gift"] == "claimable" else _STORE_COOLDOWN]
         if scr == "reveal":
             return [revealed]
@@ -188,8 +193,23 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
         elif reason.endswith("collect_store_gift") and scr == "reveal" and not reveal_sticks:
             state["screen"], state["gift"] = "store", "cooldown"
         elif reason == "battle_menu:return_store_gift" and scr == "store":
-            state["screen"] = "hud_open" if battle else "home"
+            if state["drop"]:
+                state["drop"] -= 1
+            elif return_lag:
+                state["lag"] = return_lag
+            else:
+                state["screen"] = "hud_open" if battle else "home"
         return {"x": pt[0], "y": pt[1]}
+
+    def grab():
+        if not state["lag"]:
+            return frame, None
+        state["lag"] -= 1
+        if not state["lag"]:
+            state["screen"] = "hud_open" if battle else "home"
+        moving = frame.copy()
+        moving[: _SHAPE[0] // 2] += np.uint8(40 * (state["lag"] + 1))  # the Store sliding away
+        return moving, None
 
     monkeypatch.setattr(
         detectors, "side_menu_state",
@@ -201,7 +221,7 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
     )
     logs: list[dict] = []
     ctrl = battle_menu.BattleMenuRoutine(
-        grab_verified_frame=lambda: (frame, None),
+        grab_verified_frame=grab,
         check_foreground=lambda d: (True, "ok"),
         tap=tap,
         swipe=lambda *a, **k: {"ok": True},
@@ -299,7 +319,39 @@ def test_a_price_in_the_tile_gets_no_gift_tap_and_the_routine_leaves(monkeypatch
     reasons = [r for _pt, r in taps]
     assert "battle_menu:claim_store_gift" not in reasons
     assert ctrl.active is False and "free gift tile not verified" in (ctrl.error or "")
+    assert "$4.99" in ctrl.error  # what the tile read, for the log
     assert state["screen"] == ("hud_closed" if battle else "home")  # left through the verified way back
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_tile_half_read_while_the_store_settles_is_read_again(monkeypatch, tmp_path, battle):
+    """Live 2026-12-01 12:41 and 15:41: one read of the tile on opening, not verified, and the routine left."""
+    ctrl, _state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="settling")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None and ctrl.last_result["claimed"] == 1
+    assert [r for _pt, r in taps].count("battle_menu:claim_store_gift") == 1
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_the_store_still_closing_after_the_return_tap_gets_no_second_tap(monkeypatch, tmp_path, battle):
+    """Live 2026-12-01 14:41, 16:23, 16:28: two return taps 1-2 s apart; the second could land on the battle."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="cooldown", return_lag=3)
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None
+    assert [r for _pt, r in taps].count("battle_menu:return_store_gift") == 1
+    assert state["screen"] == ("hud_closed" if battle else "home")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_return_tap_the_game_missed_is_sent_again_once_the_store_holds_still(monkeypatch, tmp_path, battle):
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle, gift="cooldown", drop_returns=1)
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None
+    assert [r for _pt, r in taps].count("battle_menu:return_store_gift") == 2
+    assert state["screen"] == ("hud_closed" if battle else "home")
 
 
 @pytest.mark.parametrize("battle", [False, True])

@@ -40,6 +40,8 @@ _REWARDS_RE = re.compile(r"^\s*REWARDS\s*$", re.IGNORECASE)
 _AMOUNT_RE = re.compile(r"^\s*[xX]\s*\d{1,4}\s*$")
 _COUNTDOWN_RE = re.compile(r"^\s*\d{1,2}\s*[dhms]\s*(?:\d{1,2}\s*[hms])?\s*$", re.IGNORECASE)
 _PRIZE_RE = re.compile(r"^\s*\d{1,4}\s*GEMS?\s*$", re.IGNORECASE)
+# Reads of the tile before leaving it untapped: the Store can still be settling on the first frame after it opens
+_TILE_READS = 3
 
 Lines = Sequence[tuple[int, int, str]]
 
@@ -82,27 +84,16 @@ def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, sc
     text (the 'x N' amount, FREE, CLAIM, REWARDS, a countdown), so a price, BUY, the website tile's text or anything
     else in or across the tile means 'unknown': no tap.
     """
-    sx, sy = frame_shape[1] / detectors.REF_W, frame_shape[0] / detectors.REF_H
-    norm = _norm(lines)
-    fx, tol = round(_REF_GIFT_FREE[0] * sx), round(_GIFT_FREE_X_TOL * sx)
-    free = [ln for ln in norm if _FREE_RE.match(ln[2]) and abs(ln[1] - fx) <= tol]
-    if len(free) != 1:
+    found = _tile_lines(lines, frame_shape)
+    if found is None:
         return "unknown", None
-    dy = free[0][0] - round(_REF_GIFT_FREE[1] * sy)
-    tx, ty, tw, th = detectors.scale_rect(_REF_GIFT_TILE, frame_shape)
-    ty += dy
-    bx, by, bw, bh = detectors.scale_rect(screens.REF_STORE_GIFT_BUTTON, frame_shape)
-    button = (bx, by + dy, bw, bh)
-    lo, hi = (round(v * sy) for v in screens.REF_STORE_CONTENT_Y)
-    if ty < lo or ty + th > hi:
-        return "unknown", None
-    in_tile = [ln for ln in norm if screens.text_in_rect([ln], (tx, ty, tw, th), frame_shape)]
+    free, in_tile, button = found
     on_button = [ln for ln in in_tile if screens.box_inside(_box(ln, frame_shape), button)]
     button_text = (screens.STORE_CLAIM_RE, _REWARDS_RE, screens.STORE_CLAIM_REWARDS_RE, _COUNTDOWN_RE)
     for ln in in_tile:
         if ln in on_button and any(r.match(ln[2]) for r in button_text):
             continue
-        if ln == free[0] or (ln not in on_button and _AMOUNT_RE.match(ln[2])):
+        if ln == free or (ln not in on_button and _AMOUNT_RE.match(ln[2])):
             continue
         return "unknown", None  # anything else in or across the tile: a price, BUY, website text, a stray read
     claim = [ln for ln in on_button if screens.STORE_CLAIM_RE.match(ln[2]) or screens.STORE_CLAIM_REWARDS_RE.match(ln[2])]
@@ -114,6 +105,36 @@ def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, sc
         target = screens.Target("store_gift", button, "CLAIM REWARDS", ("store_reveal",), label_box=_box(claim[0], frame_shape))
         return "claimable", target
     return "unknown", None
+
+
+def _tile_lines(
+    lines: Lines, frame_shape: tuple[int, ...]
+) -> tuple[tuple[int, int, str], list[tuple[int, int, str]], tuple[int, int, int, int]] | None:
+    """The tile's one 'FREE' label, every line touching the tile and its button rect; None unless exactly one FREE
+    anchors a tile lying inside the Store's content."""
+    sx, sy = frame_shape[1] / detectors.REF_W, frame_shape[0] / detectors.REF_H
+    norm = _norm(lines)
+    fx, tol = round(_REF_GIFT_FREE[0] * sx), round(_GIFT_FREE_X_TOL * sx)
+    free = [ln for ln in norm if _FREE_RE.match(ln[2]) and abs(ln[1] - fx) <= tol]
+    if len(free) != 1:
+        return None
+    dy = free[0][0] - round(_REF_GIFT_FREE[1] * sy)
+    tx, ty, tw, th = detectors.scale_rect(_REF_GIFT_TILE, frame_shape)
+    ty += dy
+    bx, by, bw, bh = detectors.scale_rect(screens.REF_STORE_GIFT_BUTTON, frame_shape)
+    lo, hi = (round(v * sy) for v in screens.REF_STORE_CONTENT_Y)
+    if ty < lo or ty + th > hi:
+        return None
+    in_tile = [ln for ln in norm if screens.text_in_rect([ln], (tx, ty, tw, th), frame_shape)]
+    return free[0], in_tile, (bx, by + dy, bw, bh)
+
+
+def _tile_text(lines: Lines, frame_shape: tuple[int, ...]) -> str:
+    """What the gift tile read, for an abort's log line."""
+    found = _tile_lines(lines, frame_shape)
+    if found is None:
+        return "no one FREE label in the tile's column"
+    return "; ".join(t for _y, _x, t in found[1]) or "no text"
 
 
 def store_reveal_target(lines: Lines, frame_shape: tuple[int, ...]) -> screens.Target | None:
@@ -199,7 +220,12 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return _leave(rt, now)
         if state == "claimable" and target is not None:
             return _tap_gift(rt, fresh, disp, now, target)
-        return rt._abort_via_return("free gift tile not verified (FREE + CLAIM REWARDS, nothing else); not tapping")
+        rt._reward_waits += 1
+        if rt._reward_waits < _TILE_READS:  # read it again on a later frame before leaving it untapped
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
+        seen = _tile_text(lines, fresh.shape)
+        return rt._abort_via_return(f"free gift tile not verified (FREE + CLAIM REWARDS, nothing else; read {seen[:80]}); not tapping")
     if state == "cooldown":
         # The post-condition: the Store back with the countdown where the button was
         rt._claims_done += 1
@@ -229,6 +255,11 @@ def step_leave(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: floa
     except ocr.ERRORS:
         hdr = bar = ""
     if reveal is None and screens.identify_store_screen(hdr, bar, battle=battle):
+        # After a sent way-back tap the Store may still show while it closes: tap again only once it has held still
+        # across two fresh frames, so a second tap never lands on the battle or Home coming back behind it.
+        if rt._return_taps_sent and not rt._overlay_held_still(fresh):
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
         if battle:
             target = screens.Target("store_return", detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, fresh.shape), bar, ("battle",))
         else:
@@ -236,6 +267,8 @@ def step_leave(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: floa
         pt = menu_tap_point(target.rect)
         if pt is None:
             return rt._abort("way back too small for an inset tap")
+        rt._return_taps_sent += 1  # armed before the send: a tap whose reply is lost may still have reached the game
+        rt._return_prev = None
         rt._safe_tap(pt, fresh, reason=f"battle_menu:return_{TASK}", input_display=disp, target=target)
         if not rt.active:
             return False
