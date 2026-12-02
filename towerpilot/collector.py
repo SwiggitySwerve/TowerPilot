@@ -130,6 +130,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._popup_last_hud: bool = False
         self._popup_notified: bool = False
         self._popup_seen: bool = False  # the last read recognised a popup or overlay
+        self._popup_verify_only: bool = False  # a Home episode nav saw end after a tap: no more taps, only the Home read
         self._unidentified_since: float | None = None
         self._unidentified_notified: bool = False
         self.current_wave: int | None = None
@@ -518,8 +519,14 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             return
         self._last_capture_error = None
 
-        if self._tick_setup_test(frame, now) or self._tick_routine(frame, now):
+        if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
+            return
+        if self._tick_routine(frame, now):
+            self._unidentified_since = None
+            # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
+            # abort handoff starts a fresh one
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             return
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
