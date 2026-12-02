@@ -291,7 +291,6 @@ class SetupTester:
                         self.phase = SetupPhase.WAIT_BATTLE
                         self.detail = "Tapped BATTLE; waiting for wave"
                         self._failures = 0
-                        self._stats_home_taps = 0  # the GAME STATS after this run's surrender gets its own budget
                         self._next_step_at = now + 2.0
                     return True
                 if scr.name == "game_stats" and "home" in scr.targets:
@@ -321,6 +320,7 @@ class SetupTester:
                 self.phase = SetupPhase.OPEN_MENU
                 self.detail = f"Verified {info}; opening side menu"
                 self._failures = 0
+                self._stats_home_taps = 0  # a verified battle: the GAME STATS after its surrender gets its own budget
                 self._next_step_at = now + 0.5
                 return True
 

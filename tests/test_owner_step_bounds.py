@@ -294,16 +294,32 @@ def test_setup_test_gives_each_game_stats_screen_its_own_home_budget(monkeypatch
 
     tester._tap = tap
     tester.start_iteration(battle_live=False, current_wave=None, max_wave=50)
-    now = 100.0
-    while tester.active and tester.phase != SetupPhase.WAIT_BATTLE:
-        tester.step(_FRAME, now)
-        now += 2.0
+    _drive(lambda t: tester.step(_FRAME, t), lambda: tester.active and tester.phase != SetupPhase.WAIT_BATTLE)
+    assert tester.phase == SetupPhase.WAIT_BATTLE
     assert taps == ["setup_test:clear_stats"] * 3 + ["setup_test:enter_battle"]
 
+    # The battle is verified (its HUD and a readable wave), then surrendered; GAME STATS is up again
+    _battle_hud(monkeypatch)
+    tester._next_step_at = 0.0
+    tester.step(_FRAME, 50.0, known_wave=10)  # before _drive's clock starts
+    assert tester.phase == SetupPhase.OPEN_MENU
+    monkeypatch.setattr(detectors, "menu_toggle_visible", lambda f: False)
     seen["screen"] = "game_stats"
-    tester.phase = SetupPhase.TAP_HOME  # surrendered; GAME STATS is up again
+    tester.phase = SetupPhase.TAP_HOME
     _drive(lambda t: tester.step(_FRAME, t), lambda: tester.active)
     assert taps[4:] == ["setup_test:stats_home"] * 4
+
+
+def test_setup_test_budget_resets_on_the_verified_battle_even_if_the_battle_tap_reply_is_lost(monkeypatch):
+    """BATTLE reached the game but its dispatch returned None: the verified battle still resets the HOME budget."""
+    tester = _setup_tester([], [])
+    tester.start_iteration(battle_live=False, current_wave=None, max_wave=50)
+    tester._stats_home_taps = 3  # three HOME taps cleared the GAME STATS before the battle
+    tester.phase = SetupPhase.WAIT_BATTLE  # the BATTLE tap's reply was lost; the battle came up anyway
+    _battle_hud(monkeypatch)
+    tester.step(_FRAME, 100.0, known_wave=10)
+    assert tester.phase == SetupPhase.OPEN_MENU
+    assert tester._stats_home_taps == 0
 
 
 def test_scan_failures_reset_once_the_equipped_read_succeeds(tmp_path):
@@ -332,9 +348,7 @@ def test_scan_failures_reset_once_the_equipped_read_succeeds(tmp_path):
         parse_modules_fn=parse,
     )
     scanner.request_scan(scope="modules", battle_live=False)
-    now = 100.0
-    while scanner.running and reads["n"] < 3:
-        scanner.step(_FRAME, now)
-        now += 1.0
+    _drive(lambda t: scanner.step(_FRAME, t), lambda: scanner.running and reads["n"] < 3)
+    assert reads["n"] == 3
     # Only the refused slot tap after the good read counts (before the fix: 2 + 1 = the abort limit)
     assert scanner.running is True and scanner._failures == 1
