@@ -300,7 +300,22 @@ def run_tray(
     def _watch_server() -> None:
         stalled_since: float | None = None
         notified = False
+        stuck_notified = False
         while not watch_stop.wait(STALL_CHECK_SEC) and not cleaned.is_set():
+            # Lock-free: a hung tick holds the collector lock, so this is read before anything that would wait on it
+            beat = collector.heartbeat() if collector is not None and hasattr(collector, "heartbeat") else {}
+            stuck = beat.get("stuck")
+            if stuck and not stuck_notified:
+                stuck_notified = True
+                try:
+                    collector.log(f"Collector stuck: {stuck}", event="collector_stuck", reason=stuck)
+                    icon.notify(f"Tower Pilot is stuck ({stuck}). Restart the tray if it does not recover.", TITLE)
+                except Exception:
+                    pass
+            elif not stuck:
+                stuck_notified = False
+            if stuck:
+                continue  # the attributes below are written by the stuck loop; the stall notice would be stale
             if (
                 collector is None
                 or not getattr(collector, "running", False)

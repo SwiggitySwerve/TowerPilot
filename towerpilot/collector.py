@@ -46,6 +46,9 @@ _FLOW_SCAN_INTERVAL_SEC = 3.0
 _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
 _WAVE_SCAN_INTERVAL_SEC = 5.0
+# One tick normally takes well under 10 s (OCR reads time out at 2.5 s); a minute in one tick means it is blocked
+TICK_HUNG_SEC = 60.0
+_STOP_JOIN_SEC = 3.0
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
@@ -90,7 +93,14 @@ class GemCollector(
 
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
+        # Lifecycle lock, never held across a tick: start() publishes `running` and its started thread under it, and
+        # stop() reads them and signals under it, so a stop never sees a half-started loop
+        self._life_lock = threading.Lock()
+        self._shut_down = False  # set under _life_lock by the final stop: no later start() runs a loop
         self._thread: threading.Thread | None = None
+        # Written by the loop outside the lock, so heartbeat() can tell a hung tick from a busy one without waiting
+        self._tick_started_at: float | None = None
+        self._tick_done_at: float | None = None
 
         self.running = False
 
@@ -273,8 +283,7 @@ class GemCollector(
         return self._scanner
 
     def set_notifier(self, fn: Callable[[str, str], None] | None) -> None:
-        with self._lock:
-            self._on_notify = fn
+        self._on_notify = fn  # one attribute write: no lock, so the tray can detach while a tick is blocked
 
     def _notify(self, message: str, title: str = "Tower Pilot") -> None:
         fn = self._on_notify
@@ -387,8 +396,15 @@ class GemCollector(
                     )
 
     def start(self) -> bool:
+        if self.running:
+            return False  # read before the locks: a stop still waiting on a blocked tick keeps `running` True
+        # The tick lock first: a start waiting on a blocked tick must not hold the lifecycle lock stop() needs
+        with self._lock, self._life_lock:
+            return self._start_locked()
+
+    def _start_locked(self) -> bool:
         with self._lock:
-            if self.running:
+            if self.running or self._shut_down:  # a Harvest ON that waited out the app's shutdown starts nothing
                 return False
             self._stop_event.clear()
             self.running = True
@@ -423,15 +439,41 @@ class GemCollector(
             )
             return True
 
-    def stop(self) -> bool:
-        self._stop_event.set()
-        with self._lock:
-            if not self.running:
-                return False
+    def stop(self, *, final: bool = False) -> bool:
+        """Never waits on a blocked tick. The stop event takes effect at once (no further tick, no owner tap) and each
+        loop finishes its own stop as it exits, so a loop that outlives the join (a blocked tick) finishes it when the
+        tick returns; until then `running` stays True, so start() cannot clear the stop event and run a second loop
+        beside the blocked one."""
+        with self._life_lock:  # read before the signal (the loop may finish the stop right after it), never mid-start
+            self._shut_down = self._shut_down or final
+            was_running = bool(self.running)
             thread = self._thread
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=3.0)
-        with self._lock:
+            self._stop_event.set()
+        if thread is threading.current_thread():
+            return was_running  # this loop finishes the stop as it exits
+        if thread is not None:
+            thread.join(timeout=_STOP_JOIN_SEC)
+            if thread.is_alive():
+                self.log(
+                    "Harvesting OFF requested; finishing when the blocked collector tick returns",
+                    event="harvest_stop_deferred",
+                )
+                return was_running
+        # No loop, or one that died without its own cleanup; a no-op when the loop already finished it
+        self._finish_stop(thread, wait=False)
+        return was_running
+
+    def _finish_stop(self, thread: threading.Thread | None, *, wait: bool = True) -> bool:
+        """The stop's cleanup, only for the loop it belongs to: never for a loop a later start() began. The loop runs
+        it as it exits (`wait`); a caller's fallback for a loop that died without it never waits on the lock."""
+        if not self.running or self._thread is not thread:
+            return False
+        if not self._lock.acquire(timeout=-1 if wait else 0.5):
+            self.log("Harvesting OFF cleanup skipped: the collector lock is held", event="harvest_stop_cleanup_skipped")
+            return False
+        try:
+            if not self.running or self._thread is not thread:
+                return False
             self.running = False
             self._claim_queue.clear()
             self._thread = None
@@ -464,6 +506,8 @@ class GemCollector(
                 floating_count=self.fg_count,
             )
             return True
+        finally:
+            self._lock.release()
 
     def step_once(self) -> None:
         """Execute one observation + decision pass (directly unit-testable)."""
@@ -608,13 +652,44 @@ class GemCollector(
                     self._step_wave_watch(fresh, now)
         self._step_hud_meta(frame, now)
 
+    def request_stop(self) -> None:
+        """Lock-free: no further tick starts and no owner sends another tap, even while a tick is blocked."""
+        self._stop_event.set()
+
+    def heartbeat(self) -> dict[str, Any]:
+        """Lock-free liveness of the collector thread, readable while a tick holds the lock. `stuck` names the
+        problem when one tick has run past TICK_HUNG_SEC (until it returns, a pending stop included) or Harvesting is on
+        but its loop is dead, else None."""
+        now = time.monotonic()
+        thread = self._thread
+        started, done = self._tick_started_at, self._tick_done_at
+        busy = started is not None and (done is None or done < started)
+        alive = thread is not None and thread.is_alive()
+        busy_sec = now - started if busy and started is not None else None
+        stuck = None
+        if alive and busy_sec is not None and busy_sec >= TICK_HUNG_SEC:
+            stuck = f"collector tick stuck for {int(busy_sec)}s"
+        elif self.running and not alive and not self._stop_event.is_set():
+            stuck = "collector thread is not running"
+        return {
+            "running": bool(self.running),
+            "thread_alive": alive,
+            "tick_busy_sec": round(busy_sec, 1) if busy_sec is not None else None,
+            "last_tick_sec_ago": round(now - done, 1) if done is not None else None,
+            "stuck": stuck,
+        }
+
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
             started = time.monotonic()
+            self._tick_started_at = started
             try:
                 with self._lock:
-                    self.step_once()
+                    if not self._stop_event.is_set():  # a stop that came while this tick waited for the lock
+                        self.step_once()
             except Exception as exc:
                 self.log(f"Collector error: {exc}", event="collector_error", error=str(exc))
+            self._tick_done_at = time.monotonic()
             elapsed = time.monotonic() - started
             self._stop_event.wait(max(0.05, 0.5 - elapsed))
+        self._finish_stop(threading.current_thread())
