@@ -249,20 +249,32 @@ def test_a_drive_root_anchors_to_itself():
     assert maintenance._anchor(root) == root.resolve()
 
 
-def test_reference_frames_keep_the_newest_and_never_raise(tmp_path, monkeypatch):
+def test_reference_frames_are_written_inside_the_capture_tree_only(tmp_path: Path, monkeypatch):
+    import _winapi
+
     import numpy as np
 
     from towerpilot import reference_frames
 
-    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path)
-    folder = tmp_path / "unidentified"
-    folder.mkdir()
-    for i in range(5):
-        (folder / f"20260101_00000{i}_unidentified.png").write_bytes(b"x")
-    path = reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified", keep=3)
-    assert path is not None and path.exists()
-    assert len(list(folder.glob("*_unidentified.png"))) == 3
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "captures \u00e9\u6f22")  # a Unicode path
+    path = reference_frames.save_reference_frame(frame, "unidentified")
+    assert path is not None and path.read_bytes()[:4] == b"\x89PNG"
 
-    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "file.txt")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    linked_root = tmp_path / "linked_root"
+    _winapi.CreateJunction(str(outside), str(linked_root))
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", linked_root)
+    assert reference_frames.save_reference_frame(frame, "unidentified") is None
+
+    root = tmp_path / "captures"
+    root.mkdir()
+    _winapi.CreateJunction(str(outside), str(root / "unidentified"))
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", root)
+    assert reference_frames.save_reference_frame(frame, "unidentified") is None
+    assert list(outside.rglob("*.png")) == []
+
     (tmp_path / "file.txt").write_text("not a folder")
-    assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "file.txt")
+    assert reference_frames.save_reference_frame(frame, "unidentified") is None

@@ -1000,11 +1000,16 @@ def test_a_routine_owning_the_tick_resets_the_unidentified_hold(unid, monkeypatc
     assert unid._unidentified_since is None
 
 
-def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path, monkeypatch):
-    """The screen the bot held on is kept, so an escape for it can be written from the real frame."""
+@pytest.fixture(autouse=True)
+def _captures_in_tmp(tmp_path, monkeypatch):
+    """No test here writes to the live capture folder."""
     from towerpilot import reference_frames
 
     monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "captures")
+
+
+def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path):
+    """The screen the bot held on is kept, so an escape for it can be written from the real frame."""
     hold = popup_escape._UNIDENTIFIED_HOLD_SEC
     frame = blank_frame()
     for t in (1000.0, 1000.0 + hold, 1000.0 + 2 * hold):
@@ -1012,4 +1017,14 @@ def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path, monkeypatch)
     saved = list((tmp_path / "captures" / "unidentified").glob("*_unidentified.png"))
     assert len(saved) == 1
     assert _holds(unid)[0]["frame"] == str(saved[0])
+    assert any(saved[0].name in msg for msg, kw in unid._events if kw.get("event") == "screen_unidentified_hold")
     assert unid._tapper.calls == []
+
+
+def test_a_tournament_unidentified_hold_is_left_to_navs_tournament_capture(unid, tmp_path, monkeypatch):
+    monkeypatch.setattr(unid._nav, "captures_tournament_frames", lambda store: True)
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    for t in (1000.0, 1000.0 + hold):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert len(_holds(unid)) == 1 and _holds(unid)[0]["frame"] is None
+    assert not (tmp_path / "captures" / "unidentified").exists()
