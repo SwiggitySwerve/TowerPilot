@@ -4,6 +4,7 @@ The OCR lines are the live reads of the two popups seen on 2026-11-30 (All Coins
 """
 from __future__ import annotations
 
+import sys
 import time
 
 import pytest
@@ -1117,3 +1118,25 @@ def test_a_routine_owning_the_tick_resets_the_unidentified_hold(unid, monkeypatc
     monkeypatch.setattr(collector_mod.time, "monotonic", lambda: 1030.0)
     unid.step_once()
     assert unid._unidentified_since is None
+
+
+@pytest.fixture(autouse=True)
+def _captures_in_tmp(tmp_path, monkeypatch):
+    """No test here writes to the live capture folder."""
+    from towerpilot import reference_frames
+
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "captures")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reference frames are saved on Windows only")
+def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path):
+    """The screen the bot held on is kept, so an escape for it can be written from the real frame."""
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    frame = blank_frame()
+    for t in (1000.0, 1000.0 + hold, 1000.0 + 2 * hold):
+        unid._track_unidentified_screen(False, t, frame)
+    saved = list((tmp_path / "captures" / "unidentified").glob("*_unidentified.png"))
+    assert len(saved) == 1
+    assert _holds(unid)[0]["frame"] == str(saved[0])
+    assert any(saved[0].name in msg for msg, kw in unid._events if kw.get("event") == "screen_unidentified_hold")
+    assert unid._tapper.calls == []
