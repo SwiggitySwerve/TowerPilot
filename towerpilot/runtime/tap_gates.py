@@ -53,6 +53,11 @@ class TapGatesMixin:
             raise
         return result
 
+    def _reset_tap_path(self) -> None:
+        self._tap_path_failing_since: float | None = None
+        self._tap_path_failures = 0
+        self._tap_path_notified = False
+
     def _note_tap_path(self, failure: str | None) -> None:
         """Count consecutive failures of the verified tap path (ADB capture, the foreground check). Every tap needs
         both, so a run of them means harvesting and every routine are blind: report it once (`tap_path_failing`)
@@ -60,7 +65,7 @@ class TapGatesMixin:
         if failure is None:
             if self._tap_path_notified:
                 self.log("Tap path recovered", event="tap_path_recovered", failures=self._tap_path_failures)
-            self._tap_path_failing_since, self._tap_path_failures, self._tap_path_notified = None, 0, False
+            self._reset_tap_path()
             return
         now = time.monotonic()
         if self._tap_path_failing_since is None:
@@ -124,6 +129,10 @@ class TapGatesMixin:
 
         if self.menu_state == "obscured":
             self.battle_live = False
+            if check_foreground:
+                # Another app over the game also hides the HUD on the fresh frame: check it, so the tap path watch
+                # counts it even while the MuMu preview still shows the battle
+                self._check_foreground(input_display)
             return False, "hud_obscured"
 
         if check_foreground:

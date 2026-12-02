@@ -12,27 +12,21 @@ from towerpilot.capture import CaptureError
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.runtime import tap_gates
+from tests.support.fakes import FakeFrames, battle_frame, blank_frame
 
 
-class Frames:
+class Frames(FakeFrames):
+    """The shared fake, with an ADB grab that can fail or show a frame other than the preview."""
+
     def __init__(self) -> None:
+        super().__init__(backend="mumu")
         self.fail: Exception | None = None
-        self.active_backend = "mumu"
-        self.last_error = None
-        self.last_frame_size = (1080, 2560)
-        self.input_display = None
-        self.last_frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
-
-    def latest_or_grab(self, max_age_sec: float = 1.2):
-        return self.last_frame.copy(), "mumu"
+        self.adb_frame: np.ndarray | None = None
 
     def grab_adb(self):
         if self.fail is not None:
             raise self.fail
-        return self.last_frame.copy()
-
-    def close(self) -> None:
-        pass
+        return (self.adb_frame if self.adb_frame is not None else self.frame).copy()
 
 
 @pytest.fixture
@@ -104,3 +98,16 @@ def test_a_foreground_check_that_keeps_failing_is_reported(col, clock, monkeypat
         col._check_foreground(None)
         clock["t"] += 40.0
     assert len(col.notices) == 1 and expect in col.notices[0]
+
+
+def test_an_app_over_the_game_is_counted_while_the_preview_shows_the_battle(col, clock, monkeypatch):
+    """The fresh ADB frame has no HUD (an app covers the game), the MuMu preview still shows the battle: the harvest
+    attempts refuse on the HUD and still check the foreground, so the tap path watch reports it."""
+    col._frames.set_frame(battle_frame())  # the preview
+    col._frames.adb_frame = blank_frame()  # what ADB actually sees
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: ["com.android.chrome/Main"])
+    for _ in range(tap_gates._TAP_PATH_FAILS + 1):
+        col.ad_cooldown_until = 0.0
+        assert col._collect_ad_gem(trigger="timer") is False
+        clock["t"] += 30.0
+    assert len(col.notices) == 1 and "game not in front" in col.notices[0]
