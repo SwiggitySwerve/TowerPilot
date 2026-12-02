@@ -1,9 +1,12 @@
-"""The Preact alerts panel (#alertStrip): its run verdict line and every request it sends. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
+"""The Preact alerts panel (#alertStrip): its run verdict line.
+
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 import pytest
 
-from .interactions import run_interactions
 from .test_legacy_dom import _wait_for_data
 
 pytestmark = pytest.mark.ui
@@ -64,9 +67,3 @@ def test_the_verdict_line_is_the_only_run_banner(dashboard):
     _wait_for_data(dashboard.page, "holding")
     ids = dashboard.page.evaluate("() => [...document.querySelectorAll('#alertStrip > .alert-banner')].map((e) => e.id)")
     assert ids == ["freezeBanner", "runVerdict", "setupTestBanner", "battleMenuBanner"]
-
-
-def test_alerts_requests_match_the_interaction_table(dashboard):
-    assert run_interactions(dashboard, panel="alerts") > 0
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []

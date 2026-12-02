@@ -1,4 +1,5 @@
-"""The Preact Loadout panel against the legacy page: DOM goldens, legacy-vs-current DOM and pixels, requests, store links.
+"""The Preact Loadout panel against the legacy page: DOM goldens, legacy-vs-current DOM and pixels,
+scan request bodies, store links. Pinned requests: test_legacy_interactions.py.
 
 Goldens (``golden/<scenario>/loadout.json``) pin the default state (Cards sub-tab, filter All). The other states (both
 sub-tabs with each ownership filter, the Workshop / UWs sub-tabs, the preset pills and the equipped-module bar) are
@@ -12,7 +13,6 @@ import pytest
 
 from . import scenarios
 from .domsnap import snapshot
-from .interactions import run_interactions
 from .panels import PANELS
 from .visual import pixel_pair
 
@@ -82,6 +82,9 @@ def test_loadout_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
         pair.each(lambda page: page.click(_TAB))
         pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
         pair.assert_same(SELECTOR, "loadout")
+        # the scan controls follow the sub-tab as well as the status, so Modules is checked in every scenario too
+        pair.each(lambda page: page.click("#loadoutSubTabs button[data-subtab='modules']"))
+        _same_tree(pair, "modules")
         assert _stray_errors(dashboard, scenario) == []
         assert dashboard.page_errors == []
 
@@ -99,14 +102,13 @@ def _walk(pair, subtabs: tuple[str, ...]) -> None:
             _same_tree(pair, f"{sub}/{flt}")
 
 
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard, scenario):
-    with pixel_pair(dashboard, scenario) as pair:
-        _equalise_scans(pair)
+def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard):
+    # The filter only narrows the account's catalog, which no scenario changes, so one scenario covers it
+    with pixel_pair(dashboard, "base") as pair:
         pair.each(lambda page: page.click(_TAB))
         pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
         _walk(pair, ("cards", "modules"))
-        assert _stray_errors(dashboard, scenario) == []
+        assert dashboard.console_errors == []
         assert dashboard.page_errors == []
 
 
@@ -156,12 +158,6 @@ def test_preset_pills_the_equipped_bar_and_the_slots_badge_match_the_legacy_page
             pair.each(lambda page, flt=flt: page.click(f"#loadoutOwnerFilter button[data-filter='{flt}']"))
             _same_tree(pair, f"modules, preset 2, {flt}")
         assert dashboard.page_errors == []
-
-
-def test_loadout_interactions_send_the_same_requests_as_the_legacy_table(dashboard):
-    assert run_interactions(dashboard, panel="loadout") >= 8
-    assert dashboard.page_errors == []
-    assert dashboard.console_errors == []
 
 
 def test_scan_request_bodies(dashboard):

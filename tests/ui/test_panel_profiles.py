@@ -1,10 +1,13 @@
-"""The Preact Profiles panel: a clean console, requests and the drawer signal. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
+"""The Preact Profiles panel: a clean console and the drawer signal.
+
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 import pytest
 
 from . import scenarios
-from .interactions import run_interactions
 
 pytestmark = pytest.mark.ui
 
@@ -31,11 +34,6 @@ def test_profiles_render_without_console_errors(dashboard, scenario):
     assert dashboard.page.locator("[data-panel='profiles'] #profilesList").count() == 1
     assert dashboard.page.evaluate("import('/static/panels/profiles.js').then((m) => m.enabled)") is True
     _assert_no_console_errors(dashboard, scenario)
-
-
-def test_profiles_requests_match_the_pinned_interactions(dashboard):
-    assert run_interactions(dashboard, "profiles") > 0
-    assert dashboard.page_errors == []
 
 
 def test_edit_sets_the_profile_drawer_signal(dashboard):

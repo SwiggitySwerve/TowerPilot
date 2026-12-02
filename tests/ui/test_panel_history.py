@@ -1,9 +1,12 @@
-"""The Preact History panel (#tabRuns): pinned requests and live refresh. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
+"""The Preact History panel (#tabRuns): live refresh and paging.
+
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 import pytest
 
-from .interactions import run_interactions
 from .panels import PANELS
 
 pytestmark = pytest.mark.ui
@@ -22,12 +25,6 @@ def _ledger_count(tree: dict) -> str:
             if found:
                 return found
     return ""
-
-
-def test_history_sends_exactly_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, "history") >= 1
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 def test_show_more_runs_pages_by_six_and_keeps_its_count_across_refreshes(dashboard):

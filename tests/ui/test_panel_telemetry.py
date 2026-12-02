@@ -1,4 +1,7 @@
-"""The Telemetry panel (panels/telemetry.js) reproduces the legacy tab: DOM goldens, pixels, requests, metrics refetch."""
+"""The Telemetry panel (panels/telemetry.js) reproduces the legacy tab: DOM goldens, pixels, metrics refetch.
+
+Requests: test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 import copy
@@ -9,7 +12,6 @@ import pytest
 
 from . import scenarios
 from .domsnap import snapshot
-from .interactions import run_interactions
 from .panels import PANELS
 from .visual import pixel_pair
 
@@ -70,12 +72,6 @@ def test_pixels_match_the_legacy_page_in_both_scopes(dashboard, scenario):
         pair.each(lambda page: page.wait_for_selector(f"{_SESSION}[aria-pressed='true']"))
         pair.assert_same(SELECTOR, "telemetry (session)")
         assert dashboard.page_errors == []
-
-
-def test_interactions_are_the_pinned_ones(dashboard):
-    assert run_interactions(dashboard, panel="telemetry") == 2
-    assert dashboard.page_errors == []
-    assert dashboard.console_errors == []
 
 
 def test_metrics_are_refetched_when_the_telemetry_signature_changes(dashboard):

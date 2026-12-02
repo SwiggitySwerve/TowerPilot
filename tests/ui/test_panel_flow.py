@@ -1,4 +1,8 @@
-"""The Preact flow panel (Run Flow and Guards): outgoing requests and poll behaviour. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
+"""The Preact flow panel (Run Flow and Guards): poll behaviour.
+
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 from urllib.parse import urlsplit
@@ -6,15 +10,8 @@ from urllib.parse import urlsplit
 import pytest
 
 from . import scenarios
-from .interactions import run_interactions
 
 pytestmark = pytest.mark.ui
-
-
-def test_flow_panel_sends_exactly_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, panel="flow") > 0
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 def test_the_guards_section_stays_open_across_polls(dashboard):

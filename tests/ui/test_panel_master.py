@@ -1,4 +1,8 @@
-"""The Preact master panel (Automation Controls): outgoing requests and poll behaviour. Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py."""
+"""The Preact master panel (Automation Controls): poll behaviour.
+
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
+"""
 from __future__ import annotations
 
 from urllib.parse import urlsplit
@@ -6,15 +10,8 @@ from urllib.parse import urlsplit
 import pytest
 
 from . import scenarios
-from .interactions import run_interactions
 
 pytestmark = pytest.mark.ui
-
-
-def test_master_panel_sends_exactly_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, panel="master") > 0
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 def test_a_focused_timer_input_is_not_overwritten_by_a_poll(dashboard):

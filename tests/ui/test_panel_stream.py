@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from .interactions import run_interactions
 
 pytestmark = pytest.mark.ui
 
@@ -14,12 +13,6 @@ def _wait_for_data(page, scenario: str) -> None:
     page.wait_for_selector("#profilesList .profile-row")
     page.wait_for_selector("#runLedgerList > *")
     page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() !== '—'")
-
-
-def test_stream_interactions_send_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, panel="stream") >= 1
-    assert dashboard.console_errors == []
-    assert dashboard.page_errors == []
 
 
 _POLL_THREE = """async () => {

@@ -1,6 +1,7 @@
-"""The Preact routines panel: row sentences, Claim all, interval fields, pinned requests and the catalog-driven seventh row.
+"""The Preact routines panel: row sentences, Claim all, interval fields and the catalog-driven seventh row.
 
-Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py.
+Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
+test_legacy_interactions.py.
 """
 from __future__ import annotations
 
@@ -9,7 +10,6 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from .interactions import run_interactions
 from .panels import PANELS
 
 pytestmark = pytest.mark.ui
@@ -22,11 +22,6 @@ def _assert_clean(dashboard, scenario: str) -> None:
     allowed = EXPECTED_CONSOLE_ERRORS.get(scenario)
     assert [m for m in dashboard.console_errors if not (allowed and allowed in m)] == []
     assert dashboard.page_errors == []
-
-
-def test_routines_send_the_pinned_requests(dashboard):
-    assert run_interactions(dashboard, panel="routines") > 0
-    _assert_clean(dashboard, "base")
 
 
 # ---- the row sentence, worked out by hand from the scenario JSON and the harness clock (2026-01-15 12:00 UTC) ----
