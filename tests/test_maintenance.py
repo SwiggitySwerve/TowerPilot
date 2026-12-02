@@ -247,3 +247,22 @@ def test_the_anchor_is_the_folder_itself_not_a_sibling_that_folds_to_the_same_na
 def test_a_drive_root_anchors_to_itself():
     root = Path(Path.cwd().anchor)
     assert maintenance._anchor(root) == root.resolve()
+
+
+def test_reference_frames_keep_the_newest_and_never_raise(tmp_path, monkeypatch):
+    import numpy as np
+
+    from towerpilot import reference_frames
+
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path)
+    folder = tmp_path / "unidentified"
+    folder.mkdir()
+    for i in range(5):
+        (folder / f"20260101_00000{i}_unidentified.png").write_bytes(b"x")
+    path = reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified", keep=3)
+    assert path is not None and path.exists()
+    assert len(list(folder.glob("*_unidentified.png"))) == 3
+
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "file.txt")
+    (tmp_path / "file.txt").write_text("not a folder")
+    assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None

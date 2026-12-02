@@ -496,7 +496,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             if self._tick_info_popup(frame, now):
                 return
             nav_acted = self._tick_navigator(frame, now)
-            self._track_unidentified_screen(False, now)  # after this tick's recognisers and nav had their turn
+            self._track_unidentified_screen(False, now, frame)  # after this tick's recognisers and nav had their turn
             if nav_acted:
                 return
         else:

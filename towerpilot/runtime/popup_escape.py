@@ -13,7 +13,8 @@ screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To
 else on that screen.
 
 Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
-minute while harvesting is on is logged and notified once: harvesting holds there with no tap.
+minute while harvesting is on is logged and notified once, and the frame is saved under logs/captures/unidentified/
+so an escape for it can be written from the real screen: harvesting holds there with no tap.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from typing import NamedTuple
 import numpy as np
 
 from towerpilot import detectors, frame_compare, gates, ocr, screens
+from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
@@ -214,7 +216,7 @@ class PopupEscapeMixin:
                 return False
         return not screens.has_modal_offer_text([t for _y, _x, t in lines]) and screens.return_bar_clear(lines, frame.shape)
 
-    def _track_unidentified_screen(self, in_battle_hud: bool, now: float) -> None:
+    def _track_unidentified_screen(self, in_battle_hud: bool, now: float, frame: np.ndarray | None = None) -> None:
         """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.
 
         Reads only what the tick already has: nav's last identification (nav reads the screen only while a run
@@ -246,9 +248,11 @@ class PopupEscapeMixin:
             return
         self._unidentified_notified = True
         held = int(now - self._unidentified_since)
+        saved = save_reference_frame(frame, "unidentified") if frame is not None else None
         self.log(
             f"Unrecognised screen for {held}s with harvesting on; holding with no tap",
             event="screen_unidentified_hold",
             seconds=held,
+            frame=str(saved) if saved is not None else None,
         )
         self._notify(f"Tower Pilot does not recognise the screen ({held}s); harvesting waits until it changes")

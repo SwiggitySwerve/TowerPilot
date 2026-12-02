@@ -998,3 +998,18 @@ def test_a_routine_owning_the_tick_resets_the_unidentified_hold(unid, monkeypatc
     monkeypatch.setattr(collector_mod.time, "monotonic", lambda: 1030.0)
     unid.step_once()
     assert unid._unidentified_since is None
+
+
+def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path, monkeypatch):
+    """The screen the bot held on is kept, so an escape for it can be written from the real frame."""
+    from towerpilot import reference_frames
+
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "captures")
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    frame = blank_frame()
+    for t in (1000.0, 1000.0 + hold, 1000.0 + 2 * hold):
+        unid._track_unidentified_screen(False, t, frame)
+    saved = list((tmp_path / "captures" / "unidentified").glob("*_unidentified.png"))
+    assert len(saved) == 1
+    assert _holds(unid)[0]["frame"] == str(saved[0])
+    assert unid._tapper.calls == []
