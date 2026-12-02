@@ -400,6 +400,11 @@ def main(
         ext["collector"].start()
 
     stopped = threading.Event()
+    if app_factory is None:  # the real tray only: delete screen captures older than 48 h now and every hour
+        from towerpilot.runtime import maintenance
+
+        telemetry = ext.get("telemetry")
+        maintenance.start_capture_cleanup(ROOT / "logs" / "captures", stopped, log=getattr(telemetry, "log", None))
 
     def _serve() -> None:
         try:
