@@ -98,7 +98,7 @@ function metaText(entry, parity, ctx) {
   return [
     claimQueue.includes(entry.id) ? "queued" : null,
     routeText(avail),
-    auto ? `every ${intervalMinutes(entry, parity, cfg)}m` : "auto off",
+    auto ? null : "auto off",  // the interval itself shows in the row's field
     auto ? nextText : null,
     lastText(results[entry.id]),
   ].filter(Boolean).join(" · ");
@@ -115,7 +115,8 @@ function RoutineRow({ entry, ctx }) {
   const title = blocked ? String(avail.message || "") : runTitle;
   const result = ctx.results[entry.id];
   const notFromHere = avail.reason === "battle_only" || avail.reason === "not_home";
-  const chipTitle = notFromHere ? String(avail.message || "") : result ? String(result.summary || "") : undefined;
+  const meta = metaText(entry, parity, ctx);
+  const chipTitle = [meta, notFromHere ? String(avail.message || "") : result ? String(result.summary || "") : ""].filter(Boolean).join("\n");
   const auto = Boolean(entry.auto_key && cfg[entry.auto_key]);
   const onInterval = (n) => post("/api/routines", { [entry.interval_key]: n }, { success: `${name}: every ${n} min` });
 
@@ -148,30 +149,28 @@ function RoutineRow({ entry, ctx }) {
             <span class="gem-name">${name}</span>
             ${countText !== null && html`<span id=${ids.count} class="gem-count" title=${countTitle}>${countText}</span>`}
           </div>
-          <span id=${ids.meta} class="gem-status routine-chip" title=${chipTitle}>${metaText(entry, parity, ctx)}</span>
+          <span id=${ids.meta} class="gem-status routine-chip" title=${chipTitle}>${meta}</span>
         </div>
         <div class="routine-controls">
+          ${auto && entry.interval_key && html`
+            <${CommitInput}
+              id=${ids.interval}
+              class="timer-input"
+              type="number"
+              min="5"
+              max="1440"
+              step="1"
+              inputmode="numeric"
+              aria-label="Interval (min)"
+              title="Interval in minutes (5–1440)"
+              value=${intervalMinutes(entry, parity, cfg)}
+              invalidMessage="Interval must be 5–1440 min"
+              onCommit=${onInterval}
+            />`}
           <${MiniBtn} tone="cyan" id=${ids.run} title=${title} data-base-title=${data ? runTitle : undefined} disabled=${disabled} onClick=${onRun}>Run<//>
           ${entry.auto_key && html`<${ToggleBtn} id=${ids.auto} variant="flow" on=${auto} onClick=${onToggle} />`}
         </div>
       </div>
-      ${auto && entry.interval_key && html`
-        <div class="timer-row">
-          <label for=${ids.interval}>Interval</label>
-          <${CommitInput}
-            id=${ids.interval}
-            class="timer-input"
-            type="number"
-            min="5"
-            max="1440"
-            step="1"
-            inputmode="numeric"
-            value=${intervalMinutes(entry, parity, cfg)}
-            invalidMessage="Interval must be 5–1440 min"
-            onCommit=${onInterval}
-          />
-          <span class="timer-unit">min</span>
-        </div>`}
     </div>`;
 }
 

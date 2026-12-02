@@ -54,30 +54,30 @@ def test_routines_send_the_pinned_requests(dashboard):
 _META = {"daily_quests": "dailyRoutineMeta", "guild_rewards": "guildRoutineMeta", "event_missions": "eventRoutineMeta", "history": "historySyncMeta"}
 
 _BASE_SENTENCES = {
-    "daily_quests": "via side menu · every 30m · next in 9m · last 11:10: 2 claimed",
-    "guild_rewards": "via side menu · every 60m · next in 21m",
+    "daily_quests": "via side menu · next in 9m · last 11:10: 2 claimed",
+    "guild_rewards": "via side menu · next in 21m",
     "event_missions": "via side menu · auto off",
-    "history": "via side menu · every 60m · next in 5m · last 11:30: done",
+    "history": "via side menu · next in 5m · last 11:30: done",
 }
 _SENTENCES = {
     "base": _BASE_SENTENCES,
     "rewards_results": {
-        "daily_quests": "via side menu · every 45m · next in 12m · last 11:50: 2 claimed",
-        "guild_rewards": "via side menu · every 60m · next in 21m · last 11:55: 0 claimed",
-        "event_missions": "via side menu · every 30m · next in 30s · last 11:57: failed",
-        "history": "via side menu · every 60m · next in 5m · last 11:30: done",
+        "daily_quests": "via side menu · next in 12m · last 11:50: 2 claimed",
+        "guild_rewards": "via side menu · next in 21m · last 11:55: 0 claimed",
+        "event_missions": "via side menu · next in 30s · last 11:57: failed",
+        "history": "via side menu · next in 5m · last 11:30: done",
     },
     "claim_all_running": {
-        "daily_quests": "via side menu · every 30m · next in 9m · last 11:10: 2 claimed",
-        "guild_rewards": "queued · via side menu · every 60m · next in 21m",
+        "daily_quests": "via side menu · next in 9m · last 11:10: 2 claimed",
+        "guild_rewards": "queued · via side menu · next in 21m",
         "event_missions": "queued · via side menu · auto off",
-        "history": "via side menu · every 60m · next in 5m · last 11:30: done",
+        "history": "via side menu · next in 5m · last 11:30: done",
     },
     "harvest_off": {
-        "daily_quests": "via side menu · every 30m · waits for Gem Harvesting · last 11:10: 2 claimed",
-        "guild_rewards": "via side menu · every 60m · waits for Gem Harvesting",
+        "daily_quests": "via side menu · waits for Gem Harvesting · last 11:10: 2 claimed",
+        "guild_rewards": "via side menu · waits for Gem Harvesting",
         "event_missions": "via side menu · auto off",
-        "history": "via side menu · every 60m · waits for Gem Harvesting · last 11:30: done",
+        "history": "via side menu · waits for Gem Harvesting · last 11:30: done",
     },
 }
 
@@ -97,8 +97,10 @@ def test_each_row_reads_its_sentence(dashboard, scenario):
 def test_a_failed_result_carries_its_summary_as_the_chip_title(dashboard):
     dashboard.open("rewards_results")
     chip = dashboard.page.locator("#eventRoutineMeta")
-    assert chip.get_attribute("title") == "overlay did not open (still on battle HUD)"
-    assert dashboard.page.locator("#dailyRoutineMeta").get_attribute("title") == "Daily Quests checked (2 claimed)"
+    # The chip ellipsizes, so its title carries the whole sentence, then the summary
+    assert chip.get_attribute("title") == chip.inner_text() + "\n" + "overlay did not open (still on battle HUD)"
+    daily = dashboard.page.locator("#dailyRoutineMeta")
+    assert daily.get_attribute("title") == daily.inner_text() + "\n" + "Daily Quests checked (2 claimed)"
 
 
 def test_off_battle_rows_name_their_route_and_refuse_with_the_servers_message(dashboard):
@@ -110,11 +112,11 @@ def test_off_battle_rows_name_their_route_and_refuse_with_the_servers_message(da
     dashboard.page.goto(dashboard.base_url + "/")
     dashboard.wait_for_render()
     page = dashboard.page
-    assert _meta(page, "daily_quests") == "via Home · every 30m · next in 9m · last 11:10: 2 claimed"
-    assert _meta(page, "guild_rewards") == "not from here · every 60m · next in 21m"
-    assert page.locator("#guildRoutineMeta").get_attribute("title") == "Guild Rewards need the battle HUD"
+    assert _meta(page, "daily_quests") == "via Home · next in 9m · last 11:10: 2 claimed"
+    assert _meta(page, "guild_rewards") == "not from here · next in 21m"
+    assert page.locator("#guildRoutineMeta").get_attribute("title").endswith("\nGuild Rewards need the battle HUD")
     assert _meta(page, "event_missions") == "not from here · auto off"
-    assert page.locator("#eventRoutineMeta").get_attribute("title") == "Go to Home first"
+    assert page.locator("#eventRoutineMeta").get_attribute("title").endswith("\nGo to Home first")
 
 
 def test_a_scan_route_reads_home_scan(dashboard):
@@ -130,7 +132,7 @@ def test_a_battle_with_no_number_yet_waits_for_a_battle(dashboard):
     dashboard.scenario["status"]["battle_menu"]["next_auto_sec"]["guild_rewards"] = None
     dashboard.page.goto(dashboard.base_url + "/")
     dashboard.wait_for_render()
-    assert _meta(dashboard.page, "guild_rewards") == "via side menu · every 60m · waits for a battle"
+    assert _meta(dashboard.page, "guild_rewards") == "via side menu · waits for a battle"
 
 
 # ---- Claim all now ---------------------------------------------------------------------------------------------
@@ -181,7 +183,7 @@ def test_an_interval_field_shows_only_while_its_auto_is_on(dashboard):
     assert page.locator("#eventIntervalInput").count() == 0
     field = page.locator("#dailyIntervalInput")
     assert (field.get_attribute("min"), field.get_attribute("max")) == ("5", "1440")
-    assert page.locator("#dailyIntervalInput ~ .timer-unit").inner_text() == "min"
+    assert field.get_attribute("aria-label") == "Interval (min)"
 
 
 def test_a_seventh_entry_with_an_interval_key_gets_a_derived_interval_field(dashboard):
