@@ -12,11 +12,16 @@ from towerpilot.routines.engine import BattleMenuRoutine
 from towerpilot.routines.history import BattleHistoryStore
 
 
-def _draw_framed_icon(frame, x, y, bars=3):
-    """A white-framed side menu icon (no game art): a ring glyph, plus `bars` bars in its lower right (History's
-    clock has three)."""
-    cv2.rectangle(frame, (x + 2, y + 2), (x + 89, y + 89), (255, 255, 255), 4)
-    cv2.circle(frame, (x + 40, y + 42), 24, (255, 255, 255), 5)
+def _draw_framed_icon(frame, x, y, bars=3, hands=True):
+    """A white-framed side menu icon drawn like History's (no game art): a clock arc open at its lower right, hands
+    up and left from its centre, and `bars` bars in its lower right (History has three)."""
+    white = (255, 255, 255)
+    cv2.rectangle(frame, (x + 2, y + 2), (x + 89, y + 89), white, 4)
+    cx, cy = x + 48, y + 44
+    cv2.ellipse(frame, (cx, cy), (33, 33), 0, 100, 360, white, 5)
+    if hands:
+        cv2.line(frame, (cx, cy - 20), (cx, cy), white, 5)
+        cv2.line(frame, (cx - 16, cy), (cx, cy), white, 5)
     for i in range(bars):
         frame[y + 58 + 10 * i : y + 64 + 10 * i, x + 52 : x + 84] = 255
 
@@ -226,7 +231,9 @@ def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(s
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
 
 
-@pytest.mark.parametrize("shape", ["strip", "framed_no_bars", "framed_two_bars", "solid"])
+@pytest.mark.parametrize(
+    "shape", ["strip", "framed_no_bars", "framed_two_bars", "solid", "no_hands", "solid_block_for_the_clock"]
+)
 def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
     """Sol S1 (round 4): a bright strip, or any icon but History, in History's tournament slot keeps the fence."""
     ctrl, open_icon, state, menu, _, _, taps, _, captures, _ = side_menu
@@ -235,6 +242,13 @@ def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
         menu[649:685, 969:1061] = 255
     elif shape == "solid":
         menu[649:741, 969:1061] = 255
+    elif shape == "no_hands":
+        _draw_framed_icon(menu, 969, 649, hands=False)
+    elif shape == "solid_block_for_the_clock":  # Sol round 5: three bars, but a filled block where the clock is
+        cv2.rectangle(menu, (971, 651), (1058, 738), (255, 255, 255), 4)
+        menu[663:703, 979:1019] = 255
+        for i in range(3):
+            menu[707 + 10 * i : 713 + 10 * i, 1021:1053] = 255  # History's own bars
     else:
         _draw_framed_icon(menu, 969, 649, bars=0 if shape == "framed_no_bars" else 2)
     state["exit_y"], state["fence_text"] = 786, None
@@ -254,3 +268,6 @@ def test_the_history_shape_is_found_with_drift_and_at_half_resolution(shift):
     beside = frame.copy()
     beside[660:730, 870:960:5] = 255  # anything in the slot to its left (the normal layout's Exit Battle button)
     assert not geometry.tournament_history_slot_seen(beside)
+    pink = frame.copy()
+    pink[649:741, 864:956] = (180, 40, 230)  # a coloured slot beside it is not empty either (Sol round 5)
+    assert not geometry.tournament_history_slot_seen(pink)

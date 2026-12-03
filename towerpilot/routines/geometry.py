@@ -86,24 +86,36 @@ REF_UNVERIFIED_MENU_ROWS = (
 
 # Positive evidence for the tournament History icon, from its shape (no image templates; checked on a live frame,
 # 2026-12-02, where it matched History alone among the menu icons, with +-4 px drift and at half resolution): a
-# white square frame on all four sides, and inside it History's clock glyph, whose lower-right quarter holds three
-# separate bars. The slot to its left must be empty: the normal layout's Exit Battle button sits there.
+# white square frame on all four sides, and inside it History's clock glyph: an arc around it everywhere but its
+# lower-right quarter, which holds three separate bars instead; a hand up and a hand left from its centre; and a
+# dark gap between the hands and the arc. The slot to its left must be empty (no bright pixel in any channel): the
+# normal layout's Exit Battle button sits there.
 _TOURNAMENT_HISTORY_SLOT = _TOURNAMENT_ICON_RECTS["history"]
 _TOURNAMENT_EMPTY_SLOT = (REF_MENU_HISTORY[0], _TOURNAMENT_HISTORY_SLOT[1], *REF_MENU_HISTORY[2:])
 _ICON_PX = 92  # slots are compared at the reference size
 _WHITE_LEVEL = 150  # every channel above this: white (icon frames and glyphs; the Exit button is pink)
 _LINE_FILL = 0.7  # a frame line or glyph bar: at least this much of its span white
-_EMPTY_MAX_WHITE = 0.02
+_EMPTY_MAX_BRIGHT = 0.02
+# The clock, relative to the area inside the frame (live History: arc 0.92, hands 0.87 / 0.92, gap 0.09; the other
+# menu icons each fail at least one of these).
+_CLOCK_CENTRE = (0.48, 0.53)  # (row, column) fractions of the inner area
+_CLOCK_ARC_RADII = (0.30, 0.55)  # fractions of the inner width
+_CLOCK_GAP_RADII = (0.12, 0.26)
+_CLOCK_MIN_ARC = 0.85
+_CLOCK_MIN_HAND = 0.75
+_CLOCK_MAX_GAP = 0.2
 
 
-def _slot_white(frame: np.ndarray, rect: tuple[int, int, int, int]) -> np.ndarray:
+def _slot_crop(frame: np.ndarray, rect: tuple[int, int, int, int]) -> np.ndarray:
     x, y, w, h = detectors.scale_rect(rect, frame.shape)
     crop = frame[y : y + h, x : x + w]
+    if crop.ndim == 2:
+        crop = crop[:, :, None]
     if crop.size == 0:
-        return np.zeros((_ICON_PX, _ICON_PX), dtype=bool)
+        return np.zeros((_ICON_PX, _ICON_PX, 1), dtype=np.uint8)
     if crop.shape[:2] != (_ICON_PX, _ICON_PX):
-        crop = cv2.resize(crop, (_ICON_PX, _ICON_PX), interpolation=cv2.INTER_AREA)
-    return (crop.min(axis=2) if crop.ndim == 3 else crop) > _WHITE_LEVEL
+        crop = cv2.resize(crop, (_ICON_PX, _ICON_PX), interpolation=cv2.INTER_AREA).reshape(_ICON_PX, _ICON_PX, -1)
+    return crop
 
 
 def _line_runs(filled: np.ndarray) -> list[tuple[int, int]]:
@@ -131,14 +143,38 @@ def _history_icon_seen(white: np.ndarray) -> bool:
         return False  # an empty or a filled square is no glyph
     ih, iw = inner.shape
     bars = [r for r in _line_runs(inner[ih // 2 :, iw // 2 :].mean(axis=1) > _LINE_FILL) if 3 <= r[1] - r[0] <= 9]
-    return len(bars) == 3
+    return len(bars) == 3 and _clock_seen(inner)
+
+
+def _clock_seen(inner: np.ndarray) -> bool:
+    ih, iw = inner.shape
+    cy, cx = _CLOCK_CENTRE[0] * ih, _CLOCK_CENTRE[1] * iw
+    yy, xx = np.mgrid[0:ih, 0:iw]
+    radius = np.hypot(yy - cy, xx - cx) / iw
+    angle = (np.degrees(np.arctan2(yy - cy, xx - cx)) + 360) % 360  # 0 = right, 90 = down
+    arc_band = (radius >= _CLOCK_ARC_RADII[0]) & (radius <= _CLOCK_ARC_RADII[1])
+    arc = [  # every 10 degrees outside the lower-right quarter has white on the arc
+        inner[arc_band & (np.abs((angle - a + 180) % 360 - 180) <= 5)].any() for a in range(100, 360, 10)
+    ]
+    up = inner[int(cy - 0.25 * ih) : int(cy - 0.05 * ih), int(cx - 0.06 * iw) : int(cx + 0.06 * iw) + 1]
+    left = inner[int(cy - 0.04 * ih) : int(cy + 0.04 * ih) + 1, int(cx - 0.2 * iw) : int(cx - 0.05 * iw)]
+    gap = (radius >= _CLOCK_GAP_RADII[0]) & (radius <= _CLOCK_GAP_RADII[1])
+    gap &= ~((angle >= 250) & (angle <= 290)) & ~((angle >= 160) & (angle <= 200))  # away from the two hands
+    return bool(
+        np.mean(arc) >= _CLOCK_MIN_ARC
+        and up.size and up.any(axis=1).mean() >= _CLOCK_MIN_HAND
+        and left.size and left.any(axis=0).mean() >= _CLOCK_MIN_HAND
+        and inner[gap].mean() <= _CLOCK_MAX_GAP
+    )
 
 
 def tournament_history_slot_seen(frame: np.ndarray) -> bool:
     """History's own icon in its tournament slot and an empty slot beside it, on this frame."""
+    icon = _slot_crop(frame, _TOURNAMENT_HISTORY_SLOT)
+    beside = _slot_crop(frame, _TOURNAMENT_EMPTY_SLOT)
     return (
-        _history_icon_seen(_slot_white(frame, _TOURNAMENT_HISTORY_SLOT))
-        and _slot_white(frame, _TOURNAMENT_EMPTY_SLOT).mean() <= _EMPTY_MAX_WHITE
+        _history_icon_seen(icon.min(axis=2) > _WHITE_LEVEL)
+        and (beside.max(axis=2) > _WHITE_LEVEL).mean() <= _EMPTY_MAX_BRIGHT
     )
 
 
