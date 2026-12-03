@@ -254,7 +254,9 @@ class MenuNavigator:
         # closed. A verified entry and a released hold (Unstick, Harvesting OFF) both keep it: one ticket per tournament.
         self._tourney_ticket_tried = False
         self._tourney_closed_checked_at: float = float("-inf")
-        self._last_verified_frame: np.ndarray | None = None  # the frame of the last fresh, in-front ADB read
+        # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
+        # whose capture or foreground check failed
+        self._last_verified_frame: np.ndarray | None = None
         self._last_capture_at: float = float("-inf")
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
@@ -319,8 +321,6 @@ class MenuNavigator:
     ) -> None:
         """`verified`: a fresh ADB frame with the game unobstructed in front (never the stream preview)."""
         self.current_screen = screen.name
-        if verified:
-            self._last_verified_frame = frame
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
@@ -551,6 +551,7 @@ class MenuNavigator:
         before_tap_fn: Callable[[np.ndarray, screens.Screen, screens.Target], bool] | None = None,
     ) -> tuple[bool, dict[str, Any] | None, screens.Screen | None]:
         """Unified menu tap pipeline: fresh ADB -> foreground -> identify -> validate -> 16px inset -> tap."""
+        self._last_verified_frame = None
         got = verified_frame(self._ctx.grab_verified_frame, self._ctx.check_foreground, self._ctx.stop_event)
         if isinstance(got, FrameRefusal):
             if got.kind == "stopped":
@@ -560,6 +561,7 @@ class MenuNavigator:
                 return self._fail_tap("capture error", "auto_restart_error", f"Auto-restart capture failed: {got.detail}", action=reason, error=got.detail)
             return self._fail_tap(f"skipped ({got.detail})", "auto_restart_skipped", f"Auto-restart skipped ({reason}): {got.detail}", action=reason, reason=got.detail)
         fresh, input_display = got.frame, got.input_display
+        self._last_verified_frame = fresh
 
         try:
             screen = self._identify_screen(fresh, allow_resume=allow_resume, legacy_kind=legacy_kind)
@@ -756,8 +758,10 @@ class MenuNavigator:
                 self._tourney_ticket_tried = True
                 self.nav_state = "waiting (confirming tournament entry)"
             elif self._entry_read_blocked(read) and not self._ctx.stop_event.is_set():
-                refused = self._last_verified_frame if read is not None else None  # BATTLE's own tap frame
-                self._hold_tournament_entry(pid, refused, read.name if read else "unread", time.monotonic(), rules)
+                # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
+                self._hold_tournament_entry(
+                    pid, self._last_verified_frame, read.name if read else "unread", time.monotonic(), rules,
+                )
             elif activated:
                 self._restore_previous(profile_store, active_id, pid)
         return ok or (not opening and self.tournament_ticket_pending)  # a ticket tap or a hold: the tick is nav's
@@ -969,10 +973,12 @@ class MenuNavigator:
 
     def _fresh_verified_screen(self) -> tuple[np.ndarray | None, screens.Screen | None]:
         """The tap gates' grab: a fresh ADB frame, identified only if the game is unobstructed in front."""
+        self._last_verified_frame = None
         try:
             fresh, input_display = self._ctx.grab_verified_frame()
             if not self._ctx.check_foreground(input_display)[0]:
                 return fresh, None
+            self._last_verified_frame = fresh
             return fresh, self._identify_screen(fresh, allow_resume=True)
         except Exception:
             return None, None
@@ -1182,10 +1188,11 @@ class MenuNavigator:
                 if (board.name == "tournament_board" and ticket is not None and auto_battle and not must_go_home
                         and self._tourney_entry_profile is not None):
                     return self._dispatch_tournament_entry("tournament_battle", rules=rules, profile_store=profile_store)
-            if self._tourney_entry_profile is not None and self._entry_read_blocked(board):
+            if (self._tourney_entry_profile is not None and self._entry_read_blocked(board)
+                    and not self._ctx.stop_event.is_set()):
                 self._clear_expectation()
-                self._hold_tournament_entry(  # an unreadable read (capture failed, game not in front) too
-                    self._tourney_entry_profile, fresh if board is not None else None,
+                self._hold_tournament_entry(  # an unreadable read (capture failed, OCR error, game not in front) too
+                    self._tourney_entry_profile, self._last_verified_frame,
                     board.name if board is not None else "unread", now, rules,
                 )
                 return True

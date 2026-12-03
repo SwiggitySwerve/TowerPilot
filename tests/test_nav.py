@@ -609,6 +609,46 @@ def test_an_unreadable_entry_read_holds_and_says_no_frame(tournament_entry, monk
     assert harvest == []
 
 
+@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
+def test_an_ocr_error_on_an_entry_read_still_saves_its_frame(tournament_entry, monkeypatch, read):
+    """Capture and foreground passed, only the read failed: that exact frame is saved (Sol S6, round 6)."""
+    collector, tapper, _store, sim, frames, captures, toasts = tournament_entry
+    _tick_now(collector)  # the trophy
+    board = _make_tournament_board()
+    reads = {"n": 0}
+    real = screens.identify
+
+    def ocr_fails(frame):
+        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
+            reads["n"] += 1
+            if read == "trophy_result" or reads["n"] >= 2:
+                raise TimeoutError("OCR timed out")
+            return board
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", ocr_fails)
+    _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert len(captures) == 1 and np.array_equal(captures[0], frames.frame)
+    assert len(toasts) == 1 and "saved a reference frame" in toasts[0]
+
+
+def test_harvest_off_during_an_entry_read_sends_no_popup_notice(tournament_entry, monkeypatch):
+    """Stopping while the post-trophy read fails is a stop, not a popup (Sol S7, round 6)."""
+    collector, tapper, _store, _sim, frames, captures, toasts = tournament_entry
+    _tick_now(collector)  # the trophy
+
+    def stop_then_fail():
+        collector._stop_event.set()
+        raise RuntimeError("adb socket closed")
+
+    monkeypatch.setattr(frames, "grab_adb", stop_then_fail)
+    _tick_now(collector)
+    assert collector.flow_hold_reason is None and toasts == [] and captures == []
+    assert not collector._nav.tournament_ticket_pending and len(tapper.calls) == 1
+
+
 def test_a_rejected_battle_read_saves_that_read_not_a_later_one(tournament_entry, monkeypatch):
     collector, tapper, _store, sim, frames, captures, _toasts = tournament_entry
     _tick_now(collector)  # the trophy
