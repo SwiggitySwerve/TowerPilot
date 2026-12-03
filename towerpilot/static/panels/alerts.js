@@ -1,5 +1,5 @@
-// Alerts panel: the full-width strip with the freeze banner, the run verdict line and the Setup Test and Battle Menu
-// routine banners. The run verdict line replaces the old amber hold banner: what happens when this run ends, the
+// Alerts panel: the full-width strip with the freeze banner, the stuck banner (Unstick now), the run verdict line and the
+// Setup Test and Battle Menu routine banners. The run verdict line replaces the old amber hold banner: what happens when this run ends, the
 // keep-running switch, the one-press fix when nothing will happen, and Stop after this run.
 import { render } from "preact";
 import { status, profiles, post, mutate } from "../store.js";
@@ -28,17 +28,33 @@ function cancelSetupTest() {
   post("/api/setup-test", { action: "cancel" }, { success: "Setup test cancelled" });
 }
 
+// The answer carries no status (it never waits on the collector lock); the next status poll refreshes the banner.
+function unstick() {
+  post("/api/unstick", {}, { apply: "none", success: (data) => {
+    const actions = (data && data.unstick && data.unstick.actions) || [];
+    return actions.length ? `Unstuck: ${actions.join("; ")}` : "Unstuck: re-reading the screen";
+  } });
+}
+
 function Alerts() {
   const data = status.value || {};
   const battle = data.battle || {};
   const bm = data.battle_menu || {};
   const st = data.setup_test || {};
   const run = presentRunState(status.value);
+  // The stuck watch's report, or a soft cancel still ending an owner (pressing again forces it)
+  const stuckText = data.no_progress
+    ? `Looks stuck: ${data.no_progress}`
+    : data.stuck_cancelling ? `Cancelling ${data.stuck_cancelling}; Unstick now forces it` : "";
   const stText = st.active ? (st.detail ? String(st.detail) : `Setup test: ${st.phase || "running"}`) : "Setup test running…";
   const bmText = !bm.active ? "Running routine…" : bm.detail ? String(bm.detail) : "Running Battle Menu routine…";
   return html`
     <div id="freezeBanner" class="alert-banner red" hidden=${!battle.frozen}>
       <span>Battle wave appears frozen</span>
+    </div>
+    <div id="stuckBanner" class="alert-banner amber" hidden=${!stuckText}>
+      <span id="stuckBannerText">${stuckText}</span>
+      <button id="unstickBtn" class="mini-btn" type="button" onClick=${unstick}>Unstick now</button>
     </div>
     <div id="runVerdict" class=${"alert-banner" + (run.line.tone ? " " + run.line.tone : "")} hidden=${!status.value}>
       <${ToggleBtn} id="keepRunningBtn" variant="flow" title="Keep running after each run" on=${run.keepRunning.on} onClick=${() => sendRequest(run.keepRunning.request)} />

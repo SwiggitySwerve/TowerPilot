@@ -208,3 +208,5 @@ class StatusModel(_Closed):
     battle_menu: BattleMenu
     run_outlook: RunOutlook
     recent: list[dict[str, Any]]  # TelemetryLogger.recent entries
+    no_progress: str | None  # StuckWatchMixin.stuck_reason
+    stuck_cancelling: str | None  # StuckWatchMixin.stuck_cancelling()

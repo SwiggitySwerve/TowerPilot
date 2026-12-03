@@ -1109,6 +1109,17 @@
       "title": "Mode",
       "type": "string"
     },
+    "no_progress": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "No Progress"
+    },
     "profile": {
       "$ref": "#/$defs/Profile"
     },
@@ -1145,6 +1156,17 @@
     "stream": {
       "$ref": "#/$defs/Stream"
     },
+    "stuck_cancelling": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stuck Cancelling"
+    },
     "telemetry": {
       "$ref": "#/$defs/Telemetry"
     },
@@ -1170,7 +1192,9 @@
     "routines",
     "battle_menu",
     "run_outlook",
-    "recent"
+    "recent",
+    "no_progress",
+    "stuck_cancelling"
   ],
   "title": "StatusModel",
   "type": "object"

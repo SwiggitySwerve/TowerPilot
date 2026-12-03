@@ -68,6 +68,8 @@ def test_minimal_api_contract_and_harvest_updates(tmp_path: Path):
             "battle_menu",
             "run_outlook",
             "recent",
+            "no_progress",
+            "stuck_cancelling",
         }
         assert status["profile"]["active_id"] == "farm-default"
         assert status["telemetry"]["all_time_runs"] == 0

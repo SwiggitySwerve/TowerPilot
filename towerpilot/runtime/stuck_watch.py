@@ -11,6 +11,11 @@ in `stuck_reason` until the key changes (`stuck_cleared`). An owner stuck in one
 cancel(): the soft cancel first (a routine's verified return to the game), the hard one if the same owner is still
 stuck a deadline later. Off battle with no owner it only reports: a hold, an unknown screen or the game out of front
 waits for the person (or the Unstick control) with no tap.
+
+The Unstick control (`unstick`, POST /api/unstick) is the person's way to do the same at once: it ends the owner on the
+screen through the same soft-then-hard cancel, drops a queued scan and Claim all, releases nav's hold and expectations
+and makes nav read the screen afresh on the next tick. It sends no tap and starts no popup episode; whatever still
+holds the screen (a ticket dialog, the game out of front) is found again and held again.
 """
 from __future__ import annotations
 
@@ -20,6 +25,8 @@ from typing import Any
 # this is the backstop for a loop nothing else ends, so it is long enough for the slowest legitimate phase.
 OWNER_STUCK_SEC = 600.0
 SCREEN_STUCK_SEC = 600.0
+# How long Unstick waits for the collector lock: a tick holding it longer is hung, which only /api/health can report.
+UNSTICK_LOCK_SEC = 3.0
 
 
 def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error: str | None = None) -> str:
@@ -104,8 +111,12 @@ class StuckWatchMixin:
             self._report_stuck(f"{_describe(key)} for {int(held)}s; {'hard' if hard else 'soft'} cancel", key, action=action)
         else:
             self.log(f"Stuck: {_describe(key)}; hard cancel", event="stuck_cancel", kind=key[0], action=action)
-        self._stuck_soft_cancelled = owner
         self._stuck_since = now  # the cancel gets its own deadline
+        self._cancel_owner(key, hard=hard)
+
+    def _cancel_owner(self, key: tuple[Any, ...], *, hard: bool) -> None:
+        """End the owner `key` names through its own cancel; a later cancel of the same owner is the hard one."""
+        self._stuck_soft_cancelled = key[:2]
         if key[0] == "setup_test":
             self._setup_tester.cancel()
             self._clear_setup_test_run_state()
@@ -113,6 +124,46 @@ class StuckWatchMixin:
             self._battle_menu.cancel(hard=hard)
         else:
             self._scanner.cancel(hard=hard)
+
+    def stuck_cancelling(self) -> str | None:
+        """The owner a soft cancel (the watch's or Unstick's) is still ending, else None; another Unstick forces it."""
+        key = self._progress_key()
+        if key is None or key[0] == "screen" or self._stuck_soft_cancelled != key[:2]:
+            return None
+        return _describe(key)
+
+    def unstick(self) -> dict[str, Any]:
+        """The person's Unstick control; see the module docstring. Refused when a tick holds the lock past
+        UNSTICK_LOCK_SEC."""
+        if not self._lock.acquire(timeout=UNSTICK_LOCK_SEC):
+            return {  # no telemetry here: the hung tick may hold its lock too; /api/health reports the hung tick
+                "outcome": "refused",
+                "reason": "tick_hung",
+                "message": f"A collector tick has held the lock for over {int(UNSTICK_LOCK_SEC)}s; see /api/health",
+            }
+        try:
+            done: list[str] = []
+            key = self._progress_key()
+            if key is not None and key[0] != "screen":
+                hard = self._stuck_soft_cancelled == key[:2]
+                self._cancel_owner(key, hard=hard)
+                done.append(f"{'hard' if hard else 'soft'} cancel of {_describe(key)}")
+            if self._scanner.queued and not self._scanner.running:
+                self._scanner.cancel()
+                done.append("queued scan dropped")
+            if self._claim_queue:
+                done.append(f"Claim all dropped ({', '.join(self._claim_queue)})")
+                self._claim_queue.clear()
+                self._claim_refused_since = None
+            if self._nav.hold_reason:
+                done.append(f"hold {self._nav.hold_reason} released")
+            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            self._nav.last_scan = self._nav.cooldown_until = 0.0  # nav reads the screen again on the next tick
+            self._stuck_key, self.stuck_reason = None, None  # the next tick starts a fresh watch
+            self.log(f"Unstick: {'; '.join(done) or 'nothing held the screen'}", event="unstick", actions=done)
+            return {"outcome": "done", "actions": done}
+        finally:
+            self._lock.release()
 
     def _report_stuck(self, reason: str, key: tuple[Any, ...], *, action: str, toast: bool = True) -> None:
         self.stuck_reason = reason

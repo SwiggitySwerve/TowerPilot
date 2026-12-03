@@ -24,6 +24,39 @@
       "tag": "div"
     },
     {
+      "attrs": {
+        "hidden": ""
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [],
+          "classes": [],
+          "id": "stuckBannerText",
+          "tag": "span"
+        },
+        {
+          "attrs": {
+            "type": "button"
+          },
+          "children": [
+            "Unstick now"
+          ],
+          "classes": [
+            "mini-btn"
+          ],
+          "id": "unstickBtn",
+          "tag": "button"
+        }
+      ],
+      "classes": [
+        "alert-banner",
+        "amber"
+      ],
+      "id": "stuckBanner",
+      "tag": "div"
+    },
+    {
       "attrs": {},
       "children": [
         {
