@@ -533,6 +533,56 @@ def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(t
     assert len(tapper.calls) == 2
 
 
+def test_a_closed_tournament_lifts_the_limit_with_run_flow_off(tournament_entry, monkeypatch):
+    """Run Flow switched off in the closed window still sees the closure (Sol S1, round 4)."""
+    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    sim["after_ticket"] = screens.Screen("battle")
+    for _ in range(4):
+        _tick_now(collector)
+    assert collector._nav._tourney_ticket_tried
+    for key in collector._cfg["run_flow"]:
+        collector._cfg["run_flow"][key] = False
+    closed = _make_home_screen(tournament_open=False)
+    closed.facts["tournament_closed"] = True
+    sim["screen"] = "home"
+    monkeypatch.setattr(screens, "identify", lambda frame: closed)
+    _tick_now(collector)
+    assert not collector._nav._tourney_ticket_tried
+    assert len(tapper.calls) == 2
+
+
+@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
+def test_a_blocked_entry_holds_in_its_own_tick_and_nothing_else_acts(tournament_entry, monkeypatch, read):
+    """The hold saves and notifies in the tick that refused the entry; Home harvest never runs in the gap, and a
+    later battle is not credited as a tournament entry when no ticket was sent (Sol S6, round 4)."""
+    collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry
+    harvest = []
+    monkeypatch.setattr(collector, "_step_home_ad_gem", lambda *a, **kw: harvest.append(a))
+    _tick_now(collector)  # the trophy
+    harvest.clear()
+    board, home = _make_tournament_board(), _make_home_screen(tournament_open=True)
+    reads = {"n": 0}
+    real = screens.identify
+
+    def bounce_home(frame):
+        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
+            reads["n"] += 1
+            return board if (read == "battle_tap_frame" and reads["n"] == 1) else home
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", bounce_home)
+    _tick_now(collector)  # the read that refuses the entry
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert len(captures) == 1 and len(toasts) == 1 and harvest == []
+    for _ in range(2):
+        _tick_now(collector)
+    assert harvest == [] and len(tapper.calls) == 1
+    sim["screen"], sim["after_ticket"] = "result", screens.Screen("battle")
+    _tick_now(collector)
+    assert collector.runs_restarted == 0 and not collector._battle_is_tournament
+    assert not collector._nav.tournament_ticket_pending
+
+
 @pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
 def test_home_during_entry_holds_instead_of_tapping_the_trophy_again(tournament_entry, monkeypatch, read):
     """Home on the read after the trophy, or on BATTLE's tap frame, holds and saves that frame (Sol S6, round 3)."""
