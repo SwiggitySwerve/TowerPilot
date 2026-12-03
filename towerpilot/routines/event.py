@@ -222,7 +222,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if "EVENT" not in hdr:
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
-            return rt._abort_via_return(f"expected EVENT screen, saw '{hdr[:32]}'")
+            return rt._abort_wrong_screen("EVENT screen", hdr)
         rt._next_step_at = now + rt._step_delay_sec
         return True
 

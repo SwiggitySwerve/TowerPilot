@@ -273,6 +273,8 @@ def test_battle_menu_routine_history_sync_end_to_end(tmp_path: Path, monkeypatch
 
     def fake_lines(imgs):
         crop = imgs[0]
+        if np.shares_memory(crop, open_f):
+            return [[(681, 50, "EXIT BATTLE")]]
         if crop.shape[0] <= 150:
             return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
         return [page_lines]
@@ -407,6 +409,8 @@ def _history_routine(
 
     def fake_lines(imgs):
         crop = imgs[0]
+        if np.shares_memory(crop, open_f):
+            return [[(681, 50, "EXIT BATTLE")]]
         if crop.shape[0] <= 150:
             return [[(10, 10, "BATTLE HISTORY")]] if crop.shape[1] > 760 else [[(10, 10, "Tap To Return To Game")]]
         return [list_read(1.0)]
@@ -435,7 +439,7 @@ def _history_routine(
     real_read_lines = routine._read_lines
 
     def read_lines(img, *, scale=1.0):
-        if img.shape[0] <= 150:
+        if img.shape[0] <= 150 or np.shares_memory(img, open_f):
             return real_read_lines(img, scale=scale)
         return list_read(scale)
 

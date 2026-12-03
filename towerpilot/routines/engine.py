@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, frame_compare, loadouts, ocr, screens
+from towerpilot import detectors, frame_compare, loadouts, ocr, reference_frames, screens
 from towerpilot.enums import RoutineEntry, RoutinePhase
 from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
@@ -38,7 +38,10 @@ from towerpilot.routines.geometry import (
     REF_RETURN_BAR,
     REF_REWARD_PRIZE_BAND,
     REF_REWARD_SKIP_BUTTON,
+    REF_UNVERIFIED_MENU_ROWS,
     _pt_in_rect,
+    read_side_menu_layout,
+    tournament_history_slot_seen,
 )
 from towerpilot.routines.history import BattleHistoryStore
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
@@ -54,6 +57,8 @@ _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = registry.home_entry_map()
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
+_SIDE_MENU_CAPTURE_MIN_GAP_SEC = 60.0
+_ICON_INSET_PX = 12
 
 if set(_TASK_ICON_RECTS) != set(VALID_TASKS):
     raise RuntimeError(
@@ -161,6 +166,9 @@ class BattleMenuRoutine:
         self._reward_taps: int = 0
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
+        self._menu_tap_frame: np.ndarray | None = None
+        self._last_side_menu_capture_at = float("-inf")
+        self._unknown_side_menu_notified = False
         # The overlay ('event' / 'guild' / 'daily' / 'store') a routine opened from the battle, or from Home (not the
         # Store), may have left open when it aborted past opening it; `entry` says which. The collector's popup escape
         # may return from that one screen only while this names it (cleared on the next start, the battle HUD back, a
@@ -239,6 +247,7 @@ class BattleMenuRoutine:
             self._reward_taps = 0
             self._cancelling = False
             self._abort_reason_after_return = None
+            self._menu_tap_frame = None
             self.left_overlay = None
             self._home_overlay_verified = False
             cursor_factory = WORKER_CURSORS.get(task)
@@ -290,6 +299,7 @@ class BattleMenuRoutine:
             self.error = None
             self._cancelling = False
             self._abort_reason_after_return = None
+            self._menu_tap_frame = None
             self._log(f"Battle Menu routine cancelled ({task})", event="battle_menu_cancelled", task=task)
             return self.status()
 
@@ -332,7 +342,29 @@ class BattleMenuRoutine:
             return None
         return result.frame, result.input_display
 
-    def _abort(self, reason: str) -> bool:
+    def _save_side_menu_reference(self, frame: np.ndarray) -> None:
+        now = time.monotonic()
+        if now - self._last_side_menu_capture_at >= _SIDE_MENU_CAPTURE_MIN_GAP_SEC:
+            self._last_side_menu_capture_at = now
+            reference_frames.save_reference_frame(frame, "side_menu")
+
+    def _static_exit_area_shows_exit(self, frame: np.ndarray) -> bool:
+        """A second read, of the static Exit fence's own area: any text there at all (the History icon has none), or
+        no read, keeps the static fence."""
+        x, y, w, h = detectors.scale_rect(REF_FORBIDDEN_EXIT, frame.shape)
+        try:
+            lines = self._read_lines(frame[y : y + h, x : x + w])
+        except ocr.ERRORS:
+            return True
+        return any((text or "").strip() for _ly, _lx, text in lines)
+
+    def _abort_unknown_side_menu(self, frame: np.ndarray, reason: str) -> None:
+        self._save_side_menu_reference(frame)
+        notify = not self._unknown_side_menu_notified
+        self._unknown_side_menu_notified = True
+        self._abort(reason, notify=notify)
+
+    def _abort(self, reason: str, *, notify: bool = True) -> bool:
         task = self.task
         # Only phases entered after the overlay was verified open (OPEN_TARGET can abort before its tap is sent). From
         # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape; the other Home
@@ -347,6 +379,7 @@ class BattleMenuRoutine:
         self.error = reason
         self._cancelling = False
         self._abort_reason_after_return = None
+        self._menu_tap_frame = None
         self._pending_claim = None
         if task is not None:
             self.last_results[task] = {
@@ -358,12 +391,19 @@ class BattleMenuRoutine:
                 "claimed": None,
             }
         self._log(f"Battle Menu routine aborted ({task}): {reason}", event="battle_menu_aborted", task=task, reason=reason)
-        if callable(self._notify):
+        if notify and callable(self._notify):
             try:
                 self._notify(f"Battle Menu routine paused ({task}): {reason}")
             except Exception:
                 pass
         return False
+
+    def _abort_wrong_screen(self, expected: str, header: str) -> bool:
+        """A worker found another screen than the icon it tapped: save that icon tap's menu frame, then return."""
+        if self._menu_tap_frame is not None:
+            self._save_side_menu_reference(self._menu_tap_frame)
+            self._menu_tap_frame = None
+        return self._abort_via_return(f"expected {expected}, saw '{header[:32]}'")
 
     def _abort_via_return(self, reason: str) -> bool:
         """Attempt bounded verified return-to-game before finalizing an abort, so overlays don't strand harvesting."""
@@ -377,6 +417,7 @@ class BattleMenuRoutine:
 
     def _finish(self, result: dict[str, Any], summary: str) -> bool:
         task = self.task or "unknown"
+        self._menu_tap_frame = None
         if self._cancelling:
             self.active = False
             self.task = None
@@ -412,7 +453,7 @@ class BattleMenuRoutine:
 
     def _safe_tap(
         self,
-        pt: tuple[int, int],
+        pt: tuple[int, int] | None,
         frame: np.ndarray,
         *,
         reason: str,
@@ -425,13 +466,69 @@ class BattleMenuRoutine:
     ) -> dict[str, Any] | None:
         """Single point-level safety fence enforced on EVERY Battle Menu routine tap.
 
+        A None point requests the current task's battle icon, resolved and fenced on the same frame.
         Home-entry taps are menu taps (CLAUDE.md rule 3): they also need `target`, validated on this frame. Every
-        Store Gift tap on the Store itself, from either entry, needs a store_* target that passes _store_tap_refusal.
+        Store Gift tap on the Store itself, from either entry, needs a store_* target that passes store.tap_refusal.
         """
         menu_state = detectors.side_menu_state(frame)
+        layout = read_side_menu_layout(frame, self._read_lines) if menu_state == "open" else None
+        unknown_reason = None
+        if layout is not None:
+            if layout.name is not None:
+                pass  # the unknown-layout notice re-arms only once an icon opened (below, in the open step)
+            elif layout.exit_rect is None:
+                unknown_reason = "Side Menu layout unknown (EXIT BATTLE label unreadable)"
+            else:
+                unknown_reason = "Side Menu layout unknown (EXIT BATTLE position unrecognized)"
+
+        tournament_history_icon = False
+        if pt is None:
+            task = self.task
+            if (
+                layout is None
+                or self.entry != RoutineEntry.BATTLE
+                or self.phase != RoutinePhase.OPEN_TARGET
+                or task is None
+                or reason != f"battle_menu:open_{task}"
+            ):
+                self._abort("cannot open a routine icon without a verified open battle Side Menu")
+                return None
+            rect = layout.icon_rect(task)
+            if rect is None:
+                self._abort_unknown_side_menu(frame, unknown_reason or "Side Menu icon row unverified")
+                return None
+            ix, iy, iw, ih = detectors.scale_rect(rect, frame.shape)
+            if layout.exit_rect is not None and layout.exit_rect[1] < iy + ih:
+                ih = layout.exit_rect[1] - iy  # Exit Battle sits below every icon: keep only the part above its fence
+            if ih < 2 * _ICON_INSET_PX + 8:
+                self._abort(f"refused tap inside Exit Battle on the Side Menu ({reason})")
+                return None
+            pt = detectors.sample_interior_point((ix, iy, iw, ih), inset_px=_ICON_INSET_PX)
+            tournament_history_icon = layout.name == "tournament" and task == "history"
+            # S1: one OCR read must not both move the Exit fence and lift the static one. The static fence's own
+            # area, read separately on this frame, must show no Exit Battle text before History may cross it.
+            if tournament_history_icon and (
+                self._static_exit_area_shows_exit(frame) or not tournament_history_slot_seen(frame)
+            ):
+                self._abort_unknown_side_menu(frame, "Side Menu layout disputed (EXIT BATTLE still in its old row)")
+                return None
+
+        if layout is not None and layout.exit_rect is not None and _pt_in_rect(pt, layout.exit_rect):
+            refusal = f"refused tap inside Exit Battle on the Side Menu ({reason})"
+            if unknown_reason is not None:
+                self._abort_unknown_side_menu(frame, f"{unknown_reason}. {refusal}")
+            else:
+                self._abort(refusal)
+            return None
+        if unknown_reason is not None and _pt_in_rect(pt, detectors.scale_rect(REF_UNVERIFIED_MENU_ROWS, frame.shape)):
+            self._abort_unknown_side_menu(frame, unknown_reason)
+            return None
+
         forbidden: list[tuple[int, int, int, int]] = []
-        # Keep EXIT BATTLE & STORE fences unconditional; exempt only header-verified Guild 750 chest
-        if not (allow_guild_750_chest and guild_guard and menu_state == "obscured"):
+        # The verified tournament History icon occupies the old Exit Battle row. Only its own icon open tap can
+        # overlap the static fence on an open menu, and the frame-derived Exit Battle fence above still applies.
+        guild_chest = allow_guild_750_chest and guild_guard and menu_state == "obscured"
+        if not (tournament_history_icon or guild_chest):
             forbidden.append(REF_FORBIDDEN_EXIT)
         # The cart icon sits inside the Store fence: exempt only for the Store Gift routine's own battle open tap
         store_icon = (
@@ -744,12 +841,12 @@ class BattleMenuRoutine:
                 is_store = self.task == store.TASK
                 if is_store and not store.cart_icon_visible(fresh):
                     return self._abort("Store icon not identified in the side menu")
-                scaled_icon = detectors.scale_rect(_TASK_ICON_RECTS[self.task], fresh.shape)
-                pt = detectors.sample_interior_point(scaled_icon, inset_px=12)
                 res = self._safe_tap(
-                    pt, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp, allow_store_icon=is_store
+                    None, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp, allow_store_icon=is_store
                 )
                 if res is not None:
+                    self._menu_tap_frame = fresh
+                    self._unknown_side_menu_notified = False  # a layout that worked: a later unknown one notifies
                     self.phase = RoutinePhase.WORK
                     self.detail = f"Reading {_TASK_LABELS[self.task]}"
                     self._failures = 0
