@@ -584,6 +584,52 @@ def test_a_blocked_entry_holds_in_its_own_tick_and_nothing_else_acts(tournament_
 
 
 @pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
+def test_an_unreadable_entry_read_holds_and_says_no_frame(tournament_entry, monkeypatch, read):
+    """A capture that fails on either verification read holds too, consumes the tick and says no frame was saved
+    (Sol S6, round 5)."""
+    collector, tapper, _store, sim, frames, captures, toasts = tournament_entry
+    harvest = []
+    monkeypatch.setattr(collector, "_step_home_ad_gem", lambda *a, **kw: harvest.append(a))
+    _tick_now(collector)  # the trophy
+    harvest.clear()
+    grabs = {"n": 0}
+    real_grab = frames.grab_adb
+
+    def fail_grab():
+        grabs["n"] += 1
+        if read == "trophy_result" or grabs["n"] >= 2:  # the post-trophy read, or BATTLE's tap-frame read
+            raise RuntimeError("adb socket closed")
+        return real_grab()
+
+    monkeypatch.setattr(frames, "grab_adb", fail_grab)
+    _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert captures == [] and len(toasts) == 1 and "reference frame unavailable" in toasts[0]
+    assert harvest == []
+
+
+def test_a_rejected_battle_read_saves_that_read_not_a_later_one(tournament_entry, monkeypatch):
+    collector, tapper, _store, sim, frames, captures, _toasts = tournament_entry
+    _tick_now(collector)  # the trophy
+    board = _make_tournament_board()
+    changed = screens.Screen("unknown", {"tournament_offer": True})
+    reads = {"n": 0}
+    real = screens.identify
+
+    def verify_then_change(frame):
+        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
+            reads["n"] += 1
+            return board if reads["n"] == 1 else changed
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", verify_then_change)
+    _tick_now(collector)
+    assert reads["n"] == 2  # the board read and BATTLE's tap-frame read; the hold reads nothing again
+    assert len(captures) == 1 and len(tapper.calls) == 1
+
+
+@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
 def test_home_during_entry_holds_instead_of_tapping_the_trophy_again(tournament_entry, monkeypatch, read):
     """Home on the read after the trophy, or on BATTLE's tap frame, holds and saves that frame (Sol S6, round 3)."""
     collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry

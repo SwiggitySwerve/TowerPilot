@@ -254,6 +254,7 @@ class MenuNavigator:
         # closed. A verified entry and a released hold (Unstick, Harvesting OFF) both keep it: one ticket per tournament.
         self._tourney_ticket_tried = False
         self._tourney_closed_checked_at: float = float("-inf")
+        self._last_verified_frame: np.ndarray | None = None  # the frame of the last fresh, in-front ADB read
         self._last_capture_at: float = float("-inf")
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
@@ -318,6 +319,8 @@ class MenuNavigator:
     ) -> None:
         """`verified`: a fresh ADB frame with the game unobstructed in front (never the stream preview)."""
         self.current_screen = screen.name
+        if verified:
+            self._last_verified_frame = frame
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
@@ -753,17 +756,17 @@ class MenuNavigator:
                 self._tourney_ticket_tried = True
                 self.nav_state = "waiting (confirming tournament entry)"
             elif self._entry_read_blocked(read) and not self._ctx.stop_event.is_set():
-                fresh, now_read = self._fresh_verified_screen()  # the refusing state, read again to save it
-                self._hold_tournament_entry(pid, fresh, (now_read or read).name, time.monotonic(), rules)
+                refused = self._last_verified_frame if read is not None else None  # BATTLE's own tap frame
+                self._hold_tournament_entry(pid, refused, read.name if read else "unread", time.monotonic(), rules)
             elif activated:
                 self._restore_previous(profile_store, active_id, pid)
         return ok or (not opening and self.tournament_ticket_pending)  # a ticket tap or a hold: the tick is nav's
 
     @staticmethod
     def _entry_read_blocked(screen: screens.Screen | None) -> bool:
-        """During entry, any verified read other than the Tournament board with its BATTLE (Home bouncing back
-        included): the entry holds rather than starting over from the trophy."""
-        return screen is not None and not (screen.name == "tournament_board" and "battle" in screen.targets)
+        """During entry, any read other than the Tournament board with its BATTLE (Home bouncing back, or no read at
+        all) holds rather than starting over from the trophy."""
+        return not (screen is not None and screen.name == "tournament_board" and "battle" in screen.targets)
 
     def _hold_tournament_entry(
         self, pid: str, frame: np.ndarray | None, screen_name: str, now: float, rules: dict[str, Any],
@@ -1179,10 +1182,13 @@ class MenuNavigator:
                 if (board.name == "tournament_board" and ticket is not None and auto_battle and not must_go_home
                         and self._tourney_entry_profile is not None):
                     return self._dispatch_tournament_entry("tournament_battle", rules=rules, profile_store=profile_store)
-                if self._tourney_entry_profile is not None and self._entry_read_blocked(board):
-                    self._clear_expectation()
-                    self._hold_tournament_entry(self._tourney_entry_profile, fresh, board.name, now, rules)
-                    return True
+            if self._tourney_entry_profile is not None and self._entry_read_blocked(board):
+                self._clear_expectation()
+                self._hold_tournament_entry(  # an unreadable read (capture failed, game not in front) too
+                    self._tourney_entry_profile, fresh if board is not None else None,
+                    board.name if board is not None else "unread", now, rules,
+                )
+                return True
             self._tourney_entry_profile = None
             self._clear_expectation()
             return False
