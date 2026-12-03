@@ -83,6 +83,26 @@ def test_an_open_tournament_reading_ends_in_is_still_skipped_by_rail_order():
     assert event is not None and event.rect[1] <= 606 <= event.rect[1] + event.rect[3]
 
 
+def test_a_tournament_open_for_joining_reads_open_and_still_anchors_the_rail():
+    """Live 2026-12-02 04:43: with a tournament open, the pill under the trophy reads "OPEN" (no timer). The rail
+    is still anchored on it, so Event and Guild keep their labels (real OCR: OPEN at y 375, Ends in at 606 / 834)."""
+    lines = [(375, 56, "OPEN")] + [line for line in _RAIL_LINES if line[2] not in ("Next in", "2d 13h")]
+    event = screens.home_rail_target(lines, "event", _SHAPE, _TROPHY)
+    guild = screens.home_rail_target(lines, "guild", _SHAPE, _TROPHY)
+    assert event is not None and event.rect[1] <= 606 <= event.rect[1] + event.rect[3]
+    assert guild is not None and guild.rect[1] <= 834 <= guild.rect[1] + guild.rect[3]
+    # "OPEN" only anchors: below the trophy it is not an "Ends in" label, so an extra one is still ambiguous
+    assert screens.home_rail_target(lines + [(1230, 60, "OPEN")], "guild", _SHAPE, _TROPHY) is None
+
+
+def test_a_missed_event_label_never_hands_guild_or_a_lower_entry_the_tap():
+    """Sol S1: OPEN read, Event's label missed, Guild's read and another "Ends in" lower on the rail. Order alone
+    would tap Guild for Event and the lower entry for Guild; each entry must sit in its own slot below the anchor."""
+    lines = [(375, 56, "OPEN"), (834, 66, "Ends in"), (867, 62, "32d 12h"), (1363, 66, "Ends in")]
+    assert screens.home_rail_target(lines, "event", _SHAPE, _TROPHY) is None
+    assert screens.home_rail_target(lines, "guild", _SHAPE, _TROPHY) is None
+
+
 def test_missing_labels_give_no_target():
     assert screens.home_rail_target(_RAIL_LINES[:4], "guild", _SHAPE, _TROPHY) is None
     assert screens.home_rail_target([], "event", _SHAPE, _TROPHY) is None
