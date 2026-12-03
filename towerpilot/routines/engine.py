@@ -57,6 +57,8 @@ HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
 _SIDE_MENU_CAPTURE_MIN_GAP_SEC = 60.0
+_ICON_INSET_PX = 12
+_EXIT_TEXT_RE = re.compile(r"EX[I1L|!]T|BAT{1,2}[LI1|]E", re.IGNORECASE)  # partial reads count
 
 if set(_TASK_ICON_RECTS) != set(VALID_TASKS):
     raise RuntimeError(
@@ -346,6 +348,15 @@ class BattleMenuRoutine:
             self._last_side_menu_capture_at = now
             reference_frames.save_reference_frame(frame, "side_menu")
 
+    def _static_exit_area_shows_exit(self, frame: np.ndarray) -> bool:
+        """A second read, of the static Exit fence's own area: any Exit Battle text there (or no read) keeps it."""
+        x, y, w, h = detectors.scale_rect(REF_FORBIDDEN_EXIT, frame.shape)
+        try:
+            lines = self._read_lines(frame[y : y + h, x : x + w])
+        except ocr.ERRORS:
+            return True
+        return any(_EXIT_TEXT_RE.search(text or "") for _ly, _lx, text in lines)
+
     def _abort_unknown_side_menu(self, frame: np.ndarray, reason: str) -> None:
         self._save_side_menu_reference(frame)
         notify = not self._unknown_side_menu_notified
@@ -386,12 +397,15 @@ class BattleMenuRoutine:
                 pass
         return False
 
-    def _abort_via_return(self, reason: str) -> bool:
-        """Attempt bounded verified return-to-game before finalizing an abort, so overlays don't strand harvesting."""
-        # Workers report header mismatches as "expected ..., saw ...". Save the icon tap's frame before returning.
-        if self._menu_tap_frame is not None and reason.startswith("expected ") and ", saw " in reason:
+    def _abort_wrong_screen(self, expected: str, header: str) -> bool:
+        """A worker found another screen than the icon it tapped: save that icon tap's menu frame, then return."""
+        if self._menu_tap_frame is not None:
             self._save_side_menu_reference(self._menu_tap_frame)
             self._menu_tap_frame = None
+        return self._abort_via_return(f"expected {expected}, saw '{header[:32]}'")
+
+    def _abort_via_return(self, reason: str) -> bool:
+        """Attempt bounded verified return-to-game before finalizing an abort, so overlays don't strand harvesting."""
         self._abort_reason_after_return = reason
         self._waiting_dismiss = False
         self._pending_claim = None
@@ -482,8 +496,19 @@ class BattleMenuRoutine:
             if rect is None:
                 self._abort_unknown_side_menu(frame, unknown_reason or "Side Menu icon row unverified")
                 return None
-            pt = detectors.sample_interior_point(detectors.scale_rect(rect, frame.shape), inset_px=12)
+            ix, iy, iw, ih = detectors.scale_rect(rect, frame.shape)
+            if layout.exit_rect is not None and layout.exit_rect[1] < iy + ih:
+                ih = layout.exit_rect[1] - iy  # Exit Battle sits below every icon: keep only the part above its fence
+            if ih < 2 * _ICON_INSET_PX + 8:
+                self._abort(f"refused tap inside Exit Battle on the Side Menu ({reason})")
+                return None
+            pt = detectors.sample_interior_point((ix, iy, iw, ih), inset_px=_ICON_INSET_PX)
             tournament_history_icon = layout.name == "tournament" and task == "history"
+            # S1: one OCR read must not both move the Exit fence and lift the static one. The static fence's own
+            # area, read separately on this frame, must show no Exit Battle text before History may cross it.
+            if tournament_history_icon and self._static_exit_area_shows_exit(frame):
+                self._abort_unknown_side_menu(frame, "Side Menu layout disputed (EXIT BATTLE still in its old row)")
+                return None
 
         if layout is not None and layout.exit_rect is not None and _pt_in_rect(pt, layout.exit_rect):
             refusal = f"refused tap inside Exit Battle on the Side Menu ({reason})"

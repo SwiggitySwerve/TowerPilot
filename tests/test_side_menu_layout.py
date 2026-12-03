@@ -16,7 +16,7 @@ def side_menu(tmp_path, monkeypatch):
     menu = np.zeros((2560, 1080, 3), dtype=np.uint8)
     overlay = np.ones_like(menu)
     closed = np.full_like(menu, 2)
-    state = {"frame": menu, "exit_y": 681, "ocr_error": False}
+    state = {"frame": menu, "exit_y": 681, "ocr_error": False, "fence_text": None}
     taps, reads, captures, notices = [], [], [], []
     monkeypatch.setattr(
         detectors, "side_menu_state",
@@ -30,6 +30,8 @@ def side_menu(tmp_path, monkeypatch):
     def read(crops):
         crop, = crops
         if np.shares_memory(crop, menu):
+            if crop.shape[:2] == (geometry.REF_FORBIDDEN_EXIT[3], geometry.REF_FORBIDDEN_EXIT[2]):
+                return [[(40, 30, state["fence_text"])]] if state["fence_text"] else [[]]
             reads.append(menu)
             if state["ocr_error"]:
                 raise OSError("OCR timed out")
@@ -156,3 +158,33 @@ def test_header_mismatch_saves_menu_tap_frame_once(side_menu):
         assert ctrl.phase == RoutinePhase.ABORTED
     assert len(taps) == 2 and all(frame is menu for _, _, frame in taps)
     assert len(captures) == 1 and captures[0][0] is menu and captures[0][1] == "side_menu"
+
+
+def test_a_false_tournament_row_never_lifts_the_static_exit_fence(side_menu):
+    """Sol S1: one OCR read placing EXIT BATTLE a row low on a normal menu must not send History into the real
+    button. The static fence is lifted only when its own area, read separately, shows no Exit Battle text."""
+    ctrl, open_icon, state, _menu, _, _, taps, _, captures, _ = side_menu
+    state["exit_y"], state["fence_text"] = 786, "EXIT BATTLE"
+    open_icon("history")
+    assert taps == []
+    assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
+
+
+@pytest.mark.parametrize(
+    ("exit_y", "task"),
+    [(geometry._EXIT_NORMAL_Y - geometry._EXIT_ROW_TOLERANCE_PX, "guild_rewards"),
+     (geometry._EXIT_TOURNAMENT_Y - geometry._EXIT_ROW_TOLERANCE_PX, "history")],
+)
+def test_an_icon_next_to_the_exit_fence_is_tapped_only_where_it_clears_it(side_menu, monkeypatch, exit_y, task):
+    """Sol S3: at the edge of an accepted row, the fence covers the icon's bottom; the press is drawn only from the
+    part that clears it, so a valid icon is never refused."""
+    ctrl, open_icon, state, _menu, _, _, taps, _, _, _ = side_menu
+    monkeypatch.setattr(  # the lowest point the sampler could pick
+        detectors, "sample_interior_point",
+        lambda rect, **kw: (rect[0] + rect[2] // 2, rect[1] + rect[3] - kw.get("inset_px", 0) - 1),
+    )
+    state["exit_y"] = exit_y
+    open_icon(task)
+    assert len(taps) == 1, ctrl.error
+    layout = geometry.read_side_menu_layout(state["frame"], lambda crop: [(exit_y, 50, "EXIT BATTLE")])
+    assert not geometry._pt_in_rect(taps[0][0], layout.exit_rect)

@@ -13,7 +13,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if "CARD" not in hdr and rt._page == 0:
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
-            return rt._abort_via_return(f"expected CARDS, saw '{hdr[:32]}'")
+            return rt._abort_wrong_screen("CARDS", hdr)
         rt._next_step_at = now + rt._step_delay_sec
         return True
     obs = loadouts.parse_cards_page(fresh)

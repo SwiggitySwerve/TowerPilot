@@ -179,7 +179,7 @@ def detect_daily_missions_claimables(
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     if "DAILY" not in hdr and "MISSION" not in hdr:
-        return rt._abort_via_return(f"expected DAILY MISSIONS, saw '{hdr[:32]}'")
+        return rt._abort_wrong_screen("DAILY MISSIONS", hdr)
 
     lines = rt._read_lines(fresh, scale=1.5)
     found = detect_daily_missions_claimables(fresh, lines, button_ocr_fn=rt._button_ocr_fn)

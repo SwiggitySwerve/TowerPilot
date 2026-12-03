@@ -106,7 +106,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         if "MODULE" not in hdr:
             rt._failures += 1
             if rt._failures >= _MAX_FAILURES:
-                return rt._abort_via_return(f"expected MODULES, saw '{hdr[:32]}'")
+                return rt._abort_wrong_screen("MODULES", hdr)
             rt._next_step_at = now + rt._step_delay_sec
             return True
         obs = parse_eq(fresh)

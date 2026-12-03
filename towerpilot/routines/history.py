@@ -472,7 +472,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if "HISTORY" not in hdr:
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
-            return rt._abort_via_return(f"expected BATTLE HISTORY, saw '{hdr[:32]}'")
+            return rt._abort_wrong_screen("BATTLE HISTORY", hdr)
         rt._next_step_at = now + rt._step_delay_sec
         return True
     cur: HistoryCursor = rt.cursor
