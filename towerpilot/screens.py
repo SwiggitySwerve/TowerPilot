@@ -201,7 +201,8 @@ def validate_home_ad_gem(text: str, rect: tuple[int, int, int, int], frame_shape
 # Home left rail, top to bottom: Tournament, Event, Guild. Each sits above a timer pill; Event and Guild
 # both read "Ends in", the Tournament reads "Next in" (or "Ends in" / "Join" while one is open).
 _HOME_RAIL_ORDER = ("tournament", "event", "guild")
-_RAIL_TIMER_RE = re.compile(r"^\s*(NEXT\s*IN|ENDS\s*IN|JOIN)\b", re.IGNORECASE)
+# Rail pill labels; the Tournament's reads "OPEN" (no timer) while a tournament is open (live 2026-12-02)
+_RAIL_TIMER_RE = re.compile(r"^\s*(NEXT\s*IN|ENDS\s*IN|JOIN|OPEN)\b", re.IGNORECASE)
 _RAIL_ENDS_IN_RE = re.compile(r"^\s*ENDS\s*IN\b", re.IGNORECASE)
 
 
