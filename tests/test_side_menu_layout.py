@@ -1,6 +1,7 @@
 """Offline coverage for the frame-derived Side Menu icon layout and Exit Battle fence."""
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
@@ -11,11 +12,23 @@ from towerpilot.routines.engine import BattleMenuRoutine
 from towerpilot.routines.history import BattleHistoryStore
 
 
+def _draw_framed_icon(frame, x, y, bars=3):
+    """A white-framed side menu icon (no game art): a ring glyph, plus `bars` bars in its lower right (History's
+    clock has three)."""
+    cv2.rectangle(frame, (x + 2, y + 2), (x + 89, y + 89), (255, 255, 255), 4)
+    cv2.circle(frame, (x + 40, y + 42), 24, (255, 255, 255), 5)
+    for i in range(bars):
+        frame[y + 58 + 10 * i : y + 64 + 10 * i, x + 52 : x + 84] = 255
+
+
+def _draw_history_icon(frame, x, y):
+    _draw_framed_icon(frame, x, y, bars=3)
+
+
 @pytest.fixture
 def side_menu(tmp_path, monkeypatch):
     menu = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    menu[649:741, 969:1061] = 255  # an icon in the tournament History slot (its left neighbour stays empty)
-    menu[675:715, 995:1035] = 0
+    _draw_history_icon(menu, 969, 649)  # the tournament History slot (its left neighbour stays empty)
     overlay = np.ones_like(menu)
     closed = np.full_like(menu, 2)
     state = {"frame": menu, "exit_y": 681, "ocr_error": False, "fence_text": None}
@@ -213,13 +226,31 @@ def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(s
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
 
 
-def test_the_history_slot_check_matches_the_real_frame_measurements():
-    """Measured on a real tournament frame: empty slot 0.000 bright, Exit button part 0.189, History icon 0.394."""
+@pytest.mark.parametrize("shape", ["strip", "framed_no_bars", "framed_two_bars", "solid"])
+def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
+    """Sol S1 (round 4): a bright strip, or any icon but History, in History's tournament slot keeps the fence."""
+    ctrl, open_icon, state, menu, _, _, taps, _, captures, _ = side_menu
+    menu[649:741, 969:1061] = 0
+    if shape == "strip":
+        menu[649:685, 969:1061] = 255
+    elif shape == "solid":
+        menu[649:741, 969:1061] = 255
+    else:
+        _draw_framed_icon(menu, 969, 649, bars=0 if shape == "framed_no_bars" else 2)
+    state["exit_y"], state["fence_text"] = 786, None
+    open_icon("history")
+    assert taps == []
+    assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
+
+
+@pytest.mark.parametrize("shift", [(0, 0), (-4, -4), (4, 4), (4, -4), (-4, 4)])
+def test_the_history_shape_is_found_with_drift_and_at_half_resolution(shift):
+    dx, dy = shift
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    frame[649 : 649 + round(92 * 0.394), 969:1061] = 255  # History: 39% of its slot bright
+    _draw_history_icon(frame, 969 + dx, 649 + dy)
     assert geometry.tournament_history_slot_seen(frame)
-    exit_end = frame.copy()
-    exit_end[649 : 649 + round(92 * 0.189), 864:956] = 255  # the Exit button's left end: 19% bright
-    assert not geometry.tournament_history_slot_seen(exit_end)
-    no_icon = np.zeros_like(frame)
-    assert not geometry.tournament_history_slot_seen(no_icon)
+    if shift == (0, 0):  # a smaller emulator frame, scaled to the reference slot
+        assert geometry.tournament_history_slot_seen(cv2.resize(frame, (540, 1280), interpolation=cv2.INTER_AREA))
+    beside = frame.copy()
+    beside[660:730, 870:960:5] = 255  # anything in the slot to its left (the normal layout's Exit Battle button)
+    assert not geometry.tournament_history_slot_seen(beside)

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Literal
 
+import cv2
 import numpy as np
 
 from towerpilot import detectors, ocr, screens
@@ -83,30 +84,61 @@ REF_UNVERIFIED_MENU_ROWS = (
 )
 
 
-# Positive pixel evidence for the tournament History icon (no image templates: fractions measured on a live frame,
-# 2026-12-02): its slot holds an icon (History 0.394 bright; other icons 0.34-0.43) and the slot to its left is
-# empty (0.000), where the normal layout has the Exit Battle button's left end (0.189).
+# Positive evidence for the tournament History icon, from its shape (no image templates; checked on a live frame,
+# 2026-12-02, where it matched History alone among the menu icons, with +-4 px drift and at half resolution): a
+# white square frame on all four sides, and inside it History's clock glyph, whose lower-right quarter holds three
+# separate bars. The slot to its left must be empty: the normal layout's Exit Battle button sits there.
 _TOURNAMENT_HISTORY_SLOT = _TOURNAMENT_ICON_RECTS["history"]
 _TOURNAMENT_EMPTY_SLOT = (REF_MENU_HISTORY[0], _TOURNAMENT_HISTORY_SLOT[1], *REF_MENU_HISTORY[2:])
-_SLOT_BRIGHT_LEVEL = 150
-_ICON_MIN_BRIGHT = 0.25
-_EMPTY_MAX_BRIGHT = 0.02
+_ICON_PX = 92  # slots are compared at the reference size
+_WHITE_LEVEL = 150  # every channel above this: white (icon frames and glyphs; the Exit button is pink)
+_LINE_FILL = 0.7  # a frame line or glyph bar: at least this much of its span white
+_EMPTY_MAX_WHITE = 0.02
 
 
-def _bright_fraction(frame: np.ndarray, rect: tuple[int, int, int, int]) -> float:
+def _slot_white(frame: np.ndarray, rect: tuple[int, int, int, int]) -> np.ndarray:
     x, y, w, h = detectors.scale_rect(rect, frame.shape)
     crop = frame[y : y + h, x : x + w]
     if crop.size == 0:
-        return 0.0
-    grey = crop.max(axis=2) if crop.ndim == 3 else crop
-    return float((grey > _SLOT_BRIGHT_LEVEL).mean())
+        return np.zeros((_ICON_PX, _ICON_PX), dtype=bool)
+    if crop.shape[:2] != (_ICON_PX, _ICON_PX):
+        crop = cv2.resize(crop, (_ICON_PX, _ICON_PX), interpolation=cv2.INTER_AREA)
+    return (crop.min(axis=2) if crop.ndim == 3 else crop) > _WHITE_LEVEL
+
+
+def _line_runs(filled: np.ndarray) -> list[tuple[int, int]]:
+    runs, start = [], None
+    for i, f in enumerate([*filled.tolist(), False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            runs.append((start, i))
+            start = None
+    return runs
+
+
+def _history_icon_seen(white: np.ndarray) -> bool:
+    n = _ICON_PX
+    rows = white[:, 10 : n - 10].mean(axis=1) > _LINE_FILL
+    cols = white[10 : n - 10, :].mean(axis=0) > _LINE_FILL
+    edge = 16
+    top, bottom = np.flatnonzero(rows[:edge]), np.flatnonzero(rows[n - edge :]) + n - edge
+    left, right = np.flatnonzero(cols[:edge]), np.flatnonzero(cols[n - edge :]) + n - edge
+    if not (top.size and bottom.size and left.size and right.size):
+        return False  # no white frame on all four sides
+    inner = white[top[-1] + 2 : bottom[0] - 1, left[-1] + 2 : right[0] - 1]
+    if inner.size == 0 or not 0.1 <= inner.mean() <= 0.45:
+        return False  # an empty or a filled square is no glyph
+    ih, iw = inner.shape
+    bars = [r for r in _line_runs(inner[ih // 2 :, iw // 2 :].mean(axis=1) > _LINE_FILL) if 3 <= r[1] - r[0] <= 9]
+    return len(bars) == 3
 
 
 def tournament_history_slot_seen(frame: np.ndarray) -> bool:
-    """An icon in the tournament History slot and an empty slot beside it, on this frame."""
+    """History's own icon in its tournament slot and an empty slot beside it, on this frame."""
     return (
-        _bright_fraction(frame, _TOURNAMENT_HISTORY_SLOT) >= _ICON_MIN_BRIGHT
-        and _bright_fraction(frame, _TOURNAMENT_EMPTY_SLOT) <= _EMPTY_MAX_BRIGHT
+        _history_icon_seen(_slot_white(frame, _TOURNAMENT_HISTORY_SLOT))
+        and _slot_white(frame, _TOURNAMENT_EMPTY_SLOT).mean() <= _EMPTY_MAX_WHITE
     )
 
 
