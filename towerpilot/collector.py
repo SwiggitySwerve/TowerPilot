@@ -35,6 +35,7 @@ from towerpilot.runtime.memory_stores import _MemoryAccountStore, _MemoryBattleH
 from towerpilot.runtime.routine_scheduler import ROUTINE_PATHS, RoutineSchedulerMixin, _ROUTINE_REFUSALS  # noqa: F401  (re-exported)
 from towerpilot.runtime.run_observer import RunObserverMixin
 from towerpilot.runtime.status import StatusMixin, _OFF_BATTLE_SCREENS
+from towerpilot.runtime.stuck_watch import StuckWatchMixin
 from towerpilot.runtime.tap_gates import TapGatesMixin
 from towerpilot.runtime.harvest import _FAILURE_BACKOFF_SEC
 
@@ -51,7 +52,9 @@ _STOP_JOIN_SEC = 3.0
 _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
-class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin):
+class GemCollector(
+    TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin, StuckWatchMixin
+):
     """Owns the background gem-collection thread, timers, detection state, and telemetry."""
 
     def __init__(
@@ -236,6 +239,9 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
         self._home_auto_check_at: float = 0.0
         self._claim_queue: list[str] = []
         self._claim_next_try_at: float = 0.0
+        self._claim_refused_since: float | None = None  # when the Claim all head was first refused
+        self._claim_last_refusal: str | None = None
+        self._reset_stuck_watch()
         self._avail_home: bool = False
         self._avail_home_frame: np.ndarray | None = None
 
@@ -416,6 +422,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             # A fresh start: no episode or notice carries over from before the stop
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             self._unidentified_since, self._unidentified_notified = None, False
+            self._reset_stuck_watch()
             self._wave_last_scan = now_mono
             self._wave_changed_at = now_mono
             self.frozen = False
@@ -472,6 +479,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
                 return False
             self.running = False
             self._claim_queue.clear()
+            self._reset_stuck_watch()  # nothing is watched while harvesting is off
             self._thread = None
             self.foreground_blocker = None
             self._last_battle_state = None
@@ -508,6 +516,8 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
     def step_once(self) -> None:
         """Execute one observation + decision pass (directly unit-testable)."""
         now = time.monotonic()
+        self._track_stuck(now)  # first: a capture that keeps failing is watched too
+        self._expire_claim_queue(now)  # on every tick, also those an owner or a failing capture takes
         try:
             frame, _backend = self._frames.latest_or_grab(max_age_sec=1.2)
         except Exception as exc:
@@ -579,12 +589,15 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             return False
         owned = self._setup_tester.step(frame, now, known_wave=self.current_wave)
         if not self._setup_tester.active:
-            # Clear stale run-start & wave state so the next run never inherits pre-surrender duration
-            self._run_started_at = None
-            self._run_start_exact = False
-            self.current_wave = None
-            self._reset_live_coins()
+            self._clear_setup_test_run_state()
         return bool(owned)
+
+    def _clear_setup_test_run_state(self) -> None:
+        """Clear stale run-start & wave state so the next run never inherits pre-surrender duration."""
+        self._run_started_at = None
+        self._run_start_exact = False
+        self.current_wave = None
+        self._reset_live_coins()
 
     def _tick_routine(self, frame: np.ndarray, now: float) -> bool:
         """An active Battle Menu routine steps next; True when it consumed the tick."""
@@ -678,6 +691,7 @@ class GemCollector(TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedul
             "tick_busy_sec": round(busy_sec, 1) if busy_sec is not None else None,
             "last_tick_sec_ago": round(now - done, 1) if done is not None else None,
             "stuck": stuck,
+            "no_progress": self.stuck_reason,  # the stuck watch's report: a state that stopped moving
         }
 
     def _run_loop(self) -> None:

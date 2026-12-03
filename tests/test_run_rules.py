@@ -1,20 +1,18 @@
-"""Offline unit tests for run rules, GAME STATS ledger scraping, freeze watch, and hold-aware tray."""
+"""Offline unit tests for run rules, GAME STATS ledger scraping and the freeze watch."""
 from __future__ import annotations
 
 import copy
 import json
-import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import cv2
 import numpy as np
 import yaml
 
 from app import create_app
-from towerpilot import adb, detectors, run_rules, tray
+from towerpilot import adb, detectors, run_rules
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 
@@ -307,74 +305,6 @@ def test_freeze_detection_alerts_once_and_clears_on_wave_advance(tmp_path: Path,
     collector.step_once()
     assert collector.frozen is False
     assert collector.current_wave == 421
-
-
-def test_tray_suppresses_stall_toast_when_intentionally_holding(monkeypatch):
-    import sys
-    import types
-
-    class FakeMenuItem:
-        def __init__(self, text, action, **kw):
-            self.text, self.action = text, action
-
-    class FakeMenu:
-        SEPARATOR = object()
-
-        def __init__(self, *items):
-            self.items = list(items)
-
-    class FakeIcon:
-        def __init__(self, name, icon, title, menu):
-            self.stopped = 0
-
-        def stop(self):
-            self.stopped += 1
-
-        def run(self):
-            pass
-
-    mod = types.ModuleType("pystray")
-    mod.MenuItem = FakeMenuItem  # type: ignore[attr-defined]
-    mod.Menu = FakeMenu  # type: ignore[attr-defined]
-    mod.Icon = FakeIcon  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "pystray", mod)
-
-    notified: list[tuple[str, str]] = []
-
-    class HoldCollector:
-        running = True
-        battle_live = False
-        flow_hold_reason = "finish_and_stop"
-
-        def set_notifier(self, fn):
-            pass
-
-        def stop(self):
-            self.running = False
-
-    class FakeApp:
-        extensions = {
-            "towerpilot": {
-                "collector": HoldCollector(),
-                "shutdown": lambda: None,
-            }
-        }
-
-    monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
-    monkeypatch.setattr(tray, "STALL_NOTIFY_SEC", 0.02)
-    orig_build = tray.build_icon
-
-    def fake_build(*args: Any, **kwargs: Any):
-        icon = orig_build(*args, **kwargs)
-        icon.notify = lambda msg, title="": notified.append((msg, title))
-        done = threading.Event()
-        icon.run = lambda: done.wait(timeout=0.08)
-        icon.stop = lambda: done.set()
-        return icon
-
-    monkeypatch.setattr(tray, "build_icon", fake_build)
-    assert tray.run_tray(FakeApp(), port=8620, stopped=threading.Event()) == 0
-    assert notified == []
 
 
 def test_api_run_rules_and_runs_endpoints(tmp_path: Path):

@@ -26,7 +26,6 @@ DEFAULT_PORT = 8620
 LOG_PATH = ROOT / "logs" / "launcher.log"
 LOCK_DIR = ROOT / "logs"
 TITLE = "Tower Pilot"
-STALL_NOTIFY_SEC = 600.0
 STALL_CHECK_SEC = 15.0
 
 
@@ -298,8 +297,8 @@ def run_tray(
         collector.set_notifier(_tray_notify)
 
     def _watch_server() -> None:
-        stalled_since: float | None = None
-        notified = False
+        # A state with no progress (off battle, or an owner stuck in a phase) is the collector's stuck watch; this
+        # thread watches the collector itself, which a blocked tick would stop from reporting anything
         stuck_notified = False
         while not watch_stop.wait(STALL_CHECK_SEC) and not cleaned.is_set():
             # Lock-free: a hung tick holds the collector lock, so this is read before anything that would wait on it
@@ -314,26 +313,6 @@ def run_tray(
                     pass
             elif not stuck:
                 stuck_notified = False
-            if stuck:
-                continue  # the attributes below are written by the stuck loop; the stall notice would be stale
-            if (
-                collector is None
-                or not getattr(collector, "running", False)
-                or getattr(collector, "battle_live", False)
-                or getattr(collector, "flow_hold_reason", None)
-            ):
-                stalled_since = None
-                notified = False
-                continue
-            now = time.monotonic()
-            if stalled_since is None:
-                stalled_since = now
-            elif not notified and (now - stalled_since) >= STALL_NOTIFY_SEC:
-                notified = True
-                try:
-                    icon.notify("No live battle detected for 10+ minutes.", TITLE)
-                except Exception:
-                    pass
         if watch_stop.is_set() and not cleaned.is_set():
             print("Dashboard server stopped; closing tray icon.", flush=True)
             icon.stop()

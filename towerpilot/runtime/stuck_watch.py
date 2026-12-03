@@ -1,0 +1,121 @@
+"""No-progress watch: one place that notices the bot has stopped moving, whatever kept it there. Never taps.
+
+Every tick forms a progress key. With an owner on the screen (Setup Test, Battle Menu routine, inventory scan) it is
+that owner and its phase; with none and no live battle HUD it is what the tick sees off battle: the screen nav last
+identified, nav's hold, a queued scan, the Claim all head, the foreground blocker and the last capture error (nav's
+status text is left out: it carries live countdowns). A live battle HUD has no key: the wave watch (run_observer)
+covers a frozen battle.
+
+A key that stays the same past its deadline is reported once (`stuck_detected` and a notice naming the state) and kept
+in `stuck_reason` until the key changes (`stuck_cleared`). An owner stuck in one phase is also ended through its own
+cancel(): the soft cancel first (a routine's verified return to the game), the hard one if the same owner is still
+stuck a deadline later. Off battle with no owner it only reports: a hold, an unknown screen or the game out of front
+waits for the person (or the Unstick control) with no tap.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+# How long one state may stay unchanged before it counts as stuck. Every owner is bounded by its own retry limits;
+# this is the backstop for a loop nothing else ends, so it is long enough for the slowest legitimate phase.
+OWNER_STUCK_SEC = 600.0
+SCREEN_STUCK_SEC = 600.0
+
+
+def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error: str | None = None) -> str:
+    kind = key[0]
+    if kind == "setup_test":
+        return f"Setup Test in phase {key[1]}"
+    if kind == "routine":
+        return f"routine {key[1]} in phase {key[2]}"
+    if kind == "scan":
+        return f"inventory scan in phase {key[1]}"
+    _, screen, hold, scan_queued, claim_head, fg_blocker, capture_failing = key
+    parts = [f"last screen nav identified {screen or 'unknown'}"]
+    if hold:
+        parts.append(f"hold {hold}")
+    if nav_state:
+        parts.append(f"nav {nav_state}")
+    if scan_queued:
+        parts.append("a scan queued")
+    if claim_head:
+        parts.append(f"Claim all waiting on {claim_head}")
+    if fg_blocker:
+        parts.append(f"game not in front ({fg_blocker})")
+    if capture_failing:
+        parts.append(f"capture failing ({capture_error})")
+    return ", ".join(parts)
+
+
+class StuckWatchMixin:
+    """Collector step that reports a state with no progress and ends a stuck owner; see the module docstring."""
+
+    def _progress_key(self) -> tuple[Any, ...] | None:
+        if self._setup_tester.active:
+            return ("setup_test", str(self._setup_tester.phase))
+        if self._battle_menu.active:
+            return ("routine", self._battle_menu.task, str(self._battle_menu.phase))
+        if self._scanner.running:
+            return ("scan", str(self._scanner.phase), self._scanner.progress)
+        if self.menu_state in ("closed", "open") and self._last_capture_error is None:
+            return None  # a live battle HUD (a failing capture leaves the last HUD state behind, so it is watched)
+        return (
+            "screen",
+            self._nav.current_screen,
+            self._nav.hold_reason,
+            bool(self._scanner.queued),
+            self._claim_queue[0] if self._claim_queue else None,
+            self.foreground_blocker,
+            self._last_capture_error is not None,  # one state while it fails, whichever error text (MuMu or ADB)
+        )
+
+    def _reset_stuck_watch(self) -> None:
+        self._stuck_key: tuple[Any, ...] | None = None
+        self._stuck_since = 0.0
+        self.stuck_reason: str | None = None
+        self._stuck_soft_cancelled: tuple[Any, ...] | None = None  # the owner a soft cancel already tried to end
+
+    def _track_stuck(self, now: float) -> None:
+        """Called once per tick, before anything else reads the screen (so a failing capture is watched too)."""
+        key = self._progress_key()
+        if key is None or key[0] == "screen":
+            self._stuck_soft_cancelled = None  # no owner on the screen: the next one starts with a soft cancel
+        if key != self._stuck_key:
+            if self.stuck_reason is not None:
+                self.log(f"No longer stuck: {self.stuck_reason}", event="stuck_cleared", reason=self.stuck_reason)
+            self._stuck_key, self._stuck_since, self.stuck_reason = key, now, None
+            return
+        if key is None:
+            return
+        held = now - self._stuck_since
+        if held < (SCREEN_STUCK_SEC if key[0] == "screen" else OWNER_STUCK_SEC):
+            return
+        if key[0] == "screen":
+            if self.stuck_reason is None:
+                # The unidentified-screen hold already sent its one notice for this same state: report, no second toast
+                same_hold = key[1] == "unknown" and not key[5] and not key[6] and self._unidentified_notified
+                reason = _describe(key, self._nav.nav_state, self._last_capture_error)
+                self._report_stuck(f"no progress for {int(held)}s: {reason}", key, action="none", toast=not same_hold)
+            return
+        owner = key[:2]  # the kind (and the routine's task): a new phase of the same owner is not a new owner
+        hard = self._stuck_soft_cancelled == owner
+        action = "hard_cancel" if hard else "soft_cancel"
+        if self.stuck_reason is None:  # one report per unchanged key; a later hard cancel is only logged
+            self._report_stuck(f"{_describe(key)} for {int(held)}s; {'hard' if hard else 'soft'} cancel", key, action=action)
+        else:
+            self.log(f"Stuck: {_describe(key)}; hard cancel", event="stuck_cancel", kind=key[0], action=action)
+        self._stuck_soft_cancelled = owner
+        self._stuck_since = now  # the cancel gets its own deadline
+        if key[0] == "setup_test":
+            self._setup_tester.cancel()
+            self._clear_setup_test_run_state()
+        elif key[0] == "routine":
+            self._battle_menu.cancel(hard=hard)
+        else:
+            self._scanner.cancel(hard=hard)
+
+    def _report_stuck(self, reason: str, key: tuple[Any, ...], *, action: str, toast: bool = True) -> None:
+        self.stuck_reason = reason
+        self.log(f"Stuck: {reason}", event="stuck_detected", reason=reason, kind=key[0], action=action)
+        if toast:
+            self._notify(f"Tower Pilot looks stuck: {reason}")
