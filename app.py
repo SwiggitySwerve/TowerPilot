@@ -336,10 +336,11 @@ def create_app(
 
     @app.route("/api/unstick", methods=["POST"])
     def api_unstick() -> tuple[Response, int] | Response:
+        # No status in either answer: building it waits on the collector lock, which the next (or a hung) tick may hold
         result = gem_collector.unstick()
         if result["outcome"] == "refused":
-            return jsonify({"unstick": result, "error": result["message"]}), 409  # no status: a hung tick holds it
-        return jsonify({"unstick": result, "status": status_payload()})
+            return jsonify({"unstick": result, "error": result["message"]}), 409
+        return jsonify({"unstick": result})
 
     @app.route("/api/harvest", methods=["POST"])
     def api_harvest() -> tuple[Response, int] | Response:

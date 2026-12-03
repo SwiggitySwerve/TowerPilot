@@ -28,8 +28,9 @@ function cancelSetupTest() {
   post("/api/setup-test", { action: "cancel" }, { success: "Setup test cancelled" });
 }
 
+// The answer carries no status (it never waits on the collector lock); the next status poll refreshes the banner.
 function unstick() {
-  post("/api/unstick", {}, { success: (data) => {
+  post("/api/unstick", {}, { apply: "none", success: (data) => {
     const actions = (data && data.unstick && data.unstick.actions) || [];
     return actions.length ? `Unstuck: ${actions.join("; ")}` : "Unstuck: re-reading the screen";
   } });

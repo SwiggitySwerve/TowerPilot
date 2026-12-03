@@ -297,7 +297,7 @@ INTERACTIONS: list[dict[str, Any]] = [
         [{"click": "#unstickBtn"}],
         {"requests": [_post("/api/unstick", {})], "state": [_toast("Unstuck: hold ticket_dialog released")]},
         scenario={"status": {"no_progress": "no progress for 600s: last screen nav identified home, hold ticket_dialog"}},
-        responses={"POST /api/unstick": {"$status": {}, "unstick": {"outcome": "done", "actions": ["hold ticket_dialog released"]}}},
+        responses={"POST /api/unstick": {"unstick": {"outcome": "done", "actions": ["hold ticket_dialog released"]}}},
     ),
     _resume("finish_and_stop", {"finish_and_stop": False}, "Resuming auto-restart"),
     _resume("max_runs", {"action": "reset_run_count"}, f"Counter reset {_EM} resuming"),

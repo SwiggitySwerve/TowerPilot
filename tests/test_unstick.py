@@ -104,7 +104,7 @@ def test_a_hung_tick_refuses_unstick(col, monkeypatch):
     assert col.events == []  # answered without telemetry
 
 
-def test_api_unstick_answers_with_status_and_sends_no_tap(tmp_path, monkeypatch):
+def test_api_unstick_answers_at_once_and_sends_no_tap(tmp_path, monkeypatch):
     taps = record_adb_taps(monkeypatch)
     app = make_app(tmp_path)
     try:
@@ -114,7 +114,7 @@ def test_api_unstick_answers_with_status_and_sends_no_tap(tmp_path, monkeypatch)
         assert res.status_code == 200
         body = res.get_json()
         assert body["unstick"]["actions"] == ["hold ticket_dialog released"]
-        assert body["status"]["no_progress"] is None
+        assert "status" not in body  # never waits on the next tick's lock; the dashboard's poll refreshes
         assert not [cmd for cmd in taps if "input" in cmd]
     finally:
         app.extensions["towerpilot"]["shutdown"]()
