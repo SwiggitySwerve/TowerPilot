@@ -541,6 +541,11 @@ class GemCollector(
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
         in_battle_hud = self.menu_state in ("closed", "open")
+        if self._nav.tournament_ticket_pending:
+            # A popup can look like a battle in the stream. Only nav's fresh read can settle a ticket tap.
+            self._tick_navigator(frame, now)
+            if self._nav.tournament_ticket_pending or not in_battle_hud or self._nav.current_screen != "battle":
+                return
         self._track_popup_watch(in_battle_hud, now)
         battle_state = (ok, why)
         if battle_state != self._last_battle_state:

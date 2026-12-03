@@ -19,7 +19,7 @@ class ScreenName(StrEnum):
     BATTLE = "battle"
     GAME_STATS = "game_stats"
     TOURNAMENT_STATS = "tournament_stats"  # the end-of-tournament dialog; its OK goes Home
-    TOURNAMENT_BOARD = "tournament_board"  # the leaderboard that OK opens; left by its return bar only
+    TOURNAMENT_BOARD = "tournament_board"  # the leaderboard opened from Home or the end-of-run OK
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"
@@ -56,6 +56,7 @@ class HoldReason(StrEnum):
     PRESET_VERIFY_FAILED = "preset_verify_failed"
     TIER_STEP_LIMIT = "tier_step_limit"
     TOURNAMENT_CAPTURE_NEEDED = "tournament_capture_needed"
+    TOURNAMENT_TICKET_POPUP = "tournament_ticket_popup"
     PROFILE_SAVE_FAILED = "profile_save_failed"
     NAV_NO_PATH = "nav_no_path"
     PRESET_MISSING = "preset_missing"

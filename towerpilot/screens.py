@@ -27,11 +27,14 @@ REF_TOURNEY_STATS_TITLE = (140, 650, 800, 100)
 REF_TOURNEY_STATS_OK = (384, 1719, 312, 154)
 _TOURNEY_STATS_TITLE_RE = re.compile(r"^\s*TOURNAMENT\s+STATS\s*$", re.IGNORECASE)
 _TOURNEY_STATS_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
-# The Tournament leaderboard it opens next: closed only by its "Tap To Return To Game" bar, never its ticket BATTLE
+# The Tournament leaderboard opened from Home or after TOURNAMENT STATS.
 _TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
 REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
 REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize panel (whose "Gems 230" is a prize)
 REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
+REF_TOURNEY_BOARD_BATTLE = (290, 2109, 510, 140)
+_TOURNEY_JOIN_TIMER_RE = re.compile(r"\bTIME\s+LEFT\s+TO\s+JOIN\b", re.IGNORECASE)
+_TOURNEY_NEXT_TIMER_RE = re.compile(r"\bNEXT\s+IN\b", re.IGNORECASE)
 # The prize panel, read column by column (OCR runs adjacent columns together): each must read exactly as itself
 REF_TOURNEY_PRIZE_CURRENT = (40, 1860, 380, 230)
 REF_TOURNEY_PRIZE_NEXT = (420, 1860, 370, 230)
@@ -46,8 +49,9 @@ _TOURNEY_PRIZE_PATTERNS = (
 _TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF_TOURNEY_PRIZE_BUTTON)
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
-    r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\$\s*\d", re.IGNORECASE
+    r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\bPRICE\b|\$\s*\d", re.IGNORECASE
 )
+_TOURNEY_GEM_PRICE_RE = re.compile(r"\bGEMS?\s+\d", re.IGNORECASE)  # prize columns alone may list "Gems N"
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
 REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
 _RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
@@ -140,6 +144,8 @@ class NavEdge:
     requires_policy: str | None = None
 
 
+TOURNAMENT_ENTRY_POLICY = "tournament_entry"
+
 # Declarative navigation graph: `battle` intentionally has ZERO outgoing edges.
 NAV_EDGES: tuple[NavEdge, ...] = (
     NavEdge("game_stats", "home", "home"),
@@ -147,7 +153,8 @@ NAV_EDGES: tuple[NavEdge, ...] = (
     NavEdge("home", "cards", "nav_cards"),
     NavEdge("home", "modules", "nav_modules"),
     NavEdge("home", "battle", "battle"),
-    NavEdge("home", "tournament_modal", "tournament", requires_policy="tournament_capture_ready"),
+    NavEdge("home", "tournament_board", "tournament", requires_policy=TOURNAMENT_ENTRY_POLICY),
+    NavEdge("tournament_board", "battle", "battle", requires_policy=TOURNAMENT_ENTRY_POLICY),
     NavEdge("cards", "home", "nav_home"),
     NavEdge("cards", "modules", "nav_modules"),
     NavEdge("modules", "home", "nav_home"),
@@ -605,6 +612,14 @@ def validate_target(
         # The dialog's one button, at its fixed place; its label is re-read on the tap frame by identify
         return target.name == "ok" and target.rect == detectors.scale_rect(REF_TOURNEY_STATS_OK, frame_shape)
     if screen_name == "tournament_board":
+        if target.name == "battle":
+            return (
+                target.label.upper() == "BATTLE"
+                and target.rect == detectors.scale_rect(REF_TOURNEY_BOARD_BATTLE, frame_shape)
+                and target.inset_px == 16
+                and target.expects == ("battle",)
+                and min(w, h) >= 4 * target.inset_px
+            )
         return target.name == "return" and target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
     return False
 
@@ -623,7 +638,7 @@ def _parse_tournament_pill(timer_text: str) -> tuple[bool, str | None]:
     if not cleaned:
         return False, None
     upper = cleaned.upper()
-    if re.search(r"\bNEXT\s+IN\b", upper):
+    if _TOURNEY_NEXT_TIMER_RE.search(cleaned):
         return False, cleaned
     return bool(re.search(r"\b(ENDS\s+IN|JOIN)\b", upper)), cleaned
 
@@ -649,12 +664,13 @@ def _build_home_screen(
         "nav_modules": Target("nav_modules", sr(REF_NAV_MODULES, frame_shape), "MODULES", ("modules",)),
     }
     if tournament_open and trophy_rect is not None:
-        raw["tournament"] = Target("tournament", trophy_rect, "TOURNAMENT", ("tournament_modal",))
+        raw["tournament"] = Target("tournament", trophy_rect, "TOURNAMENT", ("tournament_board",))
     facts = {
         "tier": tier,
         "highest_wave": highest_wave,
         "has_resume": btn_label == "RESUME",
         "tournament_open": tournament_open,
+        "tournament_closed": bool(_TOURNEY_NEXT_TIMER_RE.search(tournament_timer or "")),
         "tournament_timer": tournament_timer,
         "trophy_rect": trophy_rect,  # rail anchor for the Event / Guild entries below it
     }
@@ -934,16 +950,23 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
     sr = detectors.scale_rect
-    regions = (REF_TOURNEY_BOARD_BODY, REF_TOURNEY_BOARD_LIST, REF_TOURNEY_BOARD_FOOT, *_TOURNEY_PRIZE_REGIONS)
+    button_rect = sr(REF_TOURNEY_BOARD_BATTLE, frame.shape)
+    regions = (REF_TOURNEY_BOARD_BODY, REF_TOURNEY_BOARD_LIST, REF_TOURNEY_BOARD_FOOT, *_TOURNEY_PRIZE_REGIONS,
+               REF_TOURNEY_BOARD_BATTLE)
     texts = reader([_crop(frame, bar_rect), *(_crop(frame, sr(r, frame.shape)) for r in regions)])
     if len(texts) < 1 + len(regions):
         return None
     bar, body, rank_list, foot = ((t or "").strip() for t in texts[:4])
-    prizes = texts[4 : 1 + len(regions)]
+    *prizes, button = texts[4:]
     # Offer text first, so a dialog that also hides the return bar is still reported
+    board_text = (bar, body, rank_list, foot, *prizes, button)
     if (
-        _has_promo_text(body) or has_modal_offer_text([body]) or _TOURNEY_BOARD_OBSTRUCTED_RE.search(body)
-        or is_forbidden_label(rank_list) or is_forbidden_label(foot)
+        has_modal_offer_text(board_text)
+        or any(_has_promo_text(text or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(text or "") for text in board_text)
+        or any(
+            is_forbidden_label(text) or _TOURNEY_GEM_PRICE_RE.search(text or "")
+            for text in (rank_list, foot, button)
+        )
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
     if not is_return_bar_label(bar) or not _is_prize_panel(prizes):  # anything else over the panel: no target
@@ -952,6 +975,8 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     if not all(re.search(pat, txt, re.IGNORECASE) for txt, pat in anchors):
         return None
     raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
+    if _TOURNEY_JOIN_TIMER_RE.search(foot):
+        raw["battle"] = Target("battle", button_rect, (button or "").strip(), ("battle",))
     return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))
 
 

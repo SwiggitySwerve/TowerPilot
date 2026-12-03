@@ -55,9 +55,9 @@ def test_nav_edges_have_no_outgoing_edge_from_battle():
 
 def test_plan_path_from_battle_has_no_path():
     # battle -> battle is the trivial empty path (src == dst); anything else is unreachable
-    for dst in ("home", "cards", "modules", "game_stats", "tournament_modal", "unknown"):
+    for dst in ("home", "cards", "modules", "game_stats", "tournament_board", "unknown"):
         assert screens.plan_path("battle", dst) is None
-        assert screens.plan_path("battle", dst, allowed_policies=frozenset({"tournament_capture_ready"})) is None
+        assert screens.plan_path("battle", dst, allowed_policies=frozenset({screens.TOURNAMENT_ENTRY_POLICY})) is None
 
 
 @pytest.mark.parametrize(

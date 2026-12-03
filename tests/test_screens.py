@@ -139,7 +139,7 @@ def test_home_tournament_open_emits_tournament_target():
     assert scr.name == "home"
     assert scr.facts["tournament_open"] is True
     assert "tournament" in scr.targets
-    assert scr.targets["tournament"].expects == ("tournament_modal",)
+    assert scr.targets["tournament"].expects == ("tournament_board",)
 
 
 @pytest.mark.parametrize(
@@ -326,17 +326,23 @@ def test_plan_path_bfs_and_battle_no_exit():
     assert screens.plan_path("battle", "cards") is None
     assert screens.plan_path("battle", "game_stats") is None
 
-    # Tournament modal gated by policy
-    assert screens.plan_path("home", "tournament_modal") is None
+    # Tournament entry is a separate, policy-gated route.
+    assert screens.plan_path("home", "tournament_board") is None
+    assert screens.plan_path("tournament_board", "battle") is None
     p_tourney = screens.plan_path(
         "home",
-        "tournament_modal",
-        allowed_policies=frozenset({"tournament_capture_ready"}),
+        "tournament_board",
+        allowed_policies=frozenset({"tournament_entry"}),
     )
     assert p_tourney is not None
     assert [(e.src, e.dst, e.target_name) for e in p_tourney] == [
-        ("home", "tournament_modal", "tournament"),
+        ("home", "tournament_board", "tournament"),
     ]
+    policy = frozenset({"tournament_entry"})
+    p_battle = screens.plan_path("tournament_board", "battle", allowed_policies=policy)
+    assert p_battle is not None
+    assert [(e.src, e.dst, e.target_name) for e in p_battle] == [("tournament_board", "battle", "battle")]
+    assert screens.plan_path("battle", "tournament_board", allowed_policies=policy) is None
 
 
 def test_identify_synthetic_frames_battle_cards_modules_home():
@@ -434,7 +440,7 @@ _BOARD_PRIZES = ("Current Prize Rank 11 - 12 Gems 230 A Stones 56", "Next Prize 
 
 def _tourney_board_ocr(
     hdr: str, bar: str, body: str = _BOARD_BODY, rank_list: str = _BOARD_LIST, foot: str = _BOARD_FOOT,
-    prizes: tuple[str, str, str] = _BOARD_PRIZES,
+    prizes: tuple[str, str, str] = _BOARD_PRIZES, button: str = "BATTLE",
 ):
     sizes = {
         **{(r[3], r[2]): text for r, text in zip(screens._TOURNEY_PRIZE_REGIONS, prizes)},
@@ -443,18 +449,38 @@ def _tourney_board_ocr(
         (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]): body,
         (screens.REF_TOURNEY_BOARD_LIST[3], screens.REF_TOURNEY_BOARD_LIST[2]): rank_list,
         (screens.REF_TOURNEY_BOARD_FOOT[3], screens.REF_TOURNEY_BOARD_FOOT[2]): foot,
+        (140, 510): button,  # the tournament BATTLE button, independently of the full footer read
     }
     return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
 
 
-def test_tournament_board_offers_only_its_return_bar():
+def test_tournament_board_identifies_the_return_bar_and_ticket_button():
     scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game"))
     assert scr.name == "tournament_board"
-    assert list(scr.targets) == ["return"]
+    assert set(scr.targets) == {"return", "battle"}
     assert scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
-    # The ticket BATTLE button is never a target, whatever it is named
-    battle = screens.Target("battle", (290, 2109, 510, 140), "BATTLE", ("battle",))
-    assert not screens.validate_target("tournament_board", battle)
+    battle = scr.targets["battle"]
+    assert (battle.rect, battle.label, battle.expects, battle.inset_px) == ((290, 2109, 510, 140), "BATTLE", ("battle",), 16)
+    shifted = screens.Target("battle", (290, 2110, 510, 140), "BATTLE", ("battle",))
+    assert not screens.validate_target("tournament_board", shifted)
+
+
+@pytest.mark.parametrize(
+    ("button", "foot"),
+    [("BATTIE", _BOARD_FOOT), ("BATTLE NOW", _BOARD_FOOT), ("", _BOARD_FOOT), ("BATTLE", "Time left: 16h 29m")],
+)
+def test_tournament_ticket_needs_exact_button_text_and_the_join_timer(button, foot):
+    clean = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game"))
+    assert "battle" in clean.targets
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", foot=foot, button=button))
+    assert set(scr.targets) == {"return"}
+
+
+def test_offer_read_only_in_the_tournament_button_crop_removes_all_targets():
+    scr = screens.identify(
+        _blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", button="BATTLE 50 Gems")
+    )
+    assert (scr.name, scr.targets, scr.facts.get("tournament_offer")) == ("unknown", {}, True)
 
 
 @pytest.mark.parametrize(
@@ -476,6 +502,7 @@ def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar, body):
         (_BOARD_BODY + " GET ANOTHER T1CKET", _BOARD_LIST, _BOARD_FOOT),  # ...read partly
         (_BOARD_BODY + " CANCEL", _BOARD_LIST + " 50 Gems", _BOARD_FOOT),  # a gem price over the rank list
         (_BOARD_BODY, _BOARD_LIST + " 50 Gems", _BOARD_FOOT),
+        (_BOARD_BODY, _BOARD_LIST + " Gems 50", _BOARD_FOOT),
         (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT + " 50 Gems"),  # ...or over the lower half
         ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST, _BOARD_FOOT),
         (_BOARD_BODY + " BUY", _BOARD_LIST, _BOARD_FOOT),

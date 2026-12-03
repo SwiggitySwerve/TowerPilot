@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import pytest
 
 from app import create_app
-from towerpilot import adb, detectors, nav, run_rules, screens
+from towerpilot import adb, detectors, nav, reference_frames, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.input import TapRefused
 from towerpilot.profiles import ProfileStore
 from towerpilot.telemetry import Telemetry
 
@@ -74,7 +77,7 @@ def _make_home_screen(
     }
     if tournament_open:
         targets["tournament"] = screens.Target(
-            "tournament", screens.REF_HOME_DEFAULT_TROPHY, "TOURNAMENT", ("tournament_modal",)
+            "tournament", screens.REF_HOME_DEFAULT_TROPHY, "TOURNAMENT", ("tournament_board",)
         )
     return screens.Screen(
         "home",
@@ -87,6 +90,13 @@ def _make_home_screen(
         },
         targets,
     )
+
+
+def _make_tournament_board() -> screens.Screen:
+    return screens.Screen("tournament_board", {}, {
+        "return": screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",)),
+        "battle": screens.Target("battle", screens.REF_TOURNEY_BOARD_BATTLE, "BATTLE", ("battle",)),
+    })
 
 
 def _make_cards_screen(active_preset: str = "Preset 1") -> screens.Screen:
@@ -343,8 +353,8 @@ def test_tier_push_highest_unlocked_ceiling_detection_and_battle(tmp_path: Path,
     assert len(tapper.calls) == 4
 
 
-def test_tournament_switches_presets_then_holds_without_tapping_modal(tmp_path: Path, monkeypatch):
-    """Tournament profile equips tournament Cards & Modules presets, returns to Home, and holds cleanly."""
+def test_tournament_switches_presets_then_enters_via_the_trophy_and_ticket(tmp_path: Path, monkeypatch):
+    """A scheduled Tournament profile equips presets, then starts only after a verified ticket tap."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
 
@@ -365,13 +375,15 @@ def test_tournament_switches_presets_then_holds_without_tapping_modal(tmp_path: 
             return _make_cards_screen(active_preset=sim["cards_preset"])
         if sim["screen"] == "modules":
             return _make_modules_screen(active_preset=sim["modules_preset"])
+        if sim["screen"] == "tournament_board":
+            return _make_tournament_board()
+        if sim["screen"] == "battle":
+            return screens.Screen("battle")
         return screens.Screen("unknown", {}, {})
 
     def on_tap(rec: dict[str, Any]) -> None:
         x, y = rec["x"], rec["y"]
         cur = sim["screen"]
-        # Hard invariant: tournament trophy MUST NEVER be tapped
-        assert not _point_in_rect(x, y, screens.REF_HOME_DEFAULT_TROPHY), "Must not tap unverified tournament modal!"
         if cur == "home" and _point_in_rect(x, y, screens.REF_NAV_CARDS):
             sim["screen"] = "cards"
         elif cur == "cards" and _point_in_rect(x, y, screens.REF_CARDS_DEFAULT_PILLS[3]):
@@ -382,6 +394,11 @@ def test_tournament_switches_presets_then_holds_without_tapping_modal(tmp_path: 
             sim["modules_preset"] = "Preset 2"
         elif cur == "modules" and _point_in_rect(x, y, screens.REF_NAV_HOME):
             sim["screen"] = "home"
+        elif cur == "home" and _point_in_rect(x, y, screens.REF_HOME_DEFAULT_TROPHY):
+            sim["screen"] = "tournament_board"
+        elif cur == "tournament_board" and _point_in_rect(x, y, _make_tournament_board().targets["battle"].rect):
+            assert store.snapshot()["active_id"] == "tournament"
+            sim["screen"] = "battle"
         else:
             raise AssertionError(f"Unexpected tap {rec} on {cur}")
 
@@ -407,13 +424,186 @@ def test_tournament_switches_presets_then_holds_without_tapping_modal(tmp_path: 
     assert sim == {"screen": "home", "cards_preset": "Preset 4", "modules_preset": "Preset 2"}
     assert len(tapper.calls) == 5
 
-    # 6 & 7: back on home -> holds cleanly with tournament_capture_needed and notifies once (zero further taps!)
+    # Home -> trophy -> verified board -> ticket -> verified battle.
     _tick_now(collector)
     _tick_now(collector)
-    assert len(tapper.calls) == 5
-    assert collector.flow_hold_reason == "tournament_capture_needed"
-    assert len(toasts) == 1
-    assert "Capture a tournament screen" in toasts[0][0]
+    assert collector.runs_restarted == 0
+    _tick_now(collector)
+    assert len(tapper.calls) == 7 and sim["screen"] == "battle"
+    assert collector.runs_restarted == 1
+    assert collector.flow_hold_reason is None and not toasts
+
+
+@pytest.fixture
+def tournament_entry(tmp_path, monkeypatch):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    store.activate("tournament")
+    frames = SpyFrames()
+    frames.frame[0, 0, 0] = 1
+    board = _make_tournament_board()
+    offer = screens.Screen("unknown", {"tournament_offer": True})
+    sim = {"screen": "home", "fresh_board": board, "after_ticket": offer}
+    captures = []
+
+    def identify(frame):
+        if sim["screen"] == "home":
+            return _make_home_screen(tournament_open=True)
+        if sim["screen"] == "tournament_board":
+            return sim["fresh_board"] if frame[0, 0, 0] == 1 else board
+        return sim["after_ticket"]
+
+    def on_tap(rec):
+        if _point_in_rect(rec["x"], rec["y"], screens.REF_HOME_DEFAULT_TROPHY):
+            sim["screen"] = "tournament_board"
+        elif _point_in_rect(rec["x"], rec["y"], board.targets["battle"].rect):
+            sim["screen"] = "result"
+            frames.frame[100:150, 100:150] = 255
+
+    def capture(frame, kind, **_kwargs):
+        path = tmp_path / f"{kind}.png"
+        captures.append(frame.copy())
+        path.write_bytes(frame.tobytes())
+        return path
+
+    monkeypatch.setattr(screens, "identify", identify)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    monkeypatch.setattr("towerpilot.reference_frames.save_reference_frame", capture)
+    toasts = []
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(
+        frames, cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        on_notify=lambda m, _t: toasts.append(m), profile_store=store,
+        telemetry=Telemetry(event_log_path=tmp_path / "events.jsonl"),
+    )
+    collector.running = True
+    return collector, tapper, store, sim, frames, captures, toasts
+
+
+@pytest.mark.parametrize("offer", [False, True])
+def test_tournament_ticket_popup_holds_captures_and_notifies_once(tournament_entry, tmp_path, offer):
+    collector, tapper, _store, sim, frames, captures, toasts = tournament_entry
+    sim["after_ticket"] = screens.Screen("unknown", {"tournament_offer": True} if offer else {})
+    for _ in range(5):
+        _tick_now(collector)
+    assert len(tapper.calls) == 2
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert collector.runs_restarted == 0
+    assert len(captures) == 1 and np.array_equal(captures[0], frames.frame)
+    assert (tmp_path / "tournament.png").read_bytes() == frames.frame.tobytes()
+    assert len(toasts) == 1 and "saved a reference frame" in toasts[0]
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert sum(e["event"] == "tournament_ticket_hold" for e in events) == 1
+    # The user dismisses the popup back to the board, then Home. No second ticket on this open tournament.
+    for screen in ("tournament_board", "home", "tournament_board"):
+        sim["screen"] = screen
+        _tick_now(collector)
+    assert len(tapper.calls) == 2 and len(toasts) == 1
+
+
+@pytest.mark.parametrize("changed_to", ["offer", "unread_button", "profile", "end_stats"])
+def test_tournament_ticket_rechecks_trophy_result_and_tap_frame(tournament_entry, changed_to):
+    collector, tapper, store, sim, frames, _captures, _toasts = tournament_entry
+    _tick_now(collector)
+    assert len(tapper.calls) == 1 and sim["screen"] == "tournament_board"
+    if changed_to == "profile":
+        store.activate("farm-default")
+    elif changed_to == "offer":
+        sim["fresh_board"] = screens.Screen("unknown", {"tournament_offer": True})
+    elif changed_to == "end_stats":
+        sim["fresh_board"] = screens.Screen("tournament_stats")
+    else:
+        board = _make_tournament_board()
+        sim["fresh_board"] = screens.Screen(board.name, {}, {"return": board.targets["return"]})
+    # Keep the preview board readable, even when the verified read loses its button or sees a dialog.
+    frames.latest_or_grab = lambda **_kw: (_blank_frame(), "mumu")
+    for _ in range(3):
+        _tick_now(collector)
+    assert len(tapper.calls) == 1
+
+
+def test_tournament_ticket_rechecks_after_a_delayed_tap_is_scheduled(tournament_entry):
+    collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry
+    _tick_now(collector)  # send the trophy
+    collector.navigator._ctx.delay_sec = (1.0, 1.0)
+    _tick_now(collector)  # verify the board and schedule BATTLE
+    key, target, _due = collector.navigator.pending_action
+    assert (key, target.label) == ("tournament_battle", "BATTLE")
+    sim["fresh_board"] = screens.Screen("unknown", {"tournament_offer": True})
+    collector.navigator.pending_action = (key, target, 0.0)
+    _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    assert len(captures) == 1 and len(toasts) == 1
+
+
+def test_dry_run_trophy_cannot_authorize_a_ticket(tournament_entry, monkeypatch):
+    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    original_tap = tapper.tap
+    monkeypatch.setattr(tapper, "tap", lambda _serial, x, y, **_kw: {"x": x, "y": y, "dry_run": True, "dispatched": False})
+    _tick_now(collector)
+    assert not tapper.calls
+    sim["screen"] = "tournament_board"  # the user opened it
+    monkeypatch.setattr(tapper, "tap", original_tap)
+    _tick_now(collector)
+    assert not tapper.calls
+
+
+def test_unconfirmed_tournament_ticket_dispatch_holds_without_resending(tournament_entry, monkeypatch):
+    collector, tapper, _store, _sim, _frames, captures, toasts = tournament_entry
+    original_tap = tapper.tap
+
+    def dispatch(*args, **kwargs):
+        result = original_tap(*args, **kwargs)
+        if result["reason"] == "run_flow:tournament_battle":
+            raise TapRefused("Ticket tap delivered without confirmation", sent=True)
+        return result
+
+    monkeypatch.setattr(tapper, "tap", dispatch)
+    for _ in range(5):
+        _tick_now(collector)
+    assert len(tapper.calls) == 2
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert len(captures) == len(toasts) == 1
+
+
+def test_tournament_ticket_waits_for_the_verified_hud_even_on_a_battle_preview(tournament_entry, monkeypatch):
+    collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
+    for _ in range(2):
+        _tick_now(collector)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda *_a, **_kw: "closed")
+    monkeypatch.setattr(frames, "latest_or_grab", lambda **_kw: (_blank_frame(), "mumu"))
+    monkeypatch.setattr(detectors, "read_wave_reading", lambda _f: (None, False))
+    monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda _f: {})
+    _tick_now(collector)
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert len(tapper.calls) == 2 and collector.runs_restarted == 0
+    sim["after_ticket"] = screens.Screen("battle")
+    _tick_now(collector)
+    assert len(tapper.calls) == 2 and collector.runs_restarted == 1
+    assert collector.flow_hold_reason is None
+
+
+@pytest.mark.parametrize("after_run", [False, True])
+def test_tournament_board_needs_navs_own_trophy_tap(tournament_entry, after_run):
+    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    sim["screen"] = "tournament_board"
+    if after_run:
+        collector.navigator.on_enter_battle(flow_enabled=True)
+    _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == (["run_flow:tournament_board_return"] if after_run else [])
+
+
+def test_a_tournament_offer_is_captured_even_without_an_entry_or_open_home(tournament_entry):
+    collector, tapper, store, sim, frames, captures, toasts = tournament_entry
+    store.activate("farm-default")
+    sim["screen"] = "result"
+    for _ in range(2):
+        _tick_now(collector)
+    assert not tapper.calls
+    assert len(captures) == 1 and np.array_equal(captures[0], frames.frame)
+    assert len(toasts) == 1 and "Tournament leaderboard" in toasts[0]
 
 
 def test_abort_and_hold_after_three_unexpected_transitions(tmp_path: Path, monkeypatch):
@@ -992,14 +1182,21 @@ def test_outlook_reads_resume_from_the_stored_home_fact(tmp_path: Path, monkeypa
     assert collector.navigator.resume_pending is False
 
 
-def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monkeypatch):
+@pytest.fixture
+def tournament_capture_dir(tmp_path: Path, monkeypatch):
+    root = tmp_path / "logs" / "captures"
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", root)
+    return root / "tournament"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the handle-verified reference writer is Windows-only")
+def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monkeypatch, tournament_capture_dir):
     """With the Tournament profile queued, an unidentified screen is saved once as a reference and never tapped."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config(cfg)
-    capture_dir = tmp_path / "captures"
-    monkeypatch.setattr(nav, "TOURNAMENT_CAPTURE_DIR", capture_dir)
+    capture_dir = tournament_capture_dir
     monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("unknown", {}, {}))
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     frames = SpyFrames()
@@ -1024,6 +1221,7 @@ def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monke
     _tick_now(collector)
     kept = list(capture_dir.glob("*.png"))
     assert len(kept) == 1 and not kept[0].name.startswith("2000")
+    assert np.array_equal(cv2.imdecode(np.frombuffer(kept[0].read_bytes(), dtype=np.uint8), cv2.IMREAD_COLOR), frames.frame)
     assert tapper.calls == []
 
 
@@ -1126,7 +1324,7 @@ def test_one_leaderboard_return_per_run_end(tmp_path: Path, monkeypatch):
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_board_return"]
 
 
-def test_an_offer_over_the_leaderboard_holds_and_notifies_once(tmp_path: Path, monkeypatch):
+def test_an_offer_over_the_leaderboard_holds_and_notifies_once(tmp_path: Path, monkeypatch, tournament_capture_dir):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
@@ -1147,7 +1345,7 @@ def test_an_offer_over_the_leaderboard_holds_and_notifies_once(tmp_path: Path, m
     assert len(toasts) == 1 and "Tournament leaderboard" in toasts[0][0]
 
 
-def test_each_new_offer_dialog_notifies_again(tmp_path: Path, monkeypatch):
+def test_each_new_offer_dialog_notifies_again(tmp_path: Path, monkeypatch, tournament_capture_dir):
     """Offer -> clean board -> Home -> offer again: two notices (the flag resets on any frame without the offer)."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
@@ -1173,7 +1371,7 @@ def test_each_new_offer_dialog_notifies_again(tmp_path: Path, monkeypatch):
     assert len(toasts) == 2
 
 
-def test_an_unread_frame_inside_one_offer_does_not_notify_twice(tmp_path: Path, monkeypatch):
+def test_an_unread_frame_inside_one_offer_does_not_notify_twice(tmp_path: Path, monkeypatch, tournament_capture_dir):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
@@ -1193,7 +1391,7 @@ def test_an_unread_frame_inside_one_offer_does_not_notify_twice(tmp_path: Path, 
     assert len(toasts) == 1
 
 
-def test_a_battle_between_two_offers_rearms_the_notice(tmp_path: Path, monkeypatch):
+def test_a_battle_between_two_offers_rearms_the_notice(tmp_path: Path, monkeypatch, tournament_capture_dir):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
