@@ -662,6 +662,21 @@ class MenuNavigator:
                 event="profile_switched", queued_profile_id=res["transition_to"], completed_profile_id=profile_id,
             )
 
+    def _activate_start_profile(
+        self, profile_store: ProfileStore, profile_id: str, rules: dict[str, Any], *, name: str,
+    ) -> bool:
+        """Persist the profile that will receive run credit before sending the start tap."""
+        try:
+            profile_store.activate(profile_id)
+        except OSError as exc:
+            msg = None if self._save_fail_notified else f"Could not save {name} as the active profile; run not started. Retrying."
+            self._save_fail_notified = True
+            self._set_hold(HoldReason.PROFILE_SAVE_FAILED, rules, label_override="holding (profile save failed)", notify_msg=msg)
+            self._ctx.log(f"Saving active profile failed: {exc}", event="profile_save_failed", error=str(exc))
+            return False
+        self._save_fail_notified = False
+        return True
+
     def _dispatch_boundary(
         self, action_key: str, *, rules: dict[str, Any], profile_store: ProfileStore,
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], on_battle_started_fn: Callable[..., None],
@@ -770,18 +785,10 @@ class MenuNavigator:
             if run_pid and run_pid != eff_pid:
                 # Last step before the tap (same tick, after the final slot pick): save the run's profile as
                 # active, so the store always names the running profile (credit, RETRY, restarts). No save, no tap.
-                try:
-                    profile_store.activate(run_pid)
-                except OSError as exc:
-                    name = prof["name"] if prof else run_pid
-                    msg = None if self._save_fail_notified else f"Could not save {name} as the active profile; run not started. Retrying."
-                    self._save_fail_notified = True
-                    self._set_hold(HoldReason.PROFILE_SAVE_FAILED, rules, label_override="holding (profile save failed)", notify_msg=msg)
-                    self._ctx.log(f"Saving active profile failed: {exc}", event="profile_save_failed", error=str(exc))
+                if not self._activate_start_profile(profile_store, run_pid, rules, name=prof["name"] if prof else run_pid):
                     return False
                 nonlocal saved_new_active
                 saved_new_active = True
-                self._save_fail_notified = False
             return True
 
         ok, res, scr = self._execute_verified_tap(
