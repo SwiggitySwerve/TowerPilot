@@ -53,6 +53,7 @@ _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
 )
 _TOURNEY_GEM_PRICE_RE = re.compile(r"\bGEMS?\s+\d", re.IGNORECASE)  # prize columns alone may list "Gems N"
 _GEMS_WORD_RE = re.compile(r"\bGEMS?\b", re.IGNORECASE)
+_TOURNEY_GEM_PRICE_PHRASE_RE = re.compile(r"\bGEMS?\s+\d[\d,.]*", re.IGNORECASE)  # a prize column's "Gems 230"
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
 REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
 _RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
@@ -941,6 +942,15 @@ def _is_prize_panel(columns: Sequence[str]) -> bool:
     return True
 
 
+def _unexplained_gems(body: str, prizes: list[str]) -> bool:
+    """Whether the full-board read shows "Gems" beyond the prize columns' own "Gems N" phrases (a price over it)."""
+    rest = body or ""
+    for prize in prizes:
+        for phrase in _TOURNEY_GEM_PRICE_PHRASE_RE.findall(prize or ""):
+            rest = rest.replace(phrase, " ", 1)
+    return bool(_GEMS_WORD_RE.search(rest))
+
+
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
     """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
     its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
@@ -968,8 +978,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
             is_forbidden_label(text) or _TOURNEY_GEM_PRICE_RE.search(text or "")
             for text in (rank_list, foot, button)
         )
-        # The full-board read shows each prize column's "Gems N" once; any more "Gems" is a price over the board
-        or len(_GEMS_WORD_RE.findall(body)) > sum(len(_GEMS_WORD_RE.findall(p or "")) for p in prizes)
+        or _unexplained_gems(body, prizes)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
     if not is_return_bar_label(bar) or not _is_prize_panel(prizes):  # anything else over the panel: no target
