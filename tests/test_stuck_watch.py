@@ -151,7 +151,7 @@ def test_a_failing_capture_is_watched_from_the_tick(tmp_path):
     c = GemCollector(Frames(RuntimeError("adb socket closed")), copy.deepcopy(DEFAULT_CONFIG), event_log_path=tmp_path / "e.jsonl")
     c.step_once()
     c.step_once()
-    assert c._stuck_key is not None and c._stuck_key[-1] == "adb socket closed"
+    assert c._stuck_key is not None and c._stuck_key[-1] is True
 
 
 def test_claim_all_gives_up_on_a_head_refused_too_long(col):
@@ -260,3 +260,22 @@ def test_an_unknown_screen_already_notified_gets_no_second_toast(col):
     col._track_stuck(_STUCK)
     assert col.stuck_reason is not None and col.notices == []
     assert len(_events(col, "stuck_detected")) == 1
+
+
+def test_a_capture_failing_with_changing_errors_is_one_state(col):
+    """MuMu and ADB errors alternate during one outage; the report names the latest."""
+    col.menu_state = "closed"
+    for i, t in enumerate((0.0, _STUCK / 2, _STUCK)):
+        col._last_capture_error = ("mumu capture failed", "adb socket closed")[i % 2]
+        col._track_stuck(t)
+    assert col.stuck_reason is not None and "capture failing (mumu capture failed)" in col.stuck_reason
+    assert len(col.notices) == 1
+
+
+def test_a_capture_outage_after_an_unknown_screen_notice_still_toasts(col):
+    col._nav.current_screen = "unknown"
+    col._unidentified_notified = True
+    col._last_capture_error = "adb socket closed"
+    col._track_stuck(0.0)
+    col._track_stuck(_STUCK)
+    assert len(col.notices) == 1 and "capture failing" in col.notices[0]

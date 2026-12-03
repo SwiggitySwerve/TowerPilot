@@ -22,7 +22,7 @@ OWNER_STUCK_SEC = 600.0
 SCREEN_STUCK_SEC = 600.0
 
 
-def _describe(key: tuple[Any, ...], nav_state: str | None = None) -> str:
+def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error: str | None = None) -> str:
     kind = key[0]
     if kind == "setup_test":
         return f"Setup Test in phase {key[1]}"
@@ -30,7 +30,7 @@ def _describe(key: tuple[Any, ...], nav_state: str | None = None) -> str:
         return f"routine {key[1]} in phase {key[2]}"
     if kind == "scan":
         return f"inventory scan in phase {key[1]}"
-    _, screen, hold, scan_queued, claim_head, fg_blocker, capture_error = key
+    _, screen, hold, scan_queued, claim_head, fg_blocker, capture_failing = key
     parts = [f"last screen nav identified {screen or 'unknown'}"]
     if hold:
         parts.append(f"hold {hold}")
@@ -42,7 +42,7 @@ def _describe(key: tuple[Any, ...], nav_state: str | None = None) -> str:
         parts.append(f"Claim all waiting on {claim_head}")
     if fg_blocker:
         parts.append(f"game not in front ({fg_blocker})")
-    if capture_error:
+    if capture_failing:
         parts.append(f"capture failing ({capture_error})")
     return ", ".join(parts)
 
@@ -66,7 +66,7 @@ class StuckWatchMixin:
             bool(self._scanner.queued),
             self._claim_queue[0] if self._claim_queue else None,
             self.foreground_blocker,
-            self._last_capture_error,
+            self._last_capture_error is not None,  # one state while it fails, whichever error text (MuMu or ADB)
         )
 
     def _reset_stuck_watch(self) -> None:
@@ -92,11 +92,10 @@ class StuckWatchMixin:
             return
         if key[0] == "screen":
             if self.stuck_reason is None:
-                # An unknown screen already had its one notice from the unidentified-screen hold: report, no second toast
-                toast = not (key[1] == "unknown" and self._unidentified_notified)
-                self._report_stuck(
-                    f"no progress for {int(held)}s: {_describe(key, self._nav.nav_state)}", key, action="none", toast=toast
-                )
+                # The unidentified-screen hold already sent its one notice for this same state: report, no second toast
+                same_hold = key[1] == "unknown" and not key[5] and not key[6] and self._unidentified_notified
+                reason = _describe(key, self._nav.nav_state, self._last_capture_error)
+                self._report_stuck(f"no progress for {int(held)}s: {reason}", key, action="none", toast=not same_hold)
             return
         owner = key[:2]  # the kind (and the routine's task): a new phase of the same owner is not a new owner
         hard = self._stuck_soft_cancelled == owner
