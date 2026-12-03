@@ -28,10 +28,17 @@ def col(tmp_path):
 def test_a_routine_is_soft_cancelled_then_hard_cancelled_on_a_second_press(col):
     routine = Owner(active=True, task="history", phase="work", cancels=[], left_overlay=None)
     col._battle_menu = routine
+    assert col.stuck_cancelling() is None
     first = col.unstick()
     assert routine.cancels == ["soft"] and first["actions"] == ["soft cancel of routine history in phase work"]
+    routine.phase = "return_to_game"  # the soft cancel's verified return is still running
+    col._track_stuck(1.0)
+    assert col.stuck_cancelling() == "routine history in phase return_to_game"  # the dashboard keeps Unstick up
     col.unstick()
     assert routine.cancels == ["soft", "hard"]
+    routine.active = False
+    col._track_stuck(2.0)
+    assert col.stuck_cancelling() is None
 
 
 def test_a_setup_test_is_cancelled_and_its_run_state_cleared(col):
@@ -94,7 +101,7 @@ def test_a_hung_tick_refuses_unstick(col, monkeypatch):
         release.set()
         t.join(5.0)
     assert res["outcome"] == "refused" and res["reason"] == "tick_hung"
-    assert len(_events(col, "unstick_refused")) == 1
+    assert col.events == []  # answered without telemetry
 
 
 def test_api_unstick_answers_with_status_and_sends_no_tap(tmp_path, monkeypatch):

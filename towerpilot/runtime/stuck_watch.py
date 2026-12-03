@@ -125,12 +125,18 @@ class StuckWatchMixin:
         else:
             self._scanner.cancel(hard=hard)
 
+    def stuck_cancelling(self) -> str | None:
+        """The owner a soft cancel (the watch's or Unstick's) is still ending, else None; another Unstick forces it."""
+        key = self._progress_key()
+        if key is None or key[0] == "screen" or self._stuck_soft_cancelled != key[:2]:
+            return None
+        return _describe(key)
+
     def unstick(self) -> dict[str, Any]:
         """The person's Unstick control; see the module docstring. Refused when a tick holds the lock past
         UNSTICK_LOCK_SEC."""
         if not self._lock.acquire(timeout=UNSTICK_LOCK_SEC):
-            self.log("Unstick refused: a collector tick is hung", event="unstick_refused", reason="tick_hung")
-            return {
+            return {  # no telemetry here: the hung tick may hold its lock too; /api/health reports the hung tick
                 "outcome": "refused",
                 "reason": "tick_hung",
                 "message": f"A collector tick has held the lock for over {int(UNSTICK_LOCK_SEC)}s; see /api/health",

@@ -69,20 +69,31 @@ def test_the_verdict_line_is_the_only_run_banner(dashboard):
     assert ids == ["freezeBanner", "stuckBanner", "runVerdict", "setupTestBanner", "battleMenuBanner"]
 
 
-@pytest.mark.parametrize("scenario", ["base", "stuck"])
-def test_the_stuck_banner_shows_the_stuck_watch_report_with_unstick(dashboard, scenario):
-    dashboard.open(scenario)
-    _wait_for_data(dashboard.page, scenario)
+_STUCK = "no progress for 600s: last screen nav identified home, hold ticket_dialog"
+
+
+@pytest.mark.parametrize(
+    "patch,text",
+    [
+        ({}, None),
+        ({"no_progress": _STUCK}, "Looks stuck: " + _STUCK),
+        ({"stuck_cancelling": "routine history in phase return_to_game"},
+         "Cancelling routine history in phase return_to_game; Unstick now forces it"),
+    ],
+    ids=["idle", "stuck", "cancelling"],
+)
+def test_the_stuck_banner_offers_unstick_while_stuck_or_cancelling(dashboard, patch, text):
+    dashboard.install("base")
+    dashboard.scenario["status"].update(patch)
+    dashboard.page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    _wait_for_data(dashboard.page, "base")
     got = dashboard.page.evaluate(
         "() => ({hidden: document.getElementById('stuckBanner').hidden,"
         " text: document.getElementById('stuckBannerText').textContent.trim(),"
         " button: document.getElementById('unstickBtn').textContent.trim()})"
     )
-    if scenario == "base":
+    if text is None:
         assert got["hidden"] is True
     else:
-        assert got == {
-            "hidden": False,
-            "text": "Looks stuck: no progress for 600s: last screen nav identified home, hold ticket_dialog",
-            "button": "Unstick now",
-        }
+        assert got == {"hidden": False, "text": text, "button": "Unstick now"}

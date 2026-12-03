@@ -352,6 +352,7 @@
     "mode": "idle",
     "phase": "idle"
   },
+  "stuck_cancelling": null,
   "stream": {
     "backend": "mumu",
     "error": null,

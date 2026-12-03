@@ -1156,6 +1156,17 @@
     "stream": {
       "$ref": "#/$defs/Stream"
     },
+    "stuck_cancelling": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Stuck Cancelling"
+    },
     "telemetry": {
       "$ref": "#/$defs/Telemetry"
     },
@@ -1182,7 +1193,8 @@
     "battle_menu",
     "run_outlook",
     "recent",
-    "no_progress"
+    "no_progress",
+    "stuck_cancelling"
   ],
   "title": "StatusModel",
   "type": "object"

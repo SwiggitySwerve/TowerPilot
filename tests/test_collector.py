@@ -225,6 +225,7 @@ def test_collector_status_matches_minimal_contract():
         "run_outlook",
         "recent",
         "no_progress",
+        "stuck_cancelling",
     }
     assert set(st["profile"].keys()) == {
         "active_id",

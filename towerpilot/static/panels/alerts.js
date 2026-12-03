@@ -41,14 +41,18 @@ function Alerts() {
   const bm = data.battle_menu || {};
   const st = data.setup_test || {};
   const run = presentRunState(status.value);
+  // The stuck watch's report, or a soft cancel still ending an owner (pressing again forces it)
+  const stuckText = data.no_progress
+    ? `Looks stuck: ${data.no_progress}`
+    : data.stuck_cancelling ? `Cancelling ${data.stuck_cancelling}; Unstick now forces it` : "";
   const stText = st.active ? (st.detail ? String(st.detail) : `Setup test: ${st.phase || "running"}`) : "Setup test running…";
   const bmText = !bm.active ? "Running routine…" : bm.detail ? String(bm.detail) : "Running Battle Menu routine…";
   return html`
     <div id="freezeBanner" class="alert-banner red" hidden=${!battle.frozen}>
       <span>Battle wave appears frozen</span>
     </div>
-    <div id="stuckBanner" class="alert-banner amber" hidden=${!data.no_progress}>
-      <span id="stuckBannerText">${data.no_progress ? `Looks stuck: ${data.no_progress}` : ""}</span>
+    <div id="stuckBanner" class="alert-banner amber" hidden=${!stuckText}>
+      <span id="stuckBannerText">${stuckText}</span>
       <button id="unstickBtn" class="mini-btn" type="button" onClick=${unstick}>Unstick now</button>
     </div>
     <div id="runVerdict" class=${"alert-banner" + (run.line.tone ? " " + run.line.tone : "")} hidden=${!status.value}>

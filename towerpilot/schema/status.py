@@ -209,3 +209,4 @@ class StatusModel(_Closed):
     run_outlook: RunOutlook
     recent: list[dict[str, Any]]  # TelemetryLogger.recent entries
     no_progress: str | None  # StuckWatchMixin.stuck_reason
+    stuck_cancelling: str | None  # StuckWatchMixin.stuck_cancelling()
