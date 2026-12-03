@@ -112,6 +112,35 @@ def _delete_inside(path: Path, anchor: Path) -> bool:
             return False
         path.unlink()
         return True
+    k32 = _kernel32()
+    # No FILE_SHARE_DELETE: while the handle is open nobody else can move or delete the file
+    delete_access, read_attributes, share_read_write, open_existing, open_reparse_point = 0x10000, 0x80, 0x3, 3, 0x200000
+    handle = k32.CreateFileW(str(path), delete_access | read_attributes, share_read_write, None, open_existing,
+                             open_reparse_point, None)
+    if handle in (None, _invalid_handle()):
+        raise _win_error()
+    try:
+        if not _handle_inside(k32, handle, anchor):
+            return False
+        _delete_by_handle(k32, handle)
+        return True
+    finally:
+        k32.CloseHandle(handle)
+
+
+def _invalid_handle() -> int:
+    from ctypes import wintypes
+
+    return wintypes.HANDLE(-1).value
+
+
+def _win_error() -> OSError:
+    import ctypes
+
+    return ctypes.WinError(ctypes.get_last_error())
+
+
+def _kernel32():
     import ctypes
     from ctypes import wintypes
 
@@ -122,27 +151,28 @@ def _delete_inside(path: Path, anchor: Path) -> bool:
     k32.GetFinalPathNameByHandleW.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
     k32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
     k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    # No FILE_SHARE_DELETE: while the handle is open nobody else can move or delete the file
-    delete_access, read_attributes, share_read_write, open_existing, open_reparse_point = 0x10000, 0x80, 0x3, 3, 0x200000
-    handle = k32.CreateFileW(str(path), delete_access | read_attributes, share_read_write, None, open_existing,
-                             open_reparse_point, None)
-    if handle in (None, wintypes.HANDLE(-1).value):
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        buf = ctypes.create_unicode_buffer(32768)
-        if not k32.GetFinalPathNameByHandleW(handle, buf, len(buf), 0):
-            raise ctypes.WinError(ctypes.get_last_error())
-        real = buf.value
-        real = "\\\\" + real[8:] if real.startswith("\\\\?\\UNC\\") else real.removeprefix("\\\\?\\")
-        # Exact case: both paths are the filesystem's own names, and a case-sensitive folder may hold "Captures" too
-        if not str(_handle_path_hook(Path(real))).startswith(str(anchor).rstrip("\\") + "\\"):
-            return False
-        delete = ctypes.c_ubyte(1)  # FILE_DISPOSITION_INFO.DeleteFile
-        if not k32.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), 1):  # 4 = FileDispositionInfo
-            raise ctypes.WinError(ctypes.get_last_error())
-        return True
-    finally:
-        k32.CloseHandle(handle)
+    return k32
+
+
+def _handle_inside(k32, handle, anchor: Path) -> bool:
+    """The open file's real path (read from its handle, so no later swap can change it) lies inside ``anchor``."""
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    if not k32.GetFinalPathNameByHandleW(handle, buf, len(buf), 0):
+        raise _win_error()
+    real = buf.value
+    real = "\\\\" + real[8:] if real.startswith("\\\\?\\UNC\\") else real.removeprefix("\\\\?\\")
+    # Exact case: both paths are the filesystem's own names, and a case-sensitive folder may hold "Captures" too
+    return str(_handle_path_hook(Path(real))).startswith(str(anchor).rstrip("\\") + "\\")
+
+
+def _delete_by_handle(k32, handle) -> None:
+    import ctypes
+
+    delete = ctypes.c_ubyte(1)  # FILE_DISPOSITION_INFO.DeleteFile
+    if not k32.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), 1):  # 4 = FileDispositionInfo
+        raise _win_error()
 
 
 def _handle_path_hook(real: Path) -> Path:

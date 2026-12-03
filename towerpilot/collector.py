@@ -116,6 +116,7 @@ class GemCollector(
         self.battle_live = False
         self.menu_state = "unknown"
         self.foreground_blocker: str | None = None
+        self._reset_tap_path()
         self._last_battle_state: tuple[bool, str] | None = None
         self._last_capture_error: str | None = None
         now_mono = time.monotonic()
@@ -132,6 +133,7 @@ class GemCollector(
         self._popup_last_hud: bool = False
         self._popup_notified: bool = False
         self._popup_seen: bool = False  # the last read recognised a popup or overlay
+        self._popup_verify_only: bool = False  # a Home episode nav saw end after a tap: no more taps, only the Home read
         self._unidentified_since: float | None = None
         self._unidentified_notified: bool = False
         self.current_wave: int | None = None
@@ -411,6 +413,7 @@ class GemCollector(
             now_mono = time.monotonic()
             self._reset_timers(now_mono)
             self.foreground_blocker = None
+            self._reset_tap_path()
             self._last_battle_state = None
             self._last_capture_error = None
             self.ad_pending_due_at = None
@@ -526,8 +529,14 @@ class GemCollector(
             return
         self._last_capture_error = None
 
-        if self._tick_setup_test(frame, now) or self._tick_routine(frame, now):
+        if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
+            return
+        if self._tick_routine(frame, now):
+            self._unidentified_since = None
+            # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
+            # abort handoff starts a fresh one
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             return
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)
@@ -550,7 +559,7 @@ class GemCollector(
             if self._tick_info_popup(frame, now):
                 return
             nav_acted = self._tick_navigator(frame, now)
-            self._track_unidentified_screen(False, now)  # after this tick's recognisers and nav had their turn
+            self._track_unidentified_screen(False, now, frame)  # after this tick's recognisers and nav had their turn
             if nav_acted:
                 return
         else:
