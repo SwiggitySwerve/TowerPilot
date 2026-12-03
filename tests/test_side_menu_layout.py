@@ -14,6 +14,8 @@ from towerpilot.routines.history import BattleHistoryStore
 @pytest.fixture
 def side_menu(tmp_path, monkeypatch):
     menu = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    menu[649:741, 969:1061] = 255  # an icon in the tournament History slot (its left neighbour stays empty)
+    menu[675:715, 995:1035] = 0
     overlay = np.ones_like(menu)
     closed = np.full_like(menu, 2)
     state = {"frame": menu, "exit_y": 681, "ocr_error": False, "fence_text": None}
@@ -198,3 +200,26 @@ def test_a_disputed_layout_notifies_once_across_attempts(side_menu):
     for now in (100.0, 104.0):
         open_icon("history", now)
     assert taps == [] and len(notices) == 1
+
+
+def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(side_menu):
+    """Sol S1 (round 3): the old Exit area reads nothing, but its left end is the Exit Battle button, not an empty
+    slot. History needs positive same-frame evidence: an icon in its slot and nothing beside it."""
+    ctrl, open_icon, state, menu, _, _, taps, _, captures, _ = side_menu
+    state["exit_y"], state["fence_text"] = 786, None
+    menu[660:730, 870:960:5] = 255  # the Exit Battle button's left end in the old row (about 19% bright)
+    open_icon("history")
+    assert taps == []
+    assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
+
+
+def test_the_history_slot_check_matches_the_real_frame_measurements():
+    """Measured on a real tournament frame: empty slot 0.000 bright, Exit button part 0.189, History icon 0.394."""
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    frame[649 : 649 + round(92 * 0.394), 969:1061] = 255  # History: 39% of its slot bright
+    assert geometry.tournament_history_slot_seen(frame)
+    exit_end = frame.copy()
+    exit_end[649 : 649 + round(92 * 0.189), 864:956] = 255  # the Exit button's left end: 19% bright
+    assert not geometry.tournament_history_slot_seen(exit_end)
+    no_icon = np.zeros_like(frame)
+    assert not geometry.tournament_history_slot_seen(no_icon)

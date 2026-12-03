@@ -83,6 +83,33 @@ REF_UNVERIFIED_MENU_ROWS = (
 )
 
 
+# Positive pixel evidence for the tournament History icon (no image templates: fractions measured on a live frame,
+# 2026-12-02): its slot holds an icon (History 0.394 bright; other icons 0.34-0.43) and the slot to its left is
+# empty (0.000), where the normal layout has the Exit Battle button's left end (0.189).
+_TOURNAMENT_HISTORY_SLOT = _TOURNAMENT_ICON_RECTS["history"]
+_TOURNAMENT_EMPTY_SLOT = (REF_MENU_HISTORY[0], _TOURNAMENT_HISTORY_SLOT[1], *REF_MENU_HISTORY[2:])
+_SLOT_BRIGHT_LEVEL = 150
+_ICON_MIN_BRIGHT = 0.25
+_EMPTY_MAX_BRIGHT = 0.02
+
+
+def _bright_fraction(frame: np.ndarray, rect: tuple[int, int, int, int]) -> float:
+    x, y, w, h = detectors.scale_rect(rect, frame.shape)
+    crop = frame[y : y + h, x : x + w]
+    if crop.size == 0:
+        return 0.0
+    grey = crop.max(axis=2) if crop.ndim == 3 else crop
+    return float((grey > _SLOT_BRIGHT_LEVEL).mean())
+
+
+def tournament_history_slot_seen(frame: np.ndarray) -> bool:
+    """An icon in the tournament History slot and an empty slot beside it, on this frame."""
+    return (
+        _bright_fraction(frame, _TOURNAMENT_HISTORY_SLOT) >= _ICON_MIN_BRIGHT
+        and _bright_fraction(frame, _TOURNAMENT_EMPTY_SLOT) <= _EMPTY_MAX_BRIGHT
+    )
+
+
 @dataclass(frozen=True)
 class SideMenuLayout:
     name: Literal["normal", "tournament"] | None

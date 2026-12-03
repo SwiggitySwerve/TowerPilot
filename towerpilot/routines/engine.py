@@ -41,6 +41,7 @@ from towerpilot.routines.geometry import (
     REF_UNVERIFIED_MENU_ROWS,
     _pt_in_rect,
     read_side_menu_layout,
+    tournament_history_slot_seen,
 )
 from towerpilot.routines.history import BattleHistoryStore
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
@@ -506,7 +507,9 @@ class BattleMenuRoutine:
             tournament_history_icon = layout.name == "tournament" and task == "history"
             # S1: one OCR read must not both move the Exit fence and lift the static one. The static fence's own
             # area, read separately on this frame, must show no Exit Battle text before History may cross it.
-            if tournament_history_icon and self._static_exit_area_shows_exit(frame):
+            if tournament_history_icon and (
+                self._static_exit_area_shows_exit(frame) or not tournament_history_slot_seen(frame)
+            ):
                 self._abort_unknown_side_menu(frame, "Side Menu layout disputed (EXIT BATTLE still in its old row)")
                 return None
 
