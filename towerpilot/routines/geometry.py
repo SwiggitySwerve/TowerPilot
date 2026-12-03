@@ -2,11 +2,16 @@
 detectors and workers import (1080x2560 reference)."""
 from __future__ import annotations
 
-from towerpilot import screens
+from dataclasses import dataclass
+from typing import Callable, Literal
+
+import numpy as np
+
+from towerpilot import detectors, ocr, screens
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 
-
-# Pixel-verified 1080x2560 Battle Side Menu icon rects (x, y, w, h)
+# 1080x2560 Battle Side Menu icon rects (x, y, w, h) with no Tournament icon.
 REF_MENU_DAILY = (864, 124, 92, 92)
 
 REF_MENU_CARDS = (864, 229, 92, 92)
@@ -55,6 +60,73 @@ _TASK_ICON_RECTS: dict[str, tuple[int, int, int, int]] = {
     "store_gift": REF_MENU_STORE,
 }
 
+_MENU_ROW_PX = REF_MENU_CARDS[1] - REF_MENU_DAILY[1]
+_TOURNAMENT_ICON_RECTS = {
+    "guild_rewards": REF_MENU_HISTORY,
+    "history": (REF_MENU_GUILD[0], REF_MENU_GUILD[1] + _MENU_ROW_PX, *REF_MENU_GUILD[2:]),
+}
+# WinRT gives the top of the EXIT BATTLE text. The normal label is one icon row above the observed tournament label.
+_EXIT_TOURNAMENT_Y = 786
+_EXIT_NORMAL_Y = _EXIT_TOURNAMENT_Y - _MENU_ROW_PX
+_EXIT_ROW_TOLERANCE_PX = 16
+# The bright button extends from about y=755 to y=849 on the tournament frame. Fence the whole column there
+# and leave room for OCR variation, tap jitter and press drift.
+_EXIT_TOP_OFFSET_PX = 34
+_EXIT_BOTTOM_OFFSET_PX = 64
+_EXIT_FENCE_PAD_PX = TAP_JITTER_PX + TAP_DRIFT_PX + 3
+_UNVERIFIED_LOWER_Y = 530
+REF_UNVERIFIED_MENU_ROWS = (
+    detectors.REF_SIDE_MENU_COLUMN[0],
+    _UNVERIFIED_LOWER_Y,
+    detectors.REF_SIDE_MENU_COLUMN[2],
+    detectors.REF_H - _UNVERIFIED_LOWER_Y,
+)
+
+
+@dataclass(frozen=True)
+class SideMenuLayout:
+    name: Literal["normal", "tournament"] | None
+    exit_rect: tuple[int, int, int, int] | None  # tap-frame pixels, including margin
+
+    def icon_rect(self, task: str) -> tuple[int, int, int, int] | None:
+        """The icon's reference rect, or None if its row depends on an unreadable or unexpected layout."""
+        rect = _TASK_ICON_RECTS[task]
+        if self.name is None and rect[1] >= _UNVERIFIED_LOWER_Y:
+            return None
+        if self.name == "tournament":
+            return _TOURNAMENT_ICON_RECTS.get(task, rect)
+        return rect
+
+
+def read_side_menu_layout(
+    frame: np.ndarray, read_lines: Callable[[np.ndarray], list[tuple[int, int, str]]],
+) -> SideMenuLayout:
+    """Read the Exit Battle label in a verified open Side Menu and fence its button."""
+    x, y, w, h = detectors.scale_rect(detectors.REF_SIDE_MENU_COLUMN, frame.shape)
+    try:
+        lines = read_lines(frame[y : y + h, x : x + w])
+    except ocr.ERRORS:
+        return SideMenuLayout(None, None)
+    label_rows = [
+        y + ly
+        for ly, lx, text in lines
+        if 0 <= ly < h and 0 <= lx < w and " ".join(text.upper().split()) == "EXIT BATTLE"
+    ]
+    if not label_rows:
+        return SideMenuLayout(None, None)
+
+    sy = frame.shape[0] / detectors.REF_H
+    left = max(0, x - _EXIT_FENCE_PAD_PX)
+    top = max(0, min(label_rows) - round(_EXIT_TOP_OFFSET_PX * sy) - _EXIT_FENCE_PAD_PX)
+    bottom = min(frame.shape[0], max(label_rows) + round(_EXIT_BOTTOM_OFFSET_PX * sy) + _EXIT_FENCE_PAD_PX)
+    rect = (left, top, x + w - left, bottom - top)
+    if len(label_rows) == 1:
+        label_y = label_rows[0] / sy
+        if abs(label_y - _EXIT_NORMAL_Y) <= _EXIT_ROW_TOLERANCE_PX:
+            return SideMenuLayout("normal", rect)
+        if abs(label_y - _EXIT_TOURNAMENT_Y) <= _EXIT_ROW_TOLERANCE_PX:
+            return SideMenuLayout("tournament", rect)
+    return SideMenuLayout(None, rect)
 
 
 def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
