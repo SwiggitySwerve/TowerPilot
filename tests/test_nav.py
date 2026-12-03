@@ -516,6 +516,46 @@ def test_a_verified_entry_keeps_the_one_ticket_limit(tournament_entry):
     assert len(tapper.calls) == 2
 
 
+def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(tournament_entry, monkeypatch):
+    """The closure check runs on the tick's Home read, before any profile or run choice (Sol S1, round 3)."""
+    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    sim["after_ticket"] = screens.Screen("battle")
+    for _ in range(4):
+        _tick_now(collector)
+    assert collector._nav._tourney_ticket_tried
+    collector._cfg["run_flow"]["auto_battle"] = False  # nothing would be started from Home
+    closed = _make_home_screen(tournament_open=False)
+    closed.facts["tournament_closed"] = True
+    sim["screen"] = "home"
+    monkeypatch.setattr(screens, "identify", lambda frame: closed)
+    _tick_now(collector)
+    assert not collector._nav._tourney_ticket_tried
+    assert len(tapper.calls) == 2
+
+
+@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
+def test_home_during_entry_holds_instead_of_tapping_the_trophy_again(tournament_entry, monkeypatch, read):
+    """Home on the read after the trophy, or on BATTLE's tap frame, holds and saves that frame (Sol S6, round 3)."""
+    collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry
+    _tick_now(collector)  # the trophy
+    board, home = _make_tournament_board(), _make_home_screen(tournament_open=True)
+    reads = {"n": 0}
+    real = screens.identify
+
+    def bounce_home(frame):
+        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
+            reads["n"] += 1
+            return board if (read == "battle_tap_frame" and reads["n"] == 1) else home
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", bounce_home)
+    for _ in range(4):
+        _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    assert collector.flow_hold_reason == "tournament_ticket_popup"
+    assert len(captures) == 1 and len(toasts) == 1
+
+
 def test_releasing_a_held_offer_does_not_notify_or_save_it_again(tournament_entry):
     collector, tapper, _store, _sim, _frames, captures, toasts = tournament_entry
     for _ in range(5):

@@ -947,7 +947,7 @@ def _unexplained_gems(body: str, prizes: list[str]) -> bool:
     rest = body or ""
     for prize in prizes:
         for phrase in _TOURNEY_GEM_PRICE_PHRASE_RE.findall(prize or ""):
-            rest = rest.replace(phrase, " ", 1)
+            rest = re.sub(re.escape(phrase) + r"(?![\d,.])", " ", rest, count=1)  # "Gems 245" never inside "Gems 2450"
     return bool(_GEMS_WORD_RE.search(rest))
 
 

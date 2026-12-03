@@ -758,13 +758,13 @@ class MenuNavigator:
 
     @staticmethod
     def _entry_read_blocked(screen: screens.Screen | None) -> bool:
-        """During entry, a read showing something over or instead of the board, or the board without its BATTLE."""
-        if screen is None:
-            return False
-        return screen.name == "unknown" or (screen.name == "tournament_board" and "battle" not in screen.targets)
+        """During entry, any verified read other than the Tournament board with its BATTLE (Home bouncing back
+        included): the entry holds rather than starting over from the trophy."""
+        return screen is not None and not (screen.name == "tournament_board" and "battle" in screen.targets)
 
     def _hold_tournament_entry(self, pid: str) -> None:
-        """No ticket tap was sent; the ticket hold settles it (save the frame, notify once, wait for the person)."""
+        """No ticket tap was sent; the ticket hold settles it (its first fresh read is saved, one notice, then it
+        waits for the person)."""
         self._tourney_entry_profile = None
         self._tourney_ticket_profile = pid
         self._tourney_ticket_held = False
@@ -1177,6 +1177,11 @@ class MenuNavigator:
             return False
 
         self._note_screen(screen, frame, now)
+        if self._tourney_ticket_tried and screen.name == "home" and screen.facts.get("tournament_closed"):
+            # Confirm on a fresh, in-front ADB frame (never the preview) before any profile or run choice
+            fresh_home, home = self._fresh_verified_screen()
+            if home is not None:
+                self._note_screen(home, fresh_home, now, verified=True)
         if screen.name == "battle":
             self.on_enter_battle(flow_enabled=True)
             return False
@@ -1403,10 +1408,6 @@ class MenuNavigator:
         if action == "enter_tournament":
             trophy = screen.targets.get("tournament")
             if self._tourney_ticket_tried:
-                if screen.facts.get("tournament_closed"):  # confirm on a fresh, in-front ADB frame, never the preview
-                    fresh_home, home = self._fresh_verified_screen()
-                    if home is not None:
-                        self._note_screen(home, fresh_home, now, verified=True)
                 self.nav_state = "waiting (tournament already entered)"
                 return False
             if not self._last_tournament_open or trophy is None:

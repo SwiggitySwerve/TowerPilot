@@ -506,6 +506,7 @@ def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar, body):
         (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT + " 50 Gems"),  # ...or over the lower half
         (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT),  # a price only the full-board read sees (Sol S3)
         (_BOARD_BODY.replace("Gems 245", "50 Gems"), _BOARD_LIST, _BOARD_FOOT),  # ...in place of a prize it hides
+        (_BOARD_BODY.replace("Gems 245", "Gems 2450"), _BOARD_LIST, _BOARD_FOOT),  # a longer amount is not the prize
         ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST, _BOARD_FOOT),
         (_BOARD_BODY + " BUY", _BOARD_LIST, _BOARD_FOOT),
     ],
