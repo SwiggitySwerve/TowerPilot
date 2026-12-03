@@ -201,8 +201,11 @@ def validate_home_ad_gem(text: str, rect: tuple[int, int, int, int], frame_shape
 # Home left rail, top to bottom: Tournament, Event, Guild. Each sits above a timer pill; Event and Guild
 # both read "Ends in", the Tournament reads "Next in" (or "Ends in" / "Join" while one is open).
 _HOME_RAIL_ORDER = ("tournament", "event", "guild")
-_RAIL_TIMER_RE = re.compile(r"^\s*(NEXT\s*IN|ENDS\s*IN|JOIN)\b", re.IGNORECASE)
+# Rail pill labels; the Tournament's reads "OPEN" (no timer) while a tournament is open (live 2026-12-02)
+_RAIL_TIMER_RE = re.compile(r"^\s*(NEXT\s*IN|ENDS\s*IN|JOIN|OPEN)\b", re.IGNORECASE)
 _RAIL_ENDS_IN_RE = re.compile(r"^\s*ENDS\s*IN\b", re.IGNORECASE)
+_RAIL_PITCH_PX = 231  # Home rail entry spacing, label to label (live: 375 -> 606 -> 834)
+_RAIL_SLOT_TOLERANCE_PX = 60
 
 
 def home_rail_target(
@@ -242,6 +245,11 @@ def home_rail_target(
     below = [lab for lab in labels if lab[0] > anchor[0][0]]
     if len(below) != 2 or not all(_RAIL_ENDS_IN_RE.match(t) for _y, _x, t in below):
         return None
+    # Each entry in its own slot below the anchor (live: +231 Event, +459 Guild): a missed label never shifts the
+    # next one, or a lower rail entry, into its place
+    for slot, (ly, _lx, _t) in enumerate(below, start=1):
+        if abs(ly - anchor[0][0] - slot * _RAIL_PITCH_PX * sy) > _RAIL_SLOT_TOLERANCE_PX * sy:
+            return None
     ly, lx, text = below[idx - 1]
     x = max(rx, lx - int(round(30 * sx)))
     rect = (x, ly - int(round(12 * sy)), int(round(152 * sx)), int(round(74 * sy)))
