@@ -348,6 +348,9 @@ class MenuNavigator:
             self._tier_steps_taken = 0
         if clear_hold:
             self.clear_hold(profile=True)
+            # A held ticket is the person's to settle; releasing the hold (Unstick, Harvesting OFF) hands nav back
+            self._tourney_ticket_profile = None
+            self._tourney_ticket_held = False
         self.step_failures = 0
         self.pending_action = None
         self._expected_next = self._expected_from = self._expected_target = None

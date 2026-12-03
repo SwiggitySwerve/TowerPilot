@@ -503,6 +503,22 @@ def test_tournament_ticket_popup_holds_captures_and_notifies_once(tournament_ent
     assert len(tapper.calls) == 2 and len(toasts) == 1
 
 
+@pytest.mark.parametrize("release", ["unstick", "harvest_off"])
+def test_a_person_can_release_the_ticket_hold(tournament_entry, release):
+    """A dismissed popup holds until the tournament closes; Unstick or Harvesting OFF hands nav back at once."""
+    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    for _ in range(5):
+        _tick_now(collector)
+    assert collector._nav.tournament_ticket_pending and collector.flow_hold_reason == "tournament_ticket_popup"
+    if release == "unstick":
+        assert collector.unstick()["outcome"] == "done"
+    else:
+        collector.stop()
+    assert not collector._nav.tournament_ticket_pending and not collector._nav.owns_screen()
+    assert collector.flow_hold_reason is None
+    assert len(tapper.calls) == 2  # releasing taps nothing
+
+
 @pytest.mark.parametrize("changed_to", ["offer", "unread_button", "profile", "end_stats"])
 def test_tournament_ticket_rechecks_trophy_result_and_tap_frame(tournament_entry, changed_to):
     collector, tapper, store, sim, frames, _captures, _toasts = tournament_entry
