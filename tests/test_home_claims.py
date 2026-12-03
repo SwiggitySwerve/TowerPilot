@@ -95,6 +95,14 @@ def test_a_tournament_open_for_joining_reads_open_and_still_anchors_the_rail():
     assert screens.home_rail_target(lines + [(1230, 60, "OPEN")], "guild", _SHAPE, _TROPHY) is None
 
 
+def test_a_missed_event_label_never_hands_guild_or_a_lower_entry_the_tap():
+    """Sol S1: OPEN read, Event's label missed, Guild's read and another "Ends in" lower on the rail. Order alone
+    would tap Guild for Event and the lower entry for Guild; each entry must sit in its own slot below the anchor."""
+    lines = [(375, 56, "OPEN"), (834, 66, "Ends in"), (867, 62, "32d 12h"), (1363, 66, "Ends in")]
+    assert screens.home_rail_target(lines, "event", _SHAPE, _TROPHY) is None
+    assert screens.home_rail_target(lines, "guild", _SHAPE, _TROPHY) is None
+
+
 def test_missing_labels_give_no_target():
     assert screens.home_rail_target(_RAIL_LINES[:4], "guild", _SHAPE, _TROPHY) is None
     assert screens.home_rail_target([], "event", _SHAPE, _TROPHY) is None
