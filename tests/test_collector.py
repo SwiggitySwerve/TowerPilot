@@ -224,6 +224,7 @@ def test_collector_status_matches_minimal_contract():
         "battle_menu",
         "run_outlook",
         "recent",
+        "no_progress",
     }
     assert set(st["profile"].keys()) == {
         "active_id",

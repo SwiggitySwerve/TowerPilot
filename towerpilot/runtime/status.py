@@ -295,4 +295,5 @@ class StatusMixin:
                     foreground_blocker=blocker, scan_queued=self._scanner.queued,
                 ),
                 "recent": self._telemetry.recent(limit=20),
+                "no_progress": self.stuck_reason,  # the stuck watch's report, for the dashboard's Unstick banner
             }

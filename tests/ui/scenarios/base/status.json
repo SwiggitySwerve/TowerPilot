@@ -64,6 +64,7 @@
     "timer_interval_sec": 300.0
   },
   "mode": "ocr",
+  "no_progress": null,
   "profile": {
     "active_id": "farm-default",
     "active_kind": "farm",

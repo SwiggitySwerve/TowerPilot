@@ -1109,6 +1109,17 @@
       "title": "Mode",
       "type": "string"
     },
+    "no_progress": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "No Progress"
+    },
     "profile": {
       "$ref": "#/$defs/Profile"
     },
@@ -1170,7 +1181,8 @@
     "routines",
     "battle_menu",
     "run_outlook",
-    "recent"
+    "recent",
+    "no_progress"
   ],
   "title": "StatusModel",
   "type": "object"

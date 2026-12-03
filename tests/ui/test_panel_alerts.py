@@ -66,4 +66,23 @@ def test_the_verdict_line_is_the_only_run_banner(dashboard):
     dashboard.open("holding")
     _wait_for_data(dashboard.page, "holding")
     ids = dashboard.page.evaluate("() => [...document.querySelectorAll('#alertStrip > .alert-banner')].map((e) => e.id)")
-    assert ids == ["freezeBanner", "runVerdict", "setupTestBanner", "battleMenuBanner"]
+    assert ids == ["freezeBanner", "stuckBanner", "runVerdict", "setupTestBanner", "battleMenuBanner"]
+
+
+@pytest.mark.parametrize("scenario", ["base", "stuck"])
+def test_the_stuck_banner_shows_the_stuck_watch_report_with_unstick(dashboard, scenario):
+    dashboard.open(scenario)
+    _wait_for_data(dashboard.page, scenario)
+    got = dashboard.page.evaluate(
+        "() => ({hidden: document.getElementById('stuckBanner').hidden,"
+        " text: document.getElementById('stuckBannerText').textContent.trim(),"
+        " button: document.getElementById('unstickBtn').textContent.trim()})"
+    )
+    if scenario == "base":
+        assert got["hidden"] is True
+    else:
+        assert got == {
+            "hidden": False,
+            "text": "Looks stuck: no progress for 600s: last screen nav identified home, hold ticket_dialog",
+            "button": "Unstick now",
+        }

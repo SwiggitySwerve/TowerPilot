@@ -1,0 +1,124 @@
+"""The Unstick control: ends the owner on the screen (soft, then hard on a second press), drops a queued scan and Claim
+all, releases nav's hold and makes nav read the screen again, with no tap of its own; refused while a tick is hung."""
+from __future__ import annotations
+
+import copy
+import threading
+
+import pytest
+
+from tests.support.fakes import make_app, record_adb_taps
+from tests.test_stuck_watch import Frames, Owner, _events
+from towerpilot.collector import GemCollector
+from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.runtime import stuck_watch
+
+
+@pytest.fixture
+def col(tmp_path):
+    c = GemCollector(Frames(), copy.deepcopy(DEFAULT_CONFIG), event_log_path=tmp_path / "events.jsonl")
+    c.events, c.notices = [], []
+    c.log = lambda msg, *, event="info", **data: c.events.append((event, data))
+    c.set_notifier(lambda msg, title="": c.notices.append(msg))
+    c.menu_state = "obscured"
+    c._nav.current_screen = "home"
+    return c
+
+
+def test_a_routine_is_soft_cancelled_then_hard_cancelled_on_a_second_press(col):
+    routine = Owner(active=True, task="history", phase="work", cancels=[], left_overlay=None)
+    col._battle_menu = routine
+    first = col.unstick()
+    assert routine.cancels == ["soft"] and first["actions"] == ["soft cancel of routine history in phase work"]
+    col.unstick()
+    assert routine.cancels == ["soft", "hard"]
+
+
+def test_a_setup_test_is_cancelled_and_its_run_state_cleared(col):
+    col._setup_tester = Owner(active=True, phase="confirm_surrender", cancels=[])
+    col.current_wave, col._run_started_at = 42, 123.0
+    col.unstick()
+    assert col._setup_tester.cancels == ["soft"]
+    assert col.current_wave is None and col._run_started_at is None
+
+
+def test_a_queued_scan_claim_all_and_hold_are_dropped_and_nav_reads_again(col):
+    col._scanner = Owner(running=False, queued=True, phase="idle", progress="", cancels=[])
+    col._claim_queue, col._claim_refused_since = ["daily_quests", "guild_rewards"], 5.0
+    col._nav.hold_reason = "ticket_dialog"
+    col._nav.last_scan, col._nav.cooldown_until = 1e9, 1e9
+    res = col.unstick()
+    assert col._scanner.cancels == ["soft"]
+    assert col._claim_queue == [] and col._claim_refused_since is None
+    assert col._nav.hold_reason is None
+    assert col._nav.last_scan == 0.0 and col._nav.cooldown_until == 0.0
+    assert res == {
+        "outcome": "done",
+        "actions": ["queued scan dropped", "Claim all dropped (daily_quests, guild_rewards)", "hold ticket_dialog released"],
+    }
+    assert _events(col, "unstick")[0]["actions"] == res["actions"]
+
+
+def test_the_stuck_report_is_cleared_and_the_watch_starts_again(col):
+    col._nav.hold_reason = "ticket_dialog"
+    col._track_stuck(0.0)
+    col._track_stuck(stuck_watch.SCREEN_STUCK_SEC)
+    assert col.stuck_reason is not None
+    col.unstick()
+    assert col.stuck_reason is None and col.heartbeat()["no_progress"] is None
+    col._nav.hold_reason = "ticket_dialog"  # held again on the next read: a full deadline before another report
+    col._track_stuck(stuck_watch.SCREEN_STUCK_SEC + 1)
+    col._track_stuck(2 * stuck_watch.SCREEN_STUCK_SEC)
+    assert col.stuck_reason is None
+
+
+def test_nothing_on_the_screen_still_answers(col):
+    assert col.unstick() == {"outcome": "done", "actions": []}
+
+
+def test_a_hung_tick_refuses_unstick(col, monkeypatch):
+    monkeypatch.setattr(stuck_watch, "UNSTICK_LOCK_SEC", 0.1)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with col._lock:
+            held.set()
+            release.wait(5.0)
+
+    t = threading.Thread(target=hold, daemon=True)
+    t.start()
+    held.wait(5.0)
+    try:
+        res = col.unstick()
+    finally:
+        release.set()
+        t.join(5.0)
+    assert res["outcome"] == "refused" and res["reason"] == "tick_hung"
+    assert len(_events(col, "unstick_refused")) == 1
+
+
+def test_api_unstick_answers_with_status_and_sends_no_tap(tmp_path, monkeypatch):
+    taps = record_adb_taps(monkeypatch)
+    app = make_app(tmp_path)
+    try:
+        client = app.test_client()
+        app.extensions["towerpilot"]["collector"]._nav.hold_reason = "ticket_dialog"
+        res = client.post("/api/unstick", json={})
+        assert res.status_code == 200
+        body = res.get_json()
+        assert body["unstick"]["actions"] == ["hold ticket_dialog released"]
+        assert body["status"]["no_progress"] is None
+        assert not [cmd for cmd in taps if "input" in cmd]
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_api_unstick_refused_while_a_tick_is_hung(tmp_path, monkeypatch):
+    app = make_app(tmp_path)
+    try:
+        col = app.extensions["towerpilot"]["collector"]
+        monkeypatch.setattr(col, "unstick", lambda: {"outcome": "refused", "reason": "tick_hung", "message": "hung"})
+        res = app.test_client().post("/api/unstick", json={})
+        assert res.status_code == 409 and res.get_json()["error"] == "hung" and "status" not in res.get_json()
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
