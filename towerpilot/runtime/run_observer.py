@@ -63,13 +63,15 @@ class RunObserverMixin:
         self._run_started_at = time.time()
         self._run_start_exact = exact
         self._reset_live_coins()
-        if exact or kind == "home_battle":  # every new run starts without the previous run's wave
+        if exact or kind in ("home_battle", "tournament_entry"):  # every new run starts without the previous run's wave
             self.current_wave = None
-        if kind in ("home_battle", "home_resume"):
+        if kind in ("home_battle", "home_resume", "tournament_entry"):
             self._stats_logged_for_run = False
-        if exact or kind == "home_resume":  # an actual BATTLE, RETRY or RESUME dispatch: a new run is live
+        if exact or kind in ("home_resume", "tournament_entry"):  # confirmed or dispatched start of a new run
             self._nav.settled_run_credited = False
-        if tier is not None:
+        if kind == "tournament_entry":
+            self._battle_is_tournament = True
+        if tier is not None or kind == "tournament_entry":
             self.current_tier = tier
 
     def _step_wave_watch(self, frame: np.ndarray, now: float) -> None:

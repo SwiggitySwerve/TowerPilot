@@ -199,8 +199,8 @@ class TapGatesMixin:
         raise_if_sent: bool = False,
     ) -> dict[str, Any] | None:
         """Dispatch a MenuNavigator-validated off-battle tap through Tapper. None means the tap was refused;
-        with `raise_if_sent`, a refusal after the ADB command went out (its `__cause__` is the transport
-        error, so the tap may have reached the game) is re-raised instead.
+        with `raise_if_sent`, re-raise a refusal that may have reached the game, including an unconfirmed send
+        or a transport error.
 
         `jitter_px` caps this tap's jitter (a small verified target); it never raises the configured jitter.
         """
@@ -223,7 +223,7 @@ class TapGatesMixin:
         except TapRefused as exc:
             self.log(f"Tap refused ({reason}): {exc}", event="tap_refused", reason=reason, error=str(exc), point=list(pt))
             self._log_unconfirmed_send(exc, reason, "menu", pt)
-            if raise_if_sent and exc.__cause__ is not None:
+            if raise_if_sent and (exc.sent or exc.__cause__ is not None):
                 raise
             return None
         self._log_tap_sent(res, reason, "menu")
