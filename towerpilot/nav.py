@@ -249,6 +249,9 @@ class MenuNavigator:
         self._tourney_entry_profile: str | None = None
         self._tourney_ticket_profile: str | None = None
         self._tourney_ticket_held = False
+        # A ticket tap was sent for the open tournament: no further entry until Home shows it closed or a battle
+        # verified the entry. Releasing the hold (Unstick, Harvesting OFF) keeps it, so no second ticket is spent.
+        self._tourney_ticket_tried = False
         self._last_capture_at: float = float("-inf")
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
@@ -264,13 +267,14 @@ class MenuNavigator:
         wanted = {snap.get("active_id"), snap.get("queued_id")}
         return any(p.get("kind") == "tournament" and p.get("id") in wanted for p in snap.get("profiles", []))
 
-    def _capture_tournament_reference(self, frame: np.ndarray, now: float) -> bool:
-        """Save a tournament reference frame, skipping repeats and rate-limiting saves."""
-        if now - self._last_capture_at < _CAPTURE_MIN_GAP_SEC:
+    def _capture_tournament_reference(self, frame: np.ndarray, now: float, *, first: bool = False) -> bool:
+        """Save a tournament reference frame, skipping repeats and rate-limiting saves; `first` (a ticket hold's or an
+        offer dialog's first frame) is always saved."""
+        if not first and now - self._last_capture_at < _CAPTURE_MIN_GAP_SEC:
             return False
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         thumb = cv2.resize(grey, (36, 80), interpolation=cv2.INTER_AREA).astype(np.int16)
-        if self._last_capture_thumb is not None and float(np.abs(thumb - self._last_capture_thumb).mean()) < _CAPTURE_SAME_FRAME_DIFF:
+        if not first and self._last_capture_thumb is not None and float(np.abs(thumb - self._last_capture_thumb).mean()) < _CAPTURE_SAME_FRAME_DIFF:
             return False
         path = reference_frames.save_reference_frame(frame, "tournament", keep=_CAPTURE_KEEP)
         if path is None:
@@ -312,7 +316,7 @@ class MenuNavigator:
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
         # recognised screen re-arms it, so an unread frame between two reads of one dialog is not a new dialog.
         if screen.facts.get("tournament_offer") and not self.tournament_ticket_pending:
-            saved = frame is not None and self._capture_tournament_reference(frame, now)
+            saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_offer_notified)
             if not self._tourney_offer_notified:
                 self._ctx.log("Ticket or purchase dialog over the Tournament leaderboard: holding, no tap",
                               event="tournament_offer_hold", reference_saved=saved)
@@ -321,6 +325,8 @@ class MenuNavigator:
             self._tourney_offer_notified = True
         elif screen.name != "unknown":
             self._tourney_offer_notified = False
+        if screen.name == "home" and screen.facts.get("tournament_closed"):
+            self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
         if screen.name == "home":
             self._home_since_battle, self._tourney_ok_tapped = True, False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
@@ -739,28 +745,27 @@ class MenuNavigator:
                 self._clear_expectation()
                 self._tourney_ticket_profile = pid
                 self._tourney_ticket_held = False
+                self._tourney_ticket_tried = True
                 self.nav_state = "waiting (confirming tournament entry)"
             elif activated:
                 self._restore_previous(profile_store, active_id, pid)
         return ok
 
-    def _schedule_tournament_entry(
-        self, key: str, target: screens.Target, now: float, *, rules: dict[str, Any], profile_store: ProfileStore,
+    def _schedule_tournament_trophy(
+        self, target: screens.Target, now: float, *, rules: dict[str, Any], profile_store: ProfileStore,
     ) -> bool:
-        opening = key == "tournament_open"
+        """The trophy tap may wait out the usual delay; BATTLE never does (sent in the tick that verified the board)."""
         return self._schedule_or_execute(
-            action_key=key, target=target, now=now,
-            status_prefix="tapping tournament trophy" if opening else "tapping tournament BATTLE",
-            detect_event="tournament_trophy_detected" if opening else "tournament_ticket_detected",
-            detect_msg="Tournament is open -> trophy" if opening else "Tournament board verified -> BATTLE",
-            execute_fn=lambda: self._dispatch_tournament_entry(key, rules=rules, profile_store=profile_store),
+            action_key="tournament_open", target=target, now=now, status_prefix="tapping tournament trophy",
+            detect_event="tournament_trophy_detected", detect_msg="Tournament is open -> trophy",
+            execute_fn=lambda: self._dispatch_tournament_entry("tournament_open", rules=rules, profile_store=profile_store),
         )
 
     def _dispatch_boundary(
         self, action_key: str, *, rules: dict[str, Any], profile_store: ProfileStore,
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], on_battle_started_fn: Callable[..., None],
     ) -> bool:
-        if action_key in ("tournament_open", "tournament_battle"):
+        if action_key == "tournament_open":
             return self._dispatch_tournament_entry(action_key, rules=rules, profile_store=profile_store)
         eff_pid = profile_store.snapshot().get("active_id")
 
@@ -950,6 +955,7 @@ class MenuNavigator:
         self._note_screen(screen, fresh, now)
         if screen.name == "battle":
             self._tourney_ticket_profile = None
+            self._tourney_ticket_tried = False
             self.runs_restarted += 1
             self.current_tier = None  # the Home tier doesn't describe a tournament battle
             on_battle_started_fn(exact=False, tier=None, kind="tournament_entry")
@@ -968,7 +974,7 @@ class MenuNavigator:
             if screen.name == "unknown":
                 self._capture_tournament_reference(fresh, now)
             return
-        saved = self._capture_tournament_reference(fresh, now)
+        saved = self._capture_tournament_reference(fresh, now, first=True)
         self._tourney_ticket_held = True
         self._ctx.log("Tournament ticket tap did not reach the battle HUD; holding for manual action",
                       event="tournament_ticket_hold", actual=screen.name, reference_saved=saved)
@@ -1093,13 +1099,12 @@ class MenuNavigator:
                 "home_battle": auto_battle and not must_go_home,
                 "home_resume": auto_resume,
                 "tournament_open": auto_battle and not must_go_home,
-                "tournament_battle": auto_battle and not must_go_home,
                 "tournament_stats_ok": auto_home or must_go_home,
                 "tournament_board_return": auto_home or must_go_home,
             }
             if key in enabled_map and not enabled_map[key]:
                 self.pending_action = None
-                if key in ("tournament_open", "tournament_battle"):
+                if key == "tournament_open":
                     self._tourney_entry_profile = None
                 self.nav_state = "watching"
                 return False
@@ -1131,9 +1136,7 @@ class MenuNavigator:
                 ticket = board.targets.get("battle")
                 if (board.name == "tournament_board" and ticket is not None and auto_battle and not must_go_home
                         and self._tourney_entry_profile is not None):
-                    return self._schedule_tournament_entry(
-                        "tournament_battle", ticket, now, rules=rules, profile_store=profile_store,
-                    )
+                    return self._dispatch_tournament_entry("tournament_battle", rules=rules, profile_store=profile_store)
             self._tourney_entry_profile = None
             self._clear_expectation()
             return False
@@ -1371,14 +1374,15 @@ class MenuNavigator:
 
         if action == "enter_tournament":
             trophy = screen.targets.get("tournament")
+            if self._tourney_ticket_tried:
+                self.nav_state = "waiting (tournament ticket already tried)"
+                return False
             if not self._last_tournament_open or trophy is None:
                 self.nav_state = "waiting (tournament trophy)"
                 return False
             self._tourney_entry_profile = pid
             self.clear_hold()
-            return self._schedule_tournament_entry(
-                "tournament_open", trophy, now, rules=rules, profile_store=profile_store,
-            )
+            return self._schedule_tournament_trophy(trophy, now, rules=rules, profile_store=profile_store)
 
         if action == "start_battle" and "battle" in screen.targets:
             self.clear_hold()

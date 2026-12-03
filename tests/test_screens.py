@@ -504,6 +504,7 @@ def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar, body):
         (_BOARD_BODY, _BOARD_LIST + " 50 Gems", _BOARD_FOOT),
         (_BOARD_BODY, _BOARD_LIST + " Gems 50", _BOARD_FOOT),
         (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT + " 50 Gems"),  # ...or over the lower half
+        (_BOARD_BODY + " 50 Gems", _BOARD_LIST, _BOARD_FOOT),  # a price only the full-board read sees (Sol S3)
         ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST, _BOARD_FOOT),
         (_BOARD_BODY + " BUY", _BOARD_LIST, _BOARD_FOOT),
     ],

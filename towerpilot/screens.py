@@ -52,6 +52,7 @@ _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\bPRICE\b|\$\s*\d", re.IGNORECASE
 )
 _TOURNEY_GEM_PRICE_RE = re.compile(r"\bGEMS?\s+\d", re.IGNORECASE)  # prize columns alone may list "Gems N"
+_GEMS_WORD_RE = re.compile(r"\bGEMS?\b", re.IGNORECASE)
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
 REF_BATTLE_RETURN_BAR = (170, 2390, 740, 120)
 _RETURN_TO_GAME_RE = re.compile(r"\bRETURN\b|\bTO\s+GAME\b", re.IGNORECASE)  # partial reads count
@@ -967,6 +968,8 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
             is_forbidden_label(text) or _TOURNEY_GEM_PRICE_RE.search(text or "")
             for text in (rank_list, foot, button)
         )
+        # The full-board read shows each prize column's "Gems N" once; any more "Gems" is a price over the board
+        or len(_GEMS_WORD_RE.findall(body)) > sum(len(_GEMS_WORD_RE.findall(p or "")) for p in prizes)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
     if not is_return_bar_label(bar) or not _is_prize_panel(prizes):  # anything else over the panel: no target
