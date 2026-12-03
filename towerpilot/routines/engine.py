@@ -58,7 +58,6 @@ HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
 _SIDE_MENU_CAPTURE_MIN_GAP_SEC = 60.0
 _ICON_INSET_PX = 12
-_EXIT_TEXT_RE = re.compile(r"EX[I1L|!]T|BAT{1,2}[LI1|]E", re.IGNORECASE)  # partial reads count
 
 if set(_TASK_ICON_RECTS) != set(VALID_TASKS):
     raise RuntimeError(
@@ -349,13 +348,14 @@ class BattleMenuRoutine:
             reference_frames.save_reference_frame(frame, "side_menu")
 
     def _static_exit_area_shows_exit(self, frame: np.ndarray) -> bool:
-        """A second read, of the static Exit fence's own area: any Exit Battle text there (or no read) keeps it."""
+        """A second read, of the static Exit fence's own area: any text there at all (the History icon has none), or
+        no read, keeps the static fence."""
         x, y, w, h = detectors.scale_rect(REF_FORBIDDEN_EXIT, frame.shape)
         try:
             lines = self._read_lines(frame[y : y + h, x : x + w])
         except ocr.ERRORS:
             return True
-        return any(_EXIT_TEXT_RE.search(text or "") for _ly, _lx, text in lines)
+        return any((text or "").strip() for _ly, _lx, text in lines)
 
     def _abort_unknown_side_menu(self, frame: np.ndarray, reason: str) -> None:
         self._save_side_menu_reference(frame)
@@ -474,7 +474,7 @@ class BattleMenuRoutine:
         unknown_reason = None
         if layout is not None:
             if layout.name is not None:
-                self._unknown_side_menu_notified = False
+                pass  # the unknown-layout notice re-arms only once an icon opened (below, in the open step)
             elif layout.exit_rect is None:
                 unknown_reason = "Side Menu layout unknown (EXIT BATTLE label unreadable)"
             else:
@@ -843,6 +843,7 @@ class BattleMenuRoutine:
                 )
                 if res is not None:
                     self._menu_tap_frame = fresh
+                    self._unknown_side_menu_notified = False  # a layout that worked: a later unknown one notifies
                     self.phase = RoutinePhase.WORK
                     self.detail = f"Reading {_TASK_LABELS[self.task]}"
                     self._failures = 0

@@ -160,11 +160,12 @@ def test_header_mismatch_saves_menu_tap_frame_once(side_menu):
     assert len(captures) == 1 and captures[0][0] is menu and captures[0][1] == "side_menu"
 
 
-def test_a_false_tournament_row_never_lifts_the_static_exit_fence(side_menu):
+@pytest.mark.parametrize("fence_text", ["EXIT BATTLE", "EXI", "BATTL", "x"])
+def test_a_false_tournament_row_never_lifts_the_static_exit_fence(side_menu, fence_text):
     """Sol S1: one OCR read placing EXIT BATTLE a row low on a normal menu must not send History into the real
     button. The static fence is lifted only when its own area, read separately, shows no Exit Battle text."""
     ctrl, open_icon, state, _menu, _, _, taps, _, captures, _ = side_menu
-    state["exit_y"], state["fence_text"] = 786, "EXIT BATTLE"
+    state["exit_y"], state["fence_text"] = 786, fence_text  # any text read there keeps the static fence
     open_icon("history")
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
@@ -188,3 +189,12 @@ def test_an_icon_next_to_the_exit_fence_is_tapped_only_where_it_clears_it(side_m
     assert len(taps) == 1, ctrl.error
     layout = geometry.read_side_menu_layout(state["frame"], lambda crop: [(exit_y, 50, "EXIT BATTLE")])
     assert not geometry._pt_in_rect(taps[0][0], layout.exit_rect)
+
+
+def test_a_disputed_layout_notifies_once_across_attempts(side_menu):
+    """Sol S4: the first read must not re-arm the notice before the static area rejects the layout."""
+    ctrl, open_icon, state, _menu, _, _, taps, _, _, notices = side_menu
+    state["exit_y"], state["fence_text"] = 786, "EXIT BATTLE"
+    for now in (100.0, 104.0):
+        open_icon("history", now)
+    assert taps == [] and len(notices) == 1
