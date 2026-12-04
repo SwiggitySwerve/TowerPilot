@@ -247,6 +247,7 @@ class MenuNavigator:
         self._home_since_battle: bool | None = None
         self._tourney_ok_tapped: bool = False
         self._tourney_offer_notified: bool = False  # once per dialog
+        self._tourney_prize_notified: bool = False  # once per prize screen
         self._tourney_entry_profile: str | None = None
         self._tourney_ticket_profile: str | None = None
         self._tourney_ticket_held = False
@@ -320,7 +321,11 @@ class MenuNavigator:
         self, screen: screens.Screen, frame: np.ndarray | None = None, now: float = 0.0, *, verified: bool = False,
     ) -> None:
         """`verified`: a fresh ADB frame with the game unobstructed in front (never the stream preview)."""
-        self.current_screen = screen.name
+        self.current_screen = (
+            "unknown"
+            if screen.name in ("cards", "modules") and self._home_since_battle is not True
+            else screen.name
+        )
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
@@ -333,10 +338,25 @@ class MenuNavigator:
                 msg = "A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot is holding."
                 self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
             self._tourney_offer_notified = True
+        elif screen.facts.get("tournament_prize") and not self.tournament_ticket_pending:
+            saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_prize_notified)
+            if not self._tourney_prize_notified:
+                self._ctx.log("Tournament prize ready to claim on the Tournament screen: holding, no tap",
+                              event="tournament_prize_hold", reference_saved=saved)
+                msg = "Your Tournament prize is ready to claim. Tower Pilot is holding."
+                self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
+            self._tourney_prize_notified = True
         elif screen.name != "unknown":
             self._tourney_offer_notified = False
-        if screen.name == "home":
-            self._home_since_battle, self._tourney_ok_tapped = True, False
+            self._tourney_prize_notified = False
+        if screen.name == "battle":
+            self._home_since_battle = False
+        elif screen.name == "home":
+            if verified:
+                self._home_since_battle = True
+            elif self._home_since_battle is False:
+                self._home_since_battle = None
+            self._tourney_ok_tapped = False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
@@ -351,8 +371,13 @@ class MenuNavigator:
         if profile:
             self._last_hold_profile = None
 
-    def reset_verification(self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False) -> None:
-        """Clear in-flight expectations and optionally preset/tier/hold verification state."""
+    def reset_verification(
+        self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False, clear_home: bool = False
+    ) -> None:
+        """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
+        if clear_home:
+            self._home_since_battle = None
+            self.current_screen = "unknown"
         if clear_presets:
             self.verified_cards_preset = None
             self.verified_modules_preset = None
@@ -375,7 +400,9 @@ class MenuNavigator:
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
-        self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified = False, False, False
+        self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified, self._tourney_prize_notified = (
+            False, False, False, False
+        )
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
         self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
@@ -781,11 +808,12 @@ class MenuNavigator:
         self._start_ticket_hold(frame, screen_name, now, rules)
 
     def _start_ticket_hold(self, frame: np.ndarray | None, screen_name: str, now: float, rules: dict[str, Any]) -> None:
-        """Hold for the person: the first frame saved and one notice (none when this dialog already had both)."""
-        noticed = self._tourney_offer_notified  # this dialog already had its notice and first save
+        """Hold for the person: the first frame saved and one notice (none when this screen already had both)."""
+        noticed = self._tourney_offer_notified or self._tourney_prize_notified
         saved = frame is not None and self._capture_tournament_reference(frame, now, first=not noticed)
         self._tourney_ticket_held = True
-        self._tourney_offer_notified = True  # ordinary board detection sees the same dialog after a release
+        if not self._tourney_prize_notified:
+            self._tourney_offer_notified = True  # ordinary board detection sees the same dialog after a release
         sent = self._tourney_ticket_tried
         what = "Tournament ticket tap did not reach the battle HUD" if sent else "Tournament board changed before BATTLE"
         self._ctx.log(f"{what}; holding for manual action", event="tournament_ticket_hold", actual=screen_name,
@@ -831,7 +859,7 @@ class MenuNavigator:
                 profile_id=eff_pid, dst_screen="home",
             )
             if ok or (res or {}).get("outcome_unknown"):  # one return per run end: a reopened board is the user's
-                self._tourney_ok_tapped, self._home_since_battle = False, True
+                self._tourney_ok_tapped, self._home_since_battle = False, None
             return ok
 
         if action_key == "end_stats_home":
@@ -979,7 +1007,10 @@ class MenuNavigator:
             if not self._ctx.check_foreground(input_display)[0]:
                 return fresh, None
             self._last_verified_frame = fresh
-            return fresh, self._identify_screen(fresh, allow_resume=True)
+            screen = self._identify_screen(fresh, allow_resume=True)
+            if screen is not None and screen.name == "battle":
+                self._home_since_battle = False
+            return fresh, screen
         except Exception:
             return None, None
 
@@ -1209,7 +1240,7 @@ class MenuNavigator:
 
         self._note_screen(screen, frame, now)
         if self._tourney_ticket_tried and screen.name == "home" and screen.facts.get("tournament_closed"):
-            # Confirm on a fresh, in-front ADB frame (never the preview) before any profile or run choice
+            # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()
             if home is not None:
                 self._note_screen(home, fresh_home, now, verified=True)
@@ -1219,6 +1250,12 @@ class MenuNavigator:
         if not self._verify_post_condition(screen, rules):
             return False
         if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
+            return False
+
+        # Off-battle Cards/Modules require positive proof of Home since startup/battle (never trust a lone
+        # Cards/Modules read on startup or during a live battle if the return bar failed to OCR).
+        if screen.name in ("cards", "modules") and self._home_since_battle is not True:
+            self.nav_state = "watching (battle overlay)"
             return False
 
         if screen.name == "home":
@@ -1269,7 +1306,11 @@ class MenuNavigator:
             )
 
         if screen.name == "unknown":
-            if not screen.facts.get("tournament_offer") and self._tournament_capture_eligible(profile_store):
+            if (
+                not screen.facts.get("tournament_offer")
+                and not screen.facts.get("tournament_prize")
+                and self._tournament_capture_eligible(profile_store)
+            ):
                 self._capture_tournament_reference(frame, now)
             self.nav_state = (
                 self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)

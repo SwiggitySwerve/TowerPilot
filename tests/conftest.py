@@ -1,0 +1,12 @@
+"""Shared pytest fixtures keeping offline tests isolated from live runtime directories."""
+from __future__ import annotations
+
+import pytest
+
+from towerpilot import reference_frames
+
+
+@pytest.fixture(autouse=True)
+def _isolate_reference_frame_captures(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Redirect reference frame saves out of live ``logs/captures/`` during tests."""
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")

@@ -21,9 +21,11 @@ from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines import registry
 from towerpilot.routines import cards, daily, event, guild, history, modules, store
 from towerpilot.routines.constants import (
+    _MAX_CLAIMS_PER_RUN,
     _MAX_FAILURES,
     _MAX_RETURN_ATTEMPTS,
     _MAX_REWARD_TAPS,
+    _MAX_UNVERIFIED_CLAIMS,
     _REWARD_WAIT_TICKS,
     _STEP_DELAY_SEC,
 )
@@ -158,6 +160,7 @@ class BattleMenuRoutine:
         self._claims_done: int = 0
         self._claim_attempts: int = 0
         self._pending_claim: dict[str, Any] | None = None
+        self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
         self._seen_items: set[str] = set()
@@ -238,6 +241,7 @@ class BattleMenuRoutine:
             self._page = 0
             self._claims_done = 0
             self._claim_attempts = 0
+            self._unverified_streak = 0
             self._pending_claim = None
             self._accumulated_runs = []
             self._seen_keys = set()
@@ -381,6 +385,7 @@ class BattleMenuRoutine:
         self._abort_reason_after_return = None
         self._menu_tap_frame = None
         self._pending_claim = None
+        self._unverified_streak = 0
         if task is not None:
             self.last_results[task] = {
                 "at": round(time.time(), 3),
@@ -1057,20 +1062,37 @@ class BattleMenuRoutine:
             )
         return self._finish({}, "Routine finished")
 
-    def _confirm_pending_claim(self, *, kind: str, still_present: bool) -> None:
-        """Verify on the next frame that the tapped claim target disappeared before counting/logging."""
+    def _abort_unverified_claim(self, frame: np.ndarray, kind: str) -> bool:
+        """Save a reference frame and fail the routine via verified return when a claim refuses to clear."""
+        reference_frames.save_reference_frame(frame, kind, keep=6)
+        attempts = max(1, self._unverified_streak)
+        return self._abort_via_return(f"Claim target did not clear after {attempts} attempts ({kind})")
+
+    def _confirm_pending_claim(self, *, kind: str, still_present: bool, frame: np.ndarray) -> bool:
+        """Verify on the next frame that the tapped claim target disappeared before counting/logging.
+
+        Counts every consecutive unverified attempt regardless of target key; resets only on a verified claim
+        or routine end. Enforces both `_MAX_UNVERIFIED_CLAIMS` and `_MAX_CLAIMS_PER_RUN` here and returns
+        True when the routine aborted via verified return, else False.
+        """
         pending = self._pending_claim
         if pending is None or pending.get("kind") != kind:
-            return
+            return False
         self._pending_claim = None
         if still_present:
+            self._unverified_streak += 1
             self._log(
                 f"Claim target did not clear ({kind}) — not counted",
                 event="battle_menu_claim_unverified",
                 task=self.task,
                 claim_kind=kind,
+                streak=self._unverified_streak,
             )
-            return
+            if self._unverified_streak >= _MAX_UNVERIFIED_CLAIMS or self._claim_attempts >= _MAX_CLAIMS_PER_RUN:
+                self._abort_unverified_claim(frame, kind)
+                return True
+            return False
+        self._unverified_streak = 0
         self._claims_done += 1
         if kind == "daily_quest":
             self.detail = f"Claimed daily quest #{self._claims_done}"
@@ -1097,6 +1119,7 @@ class BattleMenuRoutine:
                 total_contribution=pending.get("total_contribution"),
                 count=self._claims_done,
             )
+        return False
 
     def _step_work(self, now: float) -> bool:
         grabbed = self._verified_grab_and_fg()

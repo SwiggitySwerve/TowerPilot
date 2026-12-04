@@ -243,7 +243,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt._next_step_at = now + 0.8
             return True
         rt._pending_claim["medals_after"] = medals
-        rt._confirm_pending_claim(kind="event_mission", still_present=not rose)
+        if rt._confirm_pending_claim(kind="event_mission", still_present=not rose, frame=fresh):
+            return True
 
     if not found["on_missions"]:
         # The Event screen may reopen on Event Shop / Bots: switch to Missions once, by its re-read label

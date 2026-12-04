@@ -194,12 +194,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         if pk == "daily_quest":
             prev_cnt = int(rt._pending_claim.get("prev_count", 0))
             still = claim_count >= prev_cnt
-            rt._confirm_pending_claim(kind="daily_quest", still_present=still)
+            if rt._confirm_pending_claim(kind="daily_quest", still_present=still, frame=fresh):
+                return True
         elif pk == "daily_chest":
             # Positive evidence only: the tapped chest box now shows the claimed checkmark
             x, y, w, h = rt._pending_claim.get("rect") or (0, 0, 0, 0)
             still = _green_checkmark_ratio(fresh[y : y + h, x : x + w]) < _CHEST_CLAIMED_GREEN_MIN
-            rt._confirm_pending_claim(kind="daily_chest", still_present=still)
+            if rt._confirm_pending_claim(kind="daily_chest", still_present=still, frame=fresh):
+                return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
         if home_labels:

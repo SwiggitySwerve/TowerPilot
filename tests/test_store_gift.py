@@ -194,6 +194,9 @@ def _store_routine(monkeypatch, tmp_path, *, battle: bool, gift: str = "claimabl
             return [claimable if state["gift"] == "claimable" else _STORE_COOLDOWN]
         if scr == "reveal":
             return [revealed]
+        if scr == "hud_open":
+            col_y = detectors.scale_rect(detectors.REF_SIDE_MENU_COLUMN, _SHAPE)[1]
+            return [[(786 - col_y, 20, "EXIT BATTLE")]]
         return [[]]
 
     def tap(pt, f, **kw):
@@ -466,7 +469,7 @@ def test_the_store_gift_may_tap_the_cart_only_as_its_open_tap(monkeypatch, tmp_p
     ex = REF_FORBIDDEN_EXIT
     exit_pt = (ex[0] + ex[2] // 2, ex[1] + ex[3] // 2)
     assert ctrl._safe_tap(exit_pt, frame, reason="battle_menu:open_store_gift", input_display=None, allow_store_icon=True) is None
-    assert taps == []
+    assert taps == [] and "forbidden zone" in (ctrl.error or "")
 
 
 # --- the tap-frame gate ------------------------------------------------------------------------------------------

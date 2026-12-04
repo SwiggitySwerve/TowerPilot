@@ -92,7 +92,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
         thr = rt._pending_claim.get("key")
         still = any(t == thr for t, _ in found["chest_claims"])
-        rt._confirm_pending_claim(kind="guild_chest", still_present=still)
+        if rt._confirm_pending_claim(kind="guild_chest", still_present=still, frame=fresh):
+            return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
         thr, rect = found["chest_claims"][0]
