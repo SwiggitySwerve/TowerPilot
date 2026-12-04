@@ -110,6 +110,13 @@ def test_a_misread_one_in_the_total_is_repaired(total):
     assert parsed["coins_verified"] is True
 
 
+def test_a_total_that_adds_up_is_kept_as_read_and_a_lone_total_is_repaired():
+    """Sol S1 / S2: the repair never rewrites a line that already adds up, and a total read alone is repaired too."""
+    kept = run_rules.parse_end_stats("GAME STATS", "100 + 23 = I.123")
+    assert kept["total_coins_raw"] == "123" and kept["coins_verified"] is True
+    assert run_rules.parse_end_stats("GAME STATS", "I.03T")["total_coins_raw"] == "1.03T"
+
+
 def test_decide_home_action_conditions_and_midnight_wrap():
     rules = copy.deepcopy(DEFAULT_CONFIG["run_rules"])
     noon = datetime(2026, 11, 26, 12, 0)
