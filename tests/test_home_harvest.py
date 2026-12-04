@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
 import time
 
 import numpy as np
@@ -245,3 +246,27 @@ def test_home_gem_event_carries_no_run_or_profile_context(tmp_path):
     assert entry["iteration_id"] is None
     assert entry["profile_id"] is None and entry["profile_name"] is None
     assert tel.snapshot()["all_time"]["ad_gems"] == 1
+
+
+def test_an_ocr_outage_logs_the_scan_error_once_then_a_count_every_5_min(monkeypatch, tmp_path):
+    """Live 2026-12-04: with OCR down the 2 s Ad Gem scan logged one error each time (about 3,000 lines)."""
+    collector, _state, taps, log = _setup(monkeypatch, tmp_path)
+    calls = {"n": 0}
+
+    def down(frame, *a, **kw):
+        calls["n"] += 1
+        raise subprocess.TimeoutExpired("winocr-warm", 1.9 if calls["n"] % 2 else 2.0)
+
+    monkeypatch.setattr(detectors, "detect_ad_gem", down)
+    for _ in range(30):
+        collector.step_once()
+        _advance(collector, 10.0)
+    errors = [e for e in _events(log) if e["event"] == "ad_gem_error"]
+    assert calls["n"] >= 30 and len(errors) == 1 and taps == []
+
+    key, logged_at, repeats = collector._ad_scan_error_log
+    collector._ad_scan_error_log = (key, logged_at - 301.0, repeats)
+    collector.step_once()
+    errors = [e for e in _events(log) if e["event"] == "ad_gem_error"]
+    assert len(errors) == 2 and f"(repeated {repeats}x since last logged)" in errors[1]["msg"]
+    assert errors[1]["context"] == "home"

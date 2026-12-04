@@ -158,6 +158,7 @@ class GemCollector(
 
         # Ad Gem routine state
         self.ad_last_scan = 0.0
+        self._ad_scan_error_log: tuple[str, float, int] | None = None  # (error key, logged at, repeats since)
         self.ad_cooldown_until = 0.0
         self.ad_next_timer_at = 0.0
         self.ad_pending_due_at: float | None = None
