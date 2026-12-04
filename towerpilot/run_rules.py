@@ -127,17 +127,35 @@ def format_duration_compact(sec: float | None) -> str:
     return f"{s}s"
 
 
+# A leading 1 OCR read as I / l ("I.03T"); with the 1 split from its decimals ("1. 03T"), both dropped it (live: "03T")
+_LEADING_ONE_RE = r"(?<![A-Za-z\d])[Il](?=\.\d)"
+
+
 def _extract_coin_equation(coins_text: str) -> tuple[str | None, str | None, str | None]:
-    """Extract (coins_raw, ad_coins_raw, total_coins_raw) from the GAME STATS coin line."""
+    """Extract (coins_raw, ad_coins_raw, total_coins_raw) from the GAME STATS coin line. The line is read as-is and
+    with a dropped leading 1 repaired; with both amounts read, a repaired total that adds up wins, then one as read."""
+    plain, fixed = _coin_tokens(coins_text, repair=False), _coin_tokens(coins_text, repair=True)
+    base, ad, total = (parse_coins(t) for t in plain)
+    if base is None or ad is None or plain == fixed:
+        return fixed
+    if fixed[:2] == plain[:2] and _coins_sum_consistent(base, ad, parse_coins(fixed[2])):
+        return fixed
+    return plain if _coins_sum_consistent(base, ad, total) else fixed
+
+
+def _coin_tokens(coins_text: str, *, repair: bool) -> tuple[str | None, str | None, str | None]:
     if not coins_text:
         return None, None, None
-    # Focus on the portion starting at the first digit (skip headers like "coins earned ...")
-    first_digit = re.search(r"\d", coins_text)
+    # Focus on the portion starting at the first amount (skip headers like "coins earned ...")
+    first_digit = re.search(rf"\d|{_LEADING_ONE_RE}" if repair else r"\d", coins_text)
     if not first_digit:
         return None, None, None
     segment = coins_text[first_digit.start() :]
     # Fix occasional OCR split inside a decimal like "5.9 OT" -> "5.90T"
     segment = re.sub(r"(\d\.\d)\s+[Oo]([kKmMbBtTqQsSoOnNdD])\b", r"\g<1>0\2", segment)
+    if repair:
+        segment = re.sub(_LEADING_ONE_RE, "1", segment)
+        segment = re.sub(r"(\d\.)\s+(\d)", r"\1\2", segment)
     # Split on + and = when present for clearest positional mapping
     if "+" in segment and "=" in segment:
         left, rest = segment.split("+", 1)
