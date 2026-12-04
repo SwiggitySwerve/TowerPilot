@@ -91,8 +91,9 @@ def test_a_tournament_open_for_joining_reads_open_and_still_anchors_the_rail():
     guild = screens.home_rail_target(lines, "guild", _SHAPE, _TROPHY)
     assert event is not None and event.rect[1] <= 606 <= event.rect[1] + event.rect[3]
     assert guild is not None and guild.rect[1] <= 834 <= guild.rect[1] + guild.rect[3]
-    # "OPEN" only anchors: below the trophy it is not an "Ends in" label, so an extra one is still ambiguous
-    assert screens.home_rail_target(lines + [(1230, 60, "OPEN")], "guild", _SHAPE, _TROPHY) is None
+    # "OPEN" only anchors: below the trophy it is not an "Ends in" label, so an extra one, even in its slot, is
+    # still ambiguous
+    assert screens.home_rail_target(lines + [(1068, 60, "OPEN")], "guild", _SHAPE, _TROPHY) is None
 
 
 def test_a_further_rail_entry_below_guild_keeps_event_and_guild():
