@@ -37,7 +37,8 @@ from towerpilot.runtime.run_observer import RunObserverMixin
 from towerpilot.runtime.status import StatusMixin, _OFF_BATTLE_SCREENS
 from towerpilot.runtime.stuck_watch import StuckWatchMixin
 from towerpilot.runtime.tap_gates import TapGatesMixin
-from towerpilot.runtime.harvest import _FAILURE_BACKOFF_SEC
+from towerpilot.runtime.harvest import _FAILURE_BACKOFF_SEC, _SCAN_ERROR_LOG_EVERY_SEC
+from towerpilot.error_throttle import ErrorLogThrottle
 
 _TAP_MAX_PER_SEC = 3.0
 _AD_DELAY_SEC = (2.0, 6.0)
@@ -158,7 +159,7 @@ class GemCollector(
 
         # Ad Gem routine state
         self.ad_last_scan = 0.0
-        self._ad_scan_error_log: tuple[str, float, int] | None = None  # (error key, logged at, repeats since)
+        self._ad_scan_errors = ErrorLogThrottle(_SCAN_ERROR_LOG_EVERY_SEC)
         self.ad_cooldown_until = 0.0
         self.ad_next_timer_at = 0.0
         self.ad_pending_due_at: float | None = None

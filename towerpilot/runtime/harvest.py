@@ -5,13 +5,13 @@ Moved verbatim from towerpilot/collector.py; every method keeps `self` and its a
 from __future__ import annotations
 
 import math
-import re
 import time
 from typing import Any
 
 import numpy as np
 
 from towerpilot import detectors, screens
+from towerpilot.error_throttle import ErrorLogThrottle
 
 _AD_SCAN_INTERVAL_SEC = 2.0
 _SCAN_ERROR_LOG_EVERY_SEC = 300.0  # the same Ad Gem scan error is logged again at most this often (with a count)
@@ -51,18 +51,12 @@ class HarvestMixin:
         self.fg_next_timer_at = now + float(self._cfg["floating_gems"]["timer_interval_sec"])
 
     def _log_ad_scan_error(self, msg: str, exc: BaseException, now: float, **fields: Any) -> None:
-        """An Ad Gem scan runs every _AD_SCAN_INTERVAL_SEC, so an OCR outage logged one line each time (about 3,000
-        in the 2026-12-04 outage). Log an error once, then the same error at most every _SCAN_ERROR_LOG_EVERY_SEC
-        with how often it repeated."""
+        """An Ad Gem scan runs every _AD_SCAN_INTERVAL_SEC: with OCR down it logged one line each time (about 3,000 in
+        the 2026-12-04 outage). Each distinct error is logged at most every _SCAN_ERROR_LOG_EVERY_SEC, with a count."""
         err = str(exc)
-        key = re.sub(r"\d+", "#", err)  # a timing in the text is still the same error
-        last = self._ad_scan_error_log
-        if last is not None and last[0] == key and now - last[1] < _SCAN_ERROR_LOG_EVERY_SEC:
-            self._ad_scan_error_log = (key, last[1], last[2] + 1)
-            return
-        repeats = f" (repeated {last[2]}x since last logged)" if last is not None and last[0] == key and last[2] else ""
-        self.log(f"{msg}: {err}{repeats}", event="ad_gem_error", trigger="ocr", error=err, **fields)
-        self._ad_scan_error_log = (key, now, 0)
+        repeats = self._ad_scan_errors.admit(err, now)
+        if repeats is not None:
+            self.log(f"{msg}: {err}{repeats}", event="ad_gem_error", trigger="ocr", error=err, **fields)
 
     def _fail_ad_attempt(self) -> None:
         self.ad_pending_due_at = None
