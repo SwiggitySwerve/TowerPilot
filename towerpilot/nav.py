@@ -321,7 +321,11 @@ class MenuNavigator:
         self, screen: screens.Screen, frame: np.ndarray | None = None, now: float = 0.0, *, verified: bool = False,
     ) -> None:
         """`verified`: a fresh ADB frame with the game unobstructed in front (never the stream preview)."""
-        self.current_screen = screen.name
+        self.current_screen = (
+            "unknown"
+            if screen.name in ("cards", "modules") and self._home_since_battle is not True
+            else screen.name
+        )
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
@@ -1233,9 +1237,9 @@ class MenuNavigator:
         if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
             return False
 
-        # Off-battle Cards/Modules cannot be reached from a live battle without passing through Home first;
-        # if battle was seen with no Home since, treat a Cards/Modules read as an in-battle overlay (no tap).
-        if screen.name in ("cards", "modules") and self._home_since_battle is False:
+        # Off-battle Cards/Modules require positive proof of Home since startup/battle (never trust a lone
+        # Cards/Modules read on startup or during a live battle if the return bar failed to OCR).
+        if screen.name in ("cards", "modules") and self._home_since_battle is not True:
             self.nav_state = "watching (battle overlay)"
             return False
 

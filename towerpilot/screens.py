@@ -959,8 +959,22 @@ def _unexplained_gems(body: str, prizes: list[str]) -> bool:
     return bool(_GEMS_WORD_RE.search(rest))
 
 
-def _is_tournament_prize_screen(body: str, rank_list: str, foot: str, button: str) -> bool:
-    """Finished-tournament rank prize screen ('You finished rank N' + CLAIM, zero offers/prices/other forbidden labels)."""
+def _finished_prize_gem_phrases(prizes: Sequence[str]) -> list[str]:
+    """Verified 'Gems N' phrases from the finished-tournament 2-column prize panel, or empty if unreadable."""
+    phrases = [p for col in prizes for p in _TOURNEY_GEM_PRICE_PHRASE_RE.findall(col or "")]
+    if phrases:
+        return phrases
+    if len(prizes) >= 3 and _GEMS_WORD_RE.search(prizes[1] or ""):
+        m = re.search(r"\b\d{1,3}(?:\s*-\s*\d{1,3})?\s+(\d{1,5})\s+\d{1,5}\b", prizes[2] or "")
+        if m:
+            return [f"Gems {m.group(1)}"]
+    return []
+
+
+def _is_tournament_prize_screen(
+    body: str, rank_list: str, foot: str, button: str, prizes: Sequence[str]
+) -> bool:
+    """Finished-tournament rank prize screen ('You finished rank N' + CLAIM, verified prize gems only, zero offers/prices)."""
     if not re.search(r"\b(?:YOU\s+FINISHED\s+RANK|YOUR\s+PRIZE\s+FOR\s+REACHING\s+RANK)\b", body or "", re.IGNORECASE):
         return False
     claim_re = re.compile(r"\bC[LI1]A[IL1]M\b", re.IGNORECASE)
@@ -970,7 +984,10 @@ def _is_tournament_prize_screen(body: str, rank_list: str, foot: str, button: st
         stripped = claim_re.sub(" ", text or "")
         if is_forbidden_label(stripped):
             return False
-    return True
+    verified_gems = _finished_prize_gem_phrases(prizes)
+    if not verified_gems:
+        return False
+    return not _unexplained_gems(body, verified_gems)
 
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
@@ -999,7 +1016,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         or any(_TOURNEY_GEM_PRICE_RE.search(text or "") for text in (rank_list, foot, button))
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
-    if _is_tournament_prize_screen(body, rank_list, foot, button):
+    if _is_tournament_prize_screen(body, rank_list, foot, button, prizes):
         return Screen("unknown", {"tournament_prize": True}, {})
     if (
         any(is_forbidden_label(text) for text in (rank_list, foot, button))

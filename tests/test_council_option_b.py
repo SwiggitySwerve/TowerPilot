@@ -29,7 +29,6 @@ def _blank() -> np.ndarray:
 
 def test_conftest_isolates_reference_frame_capture_root(tmp_path: Path):
     assert reference_frames.CAPTURE_ROOT == tmp_path / "logs" / "captures"
-    assert "TowerPilot" not in str(reference_frames.CAPTURE_ROOT)
 
 
 # --- Step 1: in-battle Cards/Modules overlay bleed-through guard ------------
@@ -44,7 +43,10 @@ def test_screens_rejects_partial_return_bar_on_modules_overlay(bar_text: str):
     assert scr.targets == {}
 
 
-def test_nav_blocks_modules_and_cards_after_battle_until_home_seen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("enter_battle", [True, False], ids=["in-battle", "startup-unset"])
+def test_nav_blocks_modules_and_cards_until_home_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enter_battle: bool
+):
     taps: list[tuple[tuple[int, int], str]] = []
     store_p = profiles.ProfileStore(tmp_path / "profiles.json")
     ctx = nav.VerifiedTapContext(
@@ -58,8 +60,11 @@ def test_nav_blocks_modules_and_cards_after_battle_until_home_seen(tmp_path: Pat
         now_local_fn=datetime.now,
     )
     navigator = nav.MenuNavigator(ctx)
-    navigator.on_enter_battle(flow_enabled=True)
-    assert navigator._home_since_battle is False
+    if enter_battle:
+        navigator.on_enter_battle(flow_enabled=True)
+        assert navigator._home_since_battle is False
+    else:
+        assert navigator._home_since_battle is None
 
     # Simulate an in-battle Modules overlay whose return bar was missed by OCR
     fake_modules = screens.Screen(
@@ -80,6 +85,7 @@ def test_nav_blocks_modules_and_cards_after_battle_until_home_seen(tmp_path: Pat
     )
     assert acted is False
     assert taps == []
+    assert navigator.current_screen == "unknown"
     assert navigator.nav_state == "watching (battle overlay)"
     assert navigator.verified_modules_preset is None
 
@@ -160,6 +166,70 @@ def test_guild_chest_aborts_and_saves_frame_after_three_unverified_attempts(tmp_
     assert any(e.get("event") == "battle_menu_aborted" for e in logs)
 
 
+def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    saved: list[str] = []
+    monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: saved.append(kind) or tmp_path / "x.png")
+    ctrl = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (_blank(), None),
+        check_foreground=lambda disp: (True, ""),
+        tap=lambda *a, **k: {"ok": True},
+        swipe=lambda *a, **k: {"ok": True},
+        log=lambda *a, **k: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "history.json"),
+    )
+    ctrl.active, ctrl.task, ctrl.phase = True, "guild_rewards", "work"
+    for key in (250, 500, 250):
+        ctrl._pending_claim = {"kind": "guild_chest", "key": key}
+        aborted = ctrl._confirm_pending_claim(kind="guild_chest", still_present=True, frame=_blank())
+    assert aborted is True
+    assert ctrl._unverified_streak == 3
+    assert saved == ["guild_chest"]
+    assert ctrl.phase == "return_to_game"
+    assert "3 attempts (guild_chest)" in (ctrl._abort_reason_after_return or "")
+
+
+def test_event_mission_aborts_on_unverified_tenth_claim_even_when_button_disappears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    saved: list[str] = []
+    monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: saved.append(kind) or tmp_path / "x.png")
+    from towerpilot.routines import event
+
+    hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, _SHAPE)[2]
+
+    def fake_lines(crops):
+        if crops[0].shape[1] == hdr_w:
+            return [[(100, 40, "EVENT")]]
+        # No CLAIM buttons visible, medals unreadable -> final 10th claim unverified
+        return [[(280, 120, "MISSIONS"), (600, 120, "Completed")]]
+
+    ctrl = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=lambda: (_blank(), None),
+        check_foreground=lambda disp: (True, ""),
+        tap=lambda *a, **k: {"ok": True},
+        swipe=lambda *a, **k: {"ok": True},
+        log=lambda *a, **k: None,
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "history.json"),
+        lines_fn=fake_lines,
+    )
+    ctrl.active, ctrl.task, ctrl.phase = True, "event_missions", "work"
+    ctrl.cursor = event.new_cursor()
+    ctrl.cursor.substate = "scan"
+    ctrl._claim_attempts = 10
+    ctrl._pending_claim = {"kind": "event_mission", "medals_before": 100, "checks": 99}
+
+    event.step_work(ctrl, _blank(), None, now=100.0)
+    assert saved == ["event_mission"]
+    assert ctrl.phase == "return_to_game"
+    assert "event_mission" in (ctrl._abort_reason_after_return or "")
+
+
 # --- Step 3a: Store Gift OCR cooldown tolerance -----------------------------
 
 
@@ -187,14 +257,65 @@ def test_warm_ocr_lock_wait_reports_stage_and_keeps_worker_alive(monkeypatch: py
 
     worker._lock.acquire()
     try:
-        assert worker.is_busy() is True
         with pytest.raises(subprocess.TimeoutExpired) as ei:
             worker.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 0.05)
         assert "lock_wait" in str(ei.value.cmd)
         assert ei.value.timeout > 0
         assert closed == []
+
+        # Non-blocking acquisition fails immediately without waiting for budget
+        t0 = time.monotonic()
+        with ocr.nonblocking_lock():
+            with pytest.raises(subprocess.TimeoutExpired) as ei_nb:
+                worker.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 5.0)
+        assert time.monotonic() - t0 < 0.5
+        assert "lock_wait" in str(ei_nb.value.cmd)
+        assert closed == []
     finally:
         worker._lock.release()
+
+
+def test_warm_ocr_cold_startup_waits_for_ready_before_starting_read_budget(monkeypatch: pytest.MonkeyPatch):
+    worker = ocr.WarmOCR()
+
+    class _FakeStdin:
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class _FakeProc:
+        stdin = _FakeStdin()
+
+        def poll(self):
+            return None
+
+        def terminate(self) -> None:
+            pass
+
+        def wait(self, timeout=None) -> int:
+            return 0
+
+    def fake_start():
+        q: queue.Queue[str | None] = queue.Queue()
+        worker._proc, worker._lines = _FakeProc(), q  # type: ignore[assignment]
+
+        def delayed():
+            time.sleep(0.18)  # longer than the 0.10s caller read budget
+            q.put("TP_OCR_READY")
+            q.put("TP_OCR_BEGIN\t1")
+            q.put("TP_OCR_IMAGE\t0")
+            q.put("TP_OCR_DONE\t1")
+
+        threading.Thread(target=delayed, daemon=True).start()
+
+    monkeypatch.setattr(worker, "_start", fake_start)
+    lines = worker.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 0.10)
+    assert lines == ["TP_OCR_IMAGE\t0"]
 
 
 def test_warm_ocr_post_write_read_timeout_closes_worker_to_prevent_desync(monkeypatch: pytest.MonkeyPatch):
@@ -235,7 +356,7 @@ def test_warm_ocr_post_write_read_timeout_closes_worker_to_prevent_desync(monkey
     assert closed == [True]
 
 
-def test_routine_availability_skips_ocr_when_warm_worker_busy(monkeypatch: pytest.MonkeyPatch):
+def test_routine_availability_nonblocking_lock_falls_back_under_contention():
     class _DummyScheduler(RoutineSchedulerMixin):
         def __init__(self) -> None:
             self._lock = threading.RLock()
@@ -246,14 +367,23 @@ def test_routine_availability_skips_ocr_when_warm_worker_busy(monkeypatch: pytes
         def _routine_decision(self, task: str, on_hud: bool, home_fn):
             return {"available": bool(home_fn()), "reason": None}
 
-    sched = _DummyScheduler()
-    ocr_called = []
-    monkeypatch.setattr(ocr, "is_busy", lambda: True)
-    monkeypatch.setattr(sched, "_home_read", lambda frame: ocr_called.append(True) or True)
+        @staticmethod
+        def _home_read(frame: np.ndarray) -> bool | None:
+            try:
+                ocr._WARM.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 5.0)
+                return True
+            except subprocess.TimeoutExpired:
+                return None
 
-    decisions = sched.routine_availability()
-    assert ocr_called == []
-    assert isinstance(decisions, dict)
+    sched = _DummyScheduler()
+    ocr._WARM._lock.acquire()
+    try:
+        t0 = time.monotonic()
+        decisions = sched.routine_availability()
+        assert time.monotonic() - t0 < 0.5
+        assert isinstance(decisions, dict)
+    finally:
+        ocr._WARM._lock.release()
 
 
 # --- Step 3c: Tournament prize screen classification ------------------------
@@ -281,6 +411,7 @@ def test_tournament_finished_prize_screen_holds_as_prize_not_offer():
     [
         {"extra_body": "GET ANOTHER TICKET"},
         {"extra_body": "SPECIAL OFFER $4.99"},
+        {"extra_body": "50 Gems"},
         {"extra_foot": "50 Gems"},
         {"extra_foot": "BUY"},
     ],

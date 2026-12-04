@@ -32,6 +32,8 @@ if (-not $Serve) { Read-Image $img; return }
 $ErrorActionPreference = 'Stop'
 # Serve: one JSON request per stdin line, {"id": n, "images": [{"index": i, "path": p}]}.
 $out = [Console]::Out
+$out.WriteLine('TP_OCR_READY')
+$out.Flush()
 while ($null -ne ($request = [Console]::In.ReadLine())) {
   $id = 'unparsed'
   try {

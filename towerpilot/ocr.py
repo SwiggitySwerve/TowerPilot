@@ -1,6 +1,7 @@
 """Warm Windows WinRT OCR wrapper (hidden PowerShell 5.1, no console flashes)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -17,6 +18,8 @@ import numpy as np
 WINOCR_PS1 = Path(__file__).resolve().parent / "winocr.ps1"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ABOVE_NORMAL = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
+_STARTUP_TIMEOUT_SEC = 10.0
+_NONBLOCKING_LOCK = threading.local()
 
 
 def _decode(raw: bytes) -> str:
@@ -82,21 +85,37 @@ class WarmOCR:
             except (OSError, ValueError):
                 pass
 
-    def is_busy(self) -> bool:
-        return self._lock.locked()
+    def _wait_ready(self, startup_timeout: float = _STARTUP_TIMEOUT_SEC) -> None:
+        assert self._lines is not None
+        ready_deadline = time.monotonic() + startup_timeout
+        while True:
+            remaining = ready_deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired("winocr-warm (startup)", round(startup_timeout, 2))
+            try:
+                line = self._lines.get(timeout=remaining)
+            except queue.Empty:
+                raise subprocess.TimeoutExpired("winocr-warm (startup)", round(startup_timeout, 2)) from None
+            if line is None:
+                raise subprocess.SubprocessError("winocr-warm exited during startup")
+            if line == "TP_OCR_READY":
+                return
 
     def recognize(self, entries: list[dict], deadline: float) -> list[str]:
         budget = max(0.0, deadline - time.monotonic())
         reported = round(budget, 2)
-        if not self._lock.acquire(timeout=budget):
+        nonblocking = bool(getattr(_NONBLOCKING_LOCK, "active", False))
+        acquired = self._lock.acquire(blocking=False) if nonblocking else self._lock.acquire(timeout=budget)
+        if not acquired:
             raise subprocess.TimeoutExpired("winocr-warm (lock_wait)", reported)
         try:
             try:
                 if self._proc is None or self._proc.poll() is not None:
                     self.close()
                     self._start()
-                    # Grant the full read budget after a cold PowerShell spawn so startup doesn't immediately kill it.
-                    deadline = max(deadline, time.monotonic() + budget)
+                    self._wait_ready()
+                    # Start the caller's read budget only after WinRT signals readiness.
+                    deadline = time.monotonic() + budget
                 assert self._proc is not None and self._proc.stdin is not None and self._lines is not None
                 self._next_id += 1
                 req_id = str(self._next_id)
@@ -170,9 +189,15 @@ def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int,
 ERRORS: tuple[type[BaseException], ...] = (subprocess.SubprocessError, OSError, OCRReplyError)
 
 
-def is_busy() -> bool:
-    """Whether the warm WinRT OCR worker is currently serving another thread."""
-    return _WARM.is_busy()
+@contextlib.contextmanager
+def nonblocking_lock():
+    """Make OCR calls on this thread fail fast if the warm worker lock is held (no waiting or contention)."""
+    prev = getattr(_NONBLOCKING_LOCK, "active", False)
+    _NONBLOCKING_LOCK.active = True
+    try:
+        yield
+    finally:
+        _NONBLOCKING_LOCK.active = prev
 
 
 def read_lines(
