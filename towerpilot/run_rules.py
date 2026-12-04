@@ -127,29 +127,38 @@ def format_duration_compact(sec: float | None) -> str:
     return f"{s}s"
 
 
+# A leading 1 OCR read as I / l ("I.03T"); with the 1 split from its decimals ("1. 03T"), both dropped it (live: "03T")
+_LEADING_ONE_RE = r"(?<![A-Za-z\d])[Il](?=\.\d)"
+
+
 def _extract_coin_equation(coins_text: str) -> tuple[str | None, str | None, str | None]:
-    """Extract (coins_raw, ad_coins_raw, total_coins_raw) from the GAME STATS coin line. A line whose coins and ad
-    coins add up to its total is kept as read; otherwise a dropped leading 1 is repaired (live 2026-12-04: "03T")."""
-    plain = _coin_tokens(coins_text, repair=False)
+    """Extract (coins_raw, ad_coins_raw, total_coins_raw) from the GAME STATS coin line. The line is read as-is and
+    with a dropped leading 1 repaired; with both amounts read, the total nearer their sum wins (as read on a tie)."""
+    plain, fixed = _coin_tokens(coins_text, repair=False), _coin_tokens(coins_text, repair=True)
     base, ad, total = (parse_coins(t) for t in plain)
-    if base is not None and ad is not None and _coins_sum_consistent(base, ad, total):
-        return plain
-    return _coin_tokens(coins_text, repair=True)
+    if base is None or ad is None or plain == fixed:
+        return fixed
+
+    def off(value: float | None) -> float:
+        return abs(value - (base + ad)) if value is not None else math.inf
+
+    if fixed[:2] == plain[:2] and off(parse_coins(fixed[2])) < off(total):
+        return fixed
+    return plain if _coins_sum_consistent(base, ad, total) else fixed
 
 
 def _coin_tokens(coins_text: str, *, repair: bool) -> tuple[str | None, str | None, str | None]:
     if not coins_text:
         return None, None, None
     # Focus on the portion starting at the first amount (skip headers like "coins earned ...")
-    first_digit = re.search(r"\d|(?<![A-Za-z\d])[Il](?=\.\d)" if repair else r"\d", coins_text)
+    first_digit = re.search(rf"\d|{_LEADING_ONE_RE}" if repair else r"\d", coins_text)
     if not first_digit:
         return None, None, None
     segment = coins_text[first_digit.start() :]
     # Fix occasional OCR split inside a decimal like "5.9 OT" -> "5.90T"
     segment = re.sub(r"(\d\.\d)\s+[Oo]([kKmMbBtTqQsSoOnNdD])\b", r"\g<1>0\2", segment)
     if repair:
-        # A leading 1 read as I / l ("I.03T") or split from its decimals ("1. 03T"): either dropped the 1
-        segment = re.sub(r"(?<![A-Za-z\d])[Il](?=\.\d)", "1", segment)
+        segment = re.sub(_LEADING_ONE_RE, "1", segment)
         segment = re.sub(r"(\d\.)\s+(\d)", r"\1\2", segment)
     # Split on + and = when present for clearest positional mapping
     if "+" in segment and "=" in segment:

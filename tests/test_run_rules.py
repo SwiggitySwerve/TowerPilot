@@ -117,6 +117,13 @@ def test_a_total_that_adds_up_is_kept_as_read_and_a_lone_total_is_repaired():
     assert run_rules.parse_end_stats("GAME STATS", "I.03T")["total_coins_raw"] == "1.03T"
 
 
+@pytest.mark.parametrize("total", ["I.01T", "l.01T", "1. 01T"])
+def test_a_misread_total_within_the_sum_tolerance_is_still_repaired(total):
+    """Sol S3: "01T" (1T) passes the 3% sum check for 670B + 340B; the repaired 1.01T is nearer the sum and wins."""
+    parsed = run_rules.parse_end_stats("GAME STATS", f"670B + 340B = {total}")
+    assert parsed["total_coins_raw"] == "1.01T" and parsed["coins_verified"] is True
+
+
 def test_decide_home_action_conditions_and_midnight_wrap():
     rules = copy.deepcopy(DEFAULT_CONFIG["run_rules"])
     noon = datetime(2026, 11, 26, 12, 0)
