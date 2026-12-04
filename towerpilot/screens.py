@@ -170,6 +170,17 @@ def is_forbidden_label(text: str) -> bool:
     return bool(text) and any(pat.search(text) is not None for pat in DENYLIST_PATTERNS)
 
 
+_GEM_PRICE_EITHER_RE = re.compile(r"\bGEMS?\s+\d|\b\d[\d,.]*\s*GEMS?\b", re.IGNORECASE)  # "Gems 50" or "50 Gems"
+
+
+def is_refusal_text(text: str) -> bool:
+    """Offer, promo, gem price (either word order) or denylisted text: a screen showing it is never tapped by layout."""
+    return bool(text) and (
+        is_forbidden_label(text) or _MODAL_OFFER_RE.search(text) is not None or _has_promo_text(text)
+        or _GEM_PRICE_EITHER_RE.search(text) is not None
+    )
+
+
 def has_modal_offer_text(texts: Sequence[str]) -> bool:
     """True when any text reads like a promo or offer dialog (not an Event / Guild / Daily screen's own panel)."""
     return any(_MODAL_OFFER_RE.search(t or "") is not None for t in texts)
@@ -1100,7 +1111,7 @@ def identify(
 
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
-    if _has_promo_text(hdr):
+    if _has_promo_text(hdr) or _MODAL_OFFER_RE.search(hdr):
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, not an unread screen
     if not hdr or "TOURNAMENT" in hdr:
         return (

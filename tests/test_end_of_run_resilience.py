@@ -44,7 +44,8 @@ def _game_stats_frame(*, buttons=((83, 1664), (549, 1664)), top=True, extra_gree
 
 
 def test_game_stats_is_recognised_by_its_layout_alone():
-    home, retry = detectors.game_stats_layout(_game_stats_frame())
+    home, retry, dialog = detectors.game_stats_layout(_game_stats_frame())
+    assert dialog[0] <= retry[0] and dialog[1] + dialog[3] >= home[1] + home[3]
     assert home[0] > retry[0] and abs(home[1] - 1664) <= 8 and abs(retry[0] - 83) <= 8
     small = cv2.resize(_game_stats_frame(), (540, 1280), interpolation=cv2.INTER_AREA)
     assert detectors.game_stats_layout(small) is not None
@@ -134,8 +135,8 @@ def test_game_stats_goes_home_by_layout_once_ocr_has_failed_for_a_minute(ocr_dow
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
     _tick(collector)
     assert len(taps) == 1 and taps[0]["reason"] == "run_flow:end_stats_home"
-    x, y, w, h = 549, 1664, 449, 147  # sampled 16 px inside HOME; the tapper's jitter may move it a few px, not out
-    assert x <= taps[0]["x"] <= x + w and y <= taps[0]["y"] <= y + h
+    x, y, w, h = detectors.game_stats_layout(_game_stats_frame()).home  # the HOME the fixture frame shows
+    assert x + 16 <= taps[0]["x"] <= x + w - 16 and y + 16 <= taps[0]["y"] <= y + h - 16  # Sol S12: the 16 px inset
     assert '"end_stats_pixel_fallback"' in events.read_text(encoding="utf-8")
 
 
@@ -181,6 +182,9 @@ def test_nothing_read_on_game_stats_counts_as_an_ocr_failure(ocr_down, monkeypat
         (screens.Screen("unknown", {}, {}), "GAME STATS BUY 50 Gems"),  # a price read in the dialog
         (screens.Screen("unknown", {"tournament_offer": True}, {}), ""),
         (screens.Screen("unknown", {"promo": True}, {}), ""),  # the classifier read SPECIAL OFFER in the header
+        (screens.Screen("unknown", {}, {}), "SUPERCHARGE"),  # Sol S3 (round 4): an offer word in the header read
+        (screens.Screen("unknown", {}, {}), "Gems 50"),  # a gem price, prize-table word order
+        (screens.Screen("unknown", {}, {}), "50 Gems"),
     ],
 )
 def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch, seen, dialog):
@@ -195,10 +199,30 @@ def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch
     assert taps == [] and collector.navigator._ocr_fail_since is None
 
 
-def test_the_classifier_marks_a_promo_header_as_a_refusal():
-    """Sol S3 (round 3): SPECIAL OFFER read in the header is an explicit refusal, not an unread screen."""
-    seen = screens.identify(np.zeros((2560, 1080, 3), dtype=np.uint8), ocr_fn=lambda crops: ["SPECIAL OFFER" for _ in crops])
+@pytest.mark.parametrize("header", ["SPECIAL OFFER", "SUPERCHARGE"])
+def test_the_classifier_marks_an_offer_header_as_a_refusal(header):
+    """Sol S3 (rounds 3-4): an offer read in the header is an explicit refusal, not an unread screen."""
+    seen = screens.identify(np.zeros((2560, 1080, 3), dtype=np.uint8), ocr_fn=lambda crops: [header for _ in crops])
     assert seen.name == "unknown" and seen.facts.get("promo") is True and not seen.targets
+
+
+def test_a_claim_on_the_screen_behind_the_dialog_is_not_read_as_a_refusal(ocr_down, monkeypatch):
+    """Sol S11: only the header and the dialog's own box are read; a CLAIM below the dialog is the screen behind."""
+    collector, frames, taps, _cfg, _events = ocr_down
+    dialog = detectors.game_stats_layout(frames.frame).dialog
+    read: list[tuple[int, int]] = []
+
+    def read_texts(crops, **_kw):
+        read.extend(c.shape[:2] for c in crops)
+        return ["" for _ in crops]
+
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_texts", read_texts)
+    _tick(collector)
+    collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    _tick(collector)
+    assert [t["reason"] for t in taps] == ["run_flow:end_stats_home"]
+    assert read and all(h <= dialog[3] for h, _w in read)  # no crop taller than the dialog: nothing below it is read
 
 
 def test_game_stats_read_but_its_buttons_unread_still_goes_home(ocr_down, monkeypatch):

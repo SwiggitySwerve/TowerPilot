@@ -9,7 +9,7 @@ import math
 import random
 import re
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import cv2
 import numpy as np
@@ -848,8 +848,14 @@ def _hsv_boxes(hsv: np.ndarray, lo: tuple[int, int, int], hi: tuple[int, int, in
     return [b for b in boxes if b[2] >= min_w and b[3] >= min_h]
 
 
-def game_stats_layout(frame: np.ndarray) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]] | None:
-    """(HOME rect, RETRY rect) when the frame shows the GAME STATS dialog's exact layout, from pixels only; else None.
+class StatsLayout(NamedTuple):
+    home: tuple[int, int, int, int]
+    retry: tuple[int, int, int, int]
+    dialog: tuple[int, int, int, int]  # the white frame's box
+
+
+def game_stats_layout(frame: np.ndarray) -> StatsLayout | None:
+    """HOME, RETRY and the dialog box when the frame shows the GAME STATS dialog's exact layout, from pixels only.
 
     Used only when OCR is failing (nav's pixel fallback, and to keep routines and the popup escape off the dialog).
     """
@@ -901,7 +907,7 @@ def game_stats_layout(frame: np.ndarray) -> tuple[tuple[int, int, int, int], tup
     ]
     if len(inside) != 1 or not _closed_frame(white, inside[0], max(2, int(14 * min(sx, sy)))):
         return None
-    return home, retry
+    return StatsLayout(home, retry, inside[0])
 
 
 def _closed_frame(white: np.ndarray, box: tuple[int, int, int, int], band: int) -> bool:

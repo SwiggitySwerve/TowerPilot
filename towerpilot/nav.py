@@ -282,7 +282,7 @@ class MenuNavigator:
         hit = detectors.game_stats_layout(frame)
         if hit is None:
             return None
-        home = screens.Target("home", hit[0], "HOME", ("home",))
+        home = screens.Target("home", hit.home, "HOME", ("home",))
         if not screens.validate_target("game_stats", home, frame.shape):
             return None
         return screens.Screen("game_stats", {"has_retry": False, "pixel_only": True}, {"home": home})
@@ -309,21 +309,19 @@ class MenuNavigator:
         self._ocr_error_log[key] = [now, 0]
 
     @staticmethod
-    def _dialog_shows_refusal(frame: np.ndarray) -> bool:
-        """Whether OCR reads offer, promo, price or other denylisted text in the GAME STATS dialog (its own text, such
-        as "GAME STATS ... HOME RETRY", is not). An OCR error reads nothing, so no refusal."""
-        crops = [
-            frame[y : y + h, x : x + w]
-            for x, y, w, h in (
-                detectors.scale_rect(detectors.REF_STATS_UPPER, frame.shape),
-                detectors.scale_rect(detectors.REF_STATS_BUTTON_BAND, frame.shape),
-            )
-        ]
+    def _dialog_shows_refusal(frame: np.ndarray, dialog: tuple[int, int, int, int]) -> bool:
+        """Whether OCR reads offer, promo, gem-price or denylisted text (screens.is_refusal_text) in the screen header
+        or inside the GAME STATS dialog's own box, never the screen behind it (its CLAIM buttons). The dialog's own
+        text ("GAME STATS ... HOME RETRY") is no refusal; an OCR error reads nothing, so no refusal."""
+        dx, dy, dw, dh = dialog
+        pad = max(2, int(round(16 * frame.shape[1] / detectors.REF_W)))
+        hx, hy, hw, hh = detectors.scale_rect(screens.REF_SCREEN_HEADER, frame.shape)
+        crops = [frame[hy : hy + hh, hx : hx + hw], frame[dy + pad : dy + dh - pad, dx + pad : dx + dw - pad]]
         try:
             texts = ocr.read_texts(crops, scale=2.0, timeout=3.0)
         except ocr.ERRORS:
             return False
-        return any(screens.is_forbidden_label(t) or screens.has_modal_offer_text([t]) or screens._has_promo_text(t) for t in texts)
+        return any(screens.is_refusal_text(t) for t in texts)
 
     def _read_screen(self, frame: np.ndarray, now: float, **kw: Any) -> screens.Screen:
         """identify(), with every failed read (an OCR error, or nothing read on a GAME STATS layout) kept on the
@@ -333,10 +331,11 @@ class MenuNavigator:
         except Exception as exc:
             self._note_identify_error(exc, now)
             raise
-        if (
-            screen is not None and screen.name == "unknown" and not screen.facts and not screen.targets
-            and detectors.game_stats_layout(frame) is not None and not self._dialog_shows_refusal(frame)
-        ):
+        layout = (
+            detectors.game_stats_layout(frame)
+            if screen is not None and screen.name == "unknown" and not screen.facts and not screen.targets else None
+        )
+        if layout is not None and not self._dialog_shows_refusal(frame, layout.dialog):
             # Unread, not refused: the classifier marks an explicit refusal in its facts (a promo header, an offer),
             # and an offer, price or denylisted word read in the dialog keeps it an unknown screen too
             unread = ScreenUnread("GAME STATS by its layout, but OCR could not read it as GAME STATS")
