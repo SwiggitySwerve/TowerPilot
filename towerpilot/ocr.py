@@ -16,10 +16,56 @@ import cv2
 import numpy as np
 
 WINOCR_PS1 = Path(__file__).resolve().parent / "winocr.ps1"
+# The worker script as this process loaded it. Every worker (and every respawn after a failure) runs this copy, so a
+# merge that changes winocr.ps1 on disk cannot hand a running process a script that speaks another protocol (live
+# 2026-12-03: an old reader rejected a new script's TP_OCR_READY line on every call for 13 h). A restart loads both.
+_WINOCR_SOURCE = WINOCR_PS1.read_bytes()
+_snapshot_path: str | None = None
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ABOVE_NORMAL = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 _STARTUP_TIMEOUT_SEC = 10.0
 _NONBLOCKING_LOCK = threading.local()
+# Consecutive failed reads (timeouts and lock refusals excluded) before OCR counts as failing for callers that hold
+# off while it is (auto routines, Claim all) and for the OCR-down notice.
+FAILING_AFTER = 3
+_health_lock = threading.Lock()
+_health: dict[str, float | int | str | None] = {"fails": 0, "fail_since": None, "last_error": None, "ok_at": None}
+
+
+def _script_path() -> str:
+    """This process's private copy of the worker script, written once from the bytes loaded at import."""
+    global _snapshot_path
+    if _snapshot_path is None or not os.path.exists(_snapshot_path):
+        fd, path = tempfile.mkstemp(prefix=f"tp_winocr_{os.getpid()}_", suffix=".ps1")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(_WINOCR_SOURCE)
+        _snapshot_path = path
+    return _snapshot_path
+
+
+def _note_ok() -> None:
+    with _health_lock:
+        _health.update(fails=0, fail_since=None, last_error=None, ok_at=time.time())
+
+
+def _note_failure(exc: BaseException) -> None:
+    with _health_lock:
+        if not _health["fails"]:
+            _health["fail_since"] = time.time()
+        _health["fails"] = int(_health["fails"] or 0) + 1
+        _health["last_error"] = str(exc)[:200]
+
+
+def health() -> dict[str, float | int | str | None]:
+    """A copy of the OCR health record: consecutive failed reads, when they started, the last error, the last success."""
+    with _health_lock:
+        return dict(_health)
+
+
+def failing() -> bool:
+    """True while the last FAILING_AFTER or more reads in a row have failed."""
+    with _health_lock:
+        return int(_health["fails"] or 0) >= FAILING_AFTER
 
 
 def _decode(raw: bytes) -> str:
@@ -46,7 +92,7 @@ class WarmOCR:
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
-                str(WINOCR_PS1),
+                _script_path(),
                 "-Serve",
             ],
             stdin=subprocess.PIPE,
@@ -107,7 +153,7 @@ class WarmOCR:
         nonblocking = bool(getattr(_NONBLOCKING_LOCK, "active", False))
         acquired = self._lock.acquire(blocking=False) if nonblocking else self._lock.acquire(timeout=budget)
         if not acquired:
-            raise subprocess.TimeoutExpired("winocr-warm (lock_wait)", reported)
+            raise subprocess.TimeoutExpired("winocr-warm (lock_wait)", reported)  # busy, not broken: no health change
         try:
             try:
                 if self._proc is None or self._proc.poll() is not None:
@@ -138,13 +184,18 @@ class WarmOCR:
                     if line == f"TP_OCR_BEGIN\t{req_id}" and not begun:
                         begun = True
                     elif line == f"TP_OCR_DONE\t{req_id}" and begun:
+                        _note_ok()
                         return reply
                     elif begun and not line.startswith(("TP_OCR_BEGIN", "TP_OCR_DONE", "TP_OCR_ERROR")):
                         reply.append(line)
+                    elif not begun and not line.startswith(("TP_OCR_BEGIN", "TP_OCR_DONE", "TP_OCR_ERROR")):
+                        continue  # a stray line before this reply (a late READY, a PowerShell warning): not a reply
                     else:
                         raise subprocess.SubprocessError(f"winocr-warm unexpected line: {line!r}")
-            except BaseException:
+            except BaseException as exc:
                 self.close()
+                if not isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    _note_failure(exc)
                 raise
         finally:
             self._lock.release()
@@ -270,3 +321,8 @@ def read_texts(
 
 def shutdown() -> None:
     _WARM.close()
+    if _snapshot_path is not None:
+        try:
+            os.remove(_snapshot_path)
+        except OSError:
+            pass

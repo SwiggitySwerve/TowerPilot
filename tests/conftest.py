@@ -3,10 +3,17 @@ from __future__ import annotations
 
 import pytest
 
-from towerpilot import reference_frames
+from towerpilot import ocr, reference_frames
 
 
 @pytest.fixture(autouse=True)
 def _isolate_reference_frame_captures(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """Redirect reference frame saves out of live ``logs/captures/`` during tests."""
     monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
+
+
+@pytest.fixture(autouse=True)
+def _healthy_ocr() -> None:
+    """The OCR health record is process-wide: start every test with no failed reads."""
+    ocr._note_ok()
+    ocr._health["ok_at"] = None

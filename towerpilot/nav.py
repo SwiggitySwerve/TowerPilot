@@ -37,6 +37,10 @@ _CEILING_STALL_THRESHOLD = 2
 _HARD_NAV_HOLDS = HoldReason.HARD
 _TOURNAMENT_ENTRY_POLICIES = frozenset({screens.TOURNAMENT_ENTRY_POLICY})
 _TOURNEY_CLOSED_CHECK_SEC = 60.0  # with Run Flow off: how often a fresh read looks for the entered tournament's close
+# Screen OCR failing this long makes GAME STATS recognisable by its layout alone, for its HOME tap only (the run is
+# over; CLAUDE.md rule 3). RETRY, and every other screen, still need their text read.
+_PIXEL_STATS_AFTER_SEC = 60.0
+_OCR_ERROR_LOG_EVERY_SEC = 300.0  # the same identify error is logged again at most this often (with a count)
 
 
 @dataclass
@@ -262,8 +266,31 @@ class MenuNavigator:
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
+        self._ocr_fail_since: float | None = None  # first of an unbroken run of identify OCR errors
+        self._ocr_error_logged: tuple[str, float, int] | None = None  # (error, logged at, repeats since)
+        self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
 
     name = "navigator"
+
+    def _pixel_game_stats(self, frame: np.ndarray) -> screens.Screen | None:
+        """GAME STATS by its layout alone, with HOME as its only target; see _PIXEL_STATS_AFTER_SEC."""
+        hit = detectors.game_stats_layout(frame)
+        if hit is None:
+            return None
+        home = screens.Target("home", hit[0], "HOME", ("home",))
+        if not screens.validate_target("game_stats", home, frame.shape):
+            return None
+        return screens.Screen("game_stats", {"has_retry": False, "pixel_only": True}, {"home": home})
+
+    def _log_identify_error(self, exc: BaseException, now: float) -> None:
+        err = str(exc)
+        last = self._ocr_error_logged
+        if last is not None and last[0] == err and now - last[1] < _OCR_ERROR_LOG_EVERY_SEC:
+            self._ocr_error_logged = (err, last[1], last[2] + 1)
+            return
+        repeats = f" (repeated {last[2]}x since last logged)" if last is not None and last[0] == err and last[2] else ""
+        self._ctx.log(f"Screen identify OCR failed: {err}{repeats}", event="auto_restart_error", error=err)
+        self._ocr_error_logged = (err, now, 0)
 
     def _tournament_capture_eligible(self, profile_store: ProfileStore) -> bool:
         """Whether an unidentified screen might be part of the tournament flow."""
@@ -593,7 +620,13 @@ class MenuNavigator:
         try:
             screen = self._identify_screen(fresh, allow_resume=allow_resume, legacy_kind=legacy_kind)
         except Exception as exc:
-            return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", action=reason, error=str(exc))
+            pixel = (
+                self._pixel_game_stats(fresh)
+                if self._pixel_stats_armed and expected_screen == "game_stats" and target_name == "home" else None
+            )
+            if pixel is None:
+                return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", action=reason, error=str(exc))
+            screen = pixel  # the same layout on this fresh ADB frame: HOME is its one target
 
         self._note_screen(screen, fresh, time.monotonic(), verified=True)
         if screen.name == "home":  # a verified Home: the run credited at settlement is over
@@ -1233,10 +1266,25 @@ class MenuNavigator:
 
         try:
             screen = self._identify_screen(frame, allow_resume=auto_resume)
+            self._ocr_fail_since, self._ocr_error_logged, self._pixel_stats_armed = None, None, False
         except Exception as exc:
-            self.nav_state = "ocr error"
-            self._ctx.log(f"Screen identify OCR failed: {exc}", event="auto_restart_error", error=str(exc))
-            return False
+            if self._ocr_fail_since is None:
+                self._ocr_fail_since = now
+            pixel = (
+                self._pixel_game_stats(frame)
+                if (auto_home or must_go_home) and now - self._ocr_fail_since >= _PIXEL_STATS_AFTER_SEC else None
+            )
+            if pixel is None:
+                self.nav_state = "ocr error"
+                self._log_identify_error(exc, now)
+                return False
+            if not self._pixel_stats_armed:
+                self._pixel_stats_armed = True
+                self._ctx.log(
+                    f"Screen OCR failing for {int(now - self._ocr_fail_since)}s ({exc}); GAME STATS recognised by its "
+                    "layout -> HOME", event="end_stats_pixel_fallback", error=str(exc),
+                )
+            screen = pixel
 
         self._note_screen(screen, frame, now)
         if self._tourney_ticket_tried and screen.name == "home" and screen.facts.get("tournament_closed"):
