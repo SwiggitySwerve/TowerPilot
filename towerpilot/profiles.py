@@ -8,6 +8,7 @@ import copy
 import json
 import re
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -272,6 +273,20 @@ def _id_distance(a: str, b: str) -> int:
             cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
         prev = cur
     return prev[-1]
+
+
+# A record whose join deadline is unknown or has passed holds this long, then the trophy is rechecked: its board's
+# complete ID shows whether it is still the same tournament (blocked again) or a new one (entered). A missed closed Home
+# between two tournaments then costs at most this long, never the whole next tournament.
+_ENTRY_RECHECK_SEC = 6 * 3600
+
+
+def auto_tournament_on(store_snap: dict[str, Any]) -> bool:
+    """What the Auto Tournament switch shows and nav plans by: an enabled tournament profile that can still run."""
+    return any(
+        p.get("kind") == "tournament" and p.get("enabled") and done_reason(p) is None
+        for p in store_snap.get("profiles", [])
+    )
 
 
 # A Tournament ID read whole is 16 letters and digits. A misread one is a character or two off, or cut short where OCR
@@ -735,6 +750,8 @@ class ProfileStore:
                 self._pin_unlocked(data)
                 return False
             self._replaced_entry = entry
+            if until is None:  # no join deadline read: recheck later rather than hold until a closed Home
+                until = time.time() + _ENTRY_RECHECK_SEC
             data["tournament_entry"] = {"id": tournament_id, "until": until}
             self._write_unlocked(data)
             return True
@@ -749,11 +766,13 @@ class ProfileStore:
             return False
 
     def _pin_unlocked(self, data: dict[str, Any]) -> bool:
+        """The stored entry blocked this board: it holds again, until a closed Home or the next recheck."""
         entry = data["tournament_entry"]
         if entry is None:
             return False
-        if entry.get("until") is not None:
-            data["tournament_entry"] = {**entry, "until": None}
+        until = time.time() + _ENTRY_RECHECK_SEC
+        if entry.get("until") is None or entry["until"] < until:
+            data["tournament_entry"] = {**entry, "until": until}
             self._write_unlocked(data)
         return True
 

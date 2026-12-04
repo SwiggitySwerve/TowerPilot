@@ -145,20 +145,10 @@ function updateAutoTournament(on) {
   });
 }
 
-// profiles.done_reason: the run cap reached, or the goal completed
-function profileDone(p) {
-  const runtime = p.runtime || {};
-  return (p.max_runs > 0 && (runtime.runs_completed || 0) >= p.max_runs) || runtime.goal_done === true;
-}
-
-// ON exactly when the scheduler would enter a tournament: an enabled tournament profile that can still run
-function autoTournamentOn(store) {
-  return Boolean(store && Array.isArray(store.profiles)
-    && store.profiles.some((p) => p.kind === "tournament" && p.enabled && !profileDone(p)));
-}
-
+// The server's state (profiles.auto_tournament_on: an enabled tournament profile that can still run), like Auto-Continue
 function onAutoTournament() {
-  updateAutoTournament(!autoTournamentOn(profiles.peek()));
+  const current = status.peek();
+  updateAutoTournament(!(current && current.profile && current.profile.auto_tournament === true));
 }
 
 function onCancelQueued(e) {
@@ -195,7 +185,7 @@ function Strip() {
   const navText = navBits.join(" · ");
 
   const autoContinue = info.auto_continue !== false;
-  const autoTournament = autoTournamentOn(profiles.value);
+  const autoTournament = info.auto_tournament === true;
   const showChip = Boolean(info.active_id || info.next_id);
   const chipText = showChip ? buildNextChipText(info, flow) : "Up next: —";
 

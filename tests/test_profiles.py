@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -651,6 +652,22 @@ def test_an_enabled_open_tournament_comes_first_whatever_the_priorities():
     assert pick_active(noon, state, tournament_open=False)[0]["id"] == "farm"
 
 
+def test_no_tournament_record_holds_forever(tmp_path):
+    """Audit: a record with no join deadline read, or one pinned after a blocked board (here by a partial ID of another
+    tournament), holds for the recheck interval, not until a closed Home that nav may never see."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    assert store.reserve_tournament_entry(None, None) is True
+    assert time.time() + 5 * 3600 < store.snapshot()["tournament_entry"]["until"] < time.time() + 7 * 3600
+    store.release_tournament_entry()
+    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
+    assert store.reserve_tournament_entry("QWERTYUIOP", time.time() + 3600) is False  # partial ID: blocked, pinned
+    until = store.snapshot()["tournament_entry"]["until"]
+    assert time.time() + 5 * 3600 < until < time.time() + 7 * 3600
+    assert not profiles.tournament_entry_holds(store.snapshot()["tournament_entry"], until + 1)
+    assert store.reserve_tournament_entry("QWERTYUIOPASDFGH", time.time() + 3600) is True  # recheck: a new tournament
+
+
 def test_auto_tournament_off_stops_an_active_or_queued_tournament(tmp_path):
     """Sol S3: switched off, a tournament profile neither loops as the active one nor waits in the queue."""
     noon = datetime(2026, 11, 27, 12, 0)
@@ -684,7 +701,8 @@ def test_a_tournament_entry_schedules_by_its_deadline_and_blocks_a_ticket_by_its
     store.seed_from_config({})
     assert store.reserve_tournament_entry("AAAAAAAAAAAAAAAA", 100.0) is True
     assert store.reserve_tournament_entry("AAAAAAAAAAAAAAAA", None) is False  # past its deadline, the same tournament
-    assert store.snapshot()["tournament_entry"] == {"id": "AAAAAAAAAAAAAAAA", "until": None}  # held until closed now
+    entry = store.snapshot()["tournament_entry"]  # held again until the next recheck (or a closed Home)
+    assert entry["id"] == "AAAAAAAAAAAAAAAA" and entry["until"] > time.time() + 5 * 3600
     assert store.reserve_tournament_entry("BBBBBBBBBBBBBBBB", 200.0) is True
 
 

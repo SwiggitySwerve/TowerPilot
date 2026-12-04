@@ -10,7 +10,7 @@ from typing import Any
 from towerpilot import detectors
 from towerpilot.battle_menu import HOME_ENTRY_TASKS
 from towerpilot.nav import run_outlook
-from towerpilot.profiles import done_reason, presets_match, preview_next, should_direct_retry, tier_matches
+from towerpilot.profiles import auto_tournament_on, done_reason, presets_match, preview_next, should_direct_retry, tier_matches
 from towerpilot.routines import registry as routine_registry
 
 _OFF_BATTLE_SCREENS = frozenset({"home", "cards", "modules"})  # nav screens that are known to be outside a run
@@ -239,6 +239,7 @@ class StatusMixin:
                     "queued_id": queued_id,
                     "queued_name": queued_prof["name"] if queued_prof else None,
                     "auto_continue": bool(store_snap.get("auto_continue", True)),
+                    "auto_tournament": auto_tournament_on(store_snap),
                     "next_id": nxt["id"],
                     "next_name": next_prof["name"] if next_prof else None,
                     "next_source": nxt["source"],

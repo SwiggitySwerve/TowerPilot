@@ -272,7 +272,8 @@ class MenuNavigator:
         # nav left a board it opened without sending BATTLE: no trophy until a battle starts or a verified closed Home
         # (in memory only: it never authorizes a tap, it only stops a trophy/Return loop)
         self._tourney_recheck_after_run = False
-        self._own_return_check = False  # nav's own-board Return went out: the next read checks the board is gone
+        self._own_return_check = False  # nav's own-board Return went out: the next identified read checks it is gone
+        self._tourney_entry_board_id: str | None = None  # the Tournament ID on the board nav verified after its trophy
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -395,10 +396,7 @@ class MenuNavigator:
         """Auto Tournament: a run end goes Home rather than straight to RETRY while a tournament profile can still run
         and Home can start the next battle. Only Home shows the trophy, and only a Home showing it closed releases an
         entry."""
-        return self._run_end_home_route and any(
-            p.get("kind") == "tournament" and p.get("enabled") and profiles.done_reason(p) is None
-            for p in store_snap.get("profiles", [])
-        )
+        return self._run_end_home_route and profiles.auto_tournament_on(store_snap)
 
     def _sync_tourney_store(self, profile_store: ProfileStore) -> None:
         """Save a release a verified closed Home made, then read the store's one-entry limit. An unreadable store reads
@@ -819,7 +817,8 @@ class MenuNavigator:
         snap = profile_store.snapshot()
         nxt, slot_hold = profiles.pick_active(
             self._ctx.now_local_fn(), snap,
-            tournament_open=self.tournament_enterable, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
+            tournament_open=self.tournament_enterable and (key != "end_stats_retry" or self._run_end_home_route),
+            global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
         )
         if slot_hold is not None:
             self._set_hold(slot_hold, rules, profile=nxt)
@@ -927,6 +926,9 @@ class MenuNavigator:
             self._clear_expectation()
         if reserved and not (ok or (res or {}).get("outcome_unknown")):
             self._release_unsent_entry(profile_store)
+        if opening and not ok and (res or {}).get("outcome_unknown"):
+            self._expected_next, self._expected_from, self._expected_target = ("tournament_board",), "home", "tournament"
+            ok = True
         if opening and ok:
             return True  # keep the profile until the trophy's transition has been verified
         self._tourney_entry_profile = None
@@ -941,7 +943,7 @@ class MenuNavigator:
                 if activated:
                     self._restore_previous(profile_store, active_id, pid)
                 if not self._ctx.stop_event.is_set():
-                    self._leave_own_board(pid, read)
+                    self._leave_own_board(pid)
             elif not self._ctx.stop_event.is_set():
                 # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
                 self._hold_tournament_entry(
@@ -970,17 +972,18 @@ class MenuNavigator:
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
-    def _leave_own_board(self, pid: str | None, board: screens.Screen) -> None:
+    def _leave_own_board(self, pid: str | None) -> None:
         """nav opened this board in this entry and sends no BATTLE: it leaves in the same tick, by the Return bar re-read
-        on a fresh frame showing the same tournament. Nothing outlives the tick, so a board seen later is never nav's; a
-        Return that fails, or leaves the board up, is left to the person, notified once. The trophy waits for the next
-        battle (or a closed Home), so a board with nothing to enter is not reopened at every tick."""
+        on a fresh frame that shows the Tournament ID nav read on the board after its trophy tap. Nothing outlives the
+        tick, so a board seen later is never nav's; a Return that is refused (no ID read, or another one), fails or
+        leaves the board up is left to the person, notified once. The trophy waits for the next battle (or a closed
+        Home), so a board with nothing to enter is not reopened at every tick."""
         self._tourney_recheck_after_run = True
-        same_board = board.facts.get("tournament_id")
+        own_id, self._tourney_entry_board_id = self._tourney_entry_board_id, None
         ok, res, _ = self._execute_verified_tap(
             expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
             profile_id=pid, dst_screen="home",
-            before_tap_fn=lambda _f, screen, _t: screen.facts.get("tournament_id") == same_board,
+            before_tap_fn=lambda _f, screen, _t: own_id is not None and screen.facts.get("tournament_id") == own_id,
         )
         if ok or (res or {}).get("outcome_unknown"):
             self._own_return_check = True
@@ -1453,6 +1456,7 @@ class MenuNavigator:
         if self._expected_from == "home" and self._expected_target == "tournament":
             fresh, board = self._fresh_verified_screen()
             own_board = board is not None and board.name == "tournament_board"
+            self._tourney_entry_board_id = board.facts.get("tournament_id") if own_board else None
             if board is not None:
                 self._note_screen(board, fresh, now, verified=True)
                 self._verify_post_condition(board, rules)
@@ -1474,7 +1478,7 @@ class MenuNavigator:
             self._tourney_entry_profile = None
             self._clear_expectation()
             if own_board and not self._ctx.stop_event.is_set():
-                self._leave_own_board(pid, board)  # nav's own board, no BATTLE sent
+                self._leave_own_board(pid)  # nav's own board, no BATTLE sent
                 return True
             return False
 
@@ -1494,13 +1498,18 @@ class MenuNavigator:
             screen = pixel
 
         self._note_screen(screen, frame, now)
-        if self._own_return_check:  # one read after nav's own-board Return: still up on a fresh frame means it failed
-            self._own_return_check = False
-            if screen.name == "tournament_board":
-                fresh_board, still = self._fresh_verified_screen()
-                if still is not None and still.name == "tournament_board":
-                    self._own_board_left_open()
-        if self._tourney_entry_saved and screen.name == "home" and screen.facts.get("tournament_closed"):
+        if self._own_return_check and screen.name != "unknown":
+            # The first identified read after nav's own-board Return: the board still up on a fresh frame means it failed
+            if screen.name != "tournament_board":
+                self._own_return_check = False
+            else:
+                _fresh_board, still = self._fresh_verified_screen()
+                if still is not None and still.name != "unknown":
+                    self._own_return_check = False
+                    if still.name == "tournament_board":
+                        self._own_board_left_open()
+        if ((self._tourney_entry_saved or self._tourney_recheck_after_run) and screen.name == "home"
+                and screen.facts.get("tournament_closed")):
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()
             if home is not None:
@@ -1603,7 +1612,9 @@ class MenuNavigator:
 
             next_prof, pick_hold = profiles.pick_active(
                 self._ctx.now_local_fn(), store_snap,
-                tournament_open=self.tournament_enterable, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
+                # a tournament is only planned here when this run end can reach Home and start it there
+                tournament_open=self.tournament_enterable and self._run_end_home_route,
+                global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
             )
             eff_hold = pick_hold or self._legacy_guard(
                 rules, profile=next_prof or current_prof, detected_tier=ended_tier, check_tier=True, has_tier_arrows=False
