@@ -427,6 +427,8 @@ def create_app(
                     store_snap = profile_store.set_auto_continue(payload["auto_continue"])
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:  # the profile store could not be read: nothing was written
+            return jsonify({"error": str(exc)}), 503
         if "auto_tournament" in payload:
             telemetry.log(
                 f"Auto Tournament {'ON' if payload['auto_tournament'] else 'OFF'}",

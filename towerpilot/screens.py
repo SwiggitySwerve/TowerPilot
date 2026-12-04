@@ -34,6 +34,22 @@ REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize 
 REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
 REF_TOURNEY_BOARD_BATTLE = (290, 2109, 510, 140)
 _TOURNEY_JOIN_TIMER_RE = re.compile(r"\bTIME\s+LEFT\s+TO\s+JOIN\b", re.IGNORECASE)
+# The board's footer, live: "BATTLE Time left to join: 16h 29m Tournament ID: FEEHFIEUCHVTSFDR"
+_TOURNEY_JOIN_LEFT_RE = re.compile(
+    r"\bTIME\s+LEFT\s+TO\s+JOIN\s*:?\s*(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", re.IGNORECASE
+)
+_TOURNEY_ID_RE = re.compile(r"\bTOURNAMENT\s+ID\s*:?\s*([A-Z0-9]{8,})\b", re.IGNORECASE)
+
+
+def tournament_join_facts(foot: str) -> dict[str, Any]:
+    """The board footer's tournament id and seconds left to join, each None when not read."""
+    m_id = _TOURNEY_ID_RE.search(foot or "")
+    m_left = _TOURNEY_JOIN_LEFT_RE.search(foot or "")
+    left = None
+    if m_left and any(m_left.groups()):
+        d, h, mins = (int(g) if g else 0 for g in m_left.groups())
+        left = (d * 24 + h) * 3600 + mins * 60
+    return {"tournament_id": m_id.group(1).upper() if m_id else None, "join_left_sec": left}
 _TOURNEY_NEXT_TIMER_RE = re.compile(r"\bNEXT\s+IN\b", re.IGNORECASE)
 # The prize panel, read column by column (OCR runs adjacent columns together): each must read exactly as itself
 REF_TOURNEY_PRIZE_CURRENT = (40, 1860, 380, 230)
@@ -1079,7 +1095,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
     if _TOURNEY_JOIN_TIMER_RE.search(foot):
         raw["battle"] = Target("battle", button_rect, (button or "").strip(), ("battle",))
-    return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))
+    return Screen("tournament_board", tournament_join_facts(foot), _filter_targets("tournament_board", raw, frame.shape))
 
 
 def identify(

@@ -271,9 +271,23 @@ def test_auto_tournament_adds_a_tournament_profile_when_there_is_none(tmp_path: 
     snap = store.set_auto_tournament(True)
     added = [p for p in snap["profiles"] if p["kind"] == "tournament"]
     assert len(added) == 1 and added[0]["enabled"] is True and added[0]["max_runs"] == 0
-    assert store.reserve_tournament_entry() is True and store.reserve_tournament_entry() is False
+    assert store.reserve_tournament_entry("A1B2C3D4E5", None, 0.0) is True
+    assert store.reserve_tournament_entry("A1B2C3D4E5", None, 0.0) is False
     store.release_tournament_entry()
-    assert store.snapshot()["tournament_entered"] is False
+    assert store.snapshot()["tournament_entry"] is None
+
+
+def test_an_unreadable_store_is_never_replaced_or_written(tmp_path: Path):
+    """Sol S2: a store that cannot be read is not reseeded, and the switch and the reservation refuse to write it."""
+    path = tmp_path / "profiles.json"
+    path.write_text("{not json", encoding="utf-8")
+    store = ProfileStore(path)
+    store.seed_from_config({})
+    assert path.read_text(encoding="utf-8") == "{not json"
+    for write in (lambda: store.set_auto_tournament(True), lambda: store.reserve_tournament_entry(None, None, 0.0)):
+        with pytest.raises(OSError):
+            write()
+    assert path.read_text(encoding="utf-8") == "{not json"
 
 
 def test_profile_slot_endpoint_toggles_and_status_reports_next(tmp_path: Path):

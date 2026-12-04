@@ -263,7 +263,7 @@ class MenuNavigator:
         # This open tournament was entered (or its ticket tap sent): no further entry until a fresh ADB Home shows it
         # closed. A verified entry and a released hold (Unstick, Harvesting OFF) both keep it: one ticket per tournament.
         self._tourney_ticket_tried = False
-        # The store's copy of that limit (tournament_entered, it survives a restart) as last read, and a release a
+        # The store's copy of that limit (tournament_entry, it survives a restart) as last read, and a release a
         # verified closed Home made that is not saved yet
         self._tourney_entered_stored = False
         self._tourney_release_pending = False
@@ -404,7 +404,7 @@ class MenuNavigator:
                 self._ctx.log(f"Saving the closed tournament failed: {exc}", event="profile_save_failed", error=str(exc))
         snap = profile_store.snapshot()
         if snap.get("profiles"):
-            self._tourney_entered_stored = bool(snap.get("tournament_entered"))
+            self._tourney_entered_stored = profiles.tournament_entry_holds(snap.get("tournament_entry"), time.time())
 
     @property
     def last_hold_reason(self) -> str | None:
@@ -900,7 +900,7 @@ class MenuNavigator:
                 if not activated:
                     return False
             if not opening:
-                reserved = self._reserve_tournament_entry(profile_store)
+                reserved = self._reserve_tournament_entry(profile_store, screen)
                 return reserved
             return True
 
@@ -932,11 +932,17 @@ class MenuNavigator:
                 self._restore_previous(profile_store, active_id, pid)
         return ok or (not opening and self.tournament_ticket_pending)  # a ticket tap or a hold: the tick is nav's
 
-    def _reserve_tournament_entry(self, profile_store: ProfileStore) -> bool:
-        """Before the ticket tap: mark the open tournament entered in the store, so no restart or stale read can send a
-        second ticket. No tap when it already was entered or the store cannot be saved."""
+    def _reserve_tournament_entry(self, profile_store: ProfileStore, board: screens.Screen | None = None) -> bool:
+        """Before the ticket tap: record the open tournament (the board's id and join deadline when read) as entered in
+        the store, so no restart or stale read can send a second ticket. No tap when that tournament already was entered
+        or the store cannot be saved."""
+        facts = board.facts if board is not None else {}
+        now = time.time()
+        left = facts.get("join_left_sec")
         try:
-            reserved = profile_store.reserve_tournament_entry()
+            reserved = profile_store.reserve_tournament_entry(
+                facts.get("tournament_id"), now + left if isinstance(left, int) else None, now,
+            )
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed; BATTLE not tapped: {exc}", event="profile_save_failed",
                           error=str(exc))
@@ -1086,6 +1092,10 @@ class MenuNavigator:
         saved_new_active = False
 
         def _before_battle(_f: np.ndarray, scr: screens.Screen, _t: screens.Target) -> bool:
+            # The tap frame's own tournament state (a preview can show it closed): an open one takes the slot first
+            self._last_tournament_open = bool(scr.facts.get("tournament_open"))
+            if not self._slot_still_starts("home_battle", rules, profile_store):
+                return False
             tval = scr.facts.get("tier")
             if tval is not None:
                 self.current_tier = tval
@@ -1193,6 +1203,8 @@ class MenuNavigator:
             return
         pid = self._tourney_ticket_profile
         self._note_screen(screen, fresh, now, verified=True)
+        if self._tourney_release_pending:
+            self._sync_tourney_store(profile_store)
         if screen.name == "battle":
             sent = self._tourney_ticket_tried
             self._tourney_ticket_profile = None

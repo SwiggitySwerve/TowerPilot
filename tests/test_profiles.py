@@ -11,6 +11,7 @@ import pytest
 from towerpilot import profiles
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import (
+    tournament_entry_holds,
     ProfileStore,
     next_goal,
     pick_active,
@@ -667,7 +668,32 @@ def test_an_unreadable_store_refuses_a_tournament_reservation(tmp_path):
     """Sol S2: a store that reads empty never reads as "not entered"."""
     store = ProfileStore(tmp_path / "missing" / "profiles.json")
     with pytest.raises(OSError):
-        store.reserve_tournament_entry()
+        store.reserve_tournament_entry(None, None, 0.0)
+
+
+def test_a_tournament_entry_holds_until_its_join_deadline_and_only_for_its_own_id():
+    entry = {"id": "AAAAAAAA", "until": 100.0}
+    assert tournament_entry_holds(entry, 99.0) and not tournament_entry_holds(entry, 100.0)
+    assert tournament_entry_holds(entry, 99.0, "AAAAAAAA") and not tournament_entry_holds(entry, 99.0, "BBBBBBBB")
+    assert tournament_entry_holds({"id": None, "until": None}, 1e12)  # nothing read: until a verified closed Home
+    assert not tournament_entry_holds(None, 0.0)
+
+
+def test_auto_tournament_off_is_never_queued_or_chained_automatically(tmp_path):
+    """Sol S3: a finished profile's "then" Tournament, switched off, is neither queued nor picked by the chain."""
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10, max_runs=1, then="tourney")
+    farm["runtime"]["runs_completed"] = 1
+    tourney = _make_profile("tourney", kind="tournament", enabled=False, priority=30)
+    other = _make_profile("other", priority=5)
+    state = {"active_id": "farm", "queued_id": None, "profiles": [farm, tourney, other]}
+    assert pick_active(noon, state, tournament_open=True)[0]["id"] == "other"
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    prof = store.get("farm-default")
+    store.upsert({**prof, "max_runs": 1, "then": "tournament"})
+    assert store.record_run_ended("farm-default", {"wave": 10})["transition_to"] is None
+    assert store.snapshot()["queued_id"] is None
 
 
 def test_blocked_queue_does_not_stall_active_loop():
