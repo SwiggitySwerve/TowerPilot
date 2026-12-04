@@ -138,6 +138,9 @@ def _extract_coin_equation(coins_text: str) -> tuple[str | None, str | None, str
     segment = coins_text[first_digit.start() :]
     # Fix occasional OCR split inside a decimal like "5.9 OT" -> "5.90T"
     segment = re.sub(r"(\d\.\d)\s+[Oo]([kKmMbBtTqQsSoOnNdD])\b", r"\g<1>0\2", segment)
+    # A leading 1 read as I / l ("I.03T") or split from its decimals ("1. 03T"): either dropped the 1 (live: "03T")
+    segment = re.sub(r"(?<![A-Za-z\d])[Il](?=\.\d)", "1", segment)
+    segment = re.sub(r"(\d\.)\s+(\d)", r"\1\2", segment)
     # Split on + and = when present for clearest positional mapping
     if "+" in segment and "=" in segment:
         left, rest = segment.split("+", 1)
