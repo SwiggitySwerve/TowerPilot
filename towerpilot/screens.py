@@ -1101,7 +1101,7 @@ def identify(
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
     if _has_promo_text(hdr):
-        return Screen("unknown", {}, {})
+        return Screen("unknown", {"promo": True}, {})  # an explicit refusal, not an unread screen
     if not hdr or "TOURNAMENT" in hdr:
         return (
             _identify_tournament_board(frame, hdr, reader)
@@ -1116,7 +1116,7 @@ def identify(
         diff_texts = reader([_crop(frame, sr(REF_HOME_DIFFICULTY_PANEL, frame.shape))])
         diff_txt = diff_texts[0] if diff_texts else ""
         if _has_promo_text(diff_txt):
-            return Screen("unknown", {}, {})
+            return Screen("unknown", {"promo": True}, {})
         tier = detectors.parse_tier_from_text(diff_txt)
         trophy_rect, t_open, t_timer = _detect_home_trophy(frame, reader)
         return _build_home_screen(
@@ -1137,7 +1137,9 @@ def identify(
         if not re.search(hdr_tok, hdr):
             continue
         body_txt = " ".join(reader([_crop(frame, sr(r, frame.shape)) for r in body_refs]))
-        if _has_promo_text(body_txt) or not re.search(body_re, body_txt, re.IGNORECASE):
+        if _has_promo_text(body_txt):
+            return Screen("unknown", {"promo": True}, {})
+        if not re.search(body_re, body_txt, re.IGNORECASE):
             return Screen("unknown", {}, {})
         # The in-battle side-menu Cards/Modules overlay shares this text; only it has the return bar
         bar_txt = " ".join(reader([_crop(frame, sr(REF_BATTLE_RETURN_BAR, frame.shape))]))

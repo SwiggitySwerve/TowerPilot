@@ -174,16 +174,51 @@ def test_nothing_read_on_game_stats_counts_as_an_ocr_failure(ocr_down, monkeypat
     assert len(taps) == 1 and taps[0]["reason"] == "run_flow:end_stats_home"
 
 
-@pytest.mark.parametrize("seen", [screens.Screen("unknown", {}, {}), screens.Screen("unknown", {"tournament_offer": True}, {})])
-def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch, seen):
-    """Sol S3 (round 2): an offer or price read over the dialog keeps it an unknown screen: no layout HOME."""
+@pytest.mark.parametrize(
+    ("seen", "dialog"),
+    [
+        (screens.Screen("unknown", {}, {}), "SPECIAL OFFER"),  # an offer read in the dialog
+        (screens.Screen("unknown", {}, {}), "GAME STATS BUY 50 Gems"),  # a price read in the dialog
+        (screens.Screen("unknown", {"tournament_offer": True}, {}), ""),
+        (screens.Screen("unknown", {"promo": True}, {}), ""),  # the classifier read SPECIAL OFFER in the header
+    ],
+)
+def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch, seen, dialog):
+    """Sol S3 (rounds 2-3): a refusal from the classifier, or offer / price text read in the dialog, keeps it an
+    unknown screen: no layout HOME."""
     collector, _frames, taps, _cfg, _events = ocr_down
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: seen)
-    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["SPECIAL OFFER" for _ in crops])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: [dialog for _ in crops])
     collector.navigator._ocr_fail_since = -1e9  # even after a long outage
     for _ in range(3):
         _tick(collector)
     assert taps == [] and collector.navigator._ocr_fail_since is None
+
+
+def test_the_classifier_marks_a_promo_header_as_a_refusal():
+    """Sol S3 (round 3): SPECIAL OFFER read in the header is an explicit refusal, not an unread screen."""
+    seen = screens.identify(np.zeros((2560, 1080, 3), dtype=np.uint8), ocr_fn=lambda crops: ["SPECIAL OFFER" for _ in crops])
+    assert seen.name == "unknown" and seen.facts.get("promo") is True and not seen.targets
+
+
+def test_game_stats_read_but_its_buttons_unread_still_goes_home(ocr_down, monkeypatch):
+    """Sol S3 (round 3): the dialog's own text read, HOME / RETRY not: still GAME STATS, so HOME by layout."""
+    collector, _frames, taps, _cfg, _events = ocr_down
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["GAME STATS Wave 8115 Tier 10" for _ in crops])
+    _tick(collector)
+    collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    _tick(collector)
+    assert [t["reason"] for t in taps] == ["run_flow:end_stats_home"]
+
+
+def test_no_worker_launches_after_shutdown(monkeypatch):
+    """Sol S9 (round 3)."""
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("launched")))
+    monkeypatch.setattr(ocr, "_WARM", ocr.WarmOCR())
+    ocr.shutdown()
+    with pytest.raises(subprocess.SubprocessError, match="shut down"):
+        ocr._WARM._start()
 
 
 def test_a_foreground_refusal_never_settles_a_start_by_layout(ocr_down, monkeypatch):

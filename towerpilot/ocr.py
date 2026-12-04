@@ -24,6 +24,7 @@ _snapshot_path: str | None = None
 # The worker lifecycle: the copy's creation, a worker's launch and publication, shutdown and the copy's removal. Never
 # held during a read.
 _snapshot_lock = threading.Lock()
+_shut_down = False  # set by shutdown(), under _snapshot_lock: no worker launches after it
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ABOVE_NORMAL = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 _STARTUP_TIMEOUT_SEC = 10.0
@@ -106,6 +107,8 @@ class WarmOCR:
 
     def _start(self) -> None:
         with _snapshot_lock:  # the copy cannot be removed between writing it and launching the worker on it
+            if _shut_down:
+                raise subprocess.SubprocessError("OCR is shut down")
             proc = subprocess.Popen(
                 [
                     "powershell.exe",
@@ -370,6 +373,8 @@ def _remove_snapshot() -> None:
 def shutdown() -> None:
     # One lifecycle step: a worker still starting is either published before this (and ended here) or starts after it
     # with a fresh copy; never a worker left running on a removed script.
+    global _shut_down
     with _snapshot_lock:
+        _shut_down = True
         _WARM.close()
         _remove_snapshot_locked()

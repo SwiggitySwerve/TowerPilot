@@ -18,3 +18,4 @@ def _healthy_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
     ocr._note_ok()
     ocr._health["ok_at"] = None
     monkeypatch.setattr(ocr, "probe", lambda: None)
+    monkeypatch.setattr(ocr, "_shut_down", False)  # an app shutdown in an earlier test ends OCR for the process
