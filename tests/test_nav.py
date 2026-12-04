@@ -825,7 +825,36 @@ def test_tournament_ticket_rechecks_trophy_result_and_tap_frame(tournament_entry
     frames.latest_or_grab = lambda **_kw: (_blank_frame(), "mumu")
     for _ in range(3):
         _tick_now(collector)
-    assert len(tapper.calls) == 1
+    # Switched off on a readable board nav opened: no BATTLE, and nav backs out through Return (Sol S8, round 5)
+    expected = ["run_flow:tournament_open"] + (["run_flow:tournament_board_return"] if changed_to == "switched_off" else [])
+    assert [c["reason"] for c in tapper.calls] == expected
+
+
+@pytest.mark.parametrize("auto_home", [True, False])
+def test_a_refused_board_is_left_by_return_whatever_end_stats_home_says(tournament_entry, auto_home):
+    """Sol S8 (round 5): nav's own board with no BATTLE sent is closed even with End Stats -> Home off."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    collector._cfg["run_flow"]["auto_home"] = auto_home
+    assert store.reserve_tournament_entry("SAMETOURNAMENT", None) is True
+    sim["fresh_board"].facts.update({"tournament_id": "SAMETOURNAMENT"})
+    collector._nav._tourney_entered_stored = False  # as if its deadline had passed: the trophy is rechecked
+    collector._nav._sync_tourney_store = lambda _store: None
+    for _ in range(3):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
+
+
+def test_a_reset_ends_the_return_authorization(tournament_entry):
+    """Sol S10: after Unstick, a leaderboard the person opens is theirs: no Return tap."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    store.set_auto_tournament(False)
+    _tick_now(collector)  # Auto Tournament off: no trophy tap
+    collector._nav._tourney_board_refused = True  # as if nav had refused BATTLE on its own board
+    assert collector.unstick()["outcome"] == "done"
+    sim["screen"] = "tournament_board"
+    for _ in range(3):
+        _tick_now(collector)
+    assert "run_flow:tournament_board_return" not in [c["reason"] for c in tapper.calls]
 
 
 def test_tournament_ticket_is_sent_in_the_tick_that_verified_the_board(tournament_entry):

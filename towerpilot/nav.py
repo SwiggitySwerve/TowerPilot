@@ -268,7 +268,9 @@ class MenuNavigator:
         self._tourney_entered_stored = False
         self._tourney_entry_saved = False  # any record in the store, expired or not: closure is still checked for it
         self._tourney_release_pending = False
-        self._tourney_board_refused = False  # nav opened the board, then refused BATTLE (already entered): it leaves
+        # nav opened the board in this entry, then sent no BATTLE (refused or cancelled): it leaves by Return. Only a
+        # verified Home, that Return, a battle, a new entry or a reset (Unstick, Harvesting OFF) ends it.
+        self._tourney_board_refused = False
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -474,7 +476,9 @@ class MenuNavigator:
                 self._home_since_battle = True
             elif self._home_since_battle is False:
                 self._home_since_battle = None
-            self._tourney_ok_tapped = self._tourney_board_refused = False
+            self._tourney_ok_tapped = False
+            if verified:
+                self._tourney_board_refused = False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
@@ -505,6 +509,7 @@ class MenuNavigator:
             self._tier_steps_taken = 0
         if clear_hold:
             self.clear_hold(profile=True)
+            self._tourney_board_refused = False  # a reset ends the entry: a board seen later is the person's
             # A held ticket is the person's to settle; releasing the hold (Unstick, Harvesting OFF) hands nav back
             self._tourney_ticket_profile = None
             self._tourney_ticket_held = False
@@ -889,6 +894,7 @@ class MenuNavigator:
         opening = key == "tournament_open"
         if opening:
             self._tourney_ticket_tried = False  # whether this entry's ticket tap went out (settling and hold wording)
+            self._tourney_board_refused = False
         src, dst = ("home", "tournament_board") if opening else ("tournament_board", "battle")
         path = screens.plan_path(src, dst, allowed_policies=_TOURNAMENT_ENTRY_POLICIES)
         assert path and len(path) == 1
@@ -929,7 +935,11 @@ class MenuNavigator:
                 self._tourney_ticket_held = False
                 self._tourney_ticket_tried = True
                 self.nav_state = "waiting (confirming tournament entry)"
-            elif self._entry_read_blocked(read) and not self._ctx.stop_event.is_set():
+            elif not self._entry_read_blocked(read):
+                self._tourney_board_refused = True  # nav's own board, no BATTLE sent: back out through Return
+                if activated:
+                    self._restore_previous(profile_store, active_id, pid)
+            elif not self._ctx.stop_event.is_set():
                 # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
                 self._hold_tournament_entry(
                     pid, self._last_verified_frame, read.name if read else "unread", time.monotonic(), rules,
@@ -954,7 +964,6 @@ class MenuNavigator:
             return False
         self._tourney_entered_stored = self._tourney_entry_saved = True  # reserved, or held until a closed Home
         if not reserved:
-            self._tourney_board_refused = board is not None  # nav opened this board: it goes back through Return
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
@@ -1028,6 +1037,9 @@ class MenuNavigator:
             return ok
 
         if action_key == "tournament_board_return":
+            if not (self._tourney_ok_tapped or self._home_since_battle is False or self._tourney_board_refused):
+                self.pending_action = None  # the board's origin changed since it was scheduled: it is the person's
+                return False
             ok, res, _ = self._execute_verified_tap(
                 expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
                 profile_id=eff_pid, dst_screen="home",
@@ -1371,7 +1383,7 @@ class MenuNavigator:
                 "home_resume": auto_resume,
                 "tournament_open": auto_battle and not must_go_home,
                 "tournament_stats_ok": auto_home or must_go_home,
-                "tournament_board_return": auto_home or must_go_home,
+                "tournament_board_return": auto_home or must_go_home or self._tourney_board_refused,
             }
             if key in enabled_map and not enabled_map[key]:
                 self.pending_action = None
@@ -1483,8 +1495,10 @@ class MenuNavigator:
         # So does a board nav opened itself and then refused BATTLE on (that tournament was already entered).
         # One of unknown origin (Home seen since the last battle, or nothing seen since startup) is left alone.
         if screen.name == "tournament_board":
-            after_run = self._tourney_ok_tapped or self._home_since_battle is False or self._tourney_board_refused
-            if not after_run or not (auto_home or must_go_home) or "return" not in screen.targets:
+            after_run = self._tourney_ok_tapped or self._home_since_battle is False
+            # A board nav opened without sending BATTLE is closed whatever End Stats -> Home says
+            leave = (after_run and (auto_home or must_go_home)) or self._tourney_board_refused
+            if not leave or "return" not in screen.targets:
                 self.nav_state = "watching (tournament)"
                 return False
             return self._schedule_or_execute(
