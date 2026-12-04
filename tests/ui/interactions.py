@@ -484,10 +484,22 @@ INTERACTIONS: list[dict[str, Any]] = [
     ),
     _entry(
         "profiles",
-        "Auto Tournament toggle on a capped tournament profile",
+        "Auto Tournament toggle on a tournament profile past its run cap",
         [{"click": "#autoTournamentBtn"}],
-        # Enabled with max_runs 1 (the drawer's default) stops after one tournament: the switch reads OFF, a click turns it ON
+        # Enabled, but max_runs 1 (the drawer's default) is used up: no tournament is entered, so the switch reads OFF
+        # and a click turns it ON
         {"requests": [_post("/api/profile-slot", {"auto_tournament": True})], "state": [_toast("Auto Tournament ON: enters each tournament once")]},
+        scenario={"profiles": {"profiles": [
+            {**p, "enabled": True, "runtime": {**p["runtime"], "runs_completed": 1}} if p["kind"] == "tournament" else p
+            for p in scenarios.load()["profiles"]["profiles"]
+        ]}},
+    ),
+    _entry(
+        "profiles",
+        "Auto Tournament toggle on a capped tournament profile that can still run",
+        [{"click": "#autoTournamentBtn"}],
+        # Enabled with a run left: a tournament will be entered, so the switch reads ON and a click turns it OFF
+        {"requests": [_post("/api/profile-slot", {"auto_tournament": False})], "state": [_toast("Auto Tournament OFF")]},
         scenario={"profiles": {"profiles": [
             {**p, "enabled": True} if p["kind"] == "tournament" else p for p in scenarios.load()["profiles"]["profiles"]
         ]}},

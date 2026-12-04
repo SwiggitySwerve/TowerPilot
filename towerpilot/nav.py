@@ -268,7 +268,11 @@ class MenuNavigator:
         self._tourney_entered_stored = False
         self._tourney_entry_saved = False  # any record in the store, expired or not: closure is still checked for it
         self._tourney_release_pending = False
-        self._run_end_home_route = False  # End Stats -> Home is on (or a scan forces Home): a run end can reach Home
+        self._run_end_home_route = False  # End Stats -> Home and BATTLE are on: a run end can go Home and start there
+        # nav left a board it opened without sending BATTLE: no trophy until a battle starts or a verified closed Home
+        # (in memory only: it never authorizes a tap, it only stops a trophy/Return loop)
+        self._tourney_recheck_after_run = False
+        self._own_return_check = False  # nav's own-board Return went out: the next read checks the board is gone
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -385,12 +389,13 @@ class MenuNavigator:
     def tournament_enterable(self) -> bool:
         """Open and not entered yet: the profile scheduler sees an entered tournament as closed, so a tournament profile
         plays once per tournament and the next profile runs meanwhile."""
-        return self._last_tournament_open and not self.tournament_entered
+        return self._last_tournament_open and not self.tournament_entered and not self._tourney_recheck_after_run
 
     def tournament_check_due(self, store_snap: dict[str, Any]) -> bool:
-        """A tournament profile can still run, no entry holds, and the run end can reach Home: a tournament may have
-        opened during the run, and only Home shows the trophy, so the run end goes Home rather than straight to RETRY."""
-        return self._run_end_home_route and not self.tournament_entered and any(
+        """Auto Tournament: a run end goes Home rather than straight to RETRY while a tournament profile can still run
+        and Home can start the next battle. Only Home shows the trophy, and only a Home showing it closed releases an
+        entry."""
+        return self._run_end_home_route and any(
             p.get("kind") == "tournament" and p.get("enabled") and profiles.done_reason(p) is None
             for p in store_snap.get("profiles", [])
         )
@@ -446,6 +451,7 @@ class MenuNavigator:
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
             self._tourney_release_pending = True
+            self._tourney_recheck_after_run = False
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
         # recognised screen re-arms it, so an unread frame between two reads of one dialog is not a new dialog.
         if screen.facts.get("tournament_offer") and not self.tournament_ticket_pending:
@@ -521,6 +527,7 @@ class MenuNavigator:
         self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified, self._tourney_prize_notified = (
             False, False, False, False
         )
+        self._tourney_recheck_after_run = False
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
         self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
@@ -934,7 +941,7 @@ class MenuNavigator:
                 if activated:
                     self._restore_previous(profile_store, active_id, pid)
                 if not self._ctx.stop_event.is_set():
-                    self._leave_own_board(pid)
+                    self._leave_own_board(pid, read)
             elif not self._ctx.stop_event.is_set():
                 # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
                 self._hold_tournament_entry(
@@ -963,18 +970,27 @@ class MenuNavigator:
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
-    def _leave_own_board(self, pid: str | None) -> None:
+    def _leave_own_board(self, pid: str | None, board: screens.Screen) -> None:
         """nav opened this board in this entry and sends no BATTLE: it leaves in the same tick, by the Return bar re-read
-        on a fresh frame. Nothing outlives the tick, so a board seen later is never nav's; a failed Return is left to the
-        person, notified once."""
+        on a fresh frame showing the same tournament. Nothing outlives the tick, so a board seen later is never nav's; a
+        Return that fails, or leaves the board up, is left to the person, notified once. The trophy waits for the next
+        battle (or a closed Home), so a board with nothing to enter is not reopened at every tick."""
+        self._tourney_recheck_after_run = True
+        same_board = board.facts.get("tournament_id")
         ok, res, _ = self._execute_verified_tap(
             expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
             profile_id=pid, dst_screen="home",
+            before_tap_fn=lambda _f, screen, _t: screen.facts.get("tournament_id") == same_board,
         )
-        if not (ok or (res or {}).get("outcome_unknown")):
-            self._ctx.log("Could not leave the Tournament board nav opened; no retry", event="tournament_board_left_open")
-            self._ctx.notify("Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game.",
-                             "Tower Pilot")
+        if ok or (res or {}).get("outcome_unknown"):
+            self._own_return_check = True
+        else:
+            self._own_board_left_open()
+
+    def _own_board_left_open(self) -> None:
+        self._ctx.log("Could not leave the Tournament board nav opened; no retry", event="tournament_board_left_open")
+        self._ctx.notify("Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game.",
+                         "Tower Pilot")
 
     def _pin_entered_tournament(self, profile_store: ProfileStore, board: screens.Screen) -> bool:
         """nav reopened the trophy of the tournament it already entered: its entry now holds until a closed Home."""
@@ -1355,7 +1371,7 @@ class MenuNavigator:
         auto_retry, auto_resume = bool(flow_cfg.get("auto_retry")), bool(flow_cfg.get("auto_resume"))
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         must_go_home = bool(force_home or scan_queued)
-        self._run_end_home_route = auto_home or must_go_home
+        self._run_end_home_route = auto_home and auto_battle
         self._sync_tourney_store(profile_store)
 
         if self.tournament_ticket_pending:
@@ -1458,7 +1474,7 @@ class MenuNavigator:
             self._tourney_entry_profile = None
             self._clear_expectation()
             if own_board and not self._ctx.stop_event.is_set():
-                self._leave_own_board(pid)  # nav's own board, no BATTLE sent
+                self._leave_own_board(pid, board)  # nav's own board, no BATTLE sent
                 return True
             return False
 
@@ -1478,6 +1494,12 @@ class MenuNavigator:
             screen = pixel
 
         self._note_screen(screen, frame, now)
+        if self._own_return_check:  # one read after nav's own-board Return: still up on a fresh frame means it failed
+            self._own_return_check = False
+            if screen.name == "tournament_board":
+                fresh_board, still = self._fresh_verified_screen()
+                if still is not None and still.name == "tournament_board":
+                    self._own_board_left_open()
         if self._tourney_entry_saved and screen.name == "home" and screen.facts.get("tournament_closed"):
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()

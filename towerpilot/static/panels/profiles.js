@@ -145,9 +145,16 @@ function updateAutoTournament(on) {
   });
 }
 
+// profiles.done_reason: the run cap reached, or the goal completed
+function profileDone(p) {
+  const runtime = p.runtime || {};
+  return (p.max_runs > 0 && (runtime.runs_completed || 0) >= p.max_runs) || runtime.goal_done === true;
+}
+
+// ON exactly when the scheduler would enter a tournament: an enabled tournament profile that can still run
 function autoTournamentOn(store) {
   return Boolean(store && Array.isArray(store.profiles)
-    && store.profiles.some((p) => p.kind === "tournament" && p.enabled && !p.max_runs));
+    && store.profiles.some((p) => p.kind === "tournament" && p.enabled && !profileDone(p)));
 }
 
 function onAutoTournament() {
