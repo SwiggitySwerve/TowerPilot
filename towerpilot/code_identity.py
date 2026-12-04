@@ -55,7 +55,7 @@ def head_commit(root: Path = REPO_ROOT) -> str | None:
                 sha, _, name = line.partition(" ")
                 if name.strip() == ref and _SHA_RE.match(sha):
                     return sha
-    except (OSError, UnicodeError):  # unreadable or malformed git metadata: unknown, never a crash
+    except (OSError, ValueError):  # unreadable or malformed git metadata (bad UTF-8, a NUL in a path): unknown
         return None
     return None
 

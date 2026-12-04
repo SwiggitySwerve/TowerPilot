@@ -315,8 +315,8 @@ def run_tray(
                             event="code_stale", running=code["running"], checkout=code["checkout"],
                         )
                     icon.notify(
-                        f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot between "
-                        "battles to run it.", TITLE,
+                        f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot when no "
+                        "routine, scan or Setup Test is running to run it.", TITLE,
                     )
                 except Exception:
                     pass

@@ -43,7 +43,7 @@ idea / finding -> task file (Open) -> queued in FOCUS.md -> branch + PR (In Prog
 3. Focused tests pass; the full backend suite (`python -m pytest backend/tests/unit`) passes when shared code moves; frontend changes run typecheck, lint and affected tests.
 4. Moved recorded fixtures are regenerated through their writers, every moved value explained.
 5. One independent review of the final diff; changes to the live collection path or safety rules get a second.
-6. Merged with CI green, deployed between battles if runtime files changed, and checked on the live Dashboard (step 5 above).
+6. Merged with CI green, deployed as in step 5 above if runtime files changed, and checked on the live Dashboard.
 
 At most two PRs in flight, and only when they touch different files.
 
@@ -64,7 +64,7 @@ Upstream `develop` requires a maintainer approval and runs no CI on pull request
 
 ## Working rules
 
-- Never stop, restart or touch the emulator (MuMu) or adb; only the dashboard and collector are restarted, and only between battles. Hard rules: [CLAUDE.md](../../../CLAUDE.md).
+- Never stop, restart or touch the emulator (MuMu) or adb; only the dashboard and collector are restarted, as in step 5 of the lifecycle (no routine, scan or Setup Test running). Hard rules: [CLAUDE.md](../../../CLAUDE.md).
 - Tests never reach live ports (`backend/tests/conftest.py` refuses 5037, 8620 and 8630).
 - Do not edit a tree a long test run or a live process is using; work in a separate worktree when a runner launches from the checkout.
 

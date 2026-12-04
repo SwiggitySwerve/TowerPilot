@@ -48,10 +48,24 @@ def test_anything_unreadable_is_none_never_a_guess(tmp_path, head):
 
 
 def test_malformed_git_metadata_is_none_not_a_crash(tmp_path):
-    """Sol S1: invalid UTF-8 in .git/HEAD must not abort the app import or the status poll."""
-    repo = _repo(tmp_path, "ref: refs/heads/master")
+    """Sol S1: invalid UTF-8 in .git/HEAD, or a NUL in a gitdir / commondir pointer, must not abort the app import or
+    the status poll."""
+    repo = _repo(tmp_path / "utf8", "ref: refs/heads/master")
     (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/\xff\xfe\n")
     assert code_identity.head_commit(repo) is None
+    wt = tmp_path / "gitdir"
+    wt.mkdir()
+    (wt / ".git").write_text("gitdir: bad\x00path\n", encoding="utf-8")
+    assert code_identity.head_commit(wt) is None
+    main = _repo(tmp_path / "commondir", "ref: refs/heads/master", {"refs/heads/master": A})
+    wt_git = main / ".git" / "worktrees" / "wt"
+    wt_git.mkdir(parents=True)
+    (wt_git / "HEAD").write_text("ref: refs/heads/feat\n", encoding="utf-8")
+    (wt_git / "commondir").write_text("../\x00..\n", encoding="utf-8")
+    wt2 = tmp_path / "wt2"
+    wt2.mkdir()
+    (wt2 / ".git").write_text(f"gitdir: {wt_git}\n", encoding="utf-8")
+    assert code_identity.head_commit(wt2) is None
 
 
 def test_status_is_stale_only_when_both_commits_are_known_and_differ(monkeypatch):
