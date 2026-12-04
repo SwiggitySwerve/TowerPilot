@@ -118,9 +118,10 @@ def test_a_total_that_adds_up_is_kept_as_read_and_a_lone_total_is_repaired():
 
 
 @pytest.mark.parametrize("total", ["I.01T", "l.01T", "1. 01T"])
-def test_a_misread_total_within_the_sum_tolerance_is_still_repaired(total):
-    """Sol S3: "01T" (1T) passes the 3% sum check for 670B + 340B; the repaired 1.01T is nearer the sum and wins."""
-    parsed = run_rules.parse_end_stats("GAME STATS", f"670B + 340B = {total}")
+@pytest.mark.parametrize("operands", ["670B + 340B", "1.00T + 4.90B"])
+def test_a_misread_total_within_the_sum_tolerance_is_still_repaired(total, operands):
+    """Sol S3: "01T" (1T) passes the 3% sum check; a repaired 1.01T that adds up wins, rounded amounts included."""
+    parsed = run_rules.parse_end_stats("GAME STATS", f"{operands} = {total}")
     assert parsed["total_coins_raw"] == "1.01T" and parsed["coins_verified"] is True
 
 

@@ -133,16 +133,12 @@ _LEADING_ONE_RE = r"(?<![A-Za-z\d])[Il](?=\.\d)"
 
 def _extract_coin_equation(coins_text: str) -> tuple[str | None, str | None, str | None]:
     """Extract (coins_raw, ad_coins_raw, total_coins_raw) from the GAME STATS coin line. The line is read as-is and
-    with a dropped leading 1 repaired; with both amounts read, the total nearer their sum wins (as read on a tie)."""
+    with a dropped leading 1 repaired; with both amounts read, a repaired total that adds up wins, then one as read."""
     plain, fixed = _coin_tokens(coins_text, repair=False), _coin_tokens(coins_text, repair=True)
     base, ad, total = (parse_coins(t) for t in plain)
     if base is None or ad is None or plain == fixed:
         return fixed
-
-    def off(value: float | None) -> float:
-        return abs(value - (base + ad)) if value is not None else math.inf
-
-    if fixed[:2] == plain[:2] and off(parse_coins(fixed[2])) < off(total):
+    if fixed[:2] == plain[:2] and _coins_sum_consistent(base, ad, parse_coins(fixed[2])):
         return fixed
     return plain if _coins_sum_consistent(base, ad, total) else fixed
 
