@@ -894,7 +894,6 @@ class MenuNavigator:
         opening = key == "tournament_open"
         if opening:
             self._tourney_ticket_tried = False  # whether this entry's ticket tap went out (settling and hold wording)
-            self._tourney_board_refused = False
         src, dst = ("home", "tournament_board") if opening else ("tournament_board", "battle")
         path = screens.plan_path(src, dst, allowed_policies=_TOURNAMENT_ENTRY_POLICIES)
         assert path and len(path) == 1
@@ -926,6 +925,7 @@ class MenuNavigator:
         if reserved and not (ok or (res or {}).get("outcome_unknown")):
             self._release_unsent_entry(profile_store)
         if opening and ok:
+            self._tourney_board_refused = False  # a new entry from a verified Home trophy tap
             return True  # keep the profile until the trophy's transition has been verified
         self._tourney_entry_profile = None
         if not opening:

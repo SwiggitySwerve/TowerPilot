@@ -844,6 +844,24 @@ def test_a_refused_board_is_left_by_return_whatever_end_stats_home_says(tourname
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
 
 
+def test_a_stale_home_preview_does_not_strand_nav_on_its_refused_board(tournament_entry, monkeypatch):
+    """Sol S8 (round 6): a stale Home preview schedules another trophy attempt; its fresh read is the board, so no
+    trophy tap, and the Return authorization from the refused BATTLE survives: nav still leaves by Return."""
+    collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
+    collector._nav._tourney_board_refused = True  # BATTLE refused on nav's own board
+    sim["screen"] = "tournament_board"
+    stale_home = _make_home_screen(tournament_open=True)
+    board = sim["fresh_board"]
+    monkeypatch.setattr(frames, "latest_or_grab", lambda **_kw: (_blank_frame(), "mumu"))
+    monkeypatch.setattr(screens, "identify", lambda frame: board if frame[0, 0, 0] == 1 else stale_home)
+    _tick_now(collector)  # the preview says Home: a trophy attempt whose fresh read is the board
+    monkeypatch.setattr(screens, "identify", lambda frame: board)  # the preview catches up
+    for _ in range(3):
+        _tick_now(collector)
+    reasons = [c["reason"] for c in tapper.calls]
+    assert "run_flow:tournament_open" not in reasons and "run_flow:tournament_board_return" in reasons
+
+
 def test_a_reset_ends_the_return_authorization(tournament_entry):
     """Sol S10: after Unstick, a leaderboard the person opens is theirs: no Return tap."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
