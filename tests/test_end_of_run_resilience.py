@@ -134,8 +134,8 @@ def test_game_stats_goes_home_by_layout_once_ocr_has_failed_for_a_minute(ocr_dow
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
     _tick(collector)
     assert len(taps) == 1 and taps[0]["reason"] == "run_flow:end_stats_home"
-    x, y, w, h = 549, 1664, 449, 147
-    assert x + 16 <= taps[0]["x"] <= x + w - 16 and y + 16 <= taps[0]["y"] <= y + h - 16
+    x, y, w, h = 549, 1664, 449, 147  # sampled 16 px inside HOME; the tapper's jitter may move it a few px, not out
+    assert x <= taps[0]["x"] <= x + w and y <= taps[0]["y"] <= y + h
     assert '"end_stats_pixel_fallback"' in events.read_text(encoding="utf-8")
 
 
