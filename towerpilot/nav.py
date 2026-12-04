@@ -349,7 +349,9 @@ class MenuNavigator:
         elif screen.name != "unknown":
             self._tourney_offer_notified = False
             self._tourney_prize_notified = False
-        if screen.name == "home":
+        if screen.name == "battle":
+            self._home_since_battle = False
+        elif screen.name == "home":
             if verified:
                 self._home_since_battle = True
             elif self._home_since_battle is False:
@@ -806,11 +808,12 @@ class MenuNavigator:
         self._start_ticket_hold(frame, screen_name, now, rules)
 
     def _start_ticket_hold(self, frame: np.ndarray | None, screen_name: str, now: float, rules: dict[str, Any]) -> None:
-        """Hold for the person: the first frame saved and one notice (none when this dialog already had both)."""
-        noticed = self._tourney_offer_notified  # this dialog already had its notice and first save
+        """Hold for the person: the first frame saved and one notice (none when this screen already had both)."""
+        noticed = self._tourney_offer_notified or self._tourney_prize_notified
         saved = frame is not None and self._capture_tournament_reference(frame, now, first=not noticed)
         self._tourney_ticket_held = True
-        self._tourney_offer_notified = True  # ordinary board detection sees the same dialog after a release
+        if not self._tourney_prize_notified:
+            self._tourney_offer_notified = True  # ordinary board detection sees the same dialog after a release
         sent = self._tourney_ticket_tried
         what = "Tournament ticket tap did not reach the battle HUD" if sent else "Tournament board changed before BATTLE"
         self._ctx.log(f"{what}; holding for manual action", event="tournament_ticket_hold", actual=screen_name,
@@ -1004,7 +1007,10 @@ class MenuNavigator:
             if not self._ctx.check_foreground(input_display)[0]:
                 return fresh, None
             self._last_verified_frame = fresh
-            return fresh, self._identify_screen(fresh, allow_resume=True)
+            screen = self._identify_screen(fresh, allow_resume=True)
+            if screen is not None and screen.name == "battle":
+                self._home_since_battle = False
+            return fresh, screen
         except Exception:
             return None, None
 

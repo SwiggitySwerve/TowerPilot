@@ -130,6 +130,37 @@ def test_nav_blocks_modules_and_cards_until_home_seen(
     assert taps == []
     assert navigator.current_screen == "unknown"
 
+    # A fresh verified Battle read inside _execute_verified_tap clears earlier Home proof too,
+    # so an in-battle Modules overlay on the next tick cannot dispatch nav:modules_home.
+    navigator._note_screen(screens.Screen("home", {}, {}), _blank(), now=135.0, verified=True)
+    assert navigator._home_since_battle is True
+    battle_frame = np.full(_SHAPE, 30, dtype=np.uint8)
+    navigator._ctx.grab_verified_frame = lambda: (battle_frame, None)
+    monkeypatch.setattr(
+        navigator,
+        "_identify_screen",
+        lambda frame, allow_resume=False, legacy_kind=None: screens.Screen("battle", {"menu_state": "closed"}, {})
+        if int(frame[0, 0, 0]) == 30
+        else fake_modules,
+    )
+    ok, _res, _scr = navigator._execute_verified_tap(
+        expected_screen="home", target_name="nav_cards", reason="nav:home_cards"
+    )
+    assert ok is False
+    assert navigator._home_since_battle is False
+    navigator.cooldown_until = 0.0
+    acted_after_battle_read = navigator.step(
+        live_modules_frame,
+        now=150.0,
+        cfg=cfg,
+        profile_store=store_p,
+        on_run_ended_fn=lambda f: None,
+        on_battle_started_fn=lambda: None,
+    )
+    assert acted_after_battle_read is False
+    assert taps == []
+    assert navigator.current_screen == "unknown"
+
 
 # --- Step 2: stop silent ok=True on exhausted unverified claims -------------
 
@@ -520,3 +551,54 @@ def test_nav_logs_and_notifies_tournament_prize_hold_once_with_zero_taps():
     assert not any(e.get("event") == "tournament_offer_hold" for e in logs)
     assert len(notifies) == 1 and "prize is ready to claim" in notifies[0]
     assert taps == []
+
+
+def test_tournament_trophy_opening_prize_screen_captures_and_notifies_once_while_holding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    logs: list[dict[str, Any]] = []
+    notifies: list[str] = []
+    taps: list[Any] = []
+    saved_frames: list[Path] = []
+    store_p = profiles.ProfileStore(tmp_path / "profiles.json")
+    prize_frame = np.full(_SHAPE, 42, dtype=np.uint8)
+
+    def fake_save(frame: np.ndarray, subdir: str, keep: int = 20) -> Path:
+        p = tmp_path / f"{subdir}_{len(saved_frames)}.png"
+        saved_frames.append(p)
+        return p
+
+    monkeypatch.setattr("towerpilot.nav.reference_frames.save_reference_frame", fake_save)
+
+    ctx = nav.VerifiedTapContext(
+        grab_verified_frame=lambda: (prize_frame, None),
+        check_foreground=lambda disp: (True, ""),
+        tap=lambda *a, **k: taps.append(a) or {"ok": True},
+        log=lambda msg, **kw: logs.append({"msg": msg, **kw}),
+        notify=lambda msg, title="": notifies.append(msg),
+        stop_event=threading.Event(),
+        rng=random.Random(0),
+        now_local_fn=datetime.now,
+    )
+    navigator = nav.MenuNavigator(ctx)
+    navigator._expected_from = "home"
+    navigator._expected_target = "tournament"
+    navigator._tourney_entry_profile = "tournament"
+
+    prize_scr = screens.Screen("unknown", {"tournament_prize": True}, {})
+    monkeypatch.setattr(navigator, "_identify_screen", lambda frame, allow_resume=False: prize_scr)
+    cfg = {"run_flow": {"auto_battle": True, "auto_home": True, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
+    acted = navigator.step(
+        prize_frame,
+        now=100.0,
+        cfg=cfg,
+        profile_store=store_p,
+        on_run_ended_fn=lambda f: None,
+        on_battle_started_fn=lambda: None,
+    )
+    assert acted is True
+    assert taps == []
+    assert len(saved_frames) == 1
+    assert len(notifies) == 1 and "prize is ready to claim" in notifies[0]
+    assert navigator.tournament_ticket_pending is True
+    assert navigator.hold_reason == nav.HoldReason.TOURNAMENT_TICKET_POPUP
