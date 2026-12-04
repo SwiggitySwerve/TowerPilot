@@ -57,9 +57,14 @@ def test_game_stats_is_recognised_by_its_layout_alone():
         pytest.param(_game_stats_frame(buttons=((83, 1664), (549, 1700))), id="buttons not on one row"),
         pytest.param(_game_stats_frame(extra_green=True), id="a third green button"),
         pytest.param(np.zeros((2560, 1080, 3), dtype=np.uint8), id="blank"),
+        pytest.param("open_frame", id="white frame open on two sides"),
     ],
 )
 def test_anything_else_is_not_game_stats(frame):
+    if isinstance(frame, str):  # Sol S6: only the top and left white edges, spanning the whole dialog (an L)
+        frame = _game_stats_frame()
+        frame[1826:1845, 40:1040] = 0  # erase the bottom edge
+        frame[715:1845, 1024:1040] = 0  # and the right edge
     assert detectors.game_stats_layout(frame) is None
 
 
@@ -146,13 +151,71 @@ def test_the_layout_fallback_never_taps_retry_or_another_screen(ocr_down):
     assert taps == []
 
 
-def test_a_successful_read_ends_the_outage_and_its_layout_fallback(ocr_down, monkeypatch):
-    collector, _frames, taps, _cfg, _events = ocr_down
+def test_a_real_read_ends_the_outage_and_its_layout_fallback(ocr_down, monkeypatch):
+    collector, frames, taps, _cfg, _events = ocr_down
     _tick(collector)
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    frames.frame = np.zeros((2560, 1080, 3), dtype=np.uint8)  # another screen, read (as unknown) by OCR
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
     _tick(collector)
     assert collector.navigator._ocr_fail_since is None and taps == []
+
+
+def test_nothing_read_on_game_stats_counts_as_an_ocr_failure(ocr_down, monkeypatch):
+    """Sol S3: OCR that returns empty text on GAME STATS keeps the outage clock running, so HOME still comes."""
+    collector, _frames, taps, _cfg, _events = ocr_down
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    _tick(collector)
+    assert collector.navigator._ocr_fail_since is not None and taps == []
+    collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    _tick(collector)
+    assert len(taps) == 1 and taps[0]["reason"] == "run_flow:end_stats_home"
+
+
+def test_the_layout_tap_is_matched_on_a_frame_taken_after_the_failed_read(ocr_down, monkeypatch):
+    """Sol S1: the screen changes while the tap's own OCR read fails; the tap frame no longer shows GAME STATS."""
+    collector, frames, taps, _cfg, _events = ocr_down
+    _tick(collector)
+    collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    calls = []
+
+    def broken_and_battle_resumes(_frame, **_kw):
+        calls.append(1)
+        if len(calls) >= 2:  # the read on the tap's first fresh frame: by its end the game shows something else
+            frames.frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+        raise subprocess.SubprocessError("winocr-warm exited")
+
+    monkeypatch.setattr(screens, "identify", broken_and_battle_resumes)
+    _tick(collector)
+    assert taps == [] and len(calls) >= 2
+
+
+def test_an_unconfirmed_battle_start_settles_on_game_stats_by_layout(ocr_down):
+    """Sol S2: a BATTLE tap whose dispatch was unconfirmed, then the run ended while OCR fails: HOME still comes."""
+    collector, _frames, taps, _cfg, _events = ocr_down
+    collector.navigator._pending_start = ("farm-default", "farm-default")
+    _tick(collector)
+    assert collector.navigator._pending_start is not None and taps == []
+    collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    for _ in range(3):
+        _tick(collector)
+    assert collector.navigator._pending_start is None
+    # Only HOME (this test frame never leaves GAME STATS, so nav retries within its 3-attempt verify limit)
+    assert taps and {t["reason"] for t in taps} == {"run_flow:end_stats_home"} and len(taps) <= 3
+
+
+def test_alternating_errors_are_each_logged_once(ocr_down, monkeypatch):
+    """Sol S8: A, B, A within the throttle logs A and B once each."""
+    collector, _frames, _taps, _cfg, events = ocr_down
+    errors = iter(["A", "B", "A", "B", "A"])
+
+    def broken(_f, **_kw):
+        raise subprocess.SubprocessError(next(errors))
+
+    monkeypatch.setattr(screens, "identify", broken)
+    for _ in range(5):
+        _tick(collector)
+    assert events.read_text(encoding="utf-8").count('"auto_restart_error"') == 2
 
 
 def test_the_same_identify_error_is_not_logged_every_tick(ocr_down):
@@ -171,6 +234,26 @@ def test_a_routine_sees_game_stats_over_its_overlay_and_taps_nothing():
             raise AssertionError("decided by layout before any OCR")
 
     assert "GAME STATS" in BattleMenuRoutine._frame_has_forbidden_overlay(Rt(), _game_stats_frame())
+
+
+def test_a_routine_waiting_on_a_reward_reveal_gives_way_to_game_stats():
+    """Sol S7."""
+    aborted: list[str] = []
+
+    class Rt:
+        task, _waiting_dismiss = "daily_quests", True
+
+        def _verified_grab_and_fg(self):
+            return _game_stats_frame(), None
+
+        def _step_reward_screen(self, *_a):
+            raise AssertionError("no reward wait over GAME STATS")
+
+        def _abort(self, reason):
+            aborted.append(reason)
+            return False
+
+    assert BattleMenuRoutine._step_work(Rt(), 0.0) is False and "GAME STATS" in aborted[0]
 
 
 # --- OCR: the worker script is this process's own copy; stray lines; health ----------------------------------------
@@ -192,8 +275,11 @@ def test_every_worker_runs_the_script_this_process_loaded(monkeypatch, tmp_path)
         ocr.WarmOCR()._start()
     script = Path(argv[0][argv[0].index("-File") + 1])
     assert script != newer and script.read_bytes() == ocr._WINOCR_SOURCE
-    ocr.shutdown()
-    assert not script.exists()
+    with pytest.raises(OSError):
+        ocr.WarmOCR()._start()
+    assert Path(argv[1][argv[1].index("-File") + 1]) == script  # one copy per process, reused
+    ocr._remove_snapshot()
+    assert not script.exists() and ocr._snapshot_path is None
 
 
 class _FakeProc:
@@ -240,6 +326,16 @@ def test_a_reply_for_another_request_still_fails():
         worker.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 1.0)
 
 
+def test_a_reply_missing_its_rows_is_a_failed_read():
+    """Sol S5: DONE alone is not a success; the batch must validate."""
+    for _ in range(ocr.FAILING_AFTER):
+        worker = _running_worker(["TP_OCR_BEGIN\t1", "TP_OCR_DONE\t1"])
+        with pytest.raises(ocr.OCRReplyError):
+            worker.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 1.0,
+                             validate=lambda lines: ocr._parse_batch_rows(lines, 1))
+    assert ocr.failing()
+
+
 def test_ocr_health_counts_failed_reads_and_a_success_clears_it():
     for _ in range(ocr.FAILING_AFTER):
         with pytest.raises(subprocess.SubprocessError):
@@ -279,13 +375,33 @@ def test_ocr_down_is_reported_after_two_minutes_then_again_every_half_hour(ocr_d
     collector._track_ocr_health()
     collector._track_ocr_health()
     assert len(toasts) == 1 and "boom" in toasts[0]
-    collector._ocr_down_notified_at -= stuck_watch.RENOTIFY_SEC
+    since, at = collector._ocr_down_notified
+    collector._ocr_down_notified = (since, at - stuck_watch.RENOTIFY_SEC)
     collector._track_ocr_health()
     assert len(toasts) == 2
+    _fail_ocr(stuck_watch.OCR_DOWN_SEC + 5)  # a new outage (another start): its own notice at once
+    collector._track_ocr_health()
+    assert len(toasts) == 3
     ocr._note_ok()
     collector._track_ocr_health()
     log = events.read_text(encoding="utf-8")
-    assert log.count('"ocr_down"') == 2 and '"ocr_recovered"' in log
+    assert log.count('"ocr_down"') == 3 and '"ocr_recovered"' in log
+
+
+def test_while_ocr_fails_a_background_read_runs_once_a_minute(ocr_down, monkeypatch):
+    """Sol S4: with nothing else reading the screen, a failing record can still clear."""
+    collector, *_ = ocr_down
+    probes: list[int] = []
+    monkeypatch.setattr(ocr, "probe", lambda: probes.append(1))
+    _fail_ocr(10)
+    collector._track_ocr_health()
+    collector._ocr_probe_thread.join(1.0)
+    collector._track_ocr_health()
+    assert probes == [1]
+    collector._ocr_probe_at -= stuck_watch.OCR_PROBE_SEC
+    collector._track_ocr_health()
+    collector._ocr_probe_thread.join(1.0)
+    assert probes == [1, 1]
 
 
 def test_an_unchanged_stuck_screen_is_reported_again_while_run_flow_is_on(ocr_down, monkeypatch):

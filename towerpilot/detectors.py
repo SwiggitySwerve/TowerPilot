@@ -892,15 +892,28 @@ def game_stats_layout(frame: np.ndarray) -> tuple[tuple[int, int, int, int], tup
         or max(more[3], perks[3]) > 180 * sy
     ):
         return None
-    # One white-framed dialog around both rows
+    # One white-framed dialog around both rows, its frame closed on all four sides (not a box around open edges)
+    white = cv2.inRange(hsv, *_STATS_FRAME_HSV) > 0
     frames = _hsv_boxes(hsv, *_STATS_FRAME_HSV, int(850 * sx), int(800 * sy))
     inside = [
         (x, y, w, h) for x, y, w, h in frames
         if x <= retry[0] and x + w >= home[0] + home[2] and y <= more[1] and y + h >= home[1] + home[3]
     ]
-    if len(inside) != 1:
+    if len(inside) != 1 or not _closed_frame(white, inside[0], max(2, int(14 * min(sx, sy)))):
         return None
     return home, retry
+
+
+def _closed_frame(white: np.ndarray, box: tuple[int, int, int, int], band: int) -> bool:
+    """Each side of `box` has white along at least 90% of its length within `band` px of the edge."""
+    x, y, w, h = box
+    sides = (
+        white[y : y + band, x : x + w].any(axis=0),  # top
+        white[y + h - band : y + h, x : x + w].any(axis=0),  # bottom
+        white[y : y + h, x : x + band].any(axis=1),  # left
+        white[y : y + h, x + w - band : x + w].any(axis=1),  # right
+    )
+    return all(side.size and side.mean() >= 0.9 for side in sides)
 
 
 def parse_tier_from_text(text: str) -> int | None:

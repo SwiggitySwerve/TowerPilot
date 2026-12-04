@@ -41,6 +41,11 @@ _TOURNEY_CLOSED_CHECK_SEC = 60.0  # with Run Flow off: how often a fresh read lo
 # over; CLAUDE.md rule 3). RETRY, and every other screen, still need their text read.
 _PIXEL_STATS_AFTER_SEC = 60.0
 _OCR_ERROR_LOG_EVERY_SEC = 300.0  # the same identify error is logged again at most this often (with a count)
+_OCR_ERROR_LOG_KEYS = 8  # distinct errors remembered for that throttle
+
+
+class ScreenUnread(Exception):
+    """GAME STATS is on the frame by its layout, but OCR read nothing on it: an OCR failure, not an unknown screen."""
 
 
 @dataclass
@@ -266,8 +271,8 @@ class MenuNavigator:
         self._last_capture_thumb: np.ndarray | None = None
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
-        self._ocr_fail_since: float | None = None  # first of an unbroken run of identify OCR errors
-        self._ocr_error_logged: tuple[str, float, int] | None = None  # (error, logged at, repeats since)
+        self._ocr_fail_since: float | None = None  # first of an unbroken run of failed screen reads
+        self._ocr_error_log: dict[str, list[float | int]] = {}  # error -> [logged at, repeats since]
         self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
 
     name = "navigator"
@@ -282,15 +287,41 @@ class MenuNavigator:
             return None
         return screens.Screen("game_stats", {"has_retry": False, "pixel_only": True}, {"home": home})
 
-    def _log_identify_error(self, exc: BaseException, now: float) -> None:
+    def _pixel_ready(self, now: float) -> bool:
+        return self._ocr_fail_since is not None and now - self._ocr_fail_since >= _PIXEL_STATS_AFTER_SEC
+
+    def _note_identify_error(self, exc: BaseException, now: float) -> None:
+        """Start (or continue) the outage clock and log the error, each distinct one at most every
+        _OCR_ERROR_LOG_EVERY_SEC (with how often it repeated), whichever path read the screen."""
+        if self._ocr_fail_since is None:
+            self._ocr_fail_since = now
         err = str(exc)
-        last = self._ocr_error_logged
-        if last is not None and last[0] == err and now - last[1] < _OCR_ERROR_LOG_EVERY_SEC:
-            self._ocr_error_logged = (err, last[1], last[2] + 1)
+        seen = self._ocr_error_log.get(err)
+        if seen is not None and now - float(seen[0]) < _OCR_ERROR_LOG_EVERY_SEC:
+            seen[1] = int(seen[1]) + 1
             return
-        repeats = f" (repeated {last[2]}x since last logged)" if last is not None and last[0] == err and last[2] else ""
+        repeats = f" (repeated {int(seen[1])}x since last logged)" if seen is not None and seen[1] else ""
         self._ctx.log(f"Screen identify OCR failed: {err}{repeats}", event="auto_restart_error", error=err)
-        self._ocr_error_logged = (err, now, 0)
+        self._ocr_error_log.pop(err, None)
+        while len(self._ocr_error_log) >= _OCR_ERROR_LOG_KEYS:
+            self._ocr_error_log.pop(next(iter(self._ocr_error_log)))
+        self._ocr_error_log[err] = [now, 0]
+
+    def _read_screen(self, frame: np.ndarray, now: float, **kw: Any) -> screens.Screen:
+        """identify(), with every failed read (an OCR error, or nothing read on a GAME STATS layout) kept on the
+        outage clock and logged; a real read ends the outage."""
+        try:
+            screen = self._identify_screen(frame, **kw)
+        except Exception as exc:
+            self._note_identify_error(exc, now)
+            raise
+        if screen is not None and screen.name == "unknown" and detectors.game_stats_layout(frame) is not None:
+            unread = ScreenUnread("GAME STATS by its layout, but OCR read nothing on it")
+            self._note_identify_error(unread, now)
+            raise unread
+        self._ocr_fail_since, self._pixel_stats_armed = None, False
+        self._ocr_error_log.clear()
+        return screen
 
     def _tournament_capture_eligible(self, profile_store: ProfileStore) -> bool:
         """Whether an unidentified screen might be part of the tournament flow."""
@@ -583,12 +614,14 @@ class MenuNavigator:
         return True
 
     def _fail_tap(
-        self, status: str, event: str, msg: str, *, screen_obj: screens.Screen | None = None, **meta: Any
+        self, status: str, event: str, msg: str, *, screen_obj: screens.Screen | None = None, quiet: bool = False,
+        **meta: Any,
     ) -> tuple[bool, dict[str, Any] | None, screens.Screen | None]:
         self.pending_action = None
         self.nav_state = status
         self.cooldown_until = max(self.cooldown_until, time.monotonic() + self._ctx.failure_backoff_sec)
-        self._ctx.log(msg, event=event, **meta)
+        if not quiet:  # quiet: the caller already logged it (a throttled OCR error)
+            self._ctx.log(msg, event=event, **meta)
         return False, None, screen_obj
 
     def _execute_verified_tap(
@@ -617,16 +650,27 @@ class MenuNavigator:
         fresh, input_display = got.frame, got.input_display
         self._last_verified_frame = fresh
 
+        pixel_only = False
         try:
-            screen = self._identify_screen(fresh, allow_resume=allow_resume, legacy_kind=legacy_kind)
+            screen = self._read_screen(fresh, time.monotonic(), allow_resume=allow_resume, legacy_kind=legacy_kind)
         except Exception as exc:
-            pixel = (
-                self._pixel_game_stats(fresh)
-                if self._pixel_stats_armed and expected_screen == "game_stats" and target_name == "home" else None
-            )
+            if not (self._pixel_stats_armed and expected_screen == "game_stats" and target_name == "home"):
+                return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", quiet=True)
+            # The failed read took time: take the tap frame now and match the layout on it, with no OCR before the tap
+            got = verified_frame(self._ctx.grab_verified_frame, self._ctx.check_foreground, self._ctx.stop_event)
+            if isinstance(got, FrameRefusal):
+                if got.kind == "stopped":
+                    self.pending_action = None
+                    return False, None, None
+                return self._fail_tap(f"skipped ({got.detail})", "auto_restart_skipped", f"Auto-restart skipped ({reason}): {got.detail}", action=reason, reason=got.detail)
+            fresh, input_display = got.frame, got.input_display
+            self._last_verified_frame = fresh
+            pixel = self._pixel_game_stats(fresh)
             if pixel is None:
-                return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", action=reason, error=str(exc))
-            screen = pixel  # the same layout on this fresh ADB frame: HOME is its one target
+                return self._fail_tap(
+                    "target gone", "auto_restart_gone", f"GAME STATS layout gone from the tap frame ({reason})", action=reason,
+                )
+            screen, pixel_only = pixel, True  # HOME is its one target
 
         self._note_screen(screen, fresh, time.monotonic(), verified=True)
         if screen.name == "home":  # a verified Home: the run credited at settlement is over
@@ -647,7 +691,7 @@ class MenuNavigator:
                 screen_obj=screen, action=reason, screen=screen.name, target=target_name,
             )
 
-        if before_tap_fn is not None and not before_tap_fn(fresh, screen, target):
+        if before_tap_fn is not None and not pixel_only and not before_tap_fn(fresh, screen, target):
             self.pending_action = None
             return False, None, screen
         if self._ctx.stop_event.is_set():
@@ -1040,12 +1084,15 @@ class MenuNavigator:
             if not self._ctx.check_foreground(input_display)[0]:
                 return fresh, None
             self._last_verified_frame = fresh
-            screen = self._identify_screen(fresh, allow_resume=True)
-            if screen is not None and screen.name == "battle":
-                self._home_since_battle = False
-            return fresh, screen
         except Exception:
             return None, None
+        try:
+            screen = self._read_screen(fresh, time.monotonic(), allow_resume=True)
+        except Exception:
+            return fresh, None  # unread (logged on the outage clock); the frame stays for a layout check
+        if screen is not None and screen.name == "battle":
+            self._home_since_battle = False
+        return fresh, screen
 
     def _settle_tournament_ticket(
         self, now: float, rules: dict[str, Any], profile_store: ProfileStore,
@@ -1112,6 +1159,8 @@ class MenuNavigator:
         if self._pending_start is None or now - self.last_scan < self._ctx.scan_interval_sec:
             return
         fresh, scr = self._fresh_verified_screen()
+        if scr is None and fresh is not None and self._pixel_ready(now):
+            scr = self._pixel_game_stats(fresh)  # the run started and ended, read by layout while OCR fails
         resume = scr is not None and scr.name == "home" and bool(scr.facts.get("has_resume") or "resume" in scr.targets)
         if scr is None or not (scr.name in ("battle", "game_stats") or resume or (scr.name == "home" and "battle" in scr.targets)):
             self.last_scan = now
@@ -1265,18 +1314,11 @@ class MenuNavigator:
             return False
 
         try:
-            screen = self._identify_screen(frame, allow_resume=auto_resume)
-            self._ocr_fail_since, self._ocr_error_logged, self._pixel_stats_armed = None, None, False
+            screen = self._read_screen(frame, now, allow_resume=auto_resume)
         except Exception as exc:
-            if self._ocr_fail_since is None:
-                self._ocr_fail_since = now
-            pixel = (
-                self._pixel_game_stats(frame)
-                if (auto_home or must_go_home) and now - self._ocr_fail_since >= _PIXEL_STATS_AFTER_SEC else None
-            )
+            pixel = self._pixel_game_stats(frame) if (auto_home or must_go_home) and self._pixel_ready(now) else None
             if pixel is None:
                 self.nav_state = "ocr error"
-                self._log_identify_error(exc, now)
                 return False
             if not self._pixel_stats_armed:
                 self._pixel_stats_armed = True

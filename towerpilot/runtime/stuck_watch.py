@@ -19,6 +19,7 @@ holds the screen (a ticket dialog, the game out of front) is found again and hel
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -34,6 +35,7 @@ UNSTICK_LOCK_SEC = 3.0
 # state are repeated at RENOTIFY_SEC while they last (one balloon overnight is easy to miss; live 2026-12-04).
 OCR_DOWN_SEC = 120.0
 RENOTIFY_SEC = 1800.0
+OCR_PROBE_SEC = 60.0  # while failing, one background read this often so the record can clear with nothing else reading
 
 
 def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error: str | None = None) -> str:
@@ -90,23 +92,34 @@ class StuckWatchMixin:
         self.stuck_reason: str | None = None
         self._stuck_soft_cancelled: tuple[Any, ...] | None = None  # the owner a soft cancel already tried to end
         self._stuck_notified_at: float | None = None
-        self._ocr_down_notified_at: float | None = None  # wall time of the last OCR-down notice in this outage
+        self._ocr_down_notified: tuple[float, float] | None = None  # (outage start, wall time of its last notice)
+        self._ocr_probe_at = 0.0
+        self._ocr_probe_thread: threading.Thread | None = None
 
     def _track_ocr_health(self) -> None:
-        """Report screen reading (OCR) failing for OCR_DOWN_SEC, again every RENOTIFY_SEC, and its recovery. Never taps."""
-        h = ocr.health()
+        """Report screen reading (OCR) failing for OCR_DOWN_SEC, again every RENOTIFY_SEC, and its recovery; while it
+        fails, start one background read every OCR_PROBE_SEC so it can clear. Never taps."""
+        h = ocr.health()  # one consistent snapshot for the whole decision
         since = h.get("fail_since")
-        if not ocr.failing() or since is None:
-            if self._ocr_down_notified_at is not None:
+        if not h.get("failing") or since is None:
+            if self._ocr_down_notified is not None:
                 self.log("Screen reading (OCR) works again", event="ocr_recovered")
-            self._ocr_down_notified_at = None
+            self._ocr_down_notified = None
             return
         wall = time.time()
-        if not self.running or wall - float(since) < OCR_DOWN_SEC:
+        if not self.running:
             return
-        if self._ocr_down_notified_at is not None and wall - self._ocr_down_notified_at < RENOTIFY_SEC:
+        probe = self._ocr_probe_thread
+        if wall - self._ocr_probe_at >= OCR_PROBE_SEC and (probe is None or not probe.is_alive()):
+            self._ocr_probe_at = wall
+            self._ocr_probe_thread = threading.Thread(target=ocr.probe, name="ocr-probe", daemon=True)
+            self._ocr_probe_thread.start()
+        if wall - float(since) < OCR_DOWN_SEC:
             return
-        self._ocr_down_notified_at = wall
+        last = self._ocr_down_notified
+        if last is not None and last[0] == since and wall - last[1] < RENOTIFY_SEC:
+            return
+        self._ocr_down_notified = (float(since), wall)
         msg = (
             f"Screen reading (OCR) has failed for {int((wall - float(since)) // 60)} min ({h.get('fails')} reads in a "
             f"row): {h.get('last_error')}. Routines wait; GAME STATS is still closed by its layout. If it persists, "

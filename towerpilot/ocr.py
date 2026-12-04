@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Callable, Iterable
 
 import cv2
 import numpy as np
@@ -21,6 +21,7 @@ WINOCR_PS1 = Path(__file__).resolve().parent / "winocr.ps1"
 # 2026-12-03: an old reader rejected a new script's TP_OCR_READY line on every call for 13 h). A restart loads both.
 _WINOCR_SOURCE = WINOCR_PS1.read_bytes()
 _snapshot_path: str | None = None
+_snapshot_lock = threading.Lock()  # creation, worker launch and removal of the copy; never held during a read
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ABOVE_NORMAL = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 _STARTUP_TIMEOUT_SEC = 10.0
@@ -33,7 +34,8 @@ _health: dict[str, float | int | str | None] = {"fails": 0, "fail_since": None, 
 
 
 def _script_path() -> str:
-    """This process's private copy of the worker script, written once from the bytes loaded at import."""
+    """This process's private copy of the worker script, written once from the bytes loaded at import. Call with
+    _snapshot_lock held."""
     global _snapshot_path
     if _snapshot_path is None or not os.path.exists(_snapshot_path):
         fd, path = tempfile.mkstemp(prefix=f"tp_winocr_{os.getpid()}_", suffix=".ps1")
@@ -57,15 +59,25 @@ def _note_failure(exc: BaseException) -> None:
 
 
 def health() -> dict[str, float | int | str | None]:
-    """A copy of the OCR health record: consecutive failed reads, when they started, the last error, the last success."""
+    """One consistent copy of the OCR health record: consecutive failed reads (`fails`), when they started
+    (`fail_since`), the last error, the last success, and `failing` (FAILING_AFTER or more in a row)."""
     with _health_lock:
-        return dict(_health)
+        snap = dict(_health)
+    snap["failing"] = int(snap["fails"] or 0) >= FAILING_AFTER
+    return snap
 
 
 def failing() -> bool:
     """True while the last FAILING_AFTER or more reads in a row have failed."""
-    with _health_lock:
-        return int(_health["fails"] or 0) >= FAILING_AFTER
+    return bool(health()["failing"])
+
+
+def probe() -> None:
+    """One tiny read, so a failing record can clear when nothing else reads the screen. Never raises."""
+    try:
+        read_texts([np.zeros((16, 48, 3), dtype=np.uint8)], scale=1.0, timeout=5.0)
+    except Exception:
+        pass
 
 
 def _decode(raw: bytes) -> str:
@@ -85,21 +97,22 @@ class WarmOCR:
         self._next_id = 0
 
     def _start(self) -> None:
-        proc = subprocess.Popen(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                _script_path(),
-                "-Serve",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            creationflags=NO_WINDOW | ABOVE_NORMAL,
-        )
+        with _snapshot_lock:  # the copy cannot be removed between writing it and launching the worker on it
+            proc = subprocess.Popen(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    _script_path(),
+                    "-Serve",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=NO_WINDOW | ABOVE_NORMAL,
+            )
         lines: queue.Queue[str | None] = queue.Queue()
 
         def drain() -> None:
@@ -147,7 +160,11 @@ class WarmOCR:
             if line == "TP_OCR_READY":
                 return
 
-    def recognize(self, entries: list[dict], deadline: float) -> list[str]:
+    def recognize(
+        self, entries: list[dict], deadline: float, validate: Callable[[list[str]], Any] | None = None
+    ) -> Any:
+        """The worker's reply lines for `entries`, or `validate(lines)` when given. A read's outcome is recorded in
+        the health record here, under the worker lock, only once the reply is complete and valid."""
         budget = max(0.0, deadline - time.monotonic())
         reported = round(budget, 2)
         nonblocking = bool(getattr(_NONBLOCKING_LOCK, "active", False))
@@ -184,8 +201,9 @@ class WarmOCR:
                     if line == f"TP_OCR_BEGIN\t{req_id}" and not begun:
                         begun = True
                     elif line == f"TP_OCR_DONE\t{req_id}" and begun:
+                        result = validate(reply) if validate is not None else reply
                         _note_ok()
-                        return reply
+                        return result
                     elif begun and not line.startswith(("TP_OCR_BEGIN", "TP_OCR_DONE", "TP_OCR_ERROR")):
                         reply.append(line)
                     elif not begun and not line.startswith(("TP_OCR_BEGIN", "TP_OCR_DONE", "TP_OCR_ERROR")):
@@ -284,8 +302,7 @@ def read_lines(
             return [[] for _ in crop_list]
 
         deadline = time.monotonic() + timeout
-        lines = _WARM.recognize(entries, deadline)
-        parsed = _parse_batch_rows(lines, len(entries))
+        parsed = _WARM.recognize(entries, deadline, validate=lambda lines: _parse_batch_rows(lines, len(entries)))
         inv = (1.0 / scale) if scale and scale != 1.0 else 1.0
         out: list[list[tuple[int, int, str]]] = []
         for slot in slot_map:
@@ -319,10 +336,17 @@ def read_texts(
     return [" ".join(text for _, _, text in rows).strip() for rows in batches]
 
 
+def _remove_snapshot() -> None:
+    global _snapshot_path
+    with _snapshot_lock:
+        if _snapshot_path is not None:
+            try:
+                os.remove(_snapshot_path)
+            except OSError:
+                pass
+            _snapshot_path = None
+
+
 def shutdown() -> None:
     _WARM.close()
-    if _snapshot_path is not None:
-        try:
-            os.remove(_snapshot_path)
-        except OSError:
-            pass
+    _remove_snapshot()

@@ -13,7 +13,8 @@ def _isolate_reference_frame_captures(monkeypatch: pytest.MonkeyPatch, tmp_path)
 
 
 @pytest.fixture(autouse=True)
-def _healthy_ocr() -> None:
-    """The OCR health record is process-wide: start every test with no failed reads."""
+def _healthy_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The OCR health record is process-wide: start every test with no failed reads, and no real probe read."""
     ocr._note_ok()
     ocr._health["ok_at"] = None
+    monkeypatch.setattr(ocr, "probe", lambda: None)
