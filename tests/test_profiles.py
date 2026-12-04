@@ -638,6 +638,38 @@ def test_pick_active_auto_continue_off_holds_without_queue():
     assert preview_next(noon, {**state, "queued_id": "farm"})["source"] == "queued"
 
 
+def test_an_enabled_open_tournament_comes_first_whatever_the_priorities():
+    """Sol S5: Auto Tournament beats a farming profile at the same (or higher) priority at a run boundary."""
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=30)
+    tourney = _make_profile("tourney", kind="tournament", enabled=True, priority=30)
+    state = {"active_id": "farm", "queued_id": None, "profiles": [farm, tourney]}
+    assert pick_active(noon, state, tournament_open=True)[0]["id"] == "tourney"
+    assert pick_active(noon, {**state, "profiles": [{**farm, "priority": 90}, tourney]}, tournament_open=True)[0]["id"] == "tourney"
+    assert pick_active(noon, state, tournament_open=False)[0]["id"] == "farm"
+
+
+def test_auto_tournament_off_stops_an_active_or_queued_tournament(tmp_path):
+    """Sol S3: switched off, a tournament profile neither loops as the active one nor waits in the queue."""
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10)
+    tourney = _make_profile("tourney", kind="tournament", enabled=False, priority=30)
+    state = {"active_id": "tourney", "queued_id": None, "profiles": [farm, tourney]}
+    assert pick_active(noon, state, tournament_open=True)[0]["id"] == "farm"
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(True)
+    store.queue_next("tournament")
+    assert store.set_auto_tournament(False)["queued_id"] is None
+
+
+def test_an_unreadable_store_refuses_a_tournament_reservation(tmp_path):
+    """Sol S2: a store that reads empty never reads as "not entered"."""
+    store = ProfileStore(tmp_path / "missing" / "profiles.json")
+    with pytest.raises(OSError):
+        store.reserve_tournament_entry()
+
+
 def test_blocked_queue_does_not_stall_active_loop():
     noon = datetime(2026, 11, 27, 12, 0)
     farm = _make_profile("farm", priority=10)

@@ -292,18 +292,25 @@ def _choose(
         return (active, "auto_continue_off", None, None)
 
     active_id = active["id"] if active is not None else None
+    # An enabled tournament profile that may enter (Auto Tournament) comes first, whatever the priorities
     eligible = sorted(
         (
             (-int(p.get("priority", 10)), idx, p)
             for idx, p in enumerate(profiles)
             if p.get("enabled") and p["id"] != active_id and blocked(p) is None
         ),
-        key=lambda item: (item[0], item[1]),
+        key=lambda item: (item[2].get("kind") != "tournament", item[0], item[1]),
     )
     a_reason = blocked(active) if active is not None else None
+    if a_reason is None and active is not None and active.get("kind") == "tournament" and not active.get("enabled"):
+        a_reason = "tournament_off"  # Auto Tournament off: a tournament profile only runs again when queued
     if active is not None and a_reason is None:
-        if eligible and -eligible[0][0] > int(active.get("priority", 10)):
-            return (eligible[0][2], None, "scheduled", wait)
+        first = eligible[0][2] if eligible else None
+        if first is not None and (
+            (first.get("kind") == "tournament" and active.get("kind") != "tournament")
+            or -eligible[0][0] > int(active.get("priority", 10))
+        ):
+            return (first, None, "scheduled", wait)
         return (active, None, "loop", wait)
 
     chain_hold: tuple[dict[str, Any], str] | None = None
@@ -637,16 +644,32 @@ class ProfileStore:
                 if value:
                     prof["max_runs"] = 0
                     prof["runtime"].pop("goal_done", None)
+            if not value and data["queued_id"] in {p["id"] for p in tourneys}:
+                data["queued_id"] = None  # Off means no tournament at the next run boundary either
             self._write_unlocked(data)
             return copy.deepcopy(data)
 
-    def set_tournament_entered(self, entered: bool) -> dict[str, Any]:
-        value = _require_bool(entered, "tournament_entered")
+    def reserve_tournament_entry(self) -> bool:
+        """Mark the open tournament entered, before nav's ticket tap. False when it already was (no second ticket).
+        Raises OSError when the store reads empty (unreadable), so a lost file never reads as "not entered"."""
         with self._lock:
             data = self._read_unlocked()
-            data["tournament_entered"] = value
+            if not data["profiles"]:
+                raise OSError("profile store unreadable")
+            if data["tournament_entered"]:
+                return False
+            data["tournament_entered"] = True
             self._write_unlocked(data)
-            return copy.deepcopy(data)
+            return True
+
+    def release_tournament_entry(self) -> None:
+        """The tournament closed (or the ticket tap was never sent): the next one may be entered."""
+        with self._lock:
+            data = self._read_unlocked()
+            if not data["profiles"]:
+                raise OSError("profile store unreadable")
+            data["tournament_entered"] = False
+            self._write_unlocked(data)
 
     def activate(self, profile_id: str) -> dict[str, Any]:
         with self._lock:

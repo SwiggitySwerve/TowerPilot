@@ -271,7 +271,9 @@ def test_auto_tournament_adds_a_tournament_profile_when_there_is_none(tmp_path: 
     snap = store.set_auto_tournament(True)
     added = [p for p in snap["profiles"] if p["kind"] == "tournament"]
     assert len(added) == 1 and added[0]["enabled"] is True and added[0]["max_runs"] == 0
-    assert store.set_tournament_entered(True)["tournament_entered"] is True
+    assert store.reserve_tournament_entry() is True and store.reserve_tournament_entry() is False
+    store.release_tournament_entry()
+    assert store.snapshot()["tournament_entered"] is False
 
 
 def test_profile_slot_endpoint_toggles_and_status_reports_next(tmp_path: Path):

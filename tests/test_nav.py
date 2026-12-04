@@ -440,6 +440,7 @@ def tournament_entry(tmp_path, monkeypatch):
     cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config(cfg)
+    store.set_auto_tournament(True)
     store.activate("tournament")
     frames = SpyFrames()
     frames.frame[0, 0, 0] = 1
@@ -533,8 +534,7 @@ def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(t
     monkeypatch.setattr(screens, "identify", lambda frame: closed)
     _tick_now(collector)
     assert not collector._nav._tourney_ticket_tried
-    _tick_now(collector)  # saved on the next tick: the next tournament may be entered after a restart too
-    assert _store.snapshot()["tournament_entered"] is False
+    assert _store.snapshot()["tournament_entered"] is False  # saved at once (Sol S4): a restart keeps the release
     assert len(tapper.calls) == 2
 
 
@@ -551,7 +551,7 @@ def test_an_entry_saved_before_a_restart_still_blocks_that_tournament(tournament
     """The tray restarted after entering: the same open tournament is not entered again, the next profile runs."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     store.set_auto_tournament(True)
-    store.set_tournament_entered(True)
+    assert store.reserve_tournament_entry() is True
     for _ in range(3):
         _tick_now(collector)
     reasons = [c["reason"] for c in tapper.calls]
@@ -806,13 +806,13 @@ def test_a_person_can_release_the_ticket_hold(tournament_entry, release, monkeyp
         "run_flow:tournament_open", "run_flow:tournament_battle"]
 
 
-@pytest.mark.parametrize("changed_to", ["offer", "unread_button", "profile", "end_stats"])
+@pytest.mark.parametrize("changed_to", ["offer", "unread_button", "switched_off", "end_stats"])
 def test_tournament_ticket_rechecks_trophy_result_and_tap_frame(tournament_entry, changed_to):
     collector, tapper, store, sim, frames, _captures, _toasts = tournament_entry
     _tick_now(collector)
     assert len(tapper.calls) == 1 and sim["screen"] == "tournament_board"
-    if changed_to == "profile":
-        store.activate("farm-default")
+    if changed_to == "switched_off":
+        store.set_auto_tournament(False)  # Auto Tournament off between the trophy and BATTLE (Sol S3)
     elif changed_to == "offer":
         sim["fresh_board"] = screens.Screen("unknown", {"tournament_offer": True})
     elif changed_to == "end_stats":
@@ -835,6 +835,51 @@ def test_tournament_ticket_is_sent_in_the_tick_that_verified_the_board(tournamen
     _tick_now(collector)  # verify the board and send BATTLE, re-read on its own tap frame
     assert collector.navigator.pending_action is None
     assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_battle"]
+
+
+def test_the_entry_is_saved_before_the_ticket_tap(tournament_entry):
+    """Sol S1: the store holds the entry before BATTLE is sent, so a restart right after the tap cannot send another."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    seen = []
+    original_tap = tapper.tap
+
+    def tap(*args, **kwargs):
+        seen.append((kwargs.get("reason"), store.snapshot()["tournament_entered"]))
+        return original_tap(*args, **kwargs)
+
+    tapper.tap = tap
+    _tick_now(collector)
+    _tick_now(collector)
+    assert seen == [("run_flow:tournament_open", False), ("run_flow:tournament_battle", True)]
+
+
+def test_no_ticket_tap_when_the_entry_cannot_be_saved(tournament_entry, monkeypatch):
+    """Sol S1 / S2: an unsaved (or unreadable) entry limit never reads as "not entered": no BATTLE tap."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+
+    def unreadable():
+        raise OSError("profile store unreadable")
+
+    monkeypatch.setattr(store, "reserve_tournament_entry", unreadable)
+    for _ in range(3):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls if c["reason"] == "run_flow:tournament_battle"] == []
+
+
+def test_an_unsent_ticket_tap_releases_the_entry(tournament_entry, monkeypatch):
+    """A BATTLE tap the tapper refused before sending: the tournament may still be entered."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    original_tap = tapper.tap
+
+    def refuse_battle(*args, **kwargs):
+        if kwargs.get("reason") == "run_flow:tournament_battle":
+            raise TapRefused("allow_taps is disabled")
+        return original_tap(*args, **kwargs)
+
+    monkeypatch.setattr(tapper, "tap", refuse_battle)
+    _tick_now(collector)
+    _tick_now(collector)
+    assert store.snapshot()["tournament_entered"] is False
 
 
 def test_dry_run_trophy_cannot_authorize_a_ticket(tournament_entry, monkeypatch):

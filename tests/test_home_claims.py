@@ -98,7 +98,10 @@ def test_a_tournament_open_for_joining_reads_open_and_still_anchors_the_rail():
 
 @pytest.mark.parametrize(
     ("pill", "is_open"),
-    [("OPEN", True), ("Ends in 1d 2h", True), ("JOIN", True), ("Next in lh 52m", False), ("", False)],
+    [
+        ("OPEN", True), ("open", True), ("Ends in 1d 2h", True), ("JOIN", True),
+        ("Next in lh 52m", False), ("", False), ("NOT OPEN", False), ("OPEN SOON", False),
+    ],
 )
 def test_the_trophy_pill_reading_open_means_the_tournament_is_open(pill, is_open):
     """Live 2026-12-02: a tournament open for joining reads "OPEN" (no timer) under the Home trophy (#102)."""

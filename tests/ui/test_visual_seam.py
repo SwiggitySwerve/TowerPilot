@@ -29,7 +29,7 @@ def test_every_panel_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
 
 
 def test_assert_same_pixels_single_selector(dashboard):
-    assert_same_pixels(dashboard, "base", "section[aria-label='Run Flow and Guards']")
+    assert_same_pixels(dashboard, "base", "section[aria-label='Profiles']")
 
 
 def test_the_helper_reports_a_real_difference(dashboard):

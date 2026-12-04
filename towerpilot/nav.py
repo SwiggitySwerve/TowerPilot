@@ -263,7 +263,10 @@ class MenuNavigator:
         # This open tournament was entered (or its ticket tap sent): no further entry until a fresh ADB Home shows it
         # closed. A verified entry and a released hold (Unstick, Harvesting OFF) both keep it: one ticket per tournament.
         self._tourney_ticket_tried = False
-        self._tourney_entered_saved: bool | None = None  # _tourney_ticket_tried as last saved in the store; None: not loaded
+        # The store's copy of that limit (tournament_entered, it survives a restart) as last read, and a release a
+        # verified closed Home made that is not saved yet
+        self._tourney_entered_stored = False
+        self._tourney_release_pending = False
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -380,24 +383,28 @@ class MenuNavigator:
         return self._last_tournament_open
 
     @property
+    def tournament_entered(self) -> bool:
+        """The open tournament was entered, in this session or (from the store) before a restart."""
+        return self._tourney_ticket_tried or self._tourney_entered_stored
+
+    @property
     def tournament_enterable(self) -> bool:
         """Open and not entered yet: the profile scheduler sees an entered tournament as closed, so a tournament profile
         plays once per tournament and the next profile runs meanwhile."""
-        return self._last_tournament_open and not self._tourney_ticket_tried
+        return self._last_tournament_open and not self.tournament_entered
 
-    def _sync_tourney_entered(self, profile_store: ProfileStore) -> None:
-        """The one-entry-per-tournament limit survives a restart: loaded from the store once, saved when it changes."""
-        if self._tourney_entered_saved is None:
-            saved = bool(profile_store.snapshot().get("tournament_entered"))
-            self._tourney_ticket_tried = self._tourney_ticket_tried or saved
-            self._tourney_entered_saved = saved
-        if self._tourney_ticket_tried != self._tourney_entered_saved:
+    def _sync_tourney_store(self, profile_store: ProfileStore) -> None:
+        """Save a release a verified closed Home made, then read the store's one-entry limit. An unreadable store reads
+        empty: the last value stays (the BATTLE tap's own reservation refuses an unreadable store)."""
+        if self._tourney_release_pending:
             try:
-                profile_store.set_tournament_entered(self._tourney_ticket_tried)
+                profile_store.release_tournament_entry()
+                self._tourney_release_pending = False
             except OSError as exc:
-                self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
-                return  # tried again on the next tick
-            self._tourney_entered_saved = self._tourney_ticket_tried
+                self._ctx.log(f"Saving the closed tournament failed: {exc}", event="profile_save_failed", error=str(exc))
+        snap = profile_store.snapshot()
+        if snap.get("profiles"):
+            self._tourney_entered_stored = bool(snap.get("tournament_entered"))
 
     @property
     def last_hold_reason(self) -> str | None:
@@ -434,6 +441,7 @@ class MenuNavigator:
         )
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
+            self._tourney_release_pending = True
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
         # recognised screen re-arms it, so an unread frame between two reads of one dialog is not a new dialog.
         if screen.facts.get("tournament_offer") and not self.tournament_ticket_pending:
@@ -878,18 +886,22 @@ class MenuNavigator:
         src, dst = ("home", "tournament_board") if opening else ("tournament_board", "battle")
         path = screens.plan_path(src, dst, allowed_policies=_TOURNAMENT_ENTRY_POLICIES)
         assert path and len(path) == 1
-        activated = False
+        activated = reserved = False
 
         def before_tap(_frame: np.ndarray, screen: screens.Screen, _target: screens.Target) -> bool:
             if opening and (not screen.facts.get("tournament_open") or self.resume_pending):
                 return False
             if not self._slot_still_starts(key, rules, profile_store):
                 return False
-            nonlocal activated
+            nonlocal activated, reserved
             if not opening and pid != active_id:
                 name = (profile_store.get(pid) or {}).get("name", pid)
                 activated = self._activate_start_profile(profile_store, pid, rules, name=name)
-                return activated
+                if not activated:
+                    return False
+            if not opening:
+                reserved = self._reserve_tournament_entry(profile_store)
+                return reserved
             return True
 
         ok, res, read = self._execute_verified_tap(
@@ -899,6 +911,8 @@ class MenuNavigator:
         if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
             ok = False
             self._clear_expectation()
+        if reserved and not (ok or (res or {}).get("outcome_unknown")):
+            self._release_unsent_entry(profile_store)
         if opening and ok:
             return True  # keep the profile until the trophy's transition has been verified
         self._tourney_entry_profile = None
@@ -917,6 +931,28 @@ class MenuNavigator:
             elif activated:
                 self._restore_previous(profile_store, active_id, pid)
         return ok or (not opening and self.tournament_ticket_pending)  # a ticket tap or a hold: the tick is nav's
+
+    def _reserve_tournament_entry(self, profile_store: ProfileStore) -> bool:
+        """Before the ticket tap: mark the open tournament entered in the store, so no restart or stale read can send a
+        second ticket. No tap when it already was entered or the store cannot be saved."""
+        try:
+            reserved = profile_store.reserve_tournament_entry()
+        except OSError as exc:
+            self._ctx.log(f"Saving the tournament entry failed; BATTLE not tapped: {exc}", event="profile_save_failed",
+                          error=str(exc))
+            return False
+        if not reserved:
+            self._tourney_entered_stored = True
+            self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
+        return reserved
+
+    def _release_unsent_entry(self, profile_store: ProfileStore) -> None:
+        """The ticket tap certainly was not sent: the tournament may still be entered. A failed save keeps the limit."""
+        try:
+            profile_store.release_tournament_entry()
+        except OSError as exc:
+            self._ctx.log(f"Releasing the unsent tournament entry failed: {exc}", event="profile_save_failed",
+                          error=str(exc))
 
     @staticmethod
     def _entry_read_blocked(screen: screens.Screen | None) -> bool:
@@ -1162,6 +1198,7 @@ class MenuNavigator:
             self._tourney_ticket_profile = None
             self._tourney_ticket_tried = True  # entered (by nav's tap or the person's): this tournament is done
             if not sent:  # no ticket tap went out: the person started this battle; not credited as a tournament entry
+                self._reserve_tournament_entry(profile_store)
                 self.on_enter_battle(flow_enabled=True)
                 self._ctx.log("A battle started while the tournament entry was held; not credited as a tournament entry",
                               event="tournament_entry_unconfirmed", profile_id=pid)
@@ -1171,7 +1208,6 @@ class MenuNavigator:
             on_battle_started_fn(exact=False, tier=None, kind="tournament_entry")
             self._clear_queued_after_battle(profile_store, pid)
             self.on_enter_battle(flow_enabled=True)
-            self._sync_tourney_entered(profile_store)  # saved now: nav may not step again until the battle ends
             self._ctx.log("Tournament battle verified after the ticket tap", event="tournament_entered",
                           profile_id=pid, runs_restarted=self.runs_restarted)
             return
@@ -1266,7 +1302,7 @@ class MenuNavigator:
         auto_retry, auto_resume = bool(flow_cfg.get("auto_retry")), bool(flow_cfg.get("auto_resume"))
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         must_go_home = bool(force_home or scan_queued)
-        self._sync_tourney_entered(profile_store)
+        self._sync_tourney_store(profile_store)
 
         if self.tournament_ticket_pending:
             self._settle_tournament_ticket(now, rules, profile_store, on_battle_started_fn)
@@ -1284,11 +1320,12 @@ class MenuNavigator:
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self._tourney_entry_profile = None
             self.nav_state = NAV_STATE_OFF
-            if self._tourney_ticket_tried and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
+            if self.tournament_entered and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
                 self._tourney_closed_checked_at = now
                 fresh_home, home = self._fresh_verified_screen()
                 if home is not None:
                     self._note_screen(home, fresh_home, now, verified=True)  # a closed Home lifts the limit
+                    self._sync_tourney_store(profile_store)
             if now - self.last_scan >= self._ctx.scan_interval_sec:
                 self.last_scan = now
                 try:
@@ -1380,11 +1417,12 @@ class MenuNavigator:
             screen = pixel
 
         self._note_screen(screen, frame, now)
-        if self._tourney_ticket_tried and screen.name == "home" and screen.facts.get("tournament_closed"):
+        if self.tournament_entered and screen.name == "home" and screen.facts.get("tournament_closed"):
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()
             if home is not None:
                 self._note_screen(home, fresh_home, now, verified=True)
+                self._sync_tourney_store(profile_store)
         if screen.name == "battle":
             self.on_enter_battle(flow_enabled=True)
             return False

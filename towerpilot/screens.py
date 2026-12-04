@@ -667,8 +667,8 @@ def _parse_tournament_pill(timer_text: str) -> tuple[bool, str | None]:
     upper = cleaned.upper()
     if _TOURNEY_NEXT_TIMER_RE.search(cleaned):
         return False, cleaned
-    # Live 2026-12-02: a tournament open for joining reads "OPEN" (no timer); "ENDS IN" / "JOIN" also mean open
-    return bool(re.search(r"\b(ENDS\s+IN|JOIN|OPEN)\b", upper)), cleaned
+    # Live 2026-12-02: a tournament open for joining reads just "OPEN" (no timer); "ENDS IN" / "JOIN" also mean open
+    return upper == "OPEN" or bool(re.search(r"\b(ENDS\s+IN|JOIN)\b", upper)), cleaned
 
 
 def _build_home_screen(
