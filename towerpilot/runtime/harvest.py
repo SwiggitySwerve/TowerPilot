@@ -11,7 +11,6 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.error_throttle import ErrorLogThrottle
 
 _AD_SCAN_INTERVAL_SEC = 2.0
 _SCAN_ERROR_LOG_EVERY_SEC = 300.0  # the same Ad Gem scan error is logged again at most this often (with a count)
