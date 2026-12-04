@@ -302,11 +302,11 @@ def run_tray(
         # A state with no progress (off battle, or an owner stuck in a phase) is the collector's stuck watch; this
         # thread watches the collector itself, which a blocked tick would stop from reporting anything
         stuck_notified = False
-        stale_notified: str | None = None  # the checkout commit already reported
+        stale_notified: set[str] = set()  # checkout commits this process already reported
         while not watch_stop.wait(STALL_CHECK_SEC) and not cleaned.is_set():
             code = code_identity.status()
-            if code["stale"] and code["checkout"] != stale_notified:
-                stale_notified = code["checkout"]
+            if code["stale"] and code["checkout"] not in stale_notified:
+                stale_notified.add(code["checkout"])
                 running, checkout = (code["running"] or "?")[:8], (code["checkout"] or "?")[:8]
                 try:
                     if collector is not None:

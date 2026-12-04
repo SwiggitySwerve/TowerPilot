@@ -8,6 +8,7 @@ The .git files are read directly (no git subprocess, no console window); anythin
 from __future__ import annotations
 
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -54,7 +55,7 @@ def head_commit(root: Path = REPO_ROOT) -> str | None:
                 sha, _, name = line.partition(" ")
                 if name.strip() == ref and _SHA_RE.match(sha):
                     return sha
-    except OSError:
+    except (OSError, UnicodeError):  # unreadable or malformed git metadata: unknown, never a crash
         return None
     return None
 
@@ -62,14 +63,16 @@ def head_commit(root: Path = REPO_ROOT) -> str | None:
 RUNNING_COMMIT = head_commit()
 STARTED_AT = time.time()
 _checkout_cache: tuple[float, str | None] | None = None
+_cache_lock = threading.Lock()
 
 
 def status() -> dict[str, Any]:
     """{running, checkout, stale, started_at}; `stale` is None when either commit is unknown."""
     global _checkout_cache
-    now = time.monotonic()
-    if _checkout_cache is None or now - _checkout_cache[0] >= _CHECK_EVERY_SEC:
-        _checkout_cache = (now, head_commit())
-    checkout = _checkout_cache[1]
+    with _cache_lock:  # the status poll and the tray watch share one read per _CHECK_EVERY_SEC
+        now = time.monotonic()
+        if _checkout_cache is None or now - _checkout_cache[0] >= _CHECK_EVERY_SEC:
+            _checkout_cache = (now, head_commit())
+        checkout = _checkout_cache[1]
     stale = None if RUNNING_COMMIT is None or checkout is None else checkout != RUNNING_COMMIT
     return {"running": RUNNING_COMMIT, "checkout": checkout, "stale": stale, "started_at": STARTED_AT}

@@ -47,6 +47,13 @@ def test_anything_unreadable_is_none_never_a_guess(tmp_path, head):
     assert code_identity.head_commit(tmp_path / "nowhere") is None
 
 
+def test_malformed_git_metadata_is_none_not_a_crash(tmp_path):
+    """Sol S1: invalid UTF-8 in .git/HEAD must not abort the app import or the status poll."""
+    repo = _repo(tmp_path, "ref: refs/heads/master")
+    (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/\xff\xfe\n")
+    assert code_identity.head_commit(repo) is None
+
+
 def test_status_is_stale_only_when_both_commits_are_known_and_differ(monkeypatch):
     monkeypatch.setattr(code_identity, "_checkout_cache", None)
     monkeypatch.setattr(code_identity, "RUNNING_COMMIT", A)
