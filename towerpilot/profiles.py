@@ -254,15 +254,21 @@ def _block_reason(
     return None
 
 
-def tournament_entry_holds(entry: Any, now: float, tournament_id: str | None = None) -> bool:
-    """Whether the stored tournament entry still blocks one: until that tournament's join deadline (no deadline read:
-    until a verified Home shows it closed). A board showing a different tournament id is a new tournament."""
+def tournament_entry_holds(entry: Any, now: float) -> bool:
+    """Scheduling: the stored tournament entry keeps the tournament profile out until that tournament's join deadline
+    (none read: until a verified Home shows it closed). Past it, the trophy may be opened to recheck."""
     if not isinstance(entry, dict):
-        return False
-    if tournament_id and entry.get("id") and entry["id"] != tournament_id:
         return False
     until = entry.get("until")
     return until is None or now < float(until)
+
+
+def tournament_entry_blocks_ticket(entry: Any, tournament_id: str | None) -> bool:
+    """The ticket tap: any stored entry blocks it, whatever its deadline, unless the board shows a different tournament
+    id than the stored one (both read). Only a verified closed Home clears it otherwise."""
+    if not isinstance(entry, dict):
+        return False
+    return not (tournament_id and entry.get("id") and entry["id"] != tournament_id)
 
 
 def _clean_tournament_entry(raw: Any) -> dict[str, Any] | None:
@@ -473,13 +479,18 @@ class ProfileStore:
         raise KeyError(f"Profile {profile_id!r} not found")
 
     def _read_unlocked(self) -> dict[str, Any]:
+        # Set when an existing file could not be read: every write refuses until a read succeeds again, so a
+        # transient failure never replaces the profiles (or the tournament entry) with an empty store
+        self._read_failed = False
         if not self._path.is_file():
             return self._empty()
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            self._read_failed = True
             return self._empty()
         if not isinstance(raw, dict) or not isinstance(raw.get("profiles"), list):
+            self._read_failed = True
             return self._empty()
         profiles, seen = [], set()
         for item in raw["profiles"]:
@@ -511,6 +522,8 @@ class ProfileStore:
         }
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
+        if getattr(self, "_read_failed", False):
+            raise OSError(f"profile store {self._path} could not be read; not overwritten")
         atomic_write_json(self._path, data, prefix=".profiles_", ensure_ascii=False, indent=2)
 
     def seed_from_config(self, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -598,6 +611,11 @@ class ProfileStore:
             if existing_idx is not None and isinstance(candidate, dict) and "runtime" not in candidate:
                 candidate["runtime"] = copy.deepcopy(data["profiles"][existing_idx]["runtime"])
             normalized = validate_profile(candidate)
+            if (
+                existing_idx is not None and normalized["kind"] == "tournament" and not normalized["enabled"]
+                and data["profiles"][existing_idx]["enabled"] and data["queued_id"] == normalized["id"]
+            ):
+                data["queued_id"] = None  # switched off: not left queued (a later Run next queues it again)
             if existing_idx is not None:
                 data["profiles"][existing_idx] = normalized
             else:
@@ -680,12 +698,17 @@ class ProfileStore:
             raise OSError("profile store unreadable")
         return data
 
-    def reserve_tournament_entry(self, tournament_id: str | None, until: float | None, now: float) -> bool:
-        """Record the open tournament as entered, before nav's ticket tap. False when that tournament already was (no
-        second ticket); raises OSError when the store cannot be read, so a lost file never reads as "not entered"."""
+    def reserve_tournament_entry(self, tournament_id: str | None, until: float | None) -> bool:
+        """Record the open tournament as entered, before nav's ticket tap. False when an entry blocks it (no second
+        ticket): that entry then holds until a verified closed Home, so a passed deadline does not reopen the trophy
+        again. Raises OSError when the store cannot be read, so a lost file never reads as "not entered"."""
         with self._lock:
             data = self._read_readable()
-            if tournament_entry_holds(data["tournament_entry"], now, tournament_id):
+            entry = data["tournament_entry"]
+            if tournament_entry_blocks_ticket(entry, tournament_id):
+                if entry.get("until") is not None:
+                    data["tournament_entry"] = {**entry, "until": None}
+                    self._write_unlocked(data)
                 return False
             data["tournament_entry"] = {"id": tournament_id, "until": until}
             self._write_unlocked(data)

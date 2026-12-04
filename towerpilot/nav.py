@@ -384,8 +384,8 @@ class MenuNavigator:
 
     @property
     def tournament_entered(self) -> bool:
-        """The open tournament was entered, in this session or (from the store) before a restart."""
-        return self._tourney_ticket_tried or self._tourney_entered_stored
+        """The store's tournament entry still holds (it survives a restart; see profiles.tournament_entry_holds)."""
+        return self._tourney_entered_stored
 
     @property
     def tournament_enterable(self) -> bool:
@@ -883,6 +883,8 @@ class MenuNavigator:
             return False
         active_id = profile_store.snapshot().get("active_id")
         opening = key == "tournament_open"
+        if opening:
+            self._tourney_ticket_tried = False  # whether this entry's ticket tap went out (settling and hold wording)
         src, dst = ("home", "tournament_board") if opening else ("tournament_board", "battle")
         path = screens.plan_path(src, dst, allowed_policies=_TOURNAMENT_ENTRY_POLICIES)
         assert path and len(path) == 1
@@ -937,18 +939,17 @@ class MenuNavigator:
         the store, so no restart or stale read can send a second ticket. No tap when that tournament already was entered
         or the store cannot be saved."""
         facts = board.facts if board is not None else {}
-        now = time.time()
         left = facts.get("join_left_sec")
         try:
             reserved = profile_store.reserve_tournament_entry(
-                facts.get("tournament_id"), now + left if isinstance(left, int) else None, now,
+                facts.get("tournament_id"), time.time() + left if isinstance(left, int) else None,
             )
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed; BATTLE not tapped: {exc}", event="profile_save_failed",
                           error=str(exc))
             return False
+        self._tourney_entered_stored = True  # reserved now, or already held (until a verified closed Home)
         if not reserved:
-            self._tourney_entered_stored = True
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
@@ -956,6 +957,7 @@ class MenuNavigator:
         """The ticket tap certainly was not sent: the tournament may still be entered. A failed save keeps the limit."""
         try:
             profile_store.release_tournament_entry()
+            self._tourney_entered_stored = False
         except OSError as exc:
             self._ctx.log(f"Releasing the unsent tournament entry failed: {exc}", event="profile_save_failed",
                           error=str(exc))
@@ -1670,7 +1672,7 @@ class MenuNavigator:
 
         if action == "enter_tournament":
             trophy = screen.targets.get("tournament")
-            if self._tourney_ticket_tried:
+            if self.tournament_entered:
                 self.nav_state = "waiting (tournament already entered)"
                 return False
             if not self._last_tournament_open or trophy is None:

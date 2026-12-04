@@ -552,7 +552,7 @@ def test_an_entry_saved_before_a_restart_still_blocks_that_tournament(tournament
     """The tray restarted after entering: the same open tournament is not entered again, the next profile runs."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     store.set_auto_tournament(True)
-    assert store.reserve_tournament_entry(None, None, time.time()) is True
+    assert store.reserve_tournament_entry(None, None) is True
     for _ in range(3):
         _tick_now(collector)
     reasons = [c["reason"] for c in tapper.calls]
@@ -864,8 +864,19 @@ def test_the_entry_keeps_the_boards_tournament_id_and_join_deadline(tournament_e
     _tick_now(collector)
     entry = store.snapshot()["tournament_entry"]
     assert entry["id"] == "FEEHFIEUCHVTSFDR" and 3500 < entry["until"] - time.time() <= 3600
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", None, time.time()) is False
-    assert store.reserve_tournament_entry("NEXTTOURNAMENT1", None, time.time()) is True
+    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", None) is False
+    assert store.reserve_tournament_entry("NEXTTOURNAMENT1", None) is True
+
+
+def test_an_expired_entry_reopens_the_trophy_even_after_this_session_sent_a_ticket(tournament_entry):
+    """Sol S4: scheduling follows the stored entry alone. Past its join deadline (the closed window was missed), the
+    next tournament's trophy is tapped; the board's id decides at BATTLE."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    store.activate("farm-default")
+    assert store.reserve_tournament_entry("OLDTOURNAMENT1", time.time() - 1.0) is True
+    collector._nav._tourney_ticket_tried = True  # this session's last ticket
+    _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
 
 
 def test_a_stale_closed_preview_never_sends_farming_battle_over_an_open_tournament(tournament_entry, monkeypatch):

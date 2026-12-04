@@ -271,8 +271,8 @@ def test_auto_tournament_adds_a_tournament_profile_when_there_is_none(tmp_path: 
     snap = store.set_auto_tournament(True)
     added = [p for p in snap["profiles"] if p["kind"] == "tournament"]
     assert len(added) == 1 and added[0]["enabled"] is True and added[0]["max_runs"] == 0
-    assert store.reserve_tournament_entry("A1B2C3D4E5", None, 0.0) is True
-    assert store.reserve_tournament_entry("A1B2C3D4E5", None, 0.0) is False
+    assert store.reserve_tournament_entry("A1B2C3D4E5", None) is True
+    assert store.reserve_tournament_entry("A1B2C3D4E5", None) is False
     store.release_tournament_entry()
     assert store.snapshot()["tournament_entry"] is None
 
@@ -284,7 +284,12 @@ def test_an_unreadable_store_is_never_replaced_or_written(tmp_path: Path):
     store = ProfileStore(path)
     store.seed_from_config({})
     assert path.read_text(encoding="utf-8") == "{not json"
-    for write in (lambda: store.set_auto_tournament(True), lambda: store.reserve_tournament_entry(None, None, 0.0)):
+    writes = (
+        lambda: store.set_auto_tournament(True), lambda: store.reserve_tournament_entry(None, None),
+        lambda: store.set_auto_continue(False), lambda: store.queue_next(None),  # Sol S2 (round 3): every write
+        lambda: store.upsert({"name": "New", "kind": "farm"}),
+    )
+    for write in writes:
         with pytest.raises(OSError):
             write()
     assert path.read_text(encoding="utf-8") == "{not json"
