@@ -21,6 +21,7 @@ from towerpilot import detectors, ocr, profiles, reference_frames, run_rules, sc
 from towerpilot.enums import (
     NAV_STATE_IN_BATTLE, NAV_STATE_OFF, HoldReason,
 )
+from towerpilot.error_throttle import ErrorLogThrottle
 from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TapRefused
 from towerpilot.profiles import ProfileStore
@@ -41,7 +42,6 @@ _TOURNEY_CLOSED_CHECK_SEC = 60.0  # with Run Flow off: how often a fresh read lo
 # over; CLAUDE.md rule 3). RETRY, and every other screen, still need their text read.
 _PIXEL_STATS_AFTER_SEC = 60.0
 _OCR_ERROR_LOG_EVERY_SEC = 300.0  # the same identify error is logged again at most this often (with a count)
-_OCR_ERROR_LOG_KEYS = 8  # distinct errors remembered for that throttle
 
 
 class ScreenUnread(Exception):
@@ -272,7 +272,7 @@ class MenuNavigator:
         self._active_profile_id: str | None = None
         self._last_hold_profile: dict[str, Any] | None = None
         self._ocr_fail_since: float | None = None  # first of an unbroken run of failed screen reads
-        self._ocr_error_log: dict[str, list[float | int]] = {}  # error -> [logged at, repeats since]
+        self._ocr_error_log = ErrorLogThrottle(_OCR_ERROR_LOG_EVERY_SEC)
         self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
 
     name = "navigator"
@@ -296,17 +296,9 @@ class MenuNavigator:
         if self._ocr_fail_since is None:
             self._ocr_fail_since = now
         err = str(exc)
-        key = re.sub(r"\d+", "#", err)  # a request id or a timing in the text is still the same error
-        seen = self._ocr_error_log.get(key)
-        if seen is not None and now - float(seen[0]) < _OCR_ERROR_LOG_EVERY_SEC:
-            seen[1] = int(seen[1]) + 1
-            return
-        repeats = f" (repeated {int(seen[1])}x since last logged)" if seen is not None and seen[1] else ""
-        self._ctx.log(f"Screen identify OCR failed: {err}{repeats}", event="auto_restart_error", error=err)
-        self._ocr_error_log.pop(key, None)
-        while len(self._ocr_error_log) >= _OCR_ERROR_LOG_KEYS:
-            self._ocr_error_log.pop(next(iter(self._ocr_error_log)))
-        self._ocr_error_log[key] = [now, 0]
+        repeats = self._ocr_error_log.admit(err, now)
+        if repeats is not None:
+            self._ctx.log(f"Screen identify OCR failed: {err}{repeats}", event="auto_restart_error", error=err)
 
     @staticmethod
     def _dialog_shows_refusal(frame: np.ndarray, dialog: tuple[int, int, int, int]) -> bool | None:
