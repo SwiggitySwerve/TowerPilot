@@ -258,6 +258,56 @@
       "title": "BattleMenu",
       "type": "object"
     },
+    "Code": {
+      "additionalProperties": false,
+      "properties": {
+        "checkout": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Checkout"
+        },
+        "running": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Running"
+        },
+        "stale": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Stale"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "running",
+        "checkout",
+        "stale",
+        "started_at"
+      ],
+      "title": "Code",
+      "type": "object"
+    },
     "FloatingGems": {
       "additionalProperties": false,
       "properties": {
@@ -1101,6 +1151,17 @@
     },
     "battle_menu": {
       "$ref": "#/$defs/BattleMenu"
+    },
+    "code": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Code"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "floating_gems": {
       "$ref": "#/$defs/FloatingGems"

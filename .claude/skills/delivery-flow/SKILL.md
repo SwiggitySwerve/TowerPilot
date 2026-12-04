@@ -31,7 +31,7 @@ idea / finding -> task file (Open) -> queued in FOCUS.md -> branch + PR (In Prog
 2. **Queue it.** Add one row to the right `docs/FOCUS.md` table: *Next* (code work, in order), *Needs the person* (a live run, visual acceptance or a decision), or *Upstream*.
 3. **Start it.** Rename to `[In Progress]`, branch `feat|fix|test|docs|ci|chore/<slug>` off the current `master`, write the failing test first.
 4. **Land it.** One PR to the fork's `master` per task; CI must be green. The PR description links the task file.
-5. **Check it live.** Anything that reaches the collector or dashboard is deployed between battles (`python tools/collector_restart.py`, README) and checked with `python tools/gem_health.py`. Ad and orbit successes keep their usual rate, or new work stops until the drop is explained.
+5. **Check it live.** Anything that reaches the collector or dashboard is deployed right after its merge, in this order so the tray never runs against newer files: wait until `/api/status` shows no routine, scan or Setup Test running (a live battle keeps running through a tray restart), stop the tray (and its `mumu_worker` and `winocr.ps1` children), fast-forward the live checkout to `master`, then relaunch the tray (the `\TowerPilot Dashboard` scheduled task). `/api/status` `code.stale` must read `false`; the tray also says once when the checkout moves under a running tray. Do branch work in a separate worktree, never in the live checkout. Ad and orbit successes keep their usual rate, or new work stops until the drop is explained.
 6. **Close it.** Rename to `[Done]`, set `> **Status:** Done`, add the merge commit and the live-check result, and remove its `FOCUS.md` row.
 
 ---
@@ -43,7 +43,7 @@ idea / finding -> task file (Open) -> queued in FOCUS.md -> branch + PR (In Prog
 3. Focused tests pass; the full backend suite (`python -m pytest backend/tests/unit`) passes when shared code moves; frontend changes run typecheck, lint and affected tests.
 4. Moved recorded fixtures are regenerated through their writers, every moved value explained.
 5. One independent review of the final diff; changes to the live collection path or safety rules get a second.
-6. Merged with CI green, deployed between battles if runtime files changed, and checked on the live Dashboard (step 5 above).
+6. Merged with CI green, deployed as in step 5 above if runtime files changed, and checked on the live Dashboard.
 
 At most two PRs in flight, and only when they touch different files.
 
@@ -64,7 +64,7 @@ Upstream `develop` requires a maintainer approval and runs no CI on pull request
 
 ## Working rules
 
-- Never stop, restart or touch the emulator (MuMu) or adb; only the dashboard and collector are restarted, and only between battles. Hard rules: [CLAUDE.md](../../../CLAUDE.md).
+- Never stop, restart or touch the emulator (MuMu) or adb; only the dashboard and collector are restarted, as in step 5 of the lifecycle (no routine, scan or Setup Test running). Hard rules: [CLAUDE.md](../../../CLAUDE.md).
 - Tests never reach live ports (`backend/tests/conftest.py` refuses 5037, 8620 and 8630).
 - Do not edit a tree a long test run or a live process is using; work in a separate worktree when a runner launches from the checkout.
 
