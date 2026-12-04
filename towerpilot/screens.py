@@ -233,9 +233,10 @@ def home_rail_target(
     """The Home rail Event / Guild entry from OCR lines `(y_top, x_left, text)` in frame coordinates.
 
     Anchored to the detected Tournament trophy: exactly one timer label under it (the Tournament's), then
-    exactly two "Ends in" labels below (Event, then Guild). Anything else (a missed Tournament label, no
-    Event running, an extra timer) is ambiguous and returns None. Never by fixed y: the Home Ad Gem pushes
-    the rail down when present. The rect covers the label's pill; callers still `validate_target`.
+    "Ends in" labels below, each in its own slot: Event, then Guild, then any further rail entry (a limited-time
+    offer such as the gem x2, live 2026-12-04). Anything else (a missed Tournament label, no Event running, a
+    label out of its slot or not "Ends in") is ambiguous and returns None. Never by fixed y: the Home Ad Gem
+    pushes the rail down when present. The rect covers the label's pill; callers still `validate_target`.
     """
     idx = _HOME_RAIL_ORDER.index(entry)
     if idx == 0:
@@ -259,7 +260,7 @@ def home_rail_target(
     if len(anchor) != 1:
         return None
     below = [lab for lab in labels if lab[0] > anchor[0][0]]
-    if len(below) != 2 or not all(_RAIL_ENDS_IN_RE.match(t) for _y, _x, t in below):
+    if len(below) < 2 or not all(_RAIL_ENDS_IN_RE.match(t) for _y, _x, t in below):
         return None
     # Each entry in its own slot below the anchor (live: +231 Event, +459 Guild): a missed label never shifts the
     # next one, or a lower rail entry, into its place
