@@ -862,6 +862,22 @@ def test_a_stale_home_preview_does_not_strand_nav_on_its_refused_board(tournamen
     assert "run_flow:tournament_open" not in reasons and "run_flow:tournament_board_return" in reasons
 
 
+def test_a_fresh_read_off_its_board_ends_the_return_authorization(tournament_entry, monkeypatch):
+    """Sol S12 (round 7): nav's Return finds Cards on its fresh read (the person left nav's refused board), so no tap;
+    a leaderboard the person opens before nav verifies Home is theirs: no Return tap on it."""
+    collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
+    collector._nav._tourney_board_refused = True  # BATTLE refused on nav's own board
+    board = sim["fresh_board"]
+    monkeypatch.setattr(frames, "latest_or_grab", lambda **_kw: (_blank_frame(), "mumu"))
+    monkeypatch.setattr(screens, "identify", lambda frame: screens.Screen("cards") if frame[0, 0, 0] == 1 else board)
+    _tick_now(collector)  # the preview still shows nav's board; the Return's fresh read is Cards: no tap
+    assert tapper.calls == []
+    monkeypatch.setattr(screens, "identify", lambda frame: board)  # the person opens the leaderboard
+    for _ in range(3):
+        _tick_now(collector)
+    assert "run_flow:tournament_board_return" not in [c["reason"] for c in tapper.calls]
+
+
 def test_a_reset_ends_the_return_authorization(tournament_entry):
     """Sol S10: after Unstick, a leaderboard the person opens is theirs: no Return tap."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry

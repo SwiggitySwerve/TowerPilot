@@ -268,8 +268,9 @@ class MenuNavigator:
         self._tourney_entered_stored = False
         self._tourney_entry_saved = False  # any record in the store, expired or not: closure is still checked for it
         self._tourney_release_pending = False
-        # nav opened the board in this entry, then sent no BATTLE (refused or cancelled): it leaves by Return. Only a
-        # verified Home, that Return, a battle, a new entry or a reset (Unstick, Harvesting OFF) ends it.
+        # nav opened the board in this entry, then sent no BATTLE (refused or cancelled): it leaves by Return. A fresh
+        # read of any other identified screen, that Return, a battle, a new entry or a reset (Unstick, Harvesting OFF)
+        # ends it.
         self._tourney_board_refused = False
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
@@ -469,8 +470,8 @@ class MenuNavigator:
             elif self._home_since_battle is False:
                 self._home_since_battle = None
             self._tourney_ok_tapped = False
-            if verified:
-                self._tourney_board_refused = False
+        if verified and screen.name not in ("tournament_board", "unknown"):
+            self._tourney_board_refused = False  # a fresh read off nav's board: a board seen later is the person's
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
