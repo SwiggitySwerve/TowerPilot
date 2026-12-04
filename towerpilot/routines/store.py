@@ -39,7 +39,14 @@ _FREE_RE = re.compile(r"^\s*FREE\s*$", re.IGNORECASE)
 _REWARDS_RE = re.compile(r"^\s*REWARDS\s*$", re.IGNORECASE)
 _AMOUNT_RE = re.compile(r"^\s*[xX]\s*\d{1,4}\s*$")
 _COUNTDOWN_RE = re.compile(r"^\s*\d{1,2}\s*[dhms]\s*(?:\d{1,2}\s*[hms])?\s*$", re.IGNORECASE)
+# Narrow WinRT OCR digit/letter confusions seen on live Store countdowns (e.g. 'lh 24m', 'IOh 8m', '1411 37m');
+# strictly confined to the no-tap 'cooldown' branch and never admits prices, BUY, or words.
+_OCR_COOLDOWN_RE = re.compile(r"^\s*[0-9lI|Oo]{1,2}\s*(?:[dhms]|11)\s+[0-9lI|Oo]{1,2}\s*[hms]\s*$", re.IGNORECASE)
 _PRIZE_RE = re.compile(r"^\s*\d{1,4}\s*GEMS?\s*$", re.IGNORECASE)
+
+
+def _is_countdown(text: str) -> bool:
+    return bool(_COUNTDOWN_RE.match(text) or _OCR_COOLDOWN_RE.match(text))
 # Reads of the tile before leaving it untapped: the Store can still be settling on the first frame after it opens
 _TILE_READS = 3
 
@@ -92,17 +99,24 @@ def store_gift_tile(lines: Lines, frame_shape: tuple[int, ...]) -> tuple[str, sc
     if found is None:
         return "unknown", None
     free, in_tile, button = found
+    bx, by, bw, bh = button
     on_button = [ln for ln in in_tile if screens.box_inside(_box(ln, frame_shape), button)]
-    button_text = (screens.STORE_CLAIM_RE, _REWARDS_RE, screens.STORE_CLAIM_REWARDS_RE, _COUNTDOWN_RE)
+    on_button_cd = [
+        ln for ln in in_tile
+        if _is_countdown(ln[2]) and bx <= ln[1] <= bx + bw and by <= ln[0] <= by + bh
+    ]
+    button_text = (screens.STORE_CLAIM_RE, _REWARDS_RE, screens.STORE_CLAIM_REWARDS_RE)
     for ln in in_tile:
         if ln in on_button and any(r.match(ln[2]) for r in button_text):
+            continue
+        if ln in on_button_cd:
             continue
         if ln == free or (ln not in on_button and _AMOUNT_RE.match(ln[2])):
             continue
         return "foreign", None  # anything else in or across the tile: a price, BUY, website text, a stray read
     claim = [ln for ln in on_button if screens.STORE_CLAIM_RE.match(ln[2]) or screens.STORE_CLAIM_REWARDS_RE.match(ln[2])]
     rewards = [ln for ln in on_button if _REWARDS_RE.match(ln[2]) or screens.STORE_CLAIM_REWARDS_RE.match(ln[2])]
-    countdown = [ln for ln in on_button if _COUNTDOWN_RE.match(ln[2])]
+    countdown = on_button_cd
     if countdown and not claim and not rewards:
         return "cooldown", None
     if countdown or len(claim) > 1 or len(rewards) > 1:

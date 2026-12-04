@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES, _MAX_UNVERIFIED_CLAIMS
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit
 
@@ -244,6 +244,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return True
         rt._pending_claim["medals_after"] = medals
         rt._confirm_pending_claim(kind="event_mission", still_present=not rose)
+        if rt._unverified_streak >= _MAX_UNVERIFIED_CLAIMS:
+            return rt._abort_unverified_claim(fresh, "event_mission")
 
     if not found["on_missions"]:
         # The Event screen may reopen on Event Shop / Bots: switch to Missions once, by its re-read label
@@ -339,6 +341,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt.detail = f"Claiming event mission ({rt._claim_attempts})"
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
             return rt.active
+
+    if found["claims"] and rt._claim_attempts >= _MAX_CLAIMS_PER_RUN and rt._unverified_streak > 0:
+        return rt._abort_unverified_claim(fresh, "event_mission")
 
     sig = tuple(t for _y, t in found["desc"])
     if (

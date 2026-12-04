@@ -24,6 +24,7 @@ class WorkerContext(Protocol):
     _step_delay_sec: float
     _claims_done: int
     _claim_attempts: int
+    _unverified_streak: int
     _pending_claim: dict[str, Any] | None
     _waiting_dismiss: bool
     _reward_waits: int
@@ -70,6 +71,8 @@ class WorkerContext(Protocol):
     def _tap_point(self, rect: tuple[int, int, int, int], battle_inset: int) -> tuple[int, int] | None: ...
 
     def _confirm_pending_claim(self, *, kind: str, still_present: bool) -> None: ...
+
+    def _abort_unverified_claim(self, frame: np.ndarray, kind: str) -> bool: ...
 
     def _abort(self, reason: str) -> bool: ...
 

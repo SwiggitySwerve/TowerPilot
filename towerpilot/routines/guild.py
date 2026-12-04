@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_UNVERIFIED_CLAIMS
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
@@ -93,6 +93,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         thr = rt._pending_claim.get("key")
         still = any(t == thr for t, _ in found["chest_claims"])
         rt._confirm_pending_claim(kind="guild_chest", still_present=still)
+        if rt._unverified_streak >= _MAX_UNVERIFIED_CLAIMS:
+            return rt._abort_unverified_claim(fresh, "guild_chest")
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
         thr, rect = found["chest_claims"][0]
@@ -120,6 +122,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt.detail = f"Claiming Guild chest ({thr})"
             rt._next_step_at = now + rt._step_delay_sec
         return rt.active
+    if found["chest_claims"] and rt._unverified_streak > 0:
+        return rt._abort_unverified_claim(fresh, "guild_chest")
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4

@@ -959,12 +959,26 @@ def _unexplained_gems(body: str, prizes: list[str]) -> bool:
     return bool(_GEMS_WORD_RE.search(rest))
 
 
+def _is_tournament_prize_screen(body: str, rank_list: str, foot: str, button: str) -> bool:
+    """Finished-tournament rank prize screen ('You finished rank N' + CLAIM, zero offers/prices/other forbidden labels)."""
+    if not re.search(r"\b(?:YOU\s+FINISHED\s+RANK|YOUR\s+PRIZE\s+FOR\s+REACHING\s+RANK)\b", body or "", re.IGNORECASE):
+        return False
+    claim_re = re.compile(r"\bC[LI1]A[IL1]M\b", re.IGNORECASE)
+    if not claim_re.search(f"{foot or ''} {button or ''}"):
+        return False
+    for text in (rank_list, foot, button):
+        stripped = claim_re.sub(" ", text or "")
+        if is_forbidden_label(stripped):
+            return False
+    return True
+
+
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
     """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
     its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
     with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
-    `tournament_offer` fact set. The prize panel's own "Gems 230" values are prizes, so each of its columns must read
-    exactly as itself (`_is_prize_panel`)."""
+    `tournament_offer` fact set. A clean finished-tournament prize screen holds with `tournament_prize` (still zero taps).
+    The prize panel's own "Gems 230" values are prizes, so each of its columns must read exactly as itself (`_is_prize_panel`)."""
     if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
@@ -977,15 +991,18 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         return None
     bar, body, rank_list, foot = ((t or "").strip() for t in texts[:4])
     *prizes, button = texts[4:]
-    # Offer text first, so a dialog that also hides the return bar is still reported
+    # Offer/promo/price checks run strictly BEFORE prize recognition so a purchase dialog over the prize screen still alerts as an offer.
     board_text = (bar, body, rank_list, foot, *prizes, button)
     if (
         has_modal_offer_text(board_text)
         or any(_has_promo_text(text or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(text or "") for text in board_text)
-        or any(
-            is_forbidden_label(text) or _TOURNEY_GEM_PRICE_RE.search(text or "")
-            for text in (rank_list, foot, button)
-        )
+        or any(_TOURNEY_GEM_PRICE_RE.search(text or "") for text in (rank_list, foot, button))
+    ):
+        return Screen("unknown", {"tournament_offer": True}, {})
+    if _is_tournament_prize_screen(body, rank_list, foot, button):
+        return Screen("unknown", {"tournament_prize": True}, {})
+    if (
+        any(is_forbidden_label(text) for text in (rank_list, foot, button))
         or _unexplained_gems(body, prizes)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
@@ -1076,7 +1093,7 @@ def identify(
             return Screen("unknown", {}, {})
         # The in-battle side-menu Cards/Modules overlay shares this text; only it has the return bar
         bar_txt = " ".join(reader([_crop(frame, sr(REF_BATTLE_RETURN_BAR, frame.shape))]))
-        if _RETURN_TO_GAME_RE.search(bar_txt):
+        if _RETURN_TO_GAME_RE.search(bar_txt) or re.search(r"\b(RETURN|TO\s+GAME|TAP\s+TO)\b", bar_txt, re.IGNORECASE):
             return Screen("unknown", {"battle_overlay": True}, {})
         detected = _detect_preset_pills(frame, band_ref, min_w_ref=min_w, max_w_ref=max_w)
         if not detected:

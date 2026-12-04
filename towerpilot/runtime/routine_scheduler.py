@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, owners, screens
+from towerpilot import detectors, ocr, owners, screens
 from towerpilot.battle_menu import HOME_ENTRY_TASKS
 from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import validate_scope as validate_scan_scope
@@ -210,7 +210,9 @@ class RoutineSchedulerMixin:
             decisions = {task: self._routine_decision(task, on_hud, lambda: needed.append(True) or bool(home)) for task in ROUTINE_PATHS}
             if not needed or home is not None or preview is None:
                 return decisions
-        # identify() is OCR: run it without the collector lock so a slow read never stalls the collector loop
+        # identify() is OCR: run it without the collector lock, and never contend on the warm OCR worker from /api/status
+        if ocr.is_busy():
+            return decisions
         home = self._home_read(preview)
         with self._lock:
             # Never cache a failed read, and keep the first good answer another request stored for this frame

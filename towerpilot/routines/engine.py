@@ -158,6 +158,8 @@ class BattleMenuRoutine:
         self._claims_done: int = 0
         self._claim_attempts: int = 0
         self._pending_claim: dict[str, Any] | None = None
+        self._unverified_streak: int = 0
+        self._unverified_key: tuple[str, Any] | None = None
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
         self._seen_items: set[str] = set()
@@ -238,6 +240,8 @@ class BattleMenuRoutine:
             self._page = 0
             self._claims_done = 0
             self._claim_attempts = 0
+            self._unverified_streak = 0
+            self._unverified_key = None
             self._pending_claim = None
             self._accumulated_runs = []
             self._seen_keys = set()
@@ -381,6 +385,8 @@ class BattleMenuRoutine:
         self._abort_reason_after_return = None
         self._menu_tap_frame = None
         self._pending_claim = None
+        self._unverified_streak = 0
+        self._unverified_key = None
         if task is not None:
             self.last_results[task] = {
                 "at": round(time.time(), 3),
@@ -1057,6 +1063,12 @@ class BattleMenuRoutine:
             )
         return self._finish({}, "Routine finished")
 
+    def _abort_unverified_claim(self, frame: np.ndarray, kind: str) -> bool:
+        """Save a reference frame and fail the routine via verified return when a claim refuses to clear."""
+        reference_frames.save_reference_frame(frame, kind, keep=6)
+        attempts = max(1, self._unverified_streak)
+        return self._abort_via_return(f"Claim target did not clear after {attempts} attempts ({kind})")
+
     def _confirm_pending_claim(self, *, kind: str, still_present: bool) -> None:
         """Verify on the next frame that the tapped claim target disappeared before counting/logging."""
         pending = self._pending_claim
@@ -1064,13 +1076,22 @@ class BattleMenuRoutine:
             return
         self._pending_claim = None
         if still_present:
+            target_key = (kind, pending.get("key"))
+            if target_key == self._unverified_key:
+                self._unverified_streak += 1
+            else:
+                self._unverified_key = target_key
+                self._unverified_streak = 1
             self._log(
                 f"Claim target did not clear ({kind}) — not counted",
                 event="battle_menu_claim_unverified",
                 task=self.task,
                 claim_kind=kind,
+                streak=self._unverified_streak,
             )
             return
+        self._unverified_streak = 0
+        self._unverified_key = None
         self._claims_done += 1
         if kind == "daily_quest":
             self.detail = f"Claimed daily quest #{self._claims_done}"

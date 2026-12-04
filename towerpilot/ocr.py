@@ -82,15 +82,21 @@ class WarmOCR:
             except (OSError, ValueError):
                 pass
 
+    def is_busy(self) -> bool:
+        return self._lock.locked()
+
     def recognize(self, entries: list[dict], deadline: float) -> list[str]:
-        wait = max(0.0, deadline - time.monotonic())
-        if not self._lock.acquire(timeout=wait):
-            raise subprocess.TimeoutExpired("winocr-warm", 0)
+        budget = max(0.0, deadline - time.monotonic())
+        reported = round(budget, 2)
+        if not self._lock.acquire(timeout=budget):
+            raise subprocess.TimeoutExpired("winocr-warm (lock_wait)", reported)
         try:
             try:
                 if self._proc is None or self._proc.poll() is not None:
                     self.close()
                     self._start()
+                    # Grant the full read budget after a cold PowerShell spawn so startup doesn't immediately kill it.
+                    deadline = max(deadline, time.monotonic() + budget)
                 assert self._proc is not None and self._proc.stdin is not None and self._lines is not None
                 self._next_id += 1
                 req_id = str(self._next_id)
@@ -103,11 +109,11 @@ class WarmOCR:
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise subprocess.TimeoutExpired("winocr-warm", 0)
+                        raise subprocess.TimeoutExpired("winocr-warm (read)", reported)
                     try:
                         line = self._lines.get(timeout=remaining)
                     except queue.Empty:
-                        raise subprocess.TimeoutExpired("winocr-warm", remaining) from None
+                        raise subprocess.TimeoutExpired("winocr-warm (read)", reported) from None
                     if line is None:
                         raise subprocess.SubprocessError("winocr-warm exited")
                     if line == f"TP_OCR_BEGIN\t{req_id}" and not begun:
@@ -164,6 +170,11 @@ def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int,
 ERRORS: tuple[type[BaseException], ...] = (subprocess.SubprocessError, OSError, OCRReplyError)
 
 
+def is_busy() -> bool:
+    """Whether the warm WinRT OCR worker is currently serving another thread."""
+    return _WARM.is_busy()
+
+
 def read_lines(
     crops: Iterable[np.ndarray],
     *,
@@ -174,7 +185,6 @@ def read_lines(
     crop_list = list(crops)
     if not crop_list:
         return []
-    deadline = time.monotonic() + timeout
     temp_paths: list[str] = []
     try:
         entries: list[dict] = []
@@ -197,6 +207,7 @@ def read_lines(
         if not entries:
             return [[] for _ in crop_list]
 
+        deadline = time.monotonic() + timeout
         lines = _WARM.recognize(entries, deadline)
         parsed = _parse_batch_rows(lines, len(entries))
         inv = (1.0 / scale) if scale and scale != 1.0 else 1.0
