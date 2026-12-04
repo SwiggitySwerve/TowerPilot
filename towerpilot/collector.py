@@ -517,6 +517,7 @@ class GemCollector(
         """Execute one observation + decision pass (directly unit-testable)."""
         now = time.monotonic()
         self._track_stuck(now)  # first: a capture that keeps failing is watched too
+        self._track_ocr_health()
         self._expire_claim_queue(now)  # on every tick, also those an owner or a failing capture takes
         try:
             frame, _backend = self._frames.latest_or_grab(max_age_sec=1.2)

@@ -344,6 +344,10 @@ class BattleMenuRoutine:
             else:
                 self._abort(f"foreground blocked: {result.detail}")
             return None
+        if detectors.game_stats_layout(result.frame) is not None:
+            # The run ended over this routine's screen, in whichever phase: GAME STATS is nav's, with no OCR or tap here
+            self._abort("run ended (GAME STATS over the overlay)")
+            return None
         return result.frame, result.input_display
 
     def _save_side_menu_reference(self, frame: np.ndarray) -> None:
@@ -617,6 +621,8 @@ class BattleMenuRoutine:
 
     def _frame_has_forbidden_overlay(self, frame: np.ndarray) -> str | None:
         """Check header & return bar for promo/purchase/game-stats/forbidden text (Rule 2)."""
+        if detectors.game_stats_layout(frame) is not None:  # by layout: the run ended over this overlay
+            return "run ended (GAME STATS over the overlay)"
         hdr = self._read_header(frame)
         # The header is judged before the bar is read: a spend header aborts even when the bar read fails
         return self._forbidden_overlay_text(hdr, "") or self._forbidden_overlay_text("", self._read_return_bar(frame))

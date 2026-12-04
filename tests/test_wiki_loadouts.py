@@ -201,7 +201,7 @@ def test_ocr_read_lines_scales_coordinates_back(monkeypatch):
     monkeypatch.setattr(
         ocr._WARM,
         "recognize",
-        lambda entries, deadline: ["TP_OCR_IMAGE\t0", "40\t100\tAttack Speed", "80\t100\tMax"],
+        lambda entries, deadline, validate: validate(["TP_OCR_IMAGE\t0", "40\t100\tAttack Speed", "80\t100\tMax"]),
     )
     batches = ocr.read_lines([crop], scale=2.0)
     assert batches == [[(20, 50, "Attack Speed"), (40, 50, "Max")]]

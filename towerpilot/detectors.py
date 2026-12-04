@@ -9,7 +9,7 @@ import math
 import random
 import re
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, NamedTuple
 
 import cv2
 import numpy as np
@@ -829,6 +829,97 @@ def detect_end_stats_home(
             retry_rect=retry_rect,
         )
     return None
+
+
+# GAME STATS by layout alone, for the HOME tap when OCR cannot read the screen (CLAUDE.md rule 3). Measured on a live
+# 1080x2560 frame (2026-12-04, the dialog over the Daily Missions screen): a white-framed dialog (49,723 982x1113);
+# MORE STATS (green, 191,1289 339x130) beside PERKS (purple, 549,1288 341x133); RETRY (green, 83,1664 446x147)
+# beside HOME (green, 549,1664 449x147). Positions are checked against each other, not fixed, so a taller or shorter
+# dialog still matches; anything else green or purple in the dialog, or a battle HUD, is no match.
+_STATS_GREEN_HSV = ((35, 60, 120), (95, 255, 255))
+_STATS_PURPLE_HSV = ((125, 60, 120), (165, 255, 255))
+_STATS_FRAME_HSV = ((0, 0, 200), (180, 60, 255))
+
+
+def _hsv_boxes(hsv: np.ndarray, lo: tuple[int, int, int], hi: tuple[int, int, int], min_w: int, min_h: int) -> list[tuple[int, int, int, int]]:
+    mask = cv2.inRange(hsv, lo, hi)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = [cv2.boundingRect(c) for c in contours]
+    return [b for b in boxes if b[2] >= min_w and b[3] >= min_h]
+
+
+class StatsLayout(NamedTuple):
+    home: tuple[int, int, int, int]
+    retry: tuple[int, int, int, int]
+    dialog: tuple[int, int, int, int]  # the white frame's box
+
+
+def game_stats_layout(frame: np.ndarray) -> StatsLayout | None:
+    """HOME, RETRY and the dialog box when the frame shows the GAME STATS dialog's exact layout, from pixels only.
+
+    Used only when OCR is failing (nav's pixel fallback, and to keep routines and the popup escape off the dialog).
+    """
+    if frame is None or frame.ndim != 3 or frame.shape[2] != 3 or menu_toggle_visible(frame):
+        return None
+    sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    bx, by, bw, bh = scale_rect(REF_STATS_BUTTON_BAND, frame.shape)
+    band = hsv[by : by + bh, bx : bx + bw]
+    buttons = [
+        (bx + x, by + y, w, h)
+        for x, y, w, h in _hsv_boxes(band, *_STATS_GREEN_HSV, int(200 * sx), int(80 * sy))
+        if w <= 560 * sx and h <= 240 * sy
+    ]
+    if len(buttons) != 2:
+        return None
+    retry, home = sorted(buttons)
+    if (
+        abs(retry[1] - home[1]) > 20 * sy
+        or abs(retry[3] - home[3]) > 20 * sy
+        or abs(retry[2] - home[2]) > 0.1 * max(retry[2], home[2])
+        or not 0 <= home[0] - (retry[0] + retry[2]) <= 60 * sx  # side by side, a narrow gap
+        or retry[0] > 200 * sx
+        or home[0] + home[2] < 880 * sx  # together they span the dialog
+    ):
+        return None
+    # MORE STATS (green) beside PERKS (purple), one row, 150-600 px above RETRY / HOME
+    top, bottom = max(0, int(home[1] - 600 * sy)), max(0, int(home[1] - 150 * sy))
+    upper = hsv[top:bottom]
+    greens = [(x, top + y, w, h) for x, y, w, h in _hsv_boxes(upper, *_STATS_GREEN_HSV, int(250 * sx), int(90 * sy))]
+    purples = [(x, top + y, w, h) for x, y, w, h in _hsv_boxes(upper, *_STATS_PURPLE_HSV, int(250 * sx), int(90 * sy))]
+    if len(greens) != 1 or len(purples) != 1:
+        return None
+    more, perks = greens[0], purples[0]
+    if (
+        abs(more[1] - perks[1]) > 20 * sy
+        or abs(more[3] - perks[3]) > 20 * sy
+        or not 0 <= perks[0] - (more[0] + more[2]) <= 60 * sx
+        or max(more[2], perks[2]) > 450 * sx
+        or max(more[3], perks[3]) > 180 * sy
+    ):
+        return None
+    # One white-framed dialog around both rows, its frame closed on all four sides (not a box around open edges)
+    white = cv2.inRange(hsv, *_STATS_FRAME_HSV) > 0
+    frames = _hsv_boxes(hsv, *_STATS_FRAME_HSV, int(850 * sx), int(800 * sy))
+    inside = [
+        (x, y, w, h) for x, y, w, h in frames
+        if x <= retry[0] and x + w >= home[0] + home[2] and y <= more[1] and y + h >= home[1] + home[3]
+    ]
+    if len(inside) != 1 or not _closed_frame(white, inside[0], max(2, int(14 * min(sx, sy)))):
+        return None
+    return StatsLayout(home, retry, inside[0])
+
+
+def _closed_frame(white: np.ndarray, box: tuple[int, int, int, int], band: int) -> bool:
+    """Each side of `box` has white along at least 90% of its length within `band` px of the edge."""
+    x, y, w, h = box
+    sides = (
+        white[y : y + band, x : x + w].any(axis=0),  # top
+        white[y + h - band : y + h, x : x + w].any(axis=0),  # bottom
+        white[y : y + h, x : x + band].any(axis=1),  # left
+        white[y : y + h, x + w - band : x + w].any(axis=1),  # right
+    )
+    return all(side.size and side.mean() >= 0.9 for side in sides)
 
 
 def parse_tier_from_text(text: str) -> int | None:

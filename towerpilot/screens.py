@@ -170,6 +170,21 @@ def is_forbidden_label(text: str) -> bool:
     return bool(text) and any(pat.search(text) is not None for pat in DENYLIST_PATTERNS)
 
 
+_GEM_PRICE_EITHER_RE = re.compile(r"\bGEMS?\s+\d|\b\d[\d,.]*\s*GEMS?\b", re.IGNORECASE)  # "Gems 50" or "50 Gems"
+
+
+def _is_offer_text(text: str) -> bool:
+    """Promo, offer or gem-price (either word order) wording."""
+    return bool(text) and (
+        _MODAL_OFFER_RE.search(text) is not None or _has_promo_text(text) or _GEM_PRICE_EITHER_RE.search(text) is not None
+    )
+
+
+def is_refusal_text(text: str) -> bool:
+    """Offer, promo, gem price (either word order) or denylisted text: a screen showing it is never tapped by layout."""
+    return bool(text) and (is_forbidden_label(text) or _is_offer_text(text))
+
+
 def has_modal_offer_text(texts: Sequence[str]) -> bool:
     """True when any text reads like a promo or offer dialog (not an Event / Guild / Daily screen's own panel)."""
     return any(_MODAL_OFFER_RE.search(t or "") is not None for t in texts)
@@ -1100,8 +1115,8 @@ def identify(
 
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
-    if _has_promo_text(hdr):
-        return Screen("unknown", {}, {})
+    if _is_offer_text(hdr):
+        return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:
         return (
             _identify_tournament_board(frame, hdr, reader)
@@ -1116,7 +1131,7 @@ def identify(
         diff_texts = reader([_crop(frame, sr(REF_HOME_DIFFICULTY_PANEL, frame.shape))])
         diff_txt = diff_texts[0] if diff_texts else ""
         if _has_promo_text(diff_txt):
-            return Screen("unknown", {}, {})
+            return Screen("unknown", {"promo": True}, {})
         tier = detectors.parse_tier_from_text(diff_txt)
         trophy_rect, t_open, t_timer = _detect_home_trophy(frame, reader)
         return _build_home_screen(
@@ -1137,7 +1152,9 @@ def identify(
         if not re.search(hdr_tok, hdr):
             continue
         body_txt = " ".join(reader([_crop(frame, sr(r, frame.shape)) for r in body_refs]))
-        if _has_promo_text(body_txt) or not re.search(body_re, body_txt, re.IGNORECASE):
+        if _has_promo_text(body_txt):
+            return Screen("unknown", {"promo": True}, {})
+        if not re.search(body_re, body_txt, re.IGNORECASE):
             return Screen("unknown", {}, {})
         # The in-battle side-menu Cards/Modules overlay shares this text; only it has the return bar
         bar_txt = " ".join(reader([_crop(frame, sr(REF_BATTLE_RETURN_BAR, frame.shape))]))

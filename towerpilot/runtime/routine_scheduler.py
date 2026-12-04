@@ -154,7 +154,10 @@ class RoutineSchedulerMixin:
         if not self._claim_queue or now < self._claim_next_try_at:
             return
         head = self._claim_queue[0]
-        res = self.request_routine(head, trigger="claim_all")
+        if ocr.failing():  # a routine that cannot read its screen only strands an overlay: wait, like any refusal
+            res: dict[str, Any] = {"outcome": "refused", "reason": "ocr_failing", "message": "Screen reading (OCR) is failing"}
+        else:
+            res = self.request_routine(head, trigger="claim_all")
         if res["outcome"] in ("started", "queued") or res.get("reason") == "battle_only":
             self._claim_queue.pop(0)
             self._claim_refused_since = None  # the next head gets its own clock
@@ -365,7 +368,11 @@ class RoutineSchedulerMixin:
         self._start_due_auto_routine(now, entry="battle")
 
     def _start_due_auto_routine(self, now: float, *, entry: str, admit: Callable[[], bool] | None = None) -> None:
-        """Start the first due auto routine this context can run; `admit` is checked only once one is due."""
+        """Start the first due auto routine this context can run; `admit` is checked only once one is due. None starts
+        while screen reading (OCR) is failing: a routine that cannot read its screen leaves an overlay over the run
+        (live 2026-12-04 00:49); they stay due."""
+        if ocr.failing():
+            return
         for task, enabled, interval_sec in self._auto_schedule():
             if not enabled or (entry == "home" and task not in HOME_ENTRY_TASKS):
                 continue

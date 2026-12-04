@@ -121,6 +121,11 @@ class PopupEscapeMixin:
         fresh = got.frame
         if detectors.side_menu_state(fresh) in ("closed", "open"):
             return False  # the HUD is back; the next tick ends the episode
+        if detectors.game_stats_layout(fresh) is not None:
+            # The run ended over the overlay: GAME STATS is nav's (HOME), never a return-bar tap under it
+            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+            self._battle_menu.left_overlay = None
+            return False
         if from_home:
             try:
                 seen = screens.identify(fresh).name

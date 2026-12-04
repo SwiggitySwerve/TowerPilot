@@ -19,7 +19,11 @@ holds the screen (a ticket dialog, the game out of front) is found again and hel
 """
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
+
+from towerpilot import ocr
 
 # How long one state may stay unchanged before it counts as stuck. Every owner is bounded by its own retry limits;
 # this is the backstop for a loop nothing else ends, so it is long enough for the slowest legitimate phase.
@@ -27,6 +31,11 @@ OWNER_STUCK_SEC = 600.0
 SCREEN_STUCK_SEC = 600.0
 # How long Unstick waits for the collector lock: a tick holding it longer is hung, which only /api/health can report.
 UNSTICK_LOCK_SEC = 3.0
+# Screen reading (OCR) failing this long is reported with its error; both that notice and an unchanged off-battle stuck
+# state are repeated at RENOTIFY_SEC while they last (one balloon overnight is easy to miss; live 2026-12-04).
+OCR_DOWN_SEC = 120.0
+RENOTIFY_SEC = 1800.0
+OCR_PROBE_SEC = 60.0  # while failing, one background read this often so the record can clear with nothing else reading
 
 
 def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error: str | None = None) -> str:
@@ -38,7 +47,8 @@ def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error:
     if kind == "scan":
         return f"inventory scan in phase {key[1]}"
     _, screen, hold, scan_queued, claim_head, fg_blocker, capture_failing = key
-    parts = [f"last screen nav identified {screen or 'unknown'}"]
+    parts = ["screen reading (OCR) failing"] if nav_state == "ocr error" else []
+    parts.append(f"last screen nav identified {screen or 'unknown'}")
     if hold:
         parts.append(f"hold {hold}")
     if nav_state:
@@ -81,6 +91,42 @@ class StuckWatchMixin:
         self._stuck_since = 0.0
         self.stuck_reason: str | None = None
         self._stuck_soft_cancelled: tuple[Any, ...] | None = None  # the owner a soft cancel already tried to end
+        self._stuck_notified_at: float | None = None
+        self._ocr_down_notified: tuple[float, float] | None = None  # (outage start, wall time of its last notice)
+        self._ocr_probe_at = 0.0
+        self._ocr_probe_thread: threading.Thread | None = None
+
+    def _track_ocr_health(self) -> None:
+        """Report screen reading (OCR) failing for OCR_DOWN_SEC, again every RENOTIFY_SEC, and its recovery; while it
+        fails, start one background read every OCR_PROBE_SEC so it can clear. Never taps."""
+        h = ocr.health()  # one consistent snapshot for the whole decision
+        since = h.get("fail_since")
+        if not h.get("failing") or since is None:
+            if self._ocr_down_notified is not None:
+                self.log("Screen reading (OCR) works again", event="ocr_recovered")
+            self._ocr_down_notified = None
+            return
+        wall = time.time()
+        if not self.running:
+            return
+        probe = self._ocr_probe_thread
+        if wall - self._ocr_probe_at >= OCR_PROBE_SEC and (probe is None or not probe.is_alive()):
+            self._ocr_probe_at = wall
+            self._ocr_probe_thread = threading.Thread(target=ocr.probe, name="ocr-probe", daemon=True)
+            self._ocr_probe_thread.start()
+        if wall - float(since) < OCR_DOWN_SEC:
+            return
+        last = self._ocr_down_notified
+        if last is not None and last[0] == since and wall - last[1] < RENOTIFY_SEC:
+            return
+        self._ocr_down_notified = (float(since), wall)
+        msg = (
+            f"Screen reading (OCR) has failed for {int((wall - float(since)) // 60)} min ({h.get('fails')} reads in a "
+            f"row): {h.get('last_error')}. Routines wait; GAME STATS is still closed by its layout. If it persists, "
+            "restart Tower Pilot."
+        )
+        self.log(msg, event="ocr_down", fails=h.get("fails"), error=h.get("last_error"))
+        self._notify(msg)
 
     def _track_stuck(self, now: float) -> None:
         """Called once per tick, before anything else reads the screen (so a failing capture is watched too)."""
@@ -91,6 +137,7 @@ class StuckWatchMixin:
             if self.stuck_reason is not None:
                 self.log(f"No longer stuck: {self.stuck_reason}", event="stuck_cleared", reason=self.stuck_reason)
             self._stuck_key, self._stuck_since, self.stuck_reason = key, now, None
+            self._stuck_notified_at = None
             return
         if key is None:
             return
@@ -103,6 +150,17 @@ class StuckWatchMixin:
                 same_hold = key[1] == "unknown" and not key[5] and not key[6] and self._unidentified_notified
                 reason = _describe(key, self._nav.nav_state, self._last_capture_error)
                 self._report_stuck(f"no progress for {int(held)}s: {reason}", key, action="none", toast=not same_hold)
+                self._stuck_notified_at = now
+            elif (
+                self._flow_any_enabled(self._cfg.get("run_flow", {}))
+                and now - (self._stuck_notified_at or self._stuck_since) >= RENOTIFY_SEC
+            ):
+                # Still the same state with Run Flow on: say so again, with how long (still no tap; rule 2 holds)
+                self._stuck_notified_at = now
+                reason = _describe(key, self._nav.nav_state, self._last_capture_error)
+                msg = f"still no progress after {int(held // 60)} min: {reason}"
+                self.log(f"Stuck: {msg}", event="stuck_renotified", reason=msg)
+                self._notify(f"Tower Pilot is still stuck: {msg}")
             return
         owner = key[:2]  # the kind (and the routine's task): a new phase of the same owner is not a new owner
         hard = self._stuck_soft_cancelled == owner

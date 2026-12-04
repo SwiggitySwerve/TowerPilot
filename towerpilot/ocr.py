@@ -10,16 +10,83 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Callable, Iterable
 
 import cv2
 import numpy as np
 
 WINOCR_PS1 = Path(__file__).resolve().parent / "winocr.ps1"
+# The worker script as this process loaded it. Every worker (and every respawn after a failure) runs this copy, so a
+# merge that changes winocr.ps1 on disk cannot hand a running process a script that speaks another protocol (live
+# 2026-12-03: an old reader rejected a new script's TP_OCR_READY line on every call for 13 h). A restart loads both.
+_WINOCR_SOURCE = WINOCR_PS1.read_bytes()
+_snapshot_path: str | None = None
+# The worker lifecycle: the copy's creation, a worker's launch and publication, shutdown and the copy's removal. Never
+# held during a read.
+_snapshot_lock = threading.Lock()
+_shut_down = False  # set by shutdown(), under _snapshot_lock: no worker launches after it
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ABOVE_NORMAL = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 _STARTUP_TIMEOUT_SEC = 10.0
 _NONBLOCKING_LOCK = threading.local()
+# Consecutive failed reads (timeouts and lock refusals excluded) before OCR counts as failing for callers that hold
+# off while it is (auto routines, Claim all) and for the OCR-down notice.
+FAILING_AFTER = 3
+_health_lock = threading.Lock()
+_health: dict[str, float | int | str | None] = {"fails": 0, "fail_since": None, "last_error": None, "ok_at": None}
+
+
+def _script_path() -> str:
+    """This process's private copy of the worker script, written once from the bytes loaded at import. Call with
+    _snapshot_lock held."""
+    global _snapshot_path
+    if _snapshot_path is None or not os.path.exists(_snapshot_path):
+        fd, path = tempfile.mkstemp(prefix=f"tp_winocr_{os.getpid()}_", suffix=".ps1")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(_WINOCR_SOURCE)
+        _snapshot_path = path
+    return _snapshot_path
+
+
+def _note_ok() -> None:
+    with _health_lock:
+        _health.update(fails=0, fail_since=None, last_error=None, ok_at=time.time())
+
+
+def _note_failure(exc: BaseException) -> None:
+    with _health_lock:
+        if not _health["fails"]:
+            _health["fail_since"] = time.time()
+        _health["fails"] = int(_health["fails"] or 0) + 1
+        _health["last_error"] = str(exc)[:200]
+
+
+def health() -> dict[str, float | int | str | None]:
+    """One consistent copy of the OCR health record: consecutive failed reads (`fails`), when they started
+    (`fail_since`), the last error, the last success, and `failing` (FAILING_AFTER or more in a row)."""
+    with _health_lock:
+        snap = dict(_health)
+    snap["failing"] = int(snap["fails"] or 0) >= FAILING_AFTER
+    return snap
+
+
+def failing() -> bool:
+    """True while the last FAILING_AFTER or more reads in a row have failed."""
+    return bool(health()["failing"])
+
+
+_PROBE_TEXT = "TOWER 4821"
+
+
+def probe() -> None:
+    """One read of known text, so a failing record can clear when nothing else reads the screen; only reading that
+    text back counts as a success (an empty reply does not). Never raises."""
+    img = np.zeros((64, 300, 3), dtype=np.uint8)
+    cv2.putText(img, _PROBE_TEXT, (10, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2, cv2.LINE_AA)
+    try:
+        read_lines([img], scale=2.0, timeout=5.0, expect="4821")
+    except Exception:
+        pass
 
 
 def _decode(raw: bytes) -> str:
@@ -39,31 +106,34 @@ class WarmOCR:
         self._next_id = 0
 
     def _start(self) -> None:
-        proc = subprocess.Popen(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(WINOCR_PS1),
-                "-Serve",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            creationflags=NO_WINDOW | ABOVE_NORMAL,
-        )
-        lines: queue.Queue[str | None] = queue.Queue()
+        with _snapshot_lock:  # the copy cannot be removed between writing it and launching the worker on it
+            if _shut_down:
+                raise subprocess.SubprocessError("OCR is shut down")
+            proc = subprocess.Popen(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    _script_path(),
+                    "-Serve",
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                creationflags=NO_WINDOW | ABOVE_NORMAL,
+            )
+            lines: queue.Queue[str | None] = queue.Queue()
 
-        def drain() -> None:
-            assert proc.stdout is not None
-            for raw in iter(proc.stdout.readline, b""):
-                lines.put(_decode(raw).rstrip("\r\n"))
-            lines.put(None)
+            def drain() -> None:
+                assert proc.stdout is not None
+                for raw in iter(proc.stdout.readline, b""):
+                    lines.put(_decode(raw).rstrip("\r\n"))
+                lines.put(None)
 
-        threading.Thread(target=drain, name="winocr-warm", daemon=True).start()
-        self._proc, self._lines = proc, lines
+            threading.Thread(target=drain, name="winocr-warm", daemon=True).start()
+            self._proc, self._lines = proc, lines  # published under the lock: shutdown sees it and ends it
 
     def close(self) -> None:
         proc, self._proc, self._lines = self._proc, None, None
@@ -101,13 +171,17 @@ class WarmOCR:
             if line == "TP_OCR_READY":
                 return
 
-    def recognize(self, entries: list[dict], deadline: float) -> list[str]:
+    def recognize(
+        self, entries: list[dict], deadline: float, validate: Callable[[list[str]], Any] | None = None
+    ) -> Any:
+        """The worker's reply lines for `entries`, or `validate(lines)` when given. A read's outcome is recorded in
+        the health record here, under the worker lock, only once the reply is complete and valid."""
         budget = max(0.0, deadline - time.monotonic())
         reported = round(budget, 2)
         nonblocking = bool(getattr(_NONBLOCKING_LOCK, "active", False))
         acquired = self._lock.acquire(blocking=False) if nonblocking else self._lock.acquire(timeout=budget)
         if not acquired:
-            raise subprocess.TimeoutExpired("winocr-warm (lock_wait)", reported)
+            raise subprocess.TimeoutExpired("winocr-warm (lock_wait)", reported)  # busy, not broken: no health change
         try:
             try:
                 if self._proc is None or self._proc.poll() is not None:
@@ -138,13 +212,19 @@ class WarmOCR:
                     if line == f"TP_OCR_BEGIN\t{req_id}" and not begun:
                         begun = True
                     elif line == f"TP_OCR_DONE\t{req_id}" and begun:
-                        return reply
+                        result = validate(reply) if validate is not None else reply
+                        _note_ok()
+                        return result
                     elif begun and not line.startswith(("TP_OCR_BEGIN", "TP_OCR_DONE", "TP_OCR_ERROR")):
                         reply.append(line)
+                    elif not begun and not line.startswith(("TP_OCR_BEGIN", "TP_OCR_DONE", "TP_OCR_ERROR")):
+                        continue  # a stray line before this reply (a late READY, a PowerShell warning): not a reply
                     else:
                         raise subprocess.SubprocessError(f"winocr-warm unexpected line: {line!r}")
-            except BaseException:
+            except BaseException as exc:
                 self.close()
+                if not isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                    _note_failure(exc)
                 raise
         finally:
             self._lock.release()
@@ -205,8 +285,10 @@ def read_lines(
     *,
     scale: float = 2.0,
     timeout: float = 3.0,
+    expect: str | None = None,
 ) -> list[list[tuple[int, int, str]]]:
-    """Recognize positioned OCR lines (y, x, text) for each BGR crop in one warm round-trip."""
+    """Recognize positioned OCR lines (y, x, text) for each BGR crop in one warm round-trip. With `expect`, a reply
+    that does not contain that text is a failed read (the health probe)."""
     crop_list = list(crops)
     if not crop_list:
         return []
@@ -233,8 +315,13 @@ def read_lines(
             return [[] for _ in crop_list]
 
         deadline = time.monotonic() + timeout
-        lines = _WARM.recognize(entries, deadline)
-        parsed = _parse_batch_rows(lines, len(entries))
+        def validate(lines: list[str]) -> list[list[tuple[int, int, str]]]:
+            rows = _parse_batch_rows(lines, len(entries))
+            if expect is not None and expect not in " ".join(text for bucket in rows for _y, _x, text in bucket):
+                raise OCRReplyError(f"expected text {expect!r} not read")
+            return rows
+
+        parsed = _WARM.recognize(entries, deadline, validate=validate)
         inv = (1.0 / scale) if scale and scale != 1.0 else 1.0
         out: list[list[tuple[int, int, str]]] = []
         for slot in slot_map:
@@ -268,5 +355,26 @@ def read_texts(
     return [" ".join(text for _, _, text in rows).strip() for rows in batches]
 
 
+def _remove_snapshot_locked() -> None:
+    global _snapshot_path
+    if _snapshot_path is not None:
+        try:
+            os.remove(_snapshot_path)
+        except OSError:
+            pass
+        _snapshot_path = None
+
+
+def _remove_snapshot() -> None:
+    with _snapshot_lock:
+        _remove_snapshot_locked()
+
+
 def shutdown() -> None:
-    _WARM.close()
+    # One lifecycle step: a worker still starting is either published before this (and ended here) or starts after it
+    # with a fresh copy; never a worker left running on a removed script.
+    global _shut_down
+    with _snapshot_lock:
+        _shut_down = True
+        _WARM.close()
+        _remove_snapshot_locked()
