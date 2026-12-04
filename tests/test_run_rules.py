@@ -9,6 +9,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 import yaml
 
 from app import create_app
@@ -99,6 +100,29 @@ def test_parse_end_stats_real_ocr_fixture_and_sum_check():
     parsed_bad = run_rules.parse_end_stats(upper, bad_coins)
     assert parsed_bad["total_coins_raw"] == "99.00T"
     assert parsed_bad["coins_verified"] is False
+
+
+@pytest.mark.parametrize("total", ["1. 03T", "I.03T", "l.03T"])
+def test_a_misread_one_in_the_total_is_repaired(total):
+    """Live 2026-12-04 15:00: a run's 1.03T total was stored as "03T" (3T): the 1 was dropped before its decimal."""
+    parsed = run_rules.parse_end_stats("GAME STATS Wave 1597 Tier 10", f"691.95B + 345.23B = {total}")
+    assert parsed["total_coins_raw"] == "1.03T"
+    assert parsed["coins_verified"] is True
+
+
+def test_a_total_that_adds_up_is_kept_as_read_and_a_lone_total_is_repaired():
+    """Sol S1 / S2: the repair never rewrites a line that already adds up, and a total read alone is repaired too."""
+    kept = run_rules.parse_end_stats("GAME STATS", "100 + 23 = I.123")
+    assert kept["total_coins_raw"] == "123" and kept["coins_verified"] is True
+    assert run_rules.parse_end_stats("GAME STATS", "I.03T")["total_coins_raw"] == "1.03T"
+
+
+@pytest.mark.parametrize("total", ["I.01T", "l.01T", "1. 01T"])
+@pytest.mark.parametrize("operands", ["670B + 340B", "1.00T + 4.90B"])
+def test_a_misread_total_within_the_sum_tolerance_is_still_repaired(total, operands):
+    """Sol S3: "01T" (1T) passes the 3% sum check; a repaired 1.01T that adds up wins, rounded amounts included."""
+    parsed = run_rules.parse_end_stats("GAME STATS", f"{operands} = {total}")
+    assert parsed["total_coins_raw"] == "1.01T" and parsed["coins_verified"] is True
 
 
 def test_decide_home_action_conditions_and_midnight_wrap():
