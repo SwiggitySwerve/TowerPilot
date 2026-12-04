@@ -358,6 +358,14 @@ def test_slot_writes_never_land_mid_tick(tmp_path: Path, monkeypatch):
             t.join(timeout=5)
         assert order == ["write", "tick"]
 
+        # A profile edit (switching a tournament off) waits for the tick too (Sol S3, round 4)
+        order.clear()
+        monkeypatch.setattr(store, "upsert", racing(store.upsert))
+        client.post("/api/profiles", json={**store.get("tournament"), "enabled": False})
+        for t in threads:
+            t.join(timeout=5)
+        assert order == ["write", "tick"]
+
         # The DELETE guard and its write share the same lock (a tick may promote a profile to active)
         order.clear()
         monkeypatch.setattr(store, "delete", racing(store.delete))

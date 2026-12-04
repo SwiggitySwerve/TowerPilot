@@ -360,7 +360,10 @@ def create_app(
             return jsonify(profile_store.snapshot())
         payload = request.get_json(silent=True)
         try:
-            prof = profile_store.upsert(payload)
+            # Serialized with collector ticks, like the Auto Tournament switch: switching a profile off can't land
+            # between a tick's final slot pick and its start tap.
+            with gem_collector.nav_lock:
+                prof = profile_store.upsert(payload)
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except (ValueError, TypeError) as exc:
             return jsonify({"error": str(exc)}), 400

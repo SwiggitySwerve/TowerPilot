@@ -266,7 +266,9 @@ class MenuNavigator:
         # The store's copy of that limit (tournament_entry, it survives a restart) as last read, and a release a
         # verified closed Home made that is not saved yet
         self._tourney_entered_stored = False
+        self._tourney_entry_saved = False  # any record in the store, expired or not: closure is still checked for it
         self._tourney_release_pending = False
+        self._tourney_board_refused = False  # nav opened the board, then refused BATTLE (already entered): it leaves
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -404,7 +406,9 @@ class MenuNavigator:
                 self._ctx.log(f"Saving the closed tournament failed: {exc}", event="profile_save_failed", error=str(exc))
         snap = profile_store.snapshot()
         if snap.get("profiles"):
-            self._tourney_entered_stored = profiles.tournament_entry_holds(snap.get("tournament_entry"), time.time())
+            entry = snap.get("tournament_entry")
+            self._tourney_entry_saved = entry is not None
+            self._tourney_entered_stored = profiles.tournament_entry_holds(entry, time.time())
 
     @property
     def last_hold_reason(self) -> str | None:
@@ -470,7 +474,7 @@ class MenuNavigator:
                 self._home_since_battle = True
             elif self._home_since_battle is False:
                 self._home_since_battle = None
-            self._tourney_ok_tapped = False
+            self._tourney_ok_tapped = self._tourney_board_refused = False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
@@ -948,8 +952,9 @@ class MenuNavigator:
             self._ctx.log(f"Saving the tournament entry failed; BATTLE not tapped: {exc}", event="profile_save_failed",
                           error=str(exc))
             return False
-        self._tourney_entered_stored = True  # reserved now, or already held (until a verified closed Home)
+        self._tourney_entered_stored = self._tourney_entry_saved = True  # reserved, or held until a closed Home
         if not reserved:
+            self._tourney_board_refused = board is not None  # nav opened this board: it goes back through Return
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
@@ -957,7 +962,7 @@ class MenuNavigator:
         """The ticket tap certainly was not sent: the tournament may still be entered. A failed save keeps the limit."""
         try:
             profile_store.release_tournament_entry()
-            self._tourney_entered_stored = False
+            self._tourney_entered_stored = self._tourney_entry_saved = False
         except OSError as exc:
             self._ctx.log(f"Releasing the unsent tournament entry failed: {exc}", event="profile_save_failed",
                           error=str(exc))
@@ -1028,7 +1033,7 @@ class MenuNavigator:
                 profile_id=eff_pid, dst_screen="home",
             )
             if ok or (res or {}).get("outcome_unknown"):  # one return per run end: a reopened board is the user's
-                self._tourney_ok_tapped, self._home_since_battle = False, None
+                self._tourney_ok_tapped, self._home_since_battle, self._tourney_board_refused = False, None, False
             return ok
 
         if action_key == "end_stats_home":
@@ -1334,7 +1339,7 @@ class MenuNavigator:
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self._tourney_entry_profile = None
             self.nav_state = NAV_STATE_OFF
-            if self.tournament_entered and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
+            if self._tourney_entry_saved and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
                 self._tourney_closed_checked_at = now
                 fresh_home, home = self._fresh_verified_screen()
                 if home is not None:
@@ -1431,7 +1436,7 @@ class MenuNavigator:
             screen = pixel
 
         self._note_screen(screen, frame, now)
-        if self.tournament_entered and screen.name == "home" and screen.facts.get("tournament_closed"):
+        if self._tourney_entry_saved and screen.name == "home" and screen.facts.get("tournament_closed"):
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()
             if home is not None:
@@ -1475,9 +1480,10 @@ class MenuNavigator:
             return False
 
         # A tournament run is over: its stats dialog's OK, then the leaderboard it opens, go Home (End Stats -> Home).
+        # So does a board nav opened itself and then refused BATTLE on (that tournament was already entered).
         # One of unknown origin (Home seen since the last battle, or nothing seen since startup) is left alone.
         if screen.name == "tournament_board":
-            after_run = self._tourney_ok_tapped or self._home_since_battle is False
+            after_run = self._tourney_ok_tapped or self._home_since_battle is False or self._tourney_board_refused
             if not after_run or not (auto_home or must_go_home) or "return" not in screen.targets:
                 self.nav_state = "watching (tournament)"
                 return False

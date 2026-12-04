@@ -868,6 +868,30 @@ def test_the_entry_keeps_the_boards_tournament_id_and_join_deadline(tournament_e
     assert store.reserve_tournament_entry("NEXTTOURNAMENT1", None) is True
 
 
+def test_a_board_opened_for_an_already_entered_tournament_is_left_by_return(tournament_entry):
+    """Sol S8 (round 4): BATTLE refused (same tournament id) on a board nav opened: nav taps Return, never BATTLE."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry("SAMETOURNAMENT", time.time() - 1.0) is True  # deadline misread short
+    sim["fresh_board"].facts.update({"tournament_id": "SAMETOURNAMENT", "join_left_sec": 3600})
+    for _ in range(3):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
+    assert store.snapshot()["tournament_entry"]["until"] is None  # held until a verified closed Home
+
+
+def test_an_expired_entry_still_clears_on_a_closed_home(tournament_entry, monkeypatch):
+    """Sol S4 (round 4): a record past its deadline (id unread) is still released by a verified closed Home."""
+    collector, _tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry(None, time.time() - 1.0) is True
+    collector._cfg["run_flow"]["auto_battle"] = False
+    closed = _make_home_screen(tournament_open=False)
+    closed.facts["tournament_closed"] = True
+    monkeypatch.setattr(screens, "identify", lambda frame: closed)
+    _tick_now(collector)
+    _tick_now(collector)
+    assert store.snapshot()["tournament_entry"] is None
+
+
 def test_an_expired_entry_reopens_the_trophy_even_after_this_session_sent_a_ticket(tournament_entry):
     """Sol S4: scheduling follows the stored entry alone. Past its join deadline (the closed window was missed), the
     next tournament's trophy is tapped; the board's id decides at BATTLE."""
