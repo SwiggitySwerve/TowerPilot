@@ -190,8 +190,16 @@ class RunOutlook(_Closed):  # nav.run_outlook
     text: str
 
 
+class Code(_Closed):  # towerpilot.code_identity.status (added by app.py status_payload)
+    running: str | None
+    checkout: str | None
+    stale: bool | None
+    started_at: float
+
+
 class StatusModel(_Closed):
     version: str  # added by app.py status_payload
+    code: Code | None = None  # added by app.py status_payload; absent from the collector's own status()
     running: bool
     mode: str
     ad_gems: AdGems

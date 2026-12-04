@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from towerpilot import __version__, loadouts, ocr, wiki
+from towerpilot import __version__, code_identity, loadouts, ocr, wiki
 from towerpilot.battle_menu import BattleHistoryStore
 from towerpilot.capture import FrameSource
 from towerpilot.collector import GemCollector
@@ -253,7 +253,7 @@ def create_app(
         )
 
     def status_payload() -> dict[str, Any]:
-        return {"version": __version__, **gem_collector.status()}
+        return {"version": __version__, "code": code_identity.status(), **gem_collector.status()}
 
     def update_harvest(payload: dict[str, Any]) -> dict[str, Any]:
         running, cfg_patch = _parse_harvest_patch(payload)

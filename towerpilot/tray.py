@@ -297,10 +297,29 @@ def run_tray(
         collector.set_notifier(_tray_notify)
 
     def _watch_server() -> None:
+        from towerpilot import code_identity  # imported with app at startup: its running commit is the startup one
+
         # A state with no progress (off battle, or an owner stuck in a phase) is the collector's stuck watch; this
         # thread watches the collector itself, which a blocked tick would stop from reporting anything
         stuck_notified = False
+        stale_notified: str | None = None  # the checkout commit already reported
         while not watch_stop.wait(STALL_CHECK_SEC) and not cleaned.is_set():
+            code = code_identity.status()
+            if code["stale"] and code["checkout"] != stale_notified:
+                stale_notified = code["checkout"]
+                running, checkout = (code["running"] or "?")[:8], (code["checkout"] or "?")[:8]
+                try:
+                    if collector is not None:
+                        collector.log(
+                            f"Code on disk changed: running {running}, checkout {checkout}; restart Tower Pilot to run it",
+                            event="code_stale", running=code["running"], checkout=code["checkout"],
+                        )
+                    icon.notify(
+                        f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot between "
+                        "battles to run it.", TITLE,
+                    )
+                except Exception:
+                    pass
             # Lock-free: a hung tick holds the collector lock, so this is read before anything that would wait on it
             beat = collector.heartbeat() if collector is not None and hasattr(collector, "heartbeat") else {}
             stuck = beat.get("stuck")
