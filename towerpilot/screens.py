@@ -52,6 +52,7 @@ _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\bPRICE\b|\$\s*\d", re.IGNORECASE
 )
 _TOURNEY_GEM_PRICE_RE = re.compile(r"\bGEMS?\s+\d", re.IGNORECASE)  # prize columns alone may list "Gems N"
+_TOURNEY_NUM_GEMS_RE = re.compile(r"\b\d[\d,.]*\s*GEMS?\b", re.IGNORECASE)  # "50 Gems" is always a price, never a prize
 _GEMS_WORD_RE = re.compile(r"\bGEMS?\b", re.IGNORECASE)
 _TOURNEY_GEM_PRICE_PHRASE_RE = re.compile(r"\bGEMS?\s+\d[\d,.]*", re.IGNORECASE)  # a prize column's "Gems 230"
 # Bottom "Tap To Return To Game" bar shown only on in-battle side-menu overlays (Cards, Modules, ...)
@@ -985,7 +986,7 @@ def _finished_prize_gem_amount(prizes: Sequence[str]) -> tuple[str, str] | None:
 
 
 def _is_tournament_prize_screen(
-    body: str, rank_list: str, foot: str, button: str, prizes: Sequence[str]
+    bar: str, body: str, rank_list: str, foot: str, button: str, prizes: Sequence[str]
 ) -> bool:
     """Finished-tournament rank prize screen ('You finished rank N' + CLAIM, verified prize gems only, zero offers/prices)."""
     if not re.search(r"\b(?:YOU\s+FINISHED\s+RANK|YOUR\s+PRIZE\s+FOR\s+REACHING\s+RANK)\b", body or "", re.IGNORECASE):
@@ -993,10 +994,15 @@ def _is_tournament_prize_screen(
     claim_re = re.compile(r"\bC[LI1]A[IL1]M\b", re.IGNORECASE)
     if not claim_re.search(f"{foot or ''} {button or ''}"):
         return False
-    for text in (rank_list, foot, button):
+    for text in (bar, rank_list, foot, button):
+        if _GEMS_WORD_RE.search(text or ""):
+            return False
         stripped = claim_re.sub(" ", text or "")
         if is_forbidden_label(stripped):
             return False
+    # Number-before-Gems ('50 Gems') is always a price, never the prize table's 'Gems 230' or 'Rank Gems Stones'
+    if _TOURNEY_NUM_GEMS_RE.search(body or ""):
+        return False
     verified = _finished_prize_gem_amount(prizes)
     if verified is None:
         return False
@@ -1004,7 +1010,7 @@ def _is_tournament_prize_screen(
     rest = body or ""
     # Account for at most ONE verified prize 'Gems' mention: either 'Gems <N>' (column-wise OCR) or the
     # table header 'Rank Gems Stones' when the verified '<rank> <gems> <stones>' row also appears in body.
-    gem_phrase = re.compile(rf"\bGems\s+{re.escape(gem_amount)}(?![\w,.])", re.IGNORECASE)
+    gem_phrase = re.compile(rf"(?<!\d\s)(?<!\d)\bGems\s+{re.escape(gem_amount)}(?![\w,.])", re.IGNORECASE)
     if gem_phrase.search(rest):
         rest = gem_phrase.sub(" ", rest, count=1)
     elif re.search(re.escape(row_text) + r"(?![\w,.])", rest):
@@ -1035,13 +1041,16 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     if (
         has_modal_offer_text(board_text)
         or any(_has_promo_text(text or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(text or "") for text in board_text)
-        or any(_TOURNEY_GEM_PRICE_RE.search(text or "") for text in (rank_list, foot, button))
+        or any(
+            _TOURNEY_GEM_PRICE_RE.search(text or "") or _TOURNEY_NUM_GEMS_RE.search(text or "")
+            for text in (bar, rank_list, foot, button)
+        )
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
-    if _is_tournament_prize_screen(body, rank_list, foot, button, prizes):
+    if _is_tournament_prize_screen(bar, body, rank_list, foot, button, prizes):
         return Screen("unknown", {"tournament_prize": True}, {})
     if (
-        any(is_forbidden_label(text) for text in (rank_list, foot, button))
+        any(is_forbidden_label(text) for text in (bar, rank_list, foot, button))
         or _unexplained_gems(body, prizes)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})

@@ -350,7 +350,11 @@ class MenuNavigator:
             self._tourney_offer_notified = False
             self._tourney_prize_notified = False
         if screen.name == "home":
-            self._home_since_battle, self._tourney_ok_tapped = True, False
+            if verified:
+                self._home_since_battle = True
+            elif self._home_since_battle is False:
+                self._home_since_battle = None
+            self._tourney_ok_tapped = False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
     def _clear_expectation(self) -> None:
@@ -852,7 +856,7 @@ class MenuNavigator:
                 profile_id=eff_pid, dst_screen="home",
             )
             if ok or (res or {}).get("outcome_unknown"):  # one return per run end: a reopened board is the user's
-                self._tourney_ok_tapped, self._home_since_battle = False, True
+                self._tourney_ok_tapped, self._home_since_battle = False, None
             return ok
 
         if action_key == "end_stats_home":
@@ -1230,7 +1234,7 @@ class MenuNavigator:
 
         self._note_screen(screen, frame, now)
         if self._tourney_ticket_tried and screen.name == "home" and screen.facts.get("tournament_closed"):
-            # Confirm on a fresh, in-front ADB frame (never the preview) before any profile or run choice
+            # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()
             if home is not None:
                 self._note_screen(home, fresh_home, now, verified=True)

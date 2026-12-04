@@ -89,15 +89,38 @@ def test_nav_blocks_modules_and_cards_until_home_seen(
     assert navigator.nav_state == "watching (battle overlay)"
     assert navigator.verified_modules_preset is None
 
-    # After seeing Home, Harvesting OFF -> ON resets _home_since_battle so stale Home cannot authorize Modules taps
-    navigator._note_screen(screens.Screen("home", {}, {}), _blank(), now=105.0)
+    # After seeing Home (verified), Harvesting OFF -> ON resets _home_since_battle; a cached pre-restart Home
+    # preview frame cannot rearm loadout navigation when fresh ADB capture shows the Modules overlay instead.
+    navigator._note_screen(screens.Screen("home", {}, {}), _blank(), now=105.0, verified=True)
     assert navigator._home_since_battle is True
     navigator.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
     assert navigator._home_since_battle is None
     assert navigator.current_screen == "unknown"
-    acted_after_restart = navigator.step(
-        _blank(),
+
+    cached_home_frame = np.full(_SHAPE, 10, dtype=np.uint8)
+    live_modules_frame = np.full(_SHAPE, 20, dtype=np.uint8)
+    navigator._ctx.grab_verified_frame = lambda: (live_modules_frame, None)
+    monkeypatch.setattr(
+        navigator,
+        "_identify_screen",
+        lambda frame, allow_resume=False: screens.Screen("home", {}, {})
+        if int(frame[0, 0, 0]) == 10
+        else fake_modules,
+    )
+    acted_cached = navigator.step(
+        cached_home_frame,
         now=120.0,
+        cfg=cfg,
+        profile_store=store_p,
+        on_run_ended_fn=lambda f: None,
+        on_battle_started_fn=lambda: None,
+    )
+    assert acted_cached is False
+    assert navigator._home_since_battle is None
+    assert taps == []
+    acted_after_restart = navigator.step(
+        live_modules_frame,
+        now=130.0,
         cfg=cfg,
         profile_store=store_p,
         on_run_ended_fn=lambda f: None,
@@ -417,6 +440,7 @@ def test_routine_availability_nonblocking_lock_falls_back_under_contention():
 
 def _prize_board_ocr(
     *,
+    bar: str = "Tap To Return To Game",
     body_prize: str = "Gems 230 Stones 56",
     extra_body: str = "",
     extra_foot: str = "",
@@ -431,7 +455,7 @@ def _prize_board_ocr(
         ("Prize Rank Gems Stones " + extra_prize_col).strip(),
         "11 - 12 230 56",
     )
-    seq = iter(["TOURNAMENT", "Tap To Return To Game", body, rank_list, foot, *prizes, button])
+    seq = iter(["TOURNAMENT", bar, body, rank_list, foot, *prizes, button])
     return lambda crops: [next(seq, "") for _ in crops]
 
 
@@ -454,6 +478,8 @@ def test_tournament_finished_prize_screen_holds_as_prize_not_offer(body_prize: s
 @pytest.mark.parametrize(
     "kwargs",
     [
+        {"bar": "Tap To Return To Game 50 Gems"},
+        {"body_prize": "50 Gems 230 Stones 56"},
         {"extra_body": "GET ANOTHER TICKET"},
         {"extra_body": "SPECIAL OFFER $4.99"},
         {"extra_body": "50 Gems"},
