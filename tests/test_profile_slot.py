@@ -295,6 +295,29 @@ def test_an_unreadable_store_is_never_replaced_or_written(tmp_path: Path):
     assert path.read_text(encoding="utf-8") == "{not json"
 
 
+def test_an_unreadable_store_answers_profile_writes_with_a_json_error(tmp_path: Path):
+    """Audit: a zero-filled profiles.json is never reseeded; every dashboard write answers 503 with a JSON error."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    path = data_dir / "profiles.json"
+    path.write_bytes(b"\x00" * 512)
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
+    client = app.test_client()
+    try:
+        responses = (
+            client.post("/api/profiles", json={"name": "New", "kind": "farm"}),
+            client.post("/api/profiles/farm-default/activate", json={"mode": "cancel"}),
+            client.post("/api/profiles/farm-default/reset"),
+            client.delete("/api/profiles/farm-default"),
+            client.post("/api/profile-slot", json={"auto_tournament": True}),
+        )
+        # reset and delete look the profile up in the (empty) store first: not found
+        assert [(r.status_code, r.is_json) for r in responses] == [(503, True)] * 2 + [(404, True)] * 2 + [(503, True)]
+        assert path.read_bytes() == b"\x00" * 512
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
+
+
 def test_profile_slot_endpoint_toggles_and_status_reports_next(tmp_path: Path):
     app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
     client = app.test_client()

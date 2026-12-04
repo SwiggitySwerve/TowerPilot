@@ -367,6 +367,8 @@ def create_app(
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except (ValueError, TypeError) as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:  # the profile store could not be read: nothing was written
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profiles/<profile_id>/activate", methods=["POST"])
     def api_profile_activate(profile_id: str) -> tuple[Response, int] | Response:
@@ -407,6 +409,8 @@ def create_app(
             return jsonify({"error": str(exc)}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profiles/<profile_id>/reset", methods=["POST"])
     def api_profile_reset(profile_id: str) -> tuple[Response, int] | Response:
@@ -415,6 +419,8 @@ def create_app(
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profile-slot", methods=["POST"])
     def api_profile_slot() -> tuple[Response, int] | Response:
@@ -462,6 +468,8 @@ def create_app(
             return jsonify({"error": str(exc)}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/metrics")
     def api_metrics() -> Response:

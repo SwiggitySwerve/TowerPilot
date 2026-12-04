@@ -177,7 +177,8 @@ class StatusMixin:
                 tier_verified=next_prof is not None and tier_matches(
                     next_prof, self.current_tier, ceiling_reached=self._nav.ceiling_tier_reached,
                 ),
-                queue_pending=bool(queued_id) and (next_prof is None or queued_id != next_prof["id"]),
+                queue_pending=(bool(queued_id) and (next_prof is None or queued_id != next_prof["id"]))
+                or self._nav.tournament_check_due(store_snap),
             )
 
             metrics_snap = self._telemetry.snapshot()

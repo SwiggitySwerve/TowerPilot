@@ -263,12 +263,28 @@ def tournament_entry_holds(entry: Any, now: float) -> bool:
     return until is None or now < float(until)
 
 
+def _id_distance(a: str, b: str) -> int:
+    """Edit distance between two Tournament IDs."""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+# A misread Tournament ID is a character or two off; another tournament's 16-character ID differs almost everywhere
+_SAME_TOURNAMENT_MAX_EDITS = 3
+
+
 def tournament_entry_blocks_ticket(entry: Any, tournament_id: str | None) -> bool:
-    """The ticket tap: any stored entry blocks it, whatever its deadline, unless the board shows a different tournament
-    id than the stored one (both read). Only a verified closed Home clears it otherwise."""
+    """The ticket tap: any stored entry blocks it, whatever its deadline, unless the board shows another tournament's
+    id (both read, more than a misread apart). Only a verified closed Home clears it otherwise."""
     if not isinstance(entry, dict):
         return False
-    return not (tournament_id and entry.get("id") and entry["id"] != tournament_id)
+    stored = entry.get("id")
+    return not (tournament_id and stored and _id_distance(stored, tournament_id) > _SAME_TOURNAMENT_MAX_EDITS)
 
 
 def _clean_tournament_entry(raw: Any) -> dict[str, Any] | None:
@@ -463,6 +479,7 @@ class ProfileStore:
     def __init__(self, path: Path = DEFAULT_PROFILES_PATH) -> None:
         self._path = Path(path)
         self._lock = threading.RLock()
+        self._replaced_entry: dict[str, Any] | None = None  # what the last reservation replaced (an unsent tap restores it)
 
     @staticmethod
     def _empty() -> dict[str, Any]:
@@ -706,16 +723,39 @@ class ProfileStore:
             data = self._read_readable()
             entry = data["tournament_entry"]
             if tournament_entry_blocks_ticket(entry, tournament_id):
-                if entry.get("until") is not None:
-                    data["tournament_entry"] = {**entry, "until": None}
-                    self._write_unlocked(data)
+                self._pin_unlocked(data)
                 return False
+            self._replaced_entry = entry
             data["tournament_entry"] = {"id": tournament_id, "until": until}
             self._write_unlocked(data)
             return True
 
+    def pin_tournament_entry(self) -> bool:
+        """The stored entry holds until a verified closed Home (nav reopened its tournament: no BATTLE was offered).
+        False when there is none."""
+        with self._lock:
+            return self._pin_unlocked(self._read_readable())
+
+    def _pin_unlocked(self, data: dict[str, Any]) -> bool:
+        entry = data["tournament_entry"]
+        if entry is None:
+            return False
+        if entry.get("until") is not None:
+            data["tournament_entry"] = {**entry, "until": None}
+            self._write_unlocked(data)
+        return True
+
+    def unreserve_tournament_entry(self) -> dict[str, Any] | None:
+        """The ticket tap certainly was not sent: put back the entry the last reservation replaced (none, or another
+        tournament's record, which must keep its limit). Returns it."""
+        with self._lock:
+            data = self._read_readable()
+            data["tournament_entry"] = self._replaced_entry
+            self._write_unlocked(data)
+            return copy.deepcopy(self._replaced_entry)
+
     def release_tournament_entry(self) -> None:
-        """The tournament closed (or the ticket tap was never sent): the next one may be entered."""
+        """The tournament closed: the next one may be entered."""
         with self._lock:
             data = self._read_readable()
             data["tournament_entry"] = None

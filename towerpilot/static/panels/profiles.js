@@ -147,7 +147,7 @@ function updateAutoTournament(on) {
 
 function autoTournamentOn(store) {
   return Boolean(store && Array.isArray(store.profiles)
-    && store.profiles.some((p) => p.kind === "tournament" && p.enabled));
+    && store.profiles.some((p) => p.kind === "tournament" && p.enabled && !p.max_runs));
 }
 
 function onAutoTournament() {

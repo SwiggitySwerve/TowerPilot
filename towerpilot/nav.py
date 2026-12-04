@@ -390,6 +390,13 @@ class MenuNavigator:
         plays once per tournament and the next profile runs meanwhile."""
         return self._last_tournament_open and not self.tournament_entered
 
+    def tournament_check_due(self, store_snap: dict[str, Any]) -> bool:
+        """Auto Tournament is on and no entry holds: a tournament may have opened during the run, and only Home shows
+        the trophy, so a run end goes Home rather than straight to RETRY."""
+        return not self.tournament_entered and any(
+            p.get("kind") == "tournament" and p.get("enabled") for p in store_snap.get("profiles", [])
+        )
+
     def _sync_tourney_store(self, profile_store: ProfileStore) -> None:
         """Save a release a verified closed Home made, then read the store's one-entry limit. An unreadable store reads
         empty: the last value stays (the BATTLE tap's own reservation refuses an unreadable store)."""
@@ -960,11 +967,24 @@ class MenuNavigator:
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
-    def _release_unsent_entry(self, profile_store: ProfileStore) -> None:
-        """The ticket tap certainly was not sent: the tournament may still be entered. A failed save keeps the limit."""
+    def _pin_entered_tournament(self, profile_store: ProfileStore) -> bool:
+        """nav reopened the trophy of a tournament it already entered: its entry now holds until a closed Home."""
         try:
-            profile_store.release_tournament_entry()
-            self._tourney_entered_stored = self._tourney_entry_saved = False
+            pinned = profile_store.pin_tournament_entry()
+        except OSError as exc:
+            self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
+            return False
+        if pinned:
+            self._tourney_entered_stored = self._tourney_entry_saved = True
+        return pinned
+
+    def _release_unsent_entry(self, profile_store: ProfileStore) -> None:
+        """The ticket tap certainly was not sent: the tournament may still be entered, and the record that reservation
+        replaced comes back. A failed save keeps the limit."""
+        try:
+            entry = profile_store.unreserve_tournament_entry()
+            self._tourney_entry_saved = entry is not None
+            self._tourney_entered_stored = profiles.tournament_entry_holds(entry, time.time())
         except OSError as exc:
             self._ctx.log(f"Releasing the unsent tournament entry failed: {exc}", event="profile_save_failed",
                           error=str(exc))
@@ -1406,14 +1426,18 @@ class MenuNavigator:
 
         if self._expected_from == "home" and self._expected_target == "tournament":
             fresh, board = self._fresh_verified_screen()
+            own_board = board is not None and board.name == "tournament_board"
             if board is not None:
                 self._note_screen(board, fresh, now, verified=True)
                 self._verify_post_condition(board, rules)
                 ticket = board.targets.get("battle")
-                if (board.name == "tournament_board" and ticket is not None and auto_battle and not must_go_home
+                if (own_board and ticket is not None and auto_battle and not must_go_home
                         and self._tourney_entry_profile is not None):
                     return self._dispatch_tournament_entry("tournament_battle", rules=rules, profile_store=profile_store)
-            if (self._tourney_entry_profile is not None and self._entry_read_blocked(board)
+            # A tournament nav already entered (its stored deadline passed) offers no BATTLE: nothing to enter, no hold
+            reentered = (own_board and "battle" not in board.targets and self._tourney_entry_profile is not None
+                         and self._pin_entered_tournament(profile_store))
+            if (self._tourney_entry_profile is not None and not reentered and self._entry_read_blocked(board)
                     and not self._ctx.stop_event.is_set()):
                 self._clear_expectation()
                 self._hold_tournament_entry(  # an unreadable read (capture failed, OCR error, game not in front) too
@@ -1421,6 +1445,8 @@ class MenuNavigator:
                     board.name if board is not None else "unread", now, rules,
                 )
                 return True
+            if own_board:
+                self._tourney_board_refused = True  # nav's own board, no BATTLE sent: back out through Return
             self._tourney_entry_profile = None
             self._clear_expectation()
             return False
@@ -1441,8 +1467,10 @@ class MenuNavigator:
             screen = pixel
 
         self._note_screen(screen, frame, now)
-        if self._tourney_entry_saved and screen.name == "home" and screen.facts.get("tournament_closed"):
-            # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
+        if (self._tourney_entry_saved and screen.name == "home" and screen.facts.get("tournament_closed")) or (
+                self._tourney_board_refused and screen.name not in ("tournament_board", "unknown")):
+            # Only a fresh, in-front ADB read (never a cached preview frame) clears the ticket limit (a closed Home) or
+            # ends the Return authorization (nav has left its refused board)
             fresh_home, home = self._fresh_verified_screen()
             if home is not None:
                 self._note_screen(home, fresh_home, now, verified=True)
@@ -1558,7 +1586,7 @@ class MenuNavigator:
                 t_ok = next_prof is not None and profiles.tier_matches(next_prof, ended_tier, ceiling_reached=self.ceiling_tier_reached)
                 if profiles.should_direct_retry(
                     current_prof, next_prof, hold_reason=eff_hold, presets_verified=p_ok, tier_verified=t_ok,
-                    queue_pending=queue_pending,
+                    queue_pending=queue_pending or self.tournament_check_due(store_snap),
                 ):
                     self.clear_hold()
                     return self._schedule_or_execute(
