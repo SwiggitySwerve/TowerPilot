@@ -674,18 +674,18 @@ def test_an_unreadable_store_refuses_a_tournament_reservation(tmp_path):
 
 def test_a_tournament_entry_schedules_by_its_deadline_and_blocks_a_ticket_by_its_id(tmp_path):
     """Sol S8: the deadline only reopens the trophy; the same (or an unread) id never gets a second ticket."""
-    entry = {"id": "AAAAAAAA", "until": 100.0}
+    entry = {"id": "AAAAAAAAAAAAAAAA", "until": 100.0}
     assert tournament_entry_holds(entry, 99.0) and not tournament_entry_holds(entry, 100.0)
     assert tournament_entry_holds({"id": None, "until": None}, 1e12)  # nothing read: until a verified closed Home
     assert not tournament_entry_holds(None, 0.0)
-    assert tournament_entry_blocks_ticket(entry, "AAAAAAAA") and tournament_entry_blocks_ticket(entry, None)
-    assert not tournament_entry_blocks_ticket(entry, "BBBBBBBB") and not tournament_entry_blocks_ticket(None, "A")
+    assert tournament_entry_blocks_ticket(entry, "AAAAAAAAAAAAAAAA") and tournament_entry_blocks_ticket(entry, None)
+    assert not tournament_entry_blocks_ticket(entry, "BBBBBBBBBBBBBBBB") and not tournament_entry_blocks_ticket(None, "A")
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config({})
-    assert store.reserve_tournament_entry("AAAAAAAA", 100.0) is True
-    assert store.reserve_tournament_entry("AAAAAAAA", None) is False  # past its deadline, the same tournament
-    assert store.snapshot()["tournament_entry"] == {"id": "AAAAAAAA", "until": None}  # held until closed now
-    assert store.reserve_tournament_entry("BBBBBBBB", 200.0) is True
+    assert store.reserve_tournament_entry("AAAAAAAAAAAAAAAA", 100.0) is True
+    assert store.reserve_tournament_entry("AAAAAAAAAAAAAAAA", None) is False  # past its deadline, the same tournament
+    assert store.snapshot()["tournament_entry"] == {"id": "AAAAAAAAAAAAAAAA", "until": None}  # held until closed now
+    assert store.reserve_tournament_entry("BBBBBBBBBBBBBBBB", 200.0) is True
 
 
 def test_a_tournament_switched_off_in_the_editor_leaves_the_queue(tmp_path):

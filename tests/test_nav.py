@@ -825,8 +825,9 @@ def test_tournament_ticket_rechecks_trophy_result_and_tap_frame(tournament_entry
     frames.latest_or_grab = lambda **_kw: (_blank_frame(), "mumu")
     for _ in range(3):
         _tick_now(collector)
-    # Switched off on a readable board nav opened: no BATTLE, and nav backs out through Return (Sol S8, round 5)
-    expected = ["run_flow:tournament_open"] + (["run_flow:tournament_board_return"] if changed_to == "switched_off" else [])
+    # A readable board nav opened with no BATTLE sent (switched off, or no BATTLE read): nav backs out through Return
+    left = changed_to in ("switched_off", "unread_button")
+    expected = ["run_flow:tournament_open"] + (["run_flow:tournament_board_return"] if left else [])
     assert [c["reason"] for c in tapper.calls] == expected
 
 
@@ -844,55 +845,22 @@ def test_a_refused_board_is_left_by_return_whatever_end_stats_home_says(tourname
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
 
 
-def test_a_stale_home_preview_does_not_strand_nav_on_its_refused_board(tournament_entry, monkeypatch):
-    """Sol S8 (round 6): a stale Home preview schedules another trophy attempt; its fresh read is the board, so no
-    trophy tap, and the Return authorization from the refused BATTLE survives: nav still leaves by Return."""
-    collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
-    collector._nav._tourney_board_refused = True  # BATTLE refused on nav's own board
-    sim["screen"] = "tournament_board"
-    stale_home = _make_home_screen(tournament_open=True)
-    board = sim["fresh_board"]
-    monkeypatch.setattr(frames, "latest_or_grab", lambda **_kw: (_blank_frame(), "mumu"))
-    monkeypatch.setattr(screens, "identify", lambda frame: board if frame[0, 0, 0] == 1 else stale_home)
-    _tick_now(collector)  # the preview says Home: a trophy attempt whose fresh read is the board
-    monkeypatch.setattr(screens, "identify", lambda frame: board)  # the preview catches up
-    for _ in range(3):
-        _tick_now(collector)
-    reasons = [c["reason"] for c in tapper.calls]
-    assert "run_flow:tournament_open" not in reasons and "run_flow:tournament_board_return" in reasons
-
-
-def test_a_fresh_read_off_its_board_ends_the_return_authorization(tournament_entry, monkeypatch):
-    """Sol S12 (round 7): nav's Return finds Cards on its fresh read (the person left nav's refused board), so no tap;
-    a leaderboard the person opens before nav verifies Home is theirs: no Return tap on it."""
-    collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
-    collector._nav._tourney_board_refused = True  # BATTLE refused on nav's own board
-    board = sim["fresh_board"]
-    monkeypatch.setattr(frames, "latest_or_grab", lambda **_kw: (_blank_frame(), "mumu"))
-    monkeypatch.setattr(screens, "identify", lambda frame: screens.Screen("cards") if frame[0, 0, 0] == 1 else board)
-    _tick_now(collector)  # the preview still shows nav's board; the Return's fresh read is Cards: no tap
-    assert tapper.calls == []
-    monkeypatch.setattr(screens, "identify", lambda frame: board)  # the person opens the leaderboard
-    for _ in range(3):
-        _tick_now(collector)
-    assert "run_flow:tournament_board_return" not in [c["reason"] for c in tapper.calls]
-
-
-def test_a_preview_off_its_refused_board_is_confirmed_fresh_and_ends_the_return_authorization(tournament_entry):
-    """Audit (blocker): BATTLE refused on nav's own board (Finish & Stop), the person taps Return themselves and nav
-    idles on Home under the hold with preview reads only; a leaderboard the person opens later gets no nav tap."""
+def test_a_refused_board_is_left_in_the_same_tick_and_a_later_board_is_the_persons(tournament_entry):
+    """Audit / Sol S12, S14: BATTLE refused on nav's own board (Finish & Stop) is followed by Return in that tick; a
+    leaderboard the person opens later, whatever nav read in between, gets no nav tap."""
     collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
     _tick_now(collector)  # the verified trophy tap
     collector._cfg["run_rules"]["finish_and_stop"] = True
-    _tick_now(collector)  # the slot hold refuses BATTLE on nav's own board
-    assert collector._nav._tourney_board_refused is True
-    sim["screen"] = "home"  # the person taps Return before nav's next tick
+    _tick_now(collector)  # the slot hold refuses BATTLE on nav's own board, and nav leaves it
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
+    sim["screen"] = "home"
     for _ in range(5):
         _tick_now(collector)
     sim["screen"] = "tournament_board"  # later, the person opens the leaderboard
+    collector._cfg["run_rules"]["finish_and_stop"] = False
     for _ in range(4):
         _tick_now(collector)
-    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
 
 
 @pytest.mark.parametrize("variant", ["auto_battle_off", "scan_queued"])
@@ -919,6 +887,54 @@ def test_a_misread_id_of_the_entered_tournament_sends_no_second_ticket(tournamen
         _tick_now(collector)
     assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
     assert store.snapshot()["tournament_entry"] == {"id": "FEEHFIEUCHVTSFDR", "until": None}
+
+
+@pytest.mark.parametrize("read_id", ["FEEHFIEU", "FEEHFIEUCHVTSFDR7", "FEEHFIEUCHVTSFDX"])
+def test_a_split_or_partial_id_of_the_entered_tournament_sends_no_second_ticket(tournament_entry, read_id):
+    """Sol S13: past the stored deadline, an ID OCR cut short, ran on or misread is not another tournament."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
+    sim["fresh_board"].facts.update({"tournament_id": read_id, "join_left_sec": 30})
+    for _ in range(3):
+        _tick_now(collector)
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+
+
+def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):
+    """Sol S16: a board with another tournament's complete ID and no BATTLE read is left by Return, and the old entry
+    is not pinned: the new tournament is rechecked at the next run end."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    store.activate("farm-default")
+    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
+    sim["fresh_board"] = screens.Screen("tournament_board", {"tournament_id": "QWERTYUIOPASDFGH"}, {
+        "return": screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",)),
+    })
+    for _ in range(2):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
+    assert store.snapshot()["tournament_entry"]["until"] is not None
+    assert not collector._nav.tournament_entered
+
+
+def test_auto_retry_is_held_back_only_when_the_tournament_can_run_and_home_is_reachable(tournament_entry):
+    """Sol S17, S18: a capped tournament profile or End Stats -> Home off keeps Direct Retry; turning Auto Tournament
+    on during a RETRY countdown cancels the RETRY at the tap."""
+    collector, _tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    nav_, rules = collector._nav, collector._cfg["run_rules"]
+    store.activate("farm-default")
+    nav_._run_end_home_route = True
+    assert nav_.tournament_check_due(store.snapshot())
+    nav_._run_end_home_route = False  # End Stats -> Home off: RETRY is the only way on
+    assert not nav_.tournament_check_due(store.snapshot())
+    nav_._run_end_home_route = True
+    tourney = store.get("tournament")
+    store.upsert({**tourney, "max_runs": 1})
+    store.record_run_ended("tournament", {"wave": 10})
+    assert not nav_.tournament_check_due(store.snapshot())  # it cannot run again: no reason to go Home
+    store.set_auto_tournament(False)
+    assert nav_._slot_still_starts("end_stats_retry", rules, store)
+    store.set_auto_tournament(True)  # turned on during the RETRY countdown
+    assert not nav_._slot_still_starts("end_stats_retry", rules, store)
 
 
 def test_an_unsent_ticket_tap_puts_back_the_entry_its_reservation_replaced(tournament_entry, monkeypatch):
@@ -987,19 +1003,6 @@ def test_auto_retry_goes_home_while_a_tournament_may_have_opened(tournament_entr
     assert [c["reason"] for c in tapper.calls][-1] == "run_flow:end_stats_home"
 
 
-def test_a_reset_ends_the_return_authorization(tournament_entry):
-    """Sol S10: after Unstick, a leaderboard the person opens is theirs: no Return tap."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    store.set_auto_tournament(False)
-    _tick_now(collector)  # Auto Tournament off: no trophy tap
-    collector._nav._tourney_board_refused = True  # as if nav had refused BATTLE on its own board
-    assert collector.unstick()["outcome"] == "done"
-    sim["screen"] = "tournament_board"
-    for _ in range(3):
-        _tick_now(collector)
-    assert "run_flow:tournament_board_return" not in [c["reason"] for c in tapper.calls]
-
-
 def test_tournament_ticket_is_sent_in_the_tick_that_verified_the_board(tournament_entry):
     """No countdown between the board read and BATTLE: nothing can change the screen in between (Sol S2)."""
     collector, tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
@@ -1037,7 +1040,7 @@ def test_the_entry_keeps_the_boards_tournament_id_and_join_deadline(tournament_e
     entry = store.snapshot()["tournament_entry"]
     assert entry["id"] == "FEEHFIEUCHVTSFDR" and 3500 < entry["until"] - time.time() <= 3600
     assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", None) is False
-    assert store.reserve_tournament_entry("NEXTTOURNAMENT1", None) is True
+    assert store.reserve_tournament_entry("NEXTTOURNAMENT12", None) is True
 
 
 def test_a_board_opened_for_an_already_entered_tournament_is_left_by_return(tournament_entry):

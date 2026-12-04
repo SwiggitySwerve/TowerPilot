@@ -274,17 +274,26 @@ def _id_distance(a: str, b: str) -> int:
     return prev[-1]
 
 
-# A misread Tournament ID is a character or two off; another tournament's 16-character ID differs almost everywhere
+# A Tournament ID read whole is 16 letters and digits. A misread one is a character or two off, or cut short where OCR
+# split it; another tournament's ID differs almost everywhere.
+_TOURNAMENT_ID_RE = re.compile(r"[A-Z0-9]{16}")
 _SAME_TOURNAMENT_MAX_EDITS = 3
+
+
+def another_tournament(stored_id: str | None, read_id: str | None) -> bool:
+    """Only two complete IDs far apart are two tournaments; a partial, split or misread ID is the same one."""
+    return bool(
+        stored_id and read_id and _TOURNAMENT_ID_RE.fullmatch(stored_id) and _TOURNAMENT_ID_RE.fullmatch(read_id)
+        and _id_distance(stored_id, read_id) > _SAME_TOURNAMENT_MAX_EDITS
+    )
 
 
 def tournament_entry_blocks_ticket(entry: Any, tournament_id: str | None) -> bool:
     """The ticket tap: any stored entry blocks it, whatever its deadline, unless the board shows another tournament's
-    id (both read, more than a misread apart). Only a verified closed Home clears it otherwise."""
+    complete id. Only a verified closed Home clears it otherwise."""
     if not isinstance(entry, dict):
         return False
-    stored = entry.get("id")
-    return not (tournament_id and stored and _id_distance(stored, tournament_id) > _SAME_TOURNAMENT_MAX_EDITS)
+    return not another_tournament(entry.get("id"), tournament_id)
 
 
 def _clean_tournament_entry(raw: Any) -> dict[str, Any] | None:
@@ -730,11 +739,14 @@ class ProfileStore:
             self._write_unlocked(data)
             return True
 
-    def pin_tournament_entry(self) -> bool:
+    def pin_tournament_entry(self, tournament_id: str | None) -> bool:
         """The stored entry holds until a verified closed Home (nav reopened its tournament: no BATTLE was offered).
-        False when there is none."""
+        False when there is none, or the board shows another tournament (rechecked at the next run end)."""
         with self._lock:
-            return self._pin_unlocked(self._read_readable())
+            data = self._read_readable()
+            if tournament_entry_blocks_ticket(data["tournament_entry"], tournament_id):
+                return self._pin_unlocked(data)
+            return False
 
     def _pin_unlocked(self, data: dict[str, Any]) -> bool:
         entry = data["tournament_entry"]
