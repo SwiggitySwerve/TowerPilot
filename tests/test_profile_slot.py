@@ -247,6 +247,33 @@ def test_delete_refuses_the_active_profile_and_clears_a_deleted_queue(tmp_path: 
         ext["shutdown"]()
 
 
+def test_auto_tournament_switch_turns_every_tournament_profile_on_with_no_run_cap(tmp_path: Path):
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
+    client = app.test_client()
+    ext = app.extensions["towerpilot"]
+    try:
+        r_on = client.post("/api/profile-slot", json={"auto_tournament": True})
+        assert r_on.status_code == 200
+        tourney = next(p for p in r_on.get_json()["store"]["profiles"] if p["kind"] == "tournament")
+        assert tourney["enabled"] is True and tourney["max_runs"] == 0  # the starter's 1-run cap would end it for good
+        r_off = client.post("/api/profile-slot", json={"auto_tournament": False})
+        assert not any(p["enabled"] for p in r_off.get_json()["store"]["profiles"] if p["kind"] == "tournament")
+        for bad in ({"auto_tournament": "yes"}, {"auto_tournament": True, "auto_continue": True}):
+            assert client.post("/api/profile-slot", json=bad).status_code == 400
+    finally:
+        ext["shutdown"]()
+
+
+def test_auto_tournament_adds_a_tournament_profile_when_there_is_none(tmp_path: Path):
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.delete("tournament")
+    snap = store.set_auto_tournament(True)
+    added = [p for p in snap["profiles"] if p["kind"] == "tournament"]
+    assert len(added) == 1 and added[0]["enabled"] is True and added[0]["max_runs"] == 0
+    assert store.set_tournament_entered(True)["tournament_entered"] is True
+
+
 def test_profile_slot_endpoint_toggles_and_status_reports_next(tmp_path: Path):
     app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
     client = app.test_client()

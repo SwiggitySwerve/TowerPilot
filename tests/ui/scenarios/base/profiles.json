@@ -102,5 +102,6 @@
     }
   ],
   "queued_id": null,
-  "schema_version": 1
+  "schema_version": 1,
+  "tournament_entered": false
 }

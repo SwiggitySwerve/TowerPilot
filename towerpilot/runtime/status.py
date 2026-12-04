@@ -153,7 +153,7 @@ class StatusMixin:
             queued_prof = by_id.get(queued_id)
             nxt = preview_next(
                 self._now_local_fn(), store_snap,
-                tournament_open=self._nav.last_tournament_open,
+                tournament_open=self._nav.tournament_enterable,
                 global_finish_and_stop=bool(rules_cfg.get("finish_and_stop", False)),
             )
             next_prof = by_id.get(nxt["id"])

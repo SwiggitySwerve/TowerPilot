@@ -503,17 +503,20 @@ def test_tournament_ticket_popup_holds_captures_and_notifies_once(tournament_ent
     assert len(tapper.calls) == 2 and len(toasts) == 1
 
 
-def test_a_verified_entry_keeps_the_one_ticket_limit(tournament_entry):
-    """A Tournament profile always wants entry: after the run, the same open tournament is not entered again."""
-    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+def test_a_verified_entry_keeps_the_one_ticket_limit_and_farming_resumes(tournament_entry):
+    """A Tournament profile always wants entry: after the run, the same open tournament is not entered again, and the
+    next profile runs instead of Home waiting until the tournament closes."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
     sim["after_ticket"] = screens.Screen("battle")
     for _ in range(4):
         _tick_now(collector)
     assert collector.runs_restarted == 1 and len(tapper.calls) == 2
+    assert store.snapshot()["tournament_entered"] is True  # saved at once: a restart mid-tournament keeps the limit
     for _ in range(3):
         sim["screen"] = "home"
         _tick_now(collector)
-    assert len(tapper.calls) == 2
+    reasons = [c["reason"] for c in tapper.calls[2:]]
+    assert reasons and all(r == "run_flow:home_battle" for r in reasons)
 
 
 def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(tournament_entry, monkeypatch):
@@ -530,7 +533,29 @@ def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(t
     monkeypatch.setattr(screens, "identify", lambda frame: closed)
     _tick_now(collector)
     assert not collector._nav._tourney_ticket_tried
+    _tick_now(collector)  # saved on the next tick: the next tournament may be entered after a restart too
+    assert _store.snapshot()["tournament_entered"] is False
     assert len(tapper.calls) == 2
+
+
+def test_auto_tournament_enters_an_open_tournament_after_a_farming_run(tournament_entry):
+    """The Auto Tournament switch: Farming is active, the tournament is open at Home, so the trophy is tapped."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    store.activate("farm-default")
+    store.set_auto_tournament(True)
+    _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
+
+
+def test_an_entry_saved_before_a_restart_still_blocks_that_tournament(tournament_entry):
+    """The tray restarted after entering: the same open tournament is not entered again, the next profile runs."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    store.set_auto_tournament(True)
+    store.set_tournament_entered(True)
+    for _ in range(3):
+        _tick_now(collector)
+    reasons = [c["reason"] for c in tapper.calls]
+    assert reasons and all(r == "run_flow:home_battle" for r in reasons)
 
 
 def test_a_closed_tournament_lifts_the_limit_with_run_flow_off(tournament_entry, monkeypatch):
@@ -758,11 +783,12 @@ def test_a_person_can_release_the_ticket_hold(tournament_entry, release, monkeyp
     assert len(tapper.calls) == 2  # releasing taps nothing
     collector.running = True  # Harvesting back ON (no loop thread here: ticks run by hand, so clear what start() clears)
     collector._stop_event.clear()
-    # Home again with the same tournament still open: no second trophy or ticket tap (Sol S1)
+    # Home again with the same tournament still open: no second trophy or ticket tap (Sol S1); the next profile may run
     for screen in ("home", "home", "tournament_board", "home"):
         sim["screen"] = screen
         _tick_now(collector)
-    assert len(tapper.calls) == 2
+    assert [c["reason"] for c in tapper.calls if "tournament" in c["reason"]] == [
+        "run_flow:tournament_open", "run_flow:tournament_battle"]
     # Only a fresh ADB Home showing the tournament closed lifts the limit; the stream preview alone does not (Sol S1)
     closed = _make_home_screen(tournament_open=False)
     closed.facts["tournament_closed"] = True

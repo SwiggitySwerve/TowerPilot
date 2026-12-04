@@ -428,7 +428,10 @@ class ProfileStore:
 
     @staticmethod
     def _empty() -> dict[str, Any]:
-        return {"schema_version": SCHEMA_VERSION, "auto_continue": True, "active_id": None, "queued_id": None, "profiles": []}
+        return {
+            "schema_version": SCHEMA_VERSION, "auto_continue": True, "active_id": None, "queued_id": None,
+            "tournament_entered": False, "profiles": [],
+        }
 
     @staticmethod
     def _find(data: dict[str, Any], profile_id: str) -> tuple[int, dict[str, Any]]:
@@ -470,6 +473,8 @@ class ProfileStore:
             "auto_continue": auto_continue if isinstance(auto_continue, bool) else True,
             "active_id": active,
             "queued_id": queued,
+            # The open tournament was entered (nav's one-entry limit), until a verified Home shows it closed
+            "tournament_entered": raw.get("tournament_entered") is True,
             "profiles": profiles,
         }
 
@@ -518,7 +523,7 @@ class ProfileStore:
             ]
             data = {
                 "schema_version": SCHEMA_VERSION, "auto_continue": True,
-                "active_id": "farm-default", "queued_id": None, "profiles": starters,
+                "active_id": "farm-default", "queued_id": None, "tournament_entered": False, "profiles": starters,
             }
             self._write_unlocked(data)
             return copy.deepcopy(data)
@@ -610,6 +615,36 @@ class ProfileStore:
         with self._lock:
             data = self._read_unlocked()
             data["auto_continue"] = value
+            self._write_unlocked(data)
+            return copy.deepcopy(data)
+
+    def set_auto_tournament(self, enabled: bool) -> dict[str, Any]:
+        """Auto Tournament: enable or disable every tournament profile. On, each plays once per tournament (no run cap:
+        nav skips a tournament already entered), and the starter Tournament profile is added if there is none."""
+        value = _require_bool(enabled, "auto_tournament")
+        with self._lock:
+            data = self._read_unlocked()
+            tourneys = [p for p in data["profiles"] if p["kind"] == "tournament"]
+            if value and not tourneys:
+                existing = {p["id"] for p in data["profiles"]}
+                tourneys = [validate_profile({
+                    "id": self._generate_id("tournament", existing), "name": "Tournament", "kind": "tournament",
+                    "tier": {"mode": "ignore", "value": 0},
+                })]
+                data["profiles"].extend(tourneys)
+            for prof in tourneys:
+                prof["enabled"] = value
+                if value:
+                    prof["max_runs"] = 0
+                    prof["runtime"].pop("goal_done", None)
+            self._write_unlocked(data)
+            return copy.deepcopy(data)
+
+    def set_tournament_entered(self, entered: bool) -> dict[str, Any]:
+        value = _require_bool(entered, "tournament_entered")
+        with self._lock:
+            data = self._read_unlocked()
+            data["tournament_entered"] = value
             self._write_unlocked(data)
             return copy.deepcopy(data)
 

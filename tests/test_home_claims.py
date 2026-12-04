@@ -96,6 +96,15 @@ def test_a_tournament_open_for_joining_reads_open_and_still_anchors_the_rail():
     assert screens.home_rail_target(lines + [(1068, 60, "OPEN")], "guild", _SHAPE, _TROPHY) is None
 
 
+@pytest.mark.parametrize(
+    ("pill", "is_open"),
+    [("OPEN", True), ("Ends in 1d 2h", True), ("JOIN", True), ("Next in lh 52m", False), ("", False)],
+)
+def test_the_trophy_pill_reading_open_means_the_tournament_is_open(pill, is_open):
+    """Live 2026-12-02: a tournament open for joining reads "OPEN" (no timer) under the Home trophy (#102)."""
+    assert screens._parse_tournament_pill(pill)[0] is is_open
+
+
 def test_a_further_rail_entry_below_guild_keeps_event_and_guild():
     """Live 2026-12-04 15:07: a gem x2 offer adds a third "Ends in" pill in the slot below Guild (real OCR)."""
     lines = [

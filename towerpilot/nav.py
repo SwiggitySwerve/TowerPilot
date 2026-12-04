@@ -263,6 +263,7 @@ class MenuNavigator:
         # This open tournament was entered (or its ticket tap sent): no further entry until a fresh ADB Home shows it
         # closed. A verified entry and a released hold (Unstick, Harvesting OFF) both keep it: one ticket per tournament.
         self._tourney_ticket_tried = False
+        self._tourney_entered_saved: bool | None = None  # _tourney_ticket_tried as last saved in the store; None: not loaded
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -377,6 +378,26 @@ class MenuNavigator:
     @property
     def last_tournament_open(self) -> bool:
         return self._last_tournament_open
+
+    @property
+    def tournament_enterable(self) -> bool:
+        """Open and not entered yet: the profile scheduler sees an entered tournament as closed, so a tournament profile
+        plays once per tournament and the next profile runs meanwhile."""
+        return self._last_tournament_open and not self._tourney_ticket_tried
+
+    def _sync_tourney_entered(self, profile_store: ProfileStore) -> None:
+        """The one-entry-per-tournament limit survives a restart: loaded from the store once, saved when it changes."""
+        if self._tourney_entered_saved is None:
+            saved = bool(profile_store.snapshot().get("tournament_entered"))
+            self._tourney_ticket_tried = self._tourney_ticket_tried or saved
+            self._tourney_entered_saved = saved
+        if self._tourney_ticket_tried != self._tourney_entered_saved:
+            try:
+                profile_store.set_tournament_entered(self._tourney_ticket_tried)
+            except OSError as exc:
+                self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
+                return  # tried again on the next tick
+            self._tourney_entered_saved = self._tourney_ticket_tried
 
     @property
     def last_hold_reason(self) -> str | None:
@@ -779,7 +800,7 @@ class MenuNavigator:
         snap = profile_store.snapshot()
         nxt, slot_hold = profiles.pick_active(
             self._ctx.now_local_fn(), snap,
-            tournament_open=self._last_tournament_open, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
+            tournament_open=self.tournament_enterable, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
         )
         if slot_hold is not None:
             self._set_hold(slot_hold, rules, profile=nxt)
@@ -1150,6 +1171,7 @@ class MenuNavigator:
             on_battle_started_fn(exact=False, tier=None, kind="tournament_entry")
             self._clear_queued_after_battle(profile_store, pid)
             self.on_enter_battle(flow_enabled=True)
+            self._sync_tourney_entered(profile_store)  # saved now: nav may not step again until the battle ends
             self._ctx.log("Tournament battle verified after the ticket tap", event="tournament_entered",
                           profile_id=pid, runs_restarted=self.runs_restarted)
             return
@@ -1244,6 +1266,7 @@ class MenuNavigator:
         auto_retry, auto_resume = bool(flow_cfg.get("auto_retry")), bool(flow_cfg.get("auto_resume"))
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         must_go_home = bool(force_home or scan_queued)
+        self._sync_tourney_entered(profile_store)
 
         if self.tournament_ticket_pending:
             self._settle_tournament_ticket(now, rules, profile_store, on_battle_started_fn)
@@ -1458,7 +1481,7 @@ class MenuNavigator:
 
             next_prof, pick_hold = profiles.pick_active(
                 self._ctx.now_local_fn(), store_snap,
-                tournament_open=self._last_tournament_open, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
+                tournament_open=self.tournament_enterable, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
             )
             eff_hold = pick_hold or self._legacy_guard(
                 rules, profile=next_prof or current_prof, detected_tier=ended_tier, check_tier=True, has_tier_arrows=False
@@ -1505,7 +1528,7 @@ class MenuNavigator:
 
         next_prof, pick_hold = profiles.pick_active(
             self._ctx.now_local_fn(), store_snap,
-            tournament_open=self._last_tournament_open, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
+            tournament_open=self.tournament_enterable, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
         )
         has_arrows = screen.name == "home" and ("tier_next" in screen.targets or "tier_prev" in screen.targets)
         eff_hold = pick_hold or self._legacy_guard(

@@ -32,9 +32,10 @@ _STATIC = "towerpilot/static"
 # Panels that are intentionally no longer legacy-identical: P7 (user decision, 2026-11-30) adds the "why nothing
 # happens" line and the keep-running controls to the alerts strip and renames the routine label to "Battle History"
 # in the routines card. Their DOM goldens and request table stay enforced; only the legacy-pixel check is skipped.
-# Their new height would move every panel below them, so pixel_pair removes both from layout on both pages and the
-# other ten panels are compared at identical positions.
-LEGACY_DIVERGED = frozenset({"alerts", "routines"})
+# The profiles card gains the Auto Tournament toggle (user request, 2026-12-04).
+# Their new height would move every panel below them, so pixel_pair removes them from layout on both pages and the
+# other panels are compared at identical positions.
+LEGACY_DIVERGED = frozenset({"alerts", "routines", "profiles"})
 
 
 @lru_cache(maxsize=1)

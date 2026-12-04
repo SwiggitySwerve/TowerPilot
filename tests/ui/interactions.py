@@ -476,6 +476,12 @@ INTERACTIONS: list[dict[str, Any]] = [
         [{"click": "#autoContinueBtn"}],
         {"requests": [_post("/api/profile-slot", {"auto_continue": False})], "state": [_toast("Auto-Continue OFF: holds after this run")]},
     ),
+    _entry(
+        "profiles",
+        "Auto Tournament toggle",
+        [{"click": "#autoTournamentBtn"}],
+        {"requests": [_post("/api/profile-slot", {"auto_tournament": True})], "state": [_toast("Auto Tournament ON: enters each tournament once")]},
+    ),
     # --- profile drawer ---
     _entry(
         "profile_drawer",

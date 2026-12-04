@@ -1,4 +1,5 @@
-// Profiles card: the active-profile strip, the Up next chip, the Auto-Continue toggle and the profile list.
+// Profiles card: the active-profile strip, the Up next chip, the Auto-Continue and Auto Tournament toggles and the
+// profile list.
 // Ported from the legacy app.js (renderActiveProfileStrip, buildNextChipText, buildProfileLines, renderProfiles,
 // activateProfile, updateProfileSlot); same element tree, ids, classes and text. Edit / New open the drawer through the
 // store's profileDrawer signal.
@@ -131,6 +132,28 @@ function updateProfileSlot(autoContinue) {
   });
 }
 
+// Auto Tournament: every tournament profile on or off (the store adds the starter one if there is none)
+function updateAutoTournament(on) {
+  return mutate(async () => {
+    const data = await postJson("/api/profile-slot", { auto_tournament: on });
+    if (data.store) profiles.value = data.store;
+    return data;
+  }, {
+    apply: "status",
+    success: on ? "Auto Tournament ON: enters each tournament once" : "Auto Tournament OFF",
+    failure: "Auto Tournament update failed",
+  });
+}
+
+function autoTournamentOn(store) {
+  return Boolean(store && Array.isArray(store.profiles)
+    && store.profiles.some((p) => p.kind === "tournament" && p.enabled));
+}
+
+function onAutoTournament() {
+  updateAutoTournament(!autoTournamentOn(profiles.peek()));
+}
+
 function onCancelQueued(e) {
   const current = status.peek();
   const qid = e.currentTarget.dataset.profileId || (current && current.profile && current.profile.queued_id);
@@ -165,6 +188,7 @@ function Strip() {
   const navText = navBits.join(" · ");
 
   const autoContinue = info.auto_continue !== false;
+  const autoTournament = autoTournamentOn(profiles.value);
   const showChip = Boolean(info.active_id || info.next_id);
   const chipText = showChip ? buildNextChipText(info, flow) : "Up next: —";
 
@@ -181,6 +205,13 @@ function Strip() {
           <div id="autoContinueHint" class="gem-status">${autoContinue ? "Loop the selected profile after each run" : "Stop after each run unless one is queued"}</div>
         </div>
         <${ToggleBtn} id="autoContinueBtn" on=${autoContinue} variant="flow" onClick=${onAutoContinue} />
+      </div>
+      <div class="rule-row">
+        <div class="rule-info">
+          <div class="rule-name">Auto Tournament</div>
+          <div id="autoTournamentHint" class="gem-status">${autoTournament ? "Enter each tournament once, at the first run end after it opens" : "Tournaments are skipped"}</div>
+        </div>
+        <${ToggleBtn} id="autoTournamentBtn" on=${autoTournament} variant="flow" onClick=${onAutoTournament} />
       </div>
       <div id="queuedChipRow" class="queued-chip-row" hidden=${!showChip}>
         <span class="queued-chip">
