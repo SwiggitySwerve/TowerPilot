@@ -344,6 +344,10 @@ class BattleMenuRoutine:
             else:
                 self._abort(f"foreground blocked: {result.detail}")
             return None
+        if detectors.game_stats_layout(result.frame) is not None:
+            # The run ended over this routine's screen, in whichever phase: GAME STATS is nav's, with no OCR or tap here
+            self._abort("run ended (GAME STATS over the overlay)")
+            return None
         return result.frame, result.input_display
 
     def _save_side_menu_reference(self, frame: np.ndarray) -> None:
@@ -1139,8 +1143,6 @@ class BattleMenuRoutine:
             self._next_step_at = now + self._step_delay_sec
             return True
 
-        if detectors.game_stats_layout(fresh) is not None:  # the run ended over this overlay: nav's GAME STATS now
-            return self._abort("run ended (GAME STATS over the overlay)")
         # After a claim the post-claim step runs the same header / bar safety check on its own bounded reads
         if self._waiting_dismiss:
             if self._step_reward_screen(fresh, disp, now):

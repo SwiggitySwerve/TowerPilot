@@ -21,7 +21,9 @@ WINOCR_PS1 = Path(__file__).resolve().parent / "winocr.ps1"
 # 2026-12-03: an old reader rejected a new script's TP_OCR_READY line on every call for 13 h). A restart loads both.
 _WINOCR_SOURCE = WINOCR_PS1.read_bytes()
 _snapshot_path: str | None = None
-_snapshot_lock = threading.Lock()  # creation, worker launch and removal of the copy; never held during a read
+# The worker lifecycle: the copy's creation, a worker's launch and publication, shutdown and the copy's removal. Never
+# held during a read.
+_snapshot_lock = threading.Lock()
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ABOVE_NORMAL = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
 _STARTUP_TIMEOUT_SEC = 10.0
@@ -72,10 +74,16 @@ def failing() -> bool:
     return bool(health()["failing"])
 
 
+_PROBE_TEXT = "TOWER 4821"
+
+
 def probe() -> None:
-    """One tiny read, so a failing record can clear when nothing else reads the screen. Never raises."""
+    """One read of known text, so a failing record can clear when nothing else reads the screen; only reading that
+    text back counts as a success (an empty reply does not). Never raises."""
+    img = np.zeros((64, 300, 3), dtype=np.uint8)
+    cv2.putText(img, _PROBE_TEXT, (10, 46), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 2, cv2.LINE_AA)
     try:
-        read_texts([np.zeros((16, 48, 3), dtype=np.uint8)], scale=1.0, timeout=5.0)
+        read_lines([img], scale=2.0, timeout=5.0, expect="4821")
     except Exception:
         pass
 
@@ -113,16 +121,16 @@ class WarmOCR:
                 stderr=subprocess.STDOUT,
                 creationflags=NO_WINDOW | ABOVE_NORMAL,
             )
-        lines: queue.Queue[str | None] = queue.Queue()
+            lines: queue.Queue[str | None] = queue.Queue()
 
-        def drain() -> None:
-            assert proc.stdout is not None
-            for raw in iter(proc.stdout.readline, b""):
-                lines.put(_decode(raw).rstrip("\r\n"))
-            lines.put(None)
+            def drain() -> None:
+                assert proc.stdout is not None
+                for raw in iter(proc.stdout.readline, b""):
+                    lines.put(_decode(raw).rstrip("\r\n"))
+                lines.put(None)
 
-        threading.Thread(target=drain, name="winocr-warm", daemon=True).start()
-        self._proc, self._lines = proc, lines
+            threading.Thread(target=drain, name="winocr-warm", daemon=True).start()
+            self._proc, self._lines = proc, lines  # published under the lock: shutdown sees it and ends it
 
     def close(self) -> None:
         proc, self._proc, self._lines = self._proc, None, None
@@ -274,8 +282,10 @@ def read_lines(
     *,
     scale: float = 2.0,
     timeout: float = 3.0,
+    expect: str | None = None,
 ) -> list[list[tuple[int, int, str]]]:
-    """Recognize positioned OCR lines (y, x, text) for each BGR crop in one warm round-trip."""
+    """Recognize positioned OCR lines (y, x, text) for each BGR crop in one warm round-trip. With `expect`, a reply
+    that does not contain that text is a failed read (the health probe)."""
     crop_list = list(crops)
     if not crop_list:
         return []
@@ -302,7 +312,13 @@ def read_lines(
             return [[] for _ in crop_list]
 
         deadline = time.monotonic() + timeout
-        parsed = _WARM.recognize(entries, deadline, validate=lambda lines: _parse_batch_rows(lines, len(entries)))
+        def validate(lines: list[str]) -> list[list[tuple[int, int, str]]]:
+            rows = _parse_batch_rows(lines, len(entries))
+            if expect is not None and expect not in " ".join(text for bucket in rows for _y, _x, text in bucket):
+                raise OCRReplyError(f"expected text {expect!r} not read")
+            return rows
+
+        parsed = _WARM.recognize(entries, deadline, validate=validate)
         inv = (1.0 / scale) if scale and scale != 1.0 else 1.0
         out: list[list[tuple[int, int, str]]] = []
         for slot in slot_map:
@@ -336,17 +352,24 @@ def read_texts(
     return [" ".join(text for _, _, text in rows).strip() for rows in batches]
 
 
-def _remove_snapshot() -> None:
+def _remove_snapshot_locked() -> None:
     global _snapshot_path
+    if _snapshot_path is not None:
+        try:
+            os.remove(_snapshot_path)
+        except OSError:
+            pass
+        _snapshot_path = None
+
+
+def _remove_snapshot() -> None:
     with _snapshot_lock:
-        if _snapshot_path is not None:
-            try:
-                os.remove(_snapshot_path)
-            except OSError:
-                pass
-            _snapshot_path = None
+        _remove_snapshot_locked()
 
 
 def shutdown() -> None:
-    _WARM.close()
-    _remove_snapshot()
+    # One lifecycle step: a worker still starting is either published before this (and ended here) or starts after it
+    # with a fresh copy; never a worker left running on a removed script.
+    with _snapshot_lock:
+        _WARM.close()
+        _remove_snapshot_locked()

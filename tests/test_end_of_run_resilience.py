@@ -22,6 +22,7 @@ from towerpilot.runtime import stuck_watch
 from towerpilot.telemetry import Telemetry
 
 _GREEN, _PURPLE, _WHITE = (0, 255, 0), (230, 40, 180), (255, 255, 255)
+_REAL_PROBE = ocr.probe  # taken at import, before conftest stubs it for each test
 
 
 def _game_stats_frame(*, buttons=((83, 1664), (549, 1664)), top=True, extra_green=False) -> np.ndarray:
@@ -165,11 +166,35 @@ def test_nothing_read_on_game_stats_counts_as_an_ocr_failure(ocr_down, monkeypat
     """Sol S3: OCR that returns empty text on GAME STATS keeps the outage clock running, so HOME still comes."""
     collector, _frames, taps, _cfg, _events = ocr_down
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["" for _ in crops])
     _tick(collector)
     assert collector.navigator._ocr_fail_since is not None and taps == []
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
     _tick(collector)
     assert len(taps) == 1 and taps[0]["reason"] == "run_flow:end_stats_home"
+
+
+@pytest.mark.parametrize("seen", [screens.Screen("unknown", {}, {}), screens.Screen("unknown", {"tournament_offer": True}, {})])
+def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch, seen):
+    """Sol S3 (round 2): an offer or price read over the dialog keeps it an unknown screen: no layout HOME."""
+    collector, _frames, taps, _cfg, _events = ocr_down
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: seen)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["SPECIAL OFFER" for _ in crops])
+    collector.navigator._ocr_fail_since = -1e9  # even after a long outage
+    for _ in range(3):
+        _tick(collector)
+    assert taps == [] and collector.navigator._ocr_fail_since is None
+
+
+def test_a_foreground_refusal_never_settles_a_start_by_layout(ocr_down, monkeypatch):
+    """Sol S2 (round 2): with another app over the game, no frame is used for the layout."""
+    collector, _frames, taps, _cfg, _events = ocr_down
+    collector.navigator._pending_start = ("farm-default", "farm-default")
+    collector.navigator._ocr_fail_since = -1e9
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: ["com.other.app/Activity"])
+    for _ in range(3):
+        _tick(collector)
+    assert collector.navigator._pending_start is not None and taps == []
 
 
 def test_the_layout_tap_is_matched_on_a_frame_taken_after_the_failed_read(ocr_down, monkeypatch):
@@ -205,9 +230,9 @@ def test_an_unconfirmed_battle_start_settles_on_game_stats_by_layout(ocr_down):
 
 
 def test_alternating_errors_are_each_logged_once(ocr_down, monkeypatch):
-    """Sol S8: A, B, A within the throttle logs A and B once each."""
+    """Sol S8: A, B, A within the throttle logs A and B once each; a changing request id is the same error."""
     collector, _frames, _taps, _cfg, events = ocr_down
-    errors = iter(["A", "B", "A", "B", "A"])
+    errors = iter(["A", "winocr-warm unexpected line: 'TP_OCR_ERROR\t17'", "A", "winocr-warm unexpected line: 'TP_OCR_ERROR\t18'", "A"])
 
     def broken(_f, **_kw):
         raise subprocess.SubprocessError(next(errors))
@@ -236,24 +261,26 @@ def test_a_routine_sees_game_stats_over_its_overlay_and_taps_nothing():
     assert "GAME STATS" in BattleMenuRoutine._frame_has_forbidden_overlay(Rt(), _game_stats_frame())
 
 
-def test_a_routine_waiting_on_a_reward_reveal_gives_way_to_game_stats():
-    """Sol S7."""
+def test_every_routine_phase_gives_way_to_game_stats_at_its_verified_grab():
+    """Sol S7: the work step, a reward wait and the return to game all take their frame here."""
     aborted: list[str] = []
 
     class Rt:
-        task, _waiting_dismiss = "daily_quests", True
+        _stop_event = threading.Event()
 
-        def _verified_grab_and_fg(self):
+        @staticmethod
+        def _grab():
             return _game_stats_frame(), None
 
-        def _step_reward_screen(self, *_a):
-            raise AssertionError("no reward wait over GAME STATS")
+        @staticmethod
+        def _check_fg(_disp):
+            return True, ""
 
         def _abort(self, reason):
             aborted.append(reason)
             return False
 
-    assert BattleMenuRoutine._step_work(Rt(), 0.0) is False and "GAME STATS" in aborted[0]
+    assert BattleMenuRoutine._verified_grab_and_fg(Rt()) is None and "GAME STATS" in aborted[0]
 
 
 # --- OCR: the worker script is this process's own copy; stray lines; health ----------------------------------------
@@ -324,6 +351,19 @@ def test_a_reply_for_another_request_still_fails():
     worker = _running_worker(["TP_OCR_DONE\t7"])
     with pytest.raises(subprocess.SubprocessError):
         worker.recognize([{"index": 0, "path": "x.png"}], time.monotonic() + 1.0)
+
+
+def test_the_probe_needs_its_text_back_an_empty_reply_is_a_failed_read(monkeypatch):
+    """Sol S4 (round 2): a valid but empty reply must not clear a failing record."""
+    _fail_ocr(10)
+    empty = ["TP_OCR_BEGIN\t1", "TP_OCR_IMAGE\t0", "TP_OCR_DONE\t1"]
+    monkeypatch.setattr(ocr, "_WARM", _running_worker(empty))
+    _REAL_PROBE()  # conftest stubs ocr.probe for every other test
+    assert ocr.failing()  # a valid but empty reply is a failed read
+    read = ["TP_OCR_BEGIN\t1", "TP_OCR_IMAGE\t0", "10\t10\tTOWER 4821", "TP_OCR_DONE\t1"]
+    monkeypatch.setattr(ocr, "_WARM", _running_worker(read))
+    _REAL_PROBE()
+    assert not ocr.failing()
 
 
 def test_a_reply_missing_its_rows_is_a_failed_read():

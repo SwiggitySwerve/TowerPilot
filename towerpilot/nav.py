@@ -17,7 +17,7 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
-from towerpilot import detectors, profiles, reference_frames, run_rules, screens
+from towerpilot import detectors, ocr, profiles, reference_frames, run_rules, screens
 from towerpilot.enums import (
     NAV_STATE_IN_BATTLE, NAV_STATE_OFF, HoldReason,
 )
@@ -296,16 +296,26 @@ class MenuNavigator:
         if self._ocr_fail_since is None:
             self._ocr_fail_since = now
         err = str(exc)
-        seen = self._ocr_error_log.get(err)
+        key = re.sub(r"\d+", "#", err)  # a request id or a timing in the text is still the same error
+        seen = self._ocr_error_log.get(key)
         if seen is not None and now - float(seen[0]) < _OCR_ERROR_LOG_EVERY_SEC:
             seen[1] = int(seen[1]) + 1
             return
         repeats = f" (repeated {int(seen[1])}x since last logged)" if seen is not None and seen[1] else ""
         self._ctx.log(f"Screen identify OCR failed: {err}{repeats}", event="auto_restart_error", error=err)
-        self._ocr_error_log.pop(err, None)
+        self._ocr_error_log.pop(key, None)
         while len(self._ocr_error_log) >= _OCR_ERROR_LOG_KEYS:
             self._ocr_error_log.pop(next(iter(self._ocr_error_log)))
-        self._ocr_error_log[err] = [now, 0]
+        self._ocr_error_log[key] = [now, 0]
+
+    @staticmethod
+    def _dialog_text_read(frame: np.ndarray) -> bool:
+        """Whether OCR reads any text at all on the GAME STATS dialog; an OCR error is no text."""
+        x, y, w, h = detectors.scale_rect(detectors.REF_STATS_UPPER, frame.shape)
+        try:
+            return any(t.strip() for t in ocr.read_texts([frame[y : y + h, x : x + w]], scale=2.0, timeout=3.0))
+        except ocr.ERRORS:
+            return False
 
     def _read_screen(self, frame: np.ndarray, now: float, **kw: Any) -> screens.Screen:
         """identify(), with every failed read (an OCR error, or nothing read on a GAME STATS layout) kept on the
@@ -315,7 +325,11 @@ class MenuNavigator:
         except Exception as exc:
             self._note_identify_error(exc, now)
             raise
-        if screen is not None and screen.name == "unknown" and detectors.game_stats_layout(frame) is not None:
+        if (
+            screen is not None and screen.name == "unknown" and not screen.facts and not screen.targets
+            and detectors.game_stats_layout(frame) is not None and not self._dialog_text_read(frame)
+        ):
+            # Unread, not refused: anything read there (an offer, a price, other text) keeps it an unknown screen
             unread = ScreenUnread("GAME STATS by its layout, but OCR read nothing on it")
             self._note_identify_error(unread, now)
             raise unread
@@ -1159,8 +1173,9 @@ class MenuNavigator:
         if self._pending_start is None or now - self.last_scan < self._ctx.scan_interval_sec:
             return
         fresh, scr = self._fresh_verified_screen()
-        if scr is None and fresh is not None and self._pixel_ready(now):
-            scr = self._pixel_game_stats(fresh)  # the run started and ended, read by layout while OCR fails
+        verified = self._last_verified_frame  # set only once the game is unobstructed in front
+        if scr is None and verified is not None and self._pixel_ready(now):
+            scr = self._pixel_game_stats(verified)  # the run started and ended, read by layout while OCR fails
         resume = scr is not None and scr.name == "home" and bool(scr.facts.get("has_resume") or "resume" in scr.targets)
         if scr is None or not (scr.name in ("battle", "game_stats") or resume or (scr.name == "home" and "battle" in scr.targets)):
             self.last_scan = now
