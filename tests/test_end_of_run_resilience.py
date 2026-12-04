@@ -199,11 +199,26 @@ def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch
     assert taps == [] and collector.navigator._ocr_fail_since is None
 
 
-@pytest.mark.parametrize("header", ["SPECIAL OFFER", "SUPERCHARGE"])
+@pytest.mark.parametrize("header", ["SPECIAL OFFER", "SUPERCHARGE", "Gems 50", "50 Gems"])
 def test_the_classifier_marks_an_offer_header_as_a_refusal(header):
     """Sol S3 (rounds 3-4): an offer read in the header is an explicit refusal, not an unread screen."""
     seen = screens.identify(np.zeros((2560, 1080, 3), dtype=np.uint8), ocr_fn=lambda crops: [header for _ in crops])
     assert seen.name == "unknown" and seen.facts.get("promo") is True and not seen.targets
+
+
+def test_a_failed_refusal_read_is_never_a_go_ahead(ocr_down, monkeypatch):
+    """Sol S3 (round 5): the classifier read something it could not place and the refusal read times out: no tap."""
+    collector, _frames, taps, _cfg, _events = ocr_down
+
+    def times_out(crops, **_kw):
+        raise subprocess.TimeoutExpired("winocr-warm (read)", 3.0)
+
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_texts", times_out)
+    collector.navigator._ocr_fail_since = -1e9  # even after a long outage
+    for _ in range(3):
+        _tick(collector)
+    assert taps == [] and collector.navigator._ocr_fail_since == -1e9  # neither a go-ahead nor a reset
 
 
 def test_a_claim_on_the_screen_behind_the_dialog_is_not_read_as_a_refusal(ocr_down, monkeypatch):

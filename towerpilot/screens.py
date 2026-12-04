@@ -173,12 +173,16 @@ def is_forbidden_label(text: str) -> bool:
 _GEM_PRICE_EITHER_RE = re.compile(r"\bGEMS?\s+\d|\b\d[\d,.]*\s*GEMS?\b", re.IGNORECASE)  # "Gems 50" or "50 Gems"
 
 
+def _is_offer_text(text: str) -> bool:
+    """Promo, offer or gem-price (either word order) wording."""
+    return bool(text) and (
+        _MODAL_OFFER_RE.search(text) is not None or _has_promo_text(text) or _GEM_PRICE_EITHER_RE.search(text) is not None
+    )
+
+
 def is_refusal_text(text: str) -> bool:
     """Offer, promo, gem price (either word order) or denylisted text: a screen showing it is never tapped by layout."""
-    return bool(text) and (
-        is_forbidden_label(text) or _MODAL_OFFER_RE.search(text) is not None or _has_promo_text(text)
-        or _GEM_PRICE_EITHER_RE.search(text) is not None
-    )
+    return bool(text) and (is_forbidden_label(text) or _is_offer_text(text))
 
 
 def has_modal_offer_text(texts: Sequence[str]) -> bool:
@@ -1111,8 +1115,8 @@ def identify(
 
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
-    if _has_promo_text(hdr) or _MODAL_OFFER_RE.search(hdr):
-        return Screen("unknown", {"promo": True}, {})  # an explicit refusal, not an unread screen
+    if _is_offer_text(hdr):
+        return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:
         return (
             _identify_tournament_board(frame, hdr, reader)

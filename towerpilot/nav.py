@@ -309,10 +309,10 @@ class MenuNavigator:
         self._ocr_error_log[key] = [now, 0]
 
     @staticmethod
-    def _dialog_shows_refusal(frame: np.ndarray, dialog: tuple[int, int, int, int]) -> bool:
+    def _dialog_shows_refusal(frame: np.ndarray, dialog: tuple[int, int, int, int]) -> bool | None:
         """Whether OCR reads offer, promo, gem-price or denylisted text (screens.is_refusal_text) in the screen header
         or inside the GAME STATS dialog's own box, never the screen behind it (its CLAIM buttons). The dialog's own
-        text ("GAME STATS ... HOME RETRY") is no refusal; an OCR error reads nothing, so no refusal."""
+        text ("GAME STATS ... HOME RETRY") is no refusal. None when this read fails: inconclusive, never a go-ahead."""
         dx, dy, dw, dh = dialog
         pad = max(2, int(round(16 * frame.shape[1] / detectors.REF_W)))
         hx, hy, hw, hh = detectors.scale_rect(screens.REF_SCREEN_HEADER, frame.shape)
@@ -320,7 +320,7 @@ class MenuNavigator:
         try:
             texts = ocr.read_texts(crops, scale=2.0, timeout=3.0)
         except ocr.ERRORS:
-            return False
+            return None
         return any(screens.is_refusal_text(t) for t in texts)
 
     def _read_screen(self, frame: np.ndarray, now: float, **kw: Any) -> screens.Screen:
@@ -335,7 +335,12 @@ class MenuNavigator:
             detectors.game_stats_layout(frame)
             if screen is not None and screen.name == "unknown" and not screen.facts and not screen.targets else None
         )
-        if layout is not None and not self._dialog_shows_refusal(frame, layout.dialog):
+        refusal = self._dialog_shows_refusal(frame, layout.dialog) if layout is not None else True
+        if refusal is None:
+            # The classifier read something it could not place and this check could not read at all: no tap from this
+            # frame, and the outage clock neither starts nor resets on it
+            return screen
+        if not refusal:
             # Unread, not refused: the classifier marks an explicit refusal in its facts (a promo header, an offer),
             # and an offer, price or denylisted word read in the dialog keeps it an unknown screen too
             unread = ScreenUnread("GAME STATS by its layout, but OCR could not read it as GAME STATS")
