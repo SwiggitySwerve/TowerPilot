@@ -95,6 +95,21 @@ def test_a_tournament_open_for_joining_reads_open_and_still_anchors_the_rail():
     assert screens.home_rail_target(lines + [(1230, 60, "OPEN")], "guild", _SHAPE, _TROPHY) is None
 
 
+def test_a_further_rail_entry_below_guild_keeps_event_and_guild():
+    """Live 2026-12-04 15:07: a gem x2 offer adds a third "Ends in" pill in the slot below Guild (real OCR)."""
+    lines = [
+        (366, 68, "Next in"), (399, 68, "lh 52m"), (606, 64, "Ends in"), (834, 64, "Ends in"), (867, 73, "30d lh"),
+        (1033, 37, "Ends in 2d lh"), (1147, 98, "O"), (1220, 70, "STONES"), (1247, 48, "REFRESHED"),
+    ]
+    event = screens.home_rail_target(lines, "event", _SHAPE, _TROPHY)
+    guild = screens.home_rail_target(lines, "guild", _SHAPE, _TROPHY)
+    assert event is not None and event.rect[1] <= 606 <= event.rect[1] + event.rect[3]
+    assert guild is not None and guild.rect[1] <= 834 <= guild.rect[1] + guild.rect[3]
+    # A further pill out of its slot is still ambiguous
+    shifted = [line if line[0] != 1033 else (1160, 37, "Ends in 2d lh") for line in lines]
+    assert screens.home_rail_target(shifted, "guild", _SHAPE, _TROPHY) is None
+
+
 def test_a_missed_event_label_never_hands_guild_or_a_lower_entry_the_tap():
     """Sol S1: OPEN read, Event's label missed, Guild's read and another "Ends in" lower on the rail. Order alone
     would tap Guild for Event and the lower entry for Guild; each entry must sit in its own slot below the anchor."""
