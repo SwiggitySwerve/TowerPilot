@@ -189,17 +189,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     claim_count = len(home_labels) if rt.entry == "home" else len(found["mission_claims"])
 
     # Verify any pending claim from previous tick before tapping again
-    last_claim_kind: str | None = None
     if rt._pending_claim is not None:
         pk = rt._pending_claim.get("kind")
         if pk == "daily_quest":
-            last_claim_kind = "daily_quest"
             prev_cnt = int(rt._pending_claim.get("prev_count", 0))
             still = claim_count >= prev_cnt
             if rt._confirm_pending_claim(kind="daily_quest", still_present=still, frame=fresh):
                 return True
         elif pk == "daily_chest":
-            last_claim_kind = "daily_chest"
             # Positive evidence only: the tapped chest box now shows the claimed checkmark
             x, y, w, h = rt._pending_claim.get("rect") or (0, 0, 0, 0)
             still = _green_checkmark_ratio(fresh[y : y + h, x : x + w]) < _CHEST_CLAIMED_GREEN_MIN
@@ -246,8 +243,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return rt.active
         if _scroll_chest_row(rt, fresh, disp, hdr, found, now):
             return True
-    elif rt._unverified_streak > 0:
-        return rt._abort_unverified_claim(fresh, last_claim_kind or ("daily_chest" if found["chest_claims"] else "daily_quest"))
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4

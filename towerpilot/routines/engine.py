@@ -21,6 +21,7 @@ from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines import registry
 from towerpilot.routines import cards, daily, event, guild, history, modules, store
 from towerpilot.routines.constants import (
+    _MAX_CLAIMS_PER_RUN,
     _MAX_FAILURES,
     _MAX_RETURN_ATTEMPTS,
     _MAX_REWARD_TAPS,
@@ -1067,13 +1068,12 @@ class BattleMenuRoutine:
         attempts = max(1, self._unverified_streak)
         return self._abort_via_return(f"Claim target did not clear after {attempts} attempts ({kind})")
 
-    def _confirm_pending_claim(
-        self, *, kind: str, still_present: bool, frame: np.ndarray | None = None
-    ) -> bool:
+    def _confirm_pending_claim(self, *, kind: str, still_present: bool, frame: np.ndarray) -> bool:
         """Verify on the next frame that the tapped claim target disappeared before counting/logging.
 
         Counts every consecutive unverified attempt regardless of target key; resets only on a verified claim
-        or routine end. Returns True when `_MAX_UNVERIFIED_CLAIMS` is hit and the routine aborted via return.
+        or routine end. Enforces both `_MAX_UNVERIFIED_CLAIMS` and `_MAX_CLAIMS_PER_RUN` here and returns
+        True when the routine aborted via verified return, else False.
         """
         pending = self._pending_claim
         if pending is None or pending.get("kind") != kind:
@@ -1088,7 +1088,7 @@ class BattleMenuRoutine:
                 claim_kind=kind,
                 streak=self._unverified_streak,
             )
-            if frame is not None and self._unverified_streak >= _MAX_UNVERIFIED_CLAIMS:
+            if self._unverified_streak >= _MAX_UNVERIFIED_CLAIMS or self._claim_attempts >= _MAX_CLAIMS_PER_RUN:
                 self._abort_unverified_claim(frame, kind)
                 return True
             return False
@@ -1119,6 +1119,7 @@ class BattleMenuRoutine:
                 total_contribution=pending.get("total_contribution"),
                 count=self._claims_done,
             )
+        return False
 
     def _step_work(self, now: float) -> bool:
         grabbed = self._verified_grab_and_fg()

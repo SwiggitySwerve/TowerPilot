@@ -121,8 +121,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt.detail = f"Claiming Guild chest ({thr})"
             rt._next_step_at = now + rt._step_delay_sec
         return rt.active
-    if rt._claim_attempts >= _MAX_CLAIMS_PER_RUN and rt._unverified_streak > 0:
-        return rt._abort_unverified_claim(fresh, "guild_chest")
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4

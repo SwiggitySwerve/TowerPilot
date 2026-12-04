@@ -959,16 +959,29 @@ def _unexplained_gems(body: str, prizes: list[str]) -> bool:
     return bool(_GEMS_WORD_RE.search(rest))
 
 
-def _finished_prize_gem_phrases(prizes: Sequence[str]) -> list[str]:
-    """Verified 'Gems N' phrases from the finished-tournament 2-column prize panel, or empty if unreadable."""
-    phrases = [p for col in prizes for p in _TOURNEY_GEM_PRICE_PHRASE_RE.findall(col or "")]
-    if phrases:
-        return phrases
-    if len(prizes) >= 3 and _GEMS_WORD_RE.search(prizes[1] or ""):
-        m = re.search(r"\b\d{1,3}(?:\s*-\s*\d{1,3})?\s+(\d{1,5})\s+\d{1,5}\b", prizes[2] or "")
-        if m:
-            return [f"Gems {m.group(1)}"]
-    return []
+def _finished_prize_gem_amount(prizes: Sequence[str]) -> tuple[str, str] | None:
+    """Strictly verify the finished-tournament 2-column prize panel; return (rank_gems_stones_row, gem_amount) or None.
+
+    Requires col 0 to read the finished-prize banner, col 1 to read only header words (Rank/Gems/Stones, zero digits),
+    and col 2 to read a single 'N[-M] <gems> <stones>' row with no extra words (so an injected 'Gems 50' in any crop fails).
+    """
+    if len(prizes) != 3:
+        return None
+    col0, col1, col2 = ((c or "").strip() for c in prizes)
+    if not re.match(r"^\s*YOUR\s+PRIZE\s+FOR\s+[A-Z]+\s+RANK\s+\d{1,3}\s+IN\s+THE\s+TOURNAMENT\s*$", col0, re.IGNORECASE):
+        return None
+    if re.search(r"\d", col1):
+        return None
+    hdr_words = [w for w in col1.upper().split() if len(w) > 1]
+    if not {"RANK", "GEMS", "STONES"}.issubset(set(hdr_words)):
+        return None
+    allowed_hdr = {"PRIZE", "RANK", "GEMS", "STONES", "LING", "ING"}
+    if not all(w in allowed_hdr for w in hdr_words):
+        return None
+    m = re.match(r"^\s*(\d{1,3}(?:\s*-\s*\d{1,3})?\s+(\d{1,5})\s+\d{1,5})\s*$", col2)
+    if not m:
+        return None
+    return m.group(1), m.group(2)
 
 
 def _is_tournament_prize_screen(
@@ -984,10 +997,19 @@ def _is_tournament_prize_screen(
         stripped = claim_re.sub(" ", text or "")
         if is_forbidden_label(stripped):
             return False
-    verified_gems = _finished_prize_gem_phrases(prizes)
-    if not verified_gems:
+    verified = _finished_prize_gem_amount(prizes)
+    if verified is None:
         return False
-    return not _unexplained_gems(body, verified_gems)
+    row_text, gem_amount = verified
+    rest = body or ""
+    # Account for at most ONE verified prize 'Gems' mention: either 'Gems <N>' (column-wise OCR) or the
+    # table header 'Rank Gems Stones' when the verified '<rank> <gems> <stones>' row also appears in body.
+    gem_phrase = re.compile(rf"\bGems\s+{re.escape(gem_amount)}(?![\w,.])", re.IGNORECASE)
+    if gem_phrase.search(rest):
+        rest = gem_phrase.sub(" ", rest, count=1)
+    elif re.search(re.escape(row_text) + r"(?![\w,.])", rest):
+        rest = re.sub(r"\b(RANK)\s+GEMS\s+(STONES)\b", r"\1 \2", rest, count=1, flags=re.IGNORECASE)
+    return not _GEMS_WORD_RE.search(rest)
 
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:

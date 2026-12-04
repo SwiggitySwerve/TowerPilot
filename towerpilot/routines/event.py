@@ -341,9 +341,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
             return rt.active
 
-    if rt._claim_attempts >= _MAX_CLAIMS_PER_RUN and rt._unverified_streak > 0:
-        return rt._abort_unverified_claim(fresh, "event_mission")
-
     sig = tuple(t for _y, t in found["desc"])
     if (
         found["completed_seen"]

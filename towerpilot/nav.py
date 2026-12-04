@@ -365,8 +365,13 @@ class MenuNavigator:
         if profile:
             self._last_hold_profile = None
 
-    def reset_verification(self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False) -> None:
-        """Clear in-flight expectations and optionally preset/tier/hold verification state."""
+    def reset_verification(
+        self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False, clear_home: bool = False
+    ) -> None:
+        """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
+        if clear_home:
+            self._home_since_battle = None
+            self.current_screen = "unknown"
         if clear_presets:
             self.verified_cards_preset = None
             self.verified_modules_preset = None

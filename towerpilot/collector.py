@@ -418,7 +418,7 @@ class GemCollector(
             self._last_capture_error = None
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
-            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
             # A fresh start: no episode or notice carries over from before the stop
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
             self._unidentified_since, self._unidentified_notified = None, False
@@ -486,7 +486,7 @@ class GemCollector(
             self._last_capture_error = None
             self.ad_pending_due_at = None
             self.ad_visible_hit = None
-            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
+            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
             # After a stop the person is in control and may open the same screens from Home: a restart never arms
             # the popup watch on its own, and no routine's left-open overlay carries over
             self._popup_last_hud = False

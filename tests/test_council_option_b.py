@@ -89,6 +89,24 @@ def test_nav_blocks_modules_and_cards_until_home_seen(
     assert navigator.nav_state == "watching (battle overlay)"
     assert navigator.verified_modules_preset is None
 
+    # After seeing Home, Harvesting OFF -> ON resets _home_since_battle so stale Home cannot authorize Modules taps
+    navigator._note_screen(screens.Screen("home", {}, {}), _blank(), now=105.0)
+    assert navigator._home_since_battle is True
+    navigator.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
+    assert navigator._home_since_battle is None
+    assert navigator.current_screen == "unknown"
+    acted_after_restart = navigator.step(
+        _blank(),
+        now=120.0,
+        cfg=cfg,
+        profile_store=store_p,
+        on_run_ended_fn=lambda f: None,
+        on_battle_started_fn=lambda: None,
+    )
+    assert acted_after_restart is False
+    assert taps == []
+    assert navigator.current_screen == "unknown"
+
 
 # --- Step 2: stop silent ok=True on exhausted unverified claims -------------
 
@@ -190,11 +208,18 @@ def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path
     assert ctrl.phase == "return_to_game"
     assert "3 attempts (guild_chest)" in (ctrl._abort_reason_after_return or "")
 
+    # Verified claim resets streak and returns explicit False (bool contract)
+    ctrl.phase = "work"
+    ctrl._pending_claim = {"kind": "guild_chest", "key": 500}
+    assert ctrl._confirm_pending_claim(kind="guild_chest", still_present=False, frame=_blank()) is False
+    assert ctrl._unverified_streak == 0
 
-def test_event_mission_aborts_on_unverified_tenth_claim_even_when_button_disappears(
+
+def test_event_mission_aborts_on_unverified_tenth_claim_even_when_mission_rows_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     saved: list[str] = []
+    taps: list[str] = []
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: saved.append(kind) or tmp_path / "x.png")
     from towerpilot.routines import event
 
@@ -203,13 +228,13 @@ def test_event_mission_aborts_on_unverified_tenth_claim_even_when_button_disappe
     def fake_lines(crops):
         if crops[0].shape[1] == hdr_w:
             return [[(100, 40, "EVENT")]]
-        # No CLAIM buttons visible, medals unreadable -> final 10th claim unverified
-        return [[(280, 120, "MISSIONS"), (600, 120, "Completed")]]
+        # OCR lost mission rows (on_missions=False, Missions tab visible) and medals unreadable after 10th claim
+        return [[(280, 120, "MISSIONS")]]
 
     ctrl = battle_menu.BattleMenuRoutine(
         grab_verified_frame=lambda: (_blank(), None),
         check_foreground=lambda disp: (True, ""),
-        tap=lambda *a, **k: {"ok": True},
+        tap=lambda pt, f, **k: taps.append(k.get("reason", "")) or {"ok": True},
         swipe=lambda *a, **k: {"ok": True},
         log=lambda *a, **k: None,
         notify=lambda *a, **k: None,
@@ -225,6 +250,7 @@ def test_event_mission_aborts_on_unverified_tenth_claim_even_when_button_disappe
     ctrl._pending_claim = {"kind": "event_mission", "medals_before": 100, "checks": 99}
 
     event.step_work(ctrl, _blank(), None, now=100.0)
+    assert taps == []
     assert saved == ["event_mission"]
     assert ctrl.phase == "return_to_game"
     assert "event_mission" in (ctrl._abort_reason_after_return or "")
@@ -389,17 +415,36 @@ def test_routine_availability_nonblocking_lock_falls_back_under_contention():
 # --- Step 3c: Tournament prize screen classification ------------------------
 
 
-def _prize_board_ocr(*, extra_body: str = "", extra_foot: str = "", button: str = "cLAlM"):
-    body = "Platinum League You finished rank 12 Your prize for reaching rank 12 in the tournament Gems 230 Stones 56 " + extra_body
+def _prize_board_ocr(
+    *,
+    body_prize: str = "Gems 230 Stones 56",
+    extra_body: str = "",
+    extra_foot: str = "",
+    extra_prize_col: str = "",
+    button: str = "cLAlM",
+):
+    body = f"Platinum League You finished rank 12 Your prize for reaching rank 12 in the tournament {body_prize} {extra_body}"
     rank_list = "Platinum League RANK NAME WAVE 12 Player 450"
     foot = "CLAIM Tournament ID: FEEHFIEUCHVTSFDR " + extra_foot
-    prizes = ("Your prize for reaching rank 12 in the tournament", "Prize Rank Gems Stones", "11 - 12 230 56")
+    prizes = (
+        "Your prize for reaching rank 12 in the tournament",
+        ("Prize Rank Gems Stones " + extra_prize_col).strip(),
+        "11 - 12 230 56",
+    )
     seq = iter(["TOURNAMENT", "Tap To Return To Game", body, rank_list, foot, *prizes, button])
     return lambda crops: [next(seq, "") for _ in crops]
 
 
-def test_tournament_finished_prize_screen_holds_as_prize_not_offer():
-    scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr())
+@pytest.mark.parametrize(
+    "body_prize",
+    [
+        "Gems 230 Stones 56",
+        "Prize Rank Gems Stones 11 - 12 230 56",
+    ],
+    ids=["column-order", "table-order"],
+)
+def test_tournament_finished_prize_screen_holds_as_prize_not_offer(body_prize: str):
+    scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr(body_prize=body_prize))
     assert scr.name == "unknown"
     assert scr.targets == {}
     assert scr.facts.get("tournament_prize") is True
@@ -412,6 +457,7 @@ def test_tournament_finished_prize_screen_holds_as_prize_not_offer():
         {"extra_body": "GET ANOTHER TICKET"},
         {"extra_body": "SPECIAL OFFER $4.99"},
         {"extra_body": "50 Gems"},
+        {"extra_body": "Gems 50", "extra_prize_col": "Gems 50"},
         {"extra_foot": "50 Gems"},
         {"extra_foot": "BUY"},
     ],
