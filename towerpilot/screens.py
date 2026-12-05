@@ -57,16 +57,25 @@ _TOURNEY_CLAIM_LABEL_RE = re.compile(r"^\s*C[LI1]A[IL1]M\s*$", re.IGNORECASE)
 _TOURNEY_FINISHED_RANK_RE = re.compile(r"\bYOU\s+FINISHED\s+RANK\s+(\d{1,3})\b", re.IGNORECASE)
 # The prize screen's foot: its CLAIM and the "Tournament ID: <id>" line, nothing else (punctuation and stray marks
 # dropped first: OCR read the colon as "\x07.")
-_TOURNEY_PRIZE_FOOT_RE = re.compile(r"^C[LI1]A[IL1]M TOURNAMENT [I1L]D [A-Z0-9]{6,}$")
+_TOURNEY_PRIZE_FOOT_RE = re.compile(r"^C[LI1]A[IL1]M TOURNAMENT [I1L]D ([A-Z0-9]{6,})$")
 # Never on a prize screen: the open board's entry controls (read in the body), or a price in any currency (read in
 # any crop): a currency sign (Unicode category Sc), a currency code beside an amount, or an amount with two decimals
 _TOURNEY_PRIZE_REFUSED_RE = re.compile(r"\bBATTLE\b|\bTIME\s+LEFT\b", re.IGNORECASE)
+# ISO 4217 codes, as a price shows them: upper case, a space from its whole amount ("AED 5", "5 KWD"). A mixed-case
+# player name ("Bob 450", "Try2Win") is no price; an all-caps one that is a code ("BOB 450") only means hold.
 _CURRENCY_CODES = (
-    r"(?:USD|EUR|GBP|INR|JPY|CNY|KRW|RUB|BRL|CAD|AUD|NZD|MXN|TRY|PLN|CHF|SEK|NOK|DKK|IDR|PHP|THB|VND|MYR|SGD|HKD|TWD|"
-    r"ZAR|UAH|ARS|CLP|COP|PEN)"
-)
+    "AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF "
+    "CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG "
+    "HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA "
+    "MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD "
+    "RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX "
+    "USD UYU UZS VES VND VUV WST XAF XCD XCG XOF XPF YER ZAR ZMW ZWL"
+).split()
+_AMOUNT = r"\d+(?:[.,]\d+)?"
+_CODE = "(?:" + "|".join(_CURRENCY_CODES) + ")"
 _PRICE_AMOUNT_RE = re.compile(
-    rf"\b{_CURRENCY_CODES}\s*\d|\d\s*{_CURRENCY_CODES}\b|\d[.,]\d{{2}}\b", re.IGNORECASE
+    rf"(?<![A-Za-z0-9]){_CODE}\s+{_AMOUNT}(?![A-Za-z0-9])|(?<![A-Za-z0-9.,]){_AMOUNT}\s+{_CODE}(?![A-Za-z0-9])"
+    rf"|\d[.,]\d{{2}}\b"
 )
 
 
@@ -1071,24 +1080,28 @@ def _is_tournament_prize_screen(
     return not _GEMS_WORD_RE.search(rest)
 
 
-def _prize_claim_ready(bar: str, body: str, rank_list: str, foot: str, button: str, prizes: Sequence[str]) -> bool:
-    """On a verified prize screen (_is_tournament_prize_screen), whether its CLAIM may be tapped: the bar reads exactly
+def _prize_claim_ready(
+    bar: str, body: str, rank_list: str, foot: str, button: str, prizes: Sequence[str]
+) -> str | None:
+    """On a verified prize screen (_is_tournament_prize_screen), its Tournament ID when its CLAIM may be tapped (else
+    None): the bar reads exactly
     "Tap To Return To Game", the button exactly CLAIM, the foot only CLAIM and its Tournament ID, and the rank line
     ("You finished rank N"), the prize banner ("...rank N in the tournament") and the prize row ("lo - hi ...") agree,
     with no price or entry control (BATTLE, Time left to join) anywhere on the board."""
     if not is_return_bar_label(bar) or not _TOURNEY_CLAIM_LABEL_RE.match(button or ""):
-        return False
-    if not _TOURNEY_PRIZE_FOOT_RE.match(" ".join(re.sub(r"[^A-Z0-9]+", " ", (foot or "").upper()).split())):
-        return False
+        return None
+    foot_id = _TOURNEY_PRIZE_FOOT_RE.match(" ".join(re.sub(r"[^A-Z0-9]+", " ", (foot or "").upper()).split()))
+    if foot_id is None:
+        return None
     if _TOURNEY_PRIZE_REFUSED_RE.search(body or "") or any(_has_price(t) for t in (bar, body, rank_list, foot, button, *prizes)):
-        return False
+        return None
     finished = set(_TOURNEY_FINISHED_RANK_RE.findall(body or ""))
     panel = _finished_prize_gem_amount(prizes)
     if len(finished) != 1 or panel is None:
-        return False
+        return None
     rank = int(next(iter(finished)))
     _row, _gems, banner_rank, low, high = panel
-    return banner_rank == rank and low <= rank <= high
+    return foot_id.group(1) if banner_rank == rank and low <= rank <= high else None
 
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
@@ -1096,7 +1109,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
     with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
     `tournament_offer` fact set. A clean finished-tournament prize screen is `tournament_prize`, with its free CLAIM as
-    the one target when `_prize_claim_ready` (none otherwise: nav holds).
+    the one target and its `tournament_id` fact when `_prize_claim_ready` (neither otherwise: nav holds).
     The prize panel's own "Gems 230" values are prizes, so each of its columns must read exactly as itself (`_is_prize_panel`)."""
     if not _TOURNEY_BOARD_HDR_RE.match(hdr or ""):
         return None
@@ -1122,11 +1135,13 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
     if _is_tournament_prize_screen(bar, body, rank_list, foot, button, prizes):
-        raw = {}
-        if _prize_claim_ready(bar, body, rank_list, foot, button, prizes):
+        raw, facts = {}, {}
+        tournament_id = _prize_claim_ready(bar, body, rank_list, foot, button, prizes)
+        if tournament_id is not None:
             claim_rect = sr(REF_TOURNEY_PRIZE_CLAIM, frame.shape)
             raw["claim"] = Target("claim", claim_rect, (button or "").strip(), ("tournament_board", "home"))
-        return Screen("tournament_prize", {}, _filter_targets("tournament_prize", raw, frame.shape))
+            facts["tournament_id"] = tournament_id
+        return Screen("tournament_prize", facts, _filter_targets("tournament_prize", raw, frame.shape))
     if (
         any(is_forbidden_label(text) for text in (bar, rank_list, foot, button))
         or _unexplained_gems(body, prizes)

@@ -1694,9 +1694,9 @@ def test_a_battle_between_two_offers_rearms_the_notice(tmp_path: Path, monkeypat
     assert len(toasts) == 2
 
 
-def _make_prize_screen() -> screens.Screen:
+def _make_prize_screen(tournament_id: str = "FEEHFIEUCHVTSFDR") -> screens.Screen:
     claim = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
-    return screens.Screen("tournament_prize", {}, {"claim": claim})
+    return screens.Screen("tournament_prize", {"tournament_id": tournament_id}, {"claim": claim})
 
 
 def _prize_collector(tmp_path: Path, monkeypatch, identify, on_tap, *, auto_home: bool = True, auto_battle: bool = False):
@@ -1762,11 +1762,11 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
     offer, or nothing readable means a hard hold there, the frame saved and one notice; nothing is tapped after it, not
     even the leaderboard's Return bar, until the person releases it (here: a new battle)."""
     bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
-    sim = {"screen": "prize"}
+    sim = {"screen": "prize", "id": "FEEHFIEUCHVTSFDR"}
 
     def identify(_frame):
         if sim["screen"] == "prize":
-            return _make_prize_screen()
+            return _make_prize_screen(sim["id"])
         if sim["screen"] == "unread":
             raise RuntimeError("ocr down")
         if sim["screen"] == "board":
@@ -1793,9 +1793,14 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
         sim["screen"] = screen
         _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"] and len(toasts) == 1
-    # A new battle releases it: the next finished tournament's prize is claimed
+    # A battle (here a stale preview's) releases the hold but never re-arms this tournament's CLAIM
     sim["screen"] = "prize"
     collector.navigator.on_enter_battle(flow_enabled=True)
+    for _ in range(2):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
+    # The next finished tournament's prize (a new Tournament ID) is claimed
+    sim["id"] = "NEXTTOURNEY01"
     _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"] * 2
 
@@ -1909,3 +1914,23 @@ def test_a_queued_scan_waits_for_the_prize_claims_result(tmp_path: Path, monkeyp
     _tick_now(collector)
     assert not collector._scanner.running and not collector.navigator.prize_claim_pending
     assert _events(tmp_path).count("tournament_prize_claimed") == 1
+
+
+def test_a_run_flow_change_keeps_the_claims_pending_result(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    """Turning on another Run Flow option while the CLAIM's result is unread does not drop that read."""
+    sim = {"screen": "prize"}
+    collector, tapper, _toasts = _prize_collector(
+        tmp_path, monkeypatch,
+        lambda _f: _make_prize_screen() if sim["screen"] == "prize" else screens.Screen("unknown", {}, {}),
+        lambda rec: sim.update(screen="reveal"),
+    )
+    _tick_now(collector)
+    assert collector.navigator.prize_claim_pending
+    cfg = copy.deepcopy(collector._cfg)
+    cfg["run_flow"]["auto_retry"] = True
+    collector.reconfigure(cfg)
+    assert collector.navigator.prize_claim_pending
+    for _ in range(4):
+        _tick_now(collector)
+    assert collector.flow_hold_reason == "nav_verify_failed"
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]

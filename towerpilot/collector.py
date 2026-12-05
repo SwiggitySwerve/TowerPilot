@@ -360,8 +360,8 @@ class GemCollector(
             flow_or_rules_changed = (flow_cfg != old_flow) or (cfg.get("run_rules") != old_rules)
             is_legacy_hold = self._nav.hold_reason in HoldReason.POLICY
             is_safety_hold = self._nav.hold_reason is not None and not is_legacy_hold
-            if flow_or_rules_changed and not is_safety_hold:
-                self._nav.reset_verification(clear_presets=False, clear_tier=False)
+            if flow_or_rules_changed and not is_safety_hold and not self._nav.prize_claim_pending:
+                self._nav.reset_verification(clear_presets=False, clear_tier=False)  # a sent CLAIM's result is still read
 
             if not self._flow_any_enabled(flow_cfg):
                 if is_legacy_hold:

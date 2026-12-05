@@ -258,7 +258,8 @@ class MenuNavigator:
         self._tourney_ok_tapped: bool = False
         self._tourney_offer_notified: bool = False  # once per dialog
         self._tourney_prize_notified: bool = False  # once per prize screen
-        self._tourney_prize_tapped = False  # nav sent the prize CLAIM: never again before the next battle
+        # The Tournament ID whose prize CLAIM nav sent: never again for it (a stale battle preview cannot re-arm it)
+        self._tourney_prize_claimed_id: str | None = None
         self._tourney_entry_profile: str | None = None
         self._tourney_ticket_profile: str | None = None
         self._tourney_ticket_held = False
@@ -369,7 +370,7 @@ class MenuNavigator:
         return True
 
     def _hold_for_prize(self, frame: np.ndarray | None, now: float) -> None:
-        """A prize screen nav does not claim (End Stats -> Home off, no verified CLAIM, or CLAIM already sent): no
+        """A prize screen nav does not claim (End Stats -> Home off, no verified CLAIM, or its CLAIM already sent): no
         tap; the first frame saved and one notice per prize screen."""
         saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_prize_notified)
         if not self._tourney_prize_notified:
@@ -426,6 +427,11 @@ class MenuNavigator:
     @property
     def tournament_ticket_pending(self) -> bool:
         return self._tourney_ticket_profile is not None
+
+    def _prize_unclaimed(self, screen: screens.Screen) -> bool:
+        """A prize screen whose Tournament ID nav has not sent a CLAIM for."""
+        tid = screen.facts.get("tournament_id")
+        return tid is not None and tid != self._tourney_prize_claimed_id
 
     @property
     def prize_claim_pending(self) -> bool:
@@ -522,7 +528,6 @@ class MenuNavigator:
         self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified, self._tourney_prize_notified = (
             False, False, False, False
         )
-        self._tourney_prize_tapped = False
         self.reset_verification(clear_presets=False, clear_tier=True, clear_hold=True)
         self.nav_state = NAV_STATE_IN_BATTLE if flow_enabled else NAV_STATE_OFF
 
@@ -993,18 +998,18 @@ class MenuNavigator:
             return ok
 
         if action_key == "tournament_prize_claim":
-            # Rule 2 carve-out: the finished tournament's free prize, one CLAIM before the next battle; identify
+            # Rule 2 carve-out: the finished tournament's free prize, one CLAIM per Tournament ID; identify
             # re-reads the whole prize layout on the tap frame, and _verify_prize_claim reads the result fresh
             ok, res, scr = self._execute_verified_tap(
                 expected_screen="tournament_prize", target_name="claim", reason="run_flow:tournament_prize_claim",
                 profile_id=eff_pid, dst_screen="tournament_board", cooldown_sec=self._ctx.menu_cooldown_sec,
-                before_tap_fn=lambda _f, _s, _t: not self._tourney_prize_tapped,
+                before_tap_fn=lambda _f, s, _t: self._prize_unclaimed(s),
             )
             if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
                 ok = False
                 self._clear_expectation()
             if (ok or (res or {}).get("outcome_unknown")) and scr is not None:
-                self._tourney_prize_tapped = True
+                self._tourney_prize_claimed_id = scr.facts["tournament_id"]
                 self._tourney_offer_notified = False  # an offer read while verifying is this attempt's one notice
                 # A send whose outcome is unknown is verified the same way as a confirmed one
                 self._expected_next, self._expected_from, self._expected_target = (
@@ -1497,7 +1502,7 @@ class MenuNavigator:
         # A finished tournament's prize: its free CLAIM once (End Stats -> Home), then the leaderboard route above
         if screen.name == "tournament_prize":
             claim = screen.targets.get("claim")
-            if self._tourney_prize_tapped or claim is None or not (auto_home or must_go_home):
+            if not self._prize_unclaimed(screen) or claim is None or not (auto_home or must_go_home):
                 self._hold_for_prize(frame, now)
                 return False
             return self._schedule_or_execute(
