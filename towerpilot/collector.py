@@ -360,8 +360,8 @@ class GemCollector(
             flow_or_rules_changed = (flow_cfg != old_flow) or (cfg.get("run_rules") != old_rules)
             is_legacy_hold = self._nav.hold_reason in HoldReason.POLICY
             is_safety_hold = self._nav.hold_reason is not None and not is_legacy_hold
-            if flow_or_rules_changed and not is_safety_hold:
-                self._nav.reset_verification(clear_presets=False, clear_tier=False)
+            if flow_or_rules_changed and not is_safety_hold and not self._nav.prize_claim_pending:
+                self._nav.reset_verification(clear_presets=False, clear_tier=False)  # a sent CLAIM's result is still read
 
             if not self._flow_any_enabled(flow_cfg):
                 if is_legacy_hold:
@@ -612,11 +612,12 @@ class GemCollector(
         return self._battle_menu.active and bool(self._battle_menu.step(frame, now))
 
     def _tick_scanner(self, frame: np.ndarray, now: float) -> bool:
-        """Off battle: a running scan steps, a queued one starts on a confirmed Home; True when it consumed the tick."""
+        """Off battle: a running scan steps, a queued one starts on a confirmed Home (never while nav's prize CLAIM
+        result is unread); True when it consumed the tick."""
         if self._scanner.running:
             self._scanner.step(frame, now)
             return True
-        if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
+        if self._scanner.queued and not self._nav.prize_claim_pending and self._scanner.try_start_from_frame(frame, now):
             # nav's GAME STATS -> HOME tap landed on the Home the scan just confirmed (no second read)
             self._nav.verify_on(self._scanner.started_on, cfg=self._cfg)
             self._scanner.step(frame, now)

@@ -254,9 +254,12 @@ class MenuNavigator:
         # Whether Home was seen since the last battle (None: neither seen since startup). A Tournament leaderboard is
         # closed only when it follows a battle with no Home between, or nav's own verified TOURNAMENT STATS OK tap.
         self._home_since_battle: bool | None = None
+        # nav's own verified tap opened this leaderboard: TOURNAMENT STATS OK, or the trophy that opened a prize screen
         self._tourney_ok_tapped: bool = False
         self._tourney_offer_notified: bool = False  # once per dialog
         self._tourney_prize_notified: bool = False  # once per prize screen
+        # The Tournament ID whose prize CLAIM nav sent: never again for it (a stale battle preview cannot re-arm it)
+        self._tourney_prize_claimed_id: str | None = None
         self._tourney_entry_profile: str | None = None
         self._tourney_ticket_profile: str | None = None
         self._tourney_ticket_held = False
@@ -366,6 +369,49 @@ class MenuNavigator:
         self._ctx.log(f"Tournament reference frame saved: {path.name}", event="tournament_frame_saved", path=str(path))
         return True
 
+    def _hold_for_prize(self, frame: np.ndarray | None, now: float) -> None:
+        """A prize screen nav does not claim (End Stats -> Home off, no verified CLAIM, or its CLAIM already sent): no
+        tap; the first frame saved and one notice per prize screen."""
+        saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_prize_notified)
+        if not self._tourney_prize_notified:
+            self._ctx.log("Tournament prize ready to claim on the Tournament screen: holding, no tap",
+                          event="tournament_prize_hold", reference_saved=saved)
+            msg = "Your Tournament prize is ready to claim. Tower Pilot is holding."
+            self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
+        self._tourney_prize_notified = True
+        self.nav_state = "holding (tournament prize)"
+
+    def _verify_prize_claim(self, now: float, rules: dict[str, Any]) -> bool:
+        """The prize CLAIM's post-condition, read on a fresh ADB frame: the leaderboard without its prize, or Home.
+        Any other read is retried for up to _MAX_STEP_FAILURES scans, then nav holds with no further tap until the
+        person releases it (a hard hold), saving that frame and notifying once."""
+        expected = self._expected_next or ()
+        fresh, after = self._fresh_verified_screen()
+        if after is not None:
+            self._note_screen(after, fresh, now, verified=True)
+        if after is not None and after.name in expected:
+            self._clear_expectation()
+            self.step_failures = 0
+            self.nav_state = "claimed tournament prize"
+            self._ctx.log(f"Tournament prize claimed (now {after.name})", event="tournament_prize_claimed", actual=after.name)
+            return False
+        self.step_failures += 1
+        if self.step_failures < _MAX_STEP_FAILURES:
+            self.nav_state = "verifying tournament prize CLAIM"
+            return True
+        self._clear_expectation()
+        self.step_failures = 0
+        saved = fresh is not None and self._capture_tournament_reference(fresh, now, first=True)
+        actual = after.name if after is not None else "unread"
+        self._ctx.log(f"Tournament prize CLAIM sent but not verified (got {actual}): holding, no tap",
+                      event="tournament_prize_unverified", actual=actual, reference_saved=saved)
+        msg = ("Tower Pilot tapped CLAIM on your Tournament prize but could not confirm it. Holding; please check the "
+               "game." + (" Saved a reference frame." if saved else ""))
+        self._set_hold(HoldReason.NAV_VERIFY_FAILED, rules, label_override="holding (tournament prize CLAIM unverified)",
+                       notify_msg=None if self._tourney_offer_notified else msg)  # an offer read already notified
+        self._tourney_prize_notified = self._tourney_offer_notified = True  # one notice for this attempt and its hold
+        return True
+
     @property
     def last_tournament_open(self) -> bool:
         return self._last_tournament_open
@@ -382,14 +428,24 @@ class MenuNavigator:
     def tournament_ticket_pending(self) -> bool:
         return self._tourney_ticket_profile is not None
 
+    def _prize_unclaimed(self, screen: screens.Screen) -> bool:
+        """A prize screen whose Tournament ID nav has not sent a CLAIM for."""
+        tid = screen.facts.get("tournament_id")
+        return tid is not None and tid != self._tourney_prize_claimed_id
+
+    @property
+    def prize_claim_pending(self) -> bool:
+        """A prize CLAIM was sent and its result is not yet read (_verify_prize_claim)."""
+        return self._expected_from == "tournament_prize" and self._expected_target == "claim"
+
     def owns_screen(self) -> bool:
         """A tap is scheduled, its result is being verified, or a tournament ticket needs manual action."""
         return self.pending_action is not None or self._expected_next is not None or self.tournament_ticket_pending
 
     def verify_on(self, screen: screens.Screen, *, cfg: dict[str, Any]) -> None:
         """Settle an outstanding tap's post-condition on a screen another routine just identified (no second read)."""
-        if self._expected_next is None:
-            return
+        if self._expected_next is None or self.prize_claim_pending:
+            return  # the prize CLAIM's result is read only on a fresh ADB frame (_verify_prize_claim)
         self._note_screen(screen)
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         self._verify_post_condition(screen, rules)
@@ -415,15 +471,7 @@ class MenuNavigator:
                 msg = "A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot is holding."
                 self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
             self._tourney_offer_notified = True
-        elif screen.facts.get("tournament_prize") and not self.tournament_ticket_pending:
-            saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_prize_notified)
-            if not self._tourney_prize_notified:
-                self._ctx.log("Tournament prize ready to claim on the Tournament screen: holding, no tap",
-                              event="tournament_prize_hold", reference_saved=saved)
-                msg = "Your Tournament prize is ready to claim. Tower Pilot is holding."
-                self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
-            self._tourney_prize_notified = True
-        elif screen.name != "unknown":
+        elif screen.name not in ("unknown", "tournament_prize"):  # step claims a prize screen or holds (_hold_for_prize)
             self._tourney_offer_notified = False
             self._tourney_prize_notified = False
         if screen.name == "battle":
@@ -949,6 +997,26 @@ class MenuNavigator:
             self._tourney_ok_tapped = self._tourney_ok_tapped or ok
             return ok
 
+        if action_key == "tournament_prize_claim":
+            # Rule 2 carve-out: the finished tournament's free prize, one CLAIM per Tournament ID; identify
+            # re-reads the whole prize layout on the tap frame, and _verify_prize_claim reads the result fresh
+            ok, res, scr = self._execute_verified_tap(
+                expected_screen="tournament_prize", target_name="claim", reason="run_flow:tournament_prize_claim",
+                profile_id=eff_pid, dst_screen="tournament_board", cooldown_sec=self._ctx.menu_cooldown_sec,
+                before_tap_fn=lambda _f, s, _t: self._prize_unclaimed(s),
+            )
+            if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
+                ok = False
+                self._clear_expectation()
+            if (ok or (res or {}).get("outcome_unknown")) and scr is not None:
+                self._tourney_prize_claimed_id = scr.facts["tournament_id"]
+                self._tourney_offer_notified = False  # an offer read while verifying is this attempt's one notice
+                # A send whose outcome is unknown is verified the same way as a confirmed one
+                self._expected_next, self._expected_from, self._expected_target = (
+                    scr.targets["claim"].expects, "tournament_prize", "claim"
+                )
+            return ok
+
         if action_key == "tournament_board_return":
             ok, res, _ = self._execute_verified_tap(
                 expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
@@ -1247,6 +1315,13 @@ class MenuNavigator:
                 self.nav_state = "waiting (confirming BATTLE start)"
                 return False
 
+        if self.prize_claim_pending:
+            # The CLAIM's result is read before anything else, Run Flow on or off; nav keeps the screen meanwhile
+            if now < self.cooldown_until or now - self.last_scan < self._ctx.scan_interval_sec:
+                return True
+            self.last_scan = now
+            return self._verify_prize_claim(now, rules)
+
         if not (_flow_any_enabled(flow_cfg) or must_go_home):
             self.pending_action = None
             self.clear_hold()
@@ -1285,6 +1360,7 @@ class MenuNavigator:
                 "tournament_open": auto_battle and not must_go_home,
                 "tournament_stats_ok": auto_home or must_go_home,
                 "tournament_board_return": auto_home or must_go_home,
+                "tournament_prize_claim": auto_home or must_go_home,
             }
             if key in enabled_map and not enabled_map[key]:
                 self.pending_action = None
@@ -1316,6 +1392,15 @@ class MenuNavigator:
             fresh, board = self._fresh_verified_screen()
             if board is not None:
                 self._note_screen(board, fresh, now, verified=True)
+                if board.name == "tournament_prize":
+                    # The trophy opened a finished tournament's prize, not the board: no ticket here. The entry ends;
+                    # the next read claims the prize, and the leaderboard nav's own tap opened is left by its Return
+                    # bar, so Home plans the entry again.
+                    self._tourney_entry_profile = None
+                    self._clear_expectation()
+                    self.step_failures = 0
+                    self._tourney_ok_tapped = True
+                    return False
                 self._verify_post_condition(board, rules)
                 ticket = board.targets.get("battle")
                 if (board.name == "tournament_board" and ticket is not None and auto_battle and not must_go_home
@@ -1414,11 +1499,22 @@ class MenuNavigator:
                 detect_msg="Tournament over (TOURNAMENT STATS) -> OK",
                 execute_fn=lambda: self._dispatch_boundary("tournament_stats_ok", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
             )
+        # A finished tournament's prize: its free CLAIM once (End Stats -> Home), then the leaderboard route above
+        if screen.name == "tournament_prize":
+            claim = screen.targets.get("claim")
+            if not self._prize_unclaimed(screen) or claim is None or not (auto_home or must_go_home):
+                self._hold_for_prize(frame, now)
+                return False
+            return self._schedule_or_execute(
+                action_key="tournament_prize_claim", target=claim, now=now,
+                status_prefix="tapping prize CLAIM", detect_event="tournament_prize_detected",
+                detect_msg="Finished tournament's prize -> CLAIM",
+                execute_fn=lambda: self._dispatch_boundary("tournament_prize_claim", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+            )
 
         if screen.name == "unknown":
             if (
                 not screen.facts.get("tournament_offer")
-                and not screen.facts.get("tournament_prize")
                 and self._tournament_capture_eligible(profile_store)
             ):
                 self._capture_tournament_reference(frame, now)

@@ -477,15 +477,17 @@ def _prize_board_ocr(
     extra_foot: str = "",
     extra_prize_col: str = "",
     button: str = "cLAlM",
+    body: str | None = None,
+    foot: str | None = None,
+    col0: str = "Your prize for reaching rank 12 in the tournament",
+    col2: str = "11 - 12 230 56",
+    rank_list: str = "Platinum League RANK NAME WAVE 12 Player 450",
 ):
-    body = f"Platinum League You finished rank 12 Your prize for reaching rank 12 in the tournament {body_prize} {extra_body}"
-    rank_list = "Platinum League RANK NAME WAVE 12 Player 450"
-    foot = "CLAIM Tournament ID: FEEHFIEUCHVTSFDR " + extra_foot
-    prizes = (
-        "Your prize for reaching rank 12 in the tournament",
-        ("Prize Rank Gems Stones " + extra_prize_col).strip(),
-        "11 - 12 230 56",
+    body = body if body is not None else (
+        f"Platinum League You finished rank 12 Your prize for reaching rank 12 in the tournament {body_prize} {extra_body}"
     )
+    foot = (foot if foot is not None else "CLAIM Tournament ID: FEEHFIEUCHVTSFDR ") + extra_foot
+    prizes = (col0, ("Prize Rank Gems Stones " + extra_prize_col).strip(), col2)
     seq = iter(["TOURNAMENT", bar, body, rank_list, foot, *prizes, button])
     return lambda crops: [next(seq, "") for _ in crops]
 
@@ -498,12 +500,74 @@ def _prize_board_ocr(
     ],
     ids=["column-order", "table-order"],
 )
-def test_tournament_finished_prize_screen_holds_as_prize_not_offer(body_prize: str):
+def test_tournament_finished_prize_screen_offers_only_its_claim(body_prize: str):
     scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr(body_prize=body_prize))
-    assert scr.name == "unknown"
+    assert scr.name == "tournament_prize"
+    assert set(scr.targets) == {"claim"}
+    claim = scr.targets["claim"]
+    assert claim.rect == screens.REF_TOURNEY_PRIZE_CLAIM and claim.label == "cLAlM"
+    assert claim.expects == ("tournament_board", "home")
+    assert scr.facts == {"tournament_id": "FEEHFIEUCHVTSFDR"}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"body": "Platinum League You finished rank 13 Your prize for reaching rank 12 in the tournament Gems 230 Stones 56"},
+        {"col0": "Your prize for reaching rank 13 in the tournament"},
+        {"col2": "9 - 10 230 56"},
+        {"extra_foot": "Time left to join 2h"},
+        {"button": "CLAIM REWARDS"},
+        {"button": "cLAlM", "foot": "Tournament ID: FEEHFIEUCHVTSFDR"},
+        {"bar": "Tap To Return"},
+        {"extra_body": "€4.99"},
+        {"extra_body": "BATTLE Time left to join 2h"},
+        {"extra_body": "₹4.99"},
+        {"extra_body": "USD 5"},
+        {"extra_body": "5 USD"},
+        {"extra_body": "AED 5"},
+        {"extra_body": "SAR 5"},
+        {"extra_body": "5 KWD"},
+        {"extra_body": "ZWG 5"},
+        {"extra_body": "4,99"},
+        {"rank_list": "Platinum League RANK NAME WAVE 12 Player 450 €4.99"},
+    ],
+    ids=["rank-line", "banner-rank", "row-range", "foot-text", "button-text", "foot-no-claim", "partial-bar",
+         "euro-price", "entry-controls", "rupee-price", "usd-code-before", "usd-code-after", "aed", "sar", "kwd-after", "zwg",
+         "decimal-amount", "rank-list-price"],
+)
+def test_a_prize_screen_that_is_not_exactly_its_layout_has_no_claim(kwargs: dict[str, str]):
+    """Rank line, banner and prize row must name one rank; the button reads exactly CLAIM, the foot only CLAIM and
+    the Tournament ID, the bar exactly its label. Anything else: the prize screen with no target (nav holds)."""
+    scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr(**kwargs))
+    assert scr.name == "tournament_prize"
     assert scr.targets == {}
-    assert scr.facts.get("tournament_prize") is True
-    assert not scr.facts.get("tournament_offer")
+
+
+@pytest.mark.parametrize("player", ["Bob 450", "BOB42 450", "Try2Win 450", "Top 450"])
+def test_three_letter_player_names_are_not_prices(player: str):
+    scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr(rank_list=f"Platinum League RANK NAME WAVE 12 {player}"))
+    assert scr.name == "tournament_prize" and set(scr.targets) == {"claim"}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "battle"},
+        {"rect": screens.REF_TOURNEY_BOARD_BATTLE},
+        {"label": "CLAIM 50 Gems"},
+        {"label": "BUY"},
+        {"expects": ("battle",)},
+        {"inset_px": 0},
+    ],
+)
+def test_the_prize_claim_validator_takes_only_its_own_target(change: dict[str, Any]):
+    good = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
+    assert screens.validate_target("tournament_prize", good)
+    assert not screens.validate_target("unknown", good)
+    assert not screens.validate_target("tournament_board", good)
+    bad = screens.Target(**{**good.__dict__, **change})
+    assert not screens.validate_target("tournament_prize", bad)
 
 
 @pytest.mark.parametrize(
@@ -524,81 +588,101 @@ def test_modal_offer_over_tournament_prize_screen_still_flags_tournament_offer(k
     assert scr.name == "unknown"
     assert scr.targets == {}
     assert scr.facts.get("tournament_offer") is True
-    assert not scr.facts.get("tournament_prize")
 
 
-def test_nav_logs_and_notifies_tournament_prize_hold_once_with_zero_taps():
+def test_tournament_stats_ok_may_open_the_prize_screen():
+    """The run's TOURNAMENT STATS OK may land on the finished tournament's prize: a verified result, not a failure."""
+    reads = iter(["TOURNAMENT STATS", "OK"])
+    scr = screens._identify_tournament_stats(_blank(), lambda crops: [next(reads, "") for _ in crops])
+    assert scr is not None and scr.targets["ok"].expects == ("home", "tournament_board", "tournament_prize")
+
+
+def _prize_nav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, screen: screens.Screen):
     logs: list[dict[str, Any]] = []
     notifies: list[str] = []
     taps: list[Any] = []
+    monkeypatch.setattr("towerpilot.nav.reference_frames.save_reference_frame",
+                        lambda frame, subdir, keep=20: tmp_path / f"{subdir}.png")
     ctx = nav.VerifiedTapContext(
         grab_verified_frame=lambda: (_blank(), None),
         check_foreground=lambda disp: (True, ""),
-        tap=lambda *a, **k: taps.append(a) or {"ok": True},
+        tap=lambda *a, **k: taps.append(a) or {"ok": True, "x": 1, "y": 1},
         log=lambda msg, **kw: logs.append({"msg": msg, **kw}),
         notify=lambda msg, title="": notifies.append(msg),
         stop_event=threading.Event(),
         rng=random.Random(0),
         now_local_fn=datetime.now,
+        delay_sec=(0.0, 0.0),
     )
     navigator = nav.MenuNavigator(ctx)
-    prize_scr = screens.Screen("unknown", {"tournament_prize": True}, {})
-    navigator._note_screen(prize_scr, _blank(), now=10.0)
-    navigator._note_screen(prize_scr, _blank(), now=15.0)
+    monkeypatch.setattr(navigator, "_identify_screen", lambda frame, **_kw: screen)
+    return navigator, logs, notifies, taps, profiles.ProfileStore(tmp_path / "profiles.json")
 
+
+@pytest.mark.parametrize("why", ["no-claim-target", "end-stats-home-off"])
+def test_nav_holds_and_notifies_an_unclaimable_prize_once_with_zero_taps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str):
+    navigator, logs, notifies, taps, store_p = _prize_nav(tmp_path, monkeypatch, screens.Screen("tournament_prize", {}, {}))
+    if why == "end-stats-home-off":
+        claim = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
+        monkeypatch.setattr(navigator, "_identify_screen", lambda frame, **_kw: screens.Screen("tournament_prize", {"tournament_id": "T1"}, {"claim": claim}))
+    cfg = {"run_flow": {"auto_battle": True, "auto_home": why != "end-stats-home-off", "auto_retry": False, "auto_resume": False}, "run_rules": {}}
+    for now in (10.0, 15.0, 20.0):
+        navigator.step(_blank(), now=now, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
+                       on_battle_started_fn=lambda **k: None)
     prize_logs = [e for e in logs if e.get("event") == "tournament_prize_hold"]
     assert len(prize_logs) == 1
     assert not any(e.get("event") == "tournament_offer_hold" for e in logs)
     assert len(notifies) == 1 and "prize is ready to claim" in notifies[0]
     assert taps == []
+    assert navigator.current_screen == "tournament_prize"
 
 
-def test_tournament_trophy_opening_prize_screen_captures_and_notifies_once_while_holding(
+def test_tournament_trophy_opening_a_prize_screen_ends_the_entry_with_no_ticket_hold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    logs: list[dict[str, Any]] = []
-    notifies: list[str] = []
-    taps: list[Any] = []
-    saved_frames: list[Path] = []
-    store_p = profiles.ProfileStore(tmp_path / "profiles.json")
-    prize_frame = np.full(_SHAPE, 42, dtype=np.uint8)
-
-    def fake_save(frame: np.ndarray, subdir: str, keep: int = 20) -> Path:
-        p = tmp_path / f"{subdir}_{len(saved_frames)}.png"
-        saved_frames.append(p)
-        return p
-
-    monkeypatch.setattr("towerpilot.nav.reference_frames.save_reference_frame", fake_save)
-
-    ctx = nav.VerifiedTapContext(
-        grab_verified_frame=lambda: (prize_frame, None),
-        check_foreground=lambda disp: (True, ""),
-        tap=lambda *a, **k: taps.append(a) or {"ok": True},
-        log=lambda msg, **kw: logs.append({"msg": msg, **kw}),
-        notify=lambda msg, title="": notifies.append(msg),
-        stop_event=threading.Event(),
-        rng=random.Random(0),
-        now_local_fn=datetime.now,
+    """Nav's trophy tap opened a finished tournament's prize: no ticket is at stake, so no ticket hold. The entry
+    ends, and the leaderboard nav's own tap opened is nav's to leave once the prize is claimed."""
+    claim = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
+    navigator, logs, notifies, taps, store_p = _prize_nav(
+        tmp_path, monkeypatch, screens.Screen("tournament_prize", {"tournament_id": "T1"}, {"claim": claim}),
     )
-    navigator = nav.MenuNavigator(ctx)
-    navigator._expected_from = "home"
-    navigator._expected_target = "tournament"
+    navigator._expected_next, navigator._expected_from, navigator._expected_target = ("tournament_board",), "home", "tournament"
     navigator._tourney_entry_profile = "tournament"
-
-    prize_scr = screens.Screen("unknown", {"tournament_prize": True}, {})
-    monkeypatch.setattr(navigator, "_identify_screen", lambda frame, allow_resume=False: prize_scr)
     cfg = {"run_flow": {"auto_battle": True, "auto_home": True, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
-    acted = navigator.step(
-        prize_frame,
-        now=100.0,
-        cfg=cfg,
-        profile_store=store_p,
-        on_run_ended_fn=lambda f: None,
-        on_battle_started_fn=lambda: None,
+    acted = navigator.step(_blank(), now=100.0, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
+                           on_battle_started_fn=lambda **k: None)
+    assert acted is False
+    assert taps == [] and notifies == []
+    assert navigator.tournament_ticket_pending is False and navigator.hold_reason is None
+    assert navigator._tourney_entry_profile is None and navigator._expected_next is None
+    assert navigator.step_failures == 0 and navigator._tourney_ok_tapped is True
+
+
+def test_an_unconfirmed_prize_claim_send_is_verified_like_a_confirmed_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The CLAIM went out over ADB but its transport failed: the result is still read on a fresh frame."""
+    claim = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
+    navigator, logs, _notifies, _taps, store_p = _prize_nav(
+        tmp_path, monkeypatch, screens.Screen("tournament_prize", {"tournament_id": "T1"}, {"claim": claim}),
     )
-    assert acted is True
-    assert taps == []
-    assert len(saved_frames) == 1
-    assert len(notifies) == 1 and "prize is ready to claim" in notifies[0]
-    assert navigator.tournament_ticket_pending is True
-    assert navigator.hold_reason == nav.HoldReason.TOURNAMENT_TICKET_POPUP
+
+    def refused(*_a, **_k):
+        raise nav.TapRefused("adb timeout", sent=True)
+
+    navigator._ctx.tap = refused
+    cfg = {"run_flow": {"auto_battle": False, "auto_home": True, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
+    navigator.step(_blank(), now=10.0, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
+                   on_battle_started_fn=lambda **k: None)
+    assert navigator._tourney_prize_claimed_id == "T1"
+    assert (navigator._expected_from, navigator._expected_target) == ("tournament_prize", "claim")
+    assert navigator._expected_next == claim.expects
+    # Another routine's read (a queued scan's Home) never settles it: only the fresh ADB read does
+    navigator.verify_on(screens.Screen("home", {}, {}), cfg=cfg)
+    assert navigator._expected_target == "claim"
+    monkeypatch.setattr(navigator, "_identify_screen", lambda frame, **_kw: screens.Screen("home", {}, {}))
+    navigator.cooldown_until = 0.0
+    off = {"run_flow": {"auto_battle": False, "auto_home": False, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
+    # Run Flow turned off meanwhile: the result is still read
+    navigator.step(_blank(), now=100.0, cfg=off, profile_store=store_p, on_run_ended_fn=lambda f: None,
+                   on_battle_started_fn=lambda **k: None)
+    assert navigator._expected_next is None
+    assert any(e.get("event") == "tournament_prize_claimed" for e in logs)
