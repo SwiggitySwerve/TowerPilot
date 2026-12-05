@@ -756,6 +756,14 @@ class ProfileStore:
             self._write_unlocked(data)
             return True
 
+    def record_tournament_entry(self, tournament_id: str | None) -> None:
+        """The person may have entered this tournament (a battle started while nav's entry was held): it replaces the
+        stored record, an older tournament's included, until the next recheck. No ID blocks every board."""
+        with self._lock:
+            data = self._read_readable()
+            data["tournament_entry"] = {"id": tournament_id, "until": time.time() + _ENTRY_RECHECK_SEC}
+            self._write_unlocked(data)
+
     def pin_tournament_entry(self, tournament_id: str | None) -> bool:
         """The stored entry holds until a verified closed Home (nav reopened its tournament: no BATTLE was offered).
         False when there is none, or the board shows another tournament (rechecked at the next run end)."""

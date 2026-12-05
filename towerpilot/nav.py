@@ -927,8 +927,12 @@ class MenuNavigator:
         if reserved and not (ok or (res or {}).get("outcome_unknown")):
             self._release_unsent_entry(profile_store)
         if opening and not ok and (res or {}).get("outcome_unknown"):
-            self._expected_next, self._expected_from, self._expected_target = ("tournament_board",), "home", "tournament"
-            ok = True
+            # The trophy send is unconfirmed: a board seen next may be the person's, so nav claims none of it (no BATTLE,
+            # no Return), tells the person once, and waits for the next battle before trying the trophy again.
+            self._tourney_recheck_after_run = True
+            self._ctx.log("Tournament trophy tap unconfirmed; no further tournament tap", event="tournament_trophy_unconfirmed")
+            self._ctx.notify("Tower Pilot's tap on the Tournament trophy may not have gone through. If the Tournament "
+                             "board is open, tap Return To Game.", "Tower Pilot")
         if opening and ok:
             return True  # keep the profile until the trophy's transition has been verified
         self._tourney_entry_profile = None
@@ -1005,6 +1009,18 @@ class MenuNavigator:
         if pinned:
             self._tourney_entered_stored = self._tourney_entry_saved = True
         return pinned
+
+    def _record_person_entry(self, profile_store: ProfileStore) -> None:
+        """A battle started while nav's entry was held, with no ticket tap from nav: the person may have spent this
+        tournament's ticket. Record this tournament by the ID nav read on its board in this entry, replacing any older
+        record, so a later recheck never sees it as a new tournament. With no ID read the record blocks every board."""
+        tournament_id, self._tourney_entry_board_id = self._tourney_entry_board_id, None
+        try:
+            profile_store.record_tournament_entry(tournament_id)
+        except OSError as exc:
+            self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
+            return
+        self._tourney_entered_stored = self._tourney_entry_saved = True
 
     def _release_unsent_entry(self, profile_store: ProfileStore) -> None:
         """The ticket tap certainly was not sent: the tournament may still be entered, and the record that reservation
@@ -1270,7 +1286,7 @@ class MenuNavigator:
             self._tourney_ticket_profile = None
             self._tourney_ticket_tried = True  # entered (by nav's tap or the person's): this tournament is done
             if not sent:  # no ticket tap went out: the person started this battle; not credited as a tournament entry
-                self._reserve_tournament_entry(profile_store)
+                self._record_person_entry(profile_store)
                 self.on_enter_battle(flow_enabled=True)
                 self._ctx.log("A battle started while the tournament entry was held; not credited as a tournament entry",
                               event="tournament_entry_unconfirmed", profile_id=pid)

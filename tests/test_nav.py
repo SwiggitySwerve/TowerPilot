@@ -1004,22 +1004,46 @@ def test_a_closed_home_ends_the_wait_after_leaving_its_board_with_no_entry_saved
     assert collector._nav._tourney_recheck_after_run is False
 
 
-def test_an_unconfirmed_trophy_tap_that_opened_the_board_is_still_nav_s_own(tournament_entry, monkeypatch):
-    """Audit: the trophy's ADB send was unconfirmed but the board opened: the next fresh read treats it as nav's own
-    board (here BATTLE goes out), never a silent stall."""
-    collector, tapper, _store, sim, _frames, _captures, toasts = tournament_entry
+@pytest.mark.parametrize("landed", [True, False])
+def test_an_unconfirmed_trophy_tap_claims_no_board(tournament_entry, monkeypatch, landed):
+    """Sol S22 (round 11) / audit: the trophy's ADB send is unconfirmed. Whether the board opened from it or the
+    person opens it afterwards, it is not nav's: no BATTLE, no Return, one notice."""
+    collector, tapper, store, sim, _frames, _captures, toasts = tournament_entry
     original_tap = tapper.tap
 
     def dispatch(*args, **kwargs):
-        result = original_tap(*args, **kwargs)  # the tap lands: the board opens
-        if result["reason"] == "run_flow:tournament_open":
+        if kwargs.get("reason") == "run_flow:tournament_open":
+            if landed:
+                original_tap(*args, **kwargs)  # the board opens
             raise TapRefused("Trophy tap delivered without confirmation", sent=True)
-        return result
+        return original_tap(*args, **kwargs)
 
     monkeypatch.setattr(tapper, "tap", dispatch)
-    for _ in range(3):
+    _tick_now(collector)
+    sim["screen"] = "tournament_board"  # opened by that tap, or by the person
+    for _ in range(4):
         _tick_now(collector)
-    assert [c["reason"] for c in tapper.calls][:2] == ["run_flow:tournament_open", "run_flow:tournament_battle"]
+    reasons = [c["reason"] for c in tapper.calls]
+    assert not [r for r in reasons if r in ("run_flow:tournament_battle", "run_flow:tournament_board_return")]
+    assert store.snapshot()["tournament_entry"] is None
+    assert len(toasts) == 1 and "may not have gone through" in toasts[0]
+
+
+def test_a_battle_the_person_starts_during_a_held_entry_records_this_tournament(tournament_entry, monkeypatch):
+    """Audit (ticket): an expired record of the previous tournament, nav's entry held after it verified this board,
+    and the person starts the battle: this tournament's ID replaces the old record, so a later recheck of the same
+    board sends no second ticket."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True
+    nav_ = collector._nav
+    nav_._tourney_entry_board_id = "QWERTYUIOPASDFGH"  # verified after the trophy, then BATTLE's tap frame held
+    nav_._tourney_ticket_profile, nav_._tourney_ticket_held, nav_._tourney_ticket_tried = "tournament", True, False
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("battle"))
+    _tick_now(collector)
+    entry = store.snapshot()["tournament_entry"]
+    assert entry["id"] == "QWERTYUIOPASDFGH" and entry["until"] > time.time() + 5 * 3600
+    assert store.reserve_tournament_entry("QWERTYUIOPASDFGH", time.time() + 3600) is False
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
 
 
 def test_a_return_that_leaves_the_board_up_is_notified_once(tournament_entry, monkeypatch):
