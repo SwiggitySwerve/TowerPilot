@@ -601,7 +601,7 @@ def test_a_reveal_after_a_checkmark_counted_its_chest_is_not_credited_to_another
     assert reasons[:2] == ["battle_menu:claim_guild_500", "battle_menu:skip_reward_guild_rewards"]
     assert [t for t, r in taps if r == "battle_menu:skip_reward_guild_rewards"] == [17.0]
     claimed = [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"]
-    assert claimed[:1] == [(16.0, 500)] and all(thr != 250 for _at, thr in claimed)
+    assert claimed == [(16.0, 500)]  # counted by its checkmark, never again by its reveal nor as the 250's
 
 
 def test_another_chest_is_claimed_once_a_late_reveal_has_cleared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

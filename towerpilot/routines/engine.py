@@ -166,7 +166,9 @@ class BattleMenuRoutine:
         # then counts it, once, if it was not counted already
         self._unrevealed_claim: dict[str, Any] | None = None
         self._resume_work_after_reveal: bool = False
-        self._tap_gate_passed: bool = False  # set by _safe_tap: whether its last call's gate passed the tap
+        # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
+        # re-read was unreadable (retried, not refused)
+        self._tap_gate_passed: bool | None = False
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -578,7 +580,8 @@ class BattleMenuRoutine:
                 why, where = self._home_tap_refusal(pt, frame, target), "Home"
             if why is not None:
                 if target is not None and target.name == "reward_skip" and why.startswith(_REVEAL_UNREAD):
-                    return None  # not a refusal of what it saw: retried on the next frame, under _MAX_REWARD_TAPS
+                    self._tap_gate_passed = None  # not a refusal of what it saw: retried next frame, under _MAX_REWARD_TAPS
+                    return None
                 msg = f"refused {where} tap ({reason}): {why}"
                 if reason.startswith(("battle_menu:return_", "battle_menu:home_open_")):
                     self._abort(msg)  # nothing to leave, or leaving is the refused tap
@@ -757,6 +760,8 @@ class BattleMenuRoutine:
         self._safe_tap(pt, frame, reason=reason, input_display=disp, guild_guard=(self.task == "guild_rewards"), target=target)
         if self.active and self._tap_gate_passed:
             self._credit_reveal(frame)  # the gate passed this reveal (sent or not): it is proof of its claim
+        elif self._tap_gate_passed is False:
+            self._unrevealed_claim = None  # refused on what the gate saw: no later reveal proves that claim
         self._next_step_at = now + self._step_delay_sec
         return True
 

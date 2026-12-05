@@ -688,6 +688,29 @@ def test_spend_text_on_a_skip_re_read_that_also_missed_next_aborts(tmp_path, mon
     assert ctrl._claims_done == 0 and "forbidden or purchase text" in (ctrl.error or "")
 
 
+def test_a_skip_refused_on_spend_text_leaves_its_settled_claim_unprovable(tmp_path, monkeypatch):
+    """Sol round 6 S7 on #113: the SKIP gate's re-read saw BUY (and missed NEXT) and refused; a later clean read of the
+    reveal passed the gate and counted the settled claim. A reveal refused on what it showed proves nothing after."""
+    ctrl, taps, frame, task, _claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False)
+    lines_fn, reads = ctrl._lines_fn, {"n": 0}
+    clean = _POPUP_LINES["reveal"]
+    bought = [line for line in clean if line[2] != "NEXT"] + [(1600, 300, "BUY $4.99")]
+
+    def reads_fn(imgs):
+        if imgs[0].shape[1] != frame.shape[1]:
+            return lines_fn(imgs)
+        reads["n"] += 1
+        return [bought if reads["n"] == 1 else clean]
+
+    ctrl._lines_fn = reads_fn
+    ctrl.phase, ctrl._claim_attempts = "return_to_game", 1
+    ctrl._unrevealed_claim = {"kind": "guild_chest", "key": 100, "tapped_at": 0.0}
+    ctrl._tap_reward_skip(frame, None, 100.0, "guild")  # refused: BUY on the gate's re-read
+    ctrl._tap_reward_skip(frame, None, 101.0, "guild")  # a clean read: sent, but proves nothing now
+    assert [r for _pt, r in taps] == [f"battle_menu:skip_reward_{task}"]
+    assert ctrl._claims_done == 0 and "forbidden or purchase text" in (ctrl._abort_reason_after_return or "")
+
+
 def test_a_refused_skip_never_counts_a_claim_even_when_the_abort_reason_repeats(tmp_path, monkeypatch):
     """Sol round 5 S11 on #113: a second SKIP refusal identical to the first left the deferred abort reason as it was,
     which read as a passed gate and counted a settled claim with no SKIP sent."""
