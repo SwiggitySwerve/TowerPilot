@@ -59,6 +59,8 @@ _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = registry.home_entry_map()
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
+# A Home SKIP gate re-read that could not read the reveal (OCR failed, or SKIP / NEXT missed): no tap, look again
+_REVEAL_UNREAD = "reward reveal not re-read"
 _SIDE_MENU_CAPTURE_MIN_GAP_SEC = 60.0
 _ICON_INSET_PX = 12
 
@@ -160,6 +162,13 @@ class BattleMenuRoutine:
         self._claims_done: int = 0
         self._claim_attempts: int = 0
         self._pending_claim: dict[str, Any] | None = None
+        # A settled claim whose reveal may still open (Guild): no other target is tapped until it does, and a reveal
+        # then counts it, once, if it was not counted already
+        self._unrevealed_claim: dict[str, Any] | None = None
+        self._resume_work_after_reveal: bool = False
+        # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
+        # re-read was unreadable (retried, not refused)
+        self._tap_gate_passed: bool | None = False
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -243,6 +252,8 @@ class BattleMenuRoutine:
             self._claim_attempts = 0
             self._unverified_streak = 0
             self._pending_claim = None
+            self._unrevealed_claim = None
+            self._resume_work_after_reveal = False
             self._accumulated_runs = []
             self._seen_keys = set()
             self._seen_items = set()
@@ -479,6 +490,7 @@ class BattleMenuRoutine:
         Home-entry taps are menu taps (CLAUDE.md rule 3): they also need `target`, validated on this frame. Every
         Store Gift tap on the Store itself, from either entry, needs a store_* target that passes store.tap_refusal.
         """
+        self._tap_gate_passed = False
         menu_state = detectors.side_menu_state(frame)
         layout = read_side_menu_layout(frame, self._read_lines) if menu_state == "open" else None
         unknown_reason = None
@@ -567,6 +579,9 @@ class BattleMenuRoutine:
             else:
                 why, where = self._home_tap_refusal(pt, frame, target), "Home"
             if why is not None:
+                if target is not None and target.name == "reward_skip" and why.startswith(_REVEAL_UNREAD):
+                    self._tap_gate_passed = None  # not a refusal of what it saw: retried next frame, under _MAX_REWARD_TAPS
+                    return None
                 msg = f"refused {where} tap ({reason}): {why}"
                 if reason.startswith(("battle_menu:return_", "battle_menu:home_open_")):
                     self._abort(msg)  # nothing to leave, or leaving is the refused tap
@@ -575,7 +590,9 @@ class BattleMenuRoutine:
                 return None
             # Jitter capped to the room inside the verified target (target is set: the gate passed)
             fit = _home_tap_fit(target.rect) if target is not None else None
+            self._tap_gate_passed = True
             return self._tap(pt, frame, reason=reason, input_display=input_display, jitter_px=fit[1] if fit else 0)
+        self._tap_gate_passed = True
         return self._tap(pt, frame, reason=reason, input_display=input_display)
 
     def _home_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
@@ -591,11 +608,11 @@ class BattleMenuRoutine:
             try:
                 lines = self._read_lines(frame)
             except ocr.ERRORS as exc:
-                return f"reward reveal not re-read ({exc})"
-            if not self._is_reward_reveal(frame, lines):
-                return "screen not identified as a reward reveal"
+                return f"{_REVEAL_UNREAD} ({exc})"
             if self._reward_screen_has_spend_text(frame, lines):
-                return "forbidden or purchase text on the reward reveal"
+                return "forbidden or purchase text on the reward reveal"  # seen, whatever else was missed: terminal
+            if not self._is_reward_reveal(frame, lines):
+                return f"{_REVEAL_UNREAD} (SKIP with NEXT below not found)"
             skip = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
             return None if target.rect == skip else "target reward_skip is not the SKIP button"
         if target.name.startswith("rail_") or target.name in ("home_missions", "nav_store"):
@@ -690,7 +707,10 @@ class BattleMenuRoutine:
             self._abort(danger)
             return True
         if self._is_reward_reveal(frame, lines):
-            return self._tap_reward_skip(frame, disp, now, lines, overlay)
+            if self._reward_screen_has_spend_text(frame, lines):
+                self._abort("forbidden or purchase text on a reward reveal — refusing tap")
+                return True
+            return self._tap_reward_skip(frame, disp, now, overlay)
         if self.entry == RoutineEntry.HOME:
             back = screens.identify_rail_overlay(hdr, bar) == overlay
         else:
@@ -703,13 +723,27 @@ class BattleMenuRoutine:
         seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
         return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
 
-    def _tap_reward_skip(
-        self, frame: np.ndarray, disp: int | None, now: float, lines: list[tuple[int, int, str]], overlay: str
-    ) -> bool:
+    def _credit_reveal(self, frame: np.ndarray) -> None:
+        """A reveal its SKIP gate passed proves the claim it belongs to, once: the pending claim a reveal proves
+        (Guild), else the settled claim it was still owed to (no tap on any other target since), unless counted."""
+        pending = self._pending_claim
+        if pending is not None and pending.get("reveal_proves"):
+            self._confirm_pending_claim(kind=pending["kind"], still_present=False, frame=frame)
+            return
+        claim, self._unrevealed_claim = self._unrevealed_claim, None
+        if claim is None:
+            return
+        capped = claim.get("capped")
+        if capped is None:
+            self._resume_work_after_reveal = True  # once the overlay is back, claim what else it offers
+        elif self._abort_reason_after_return == capped:
+            self._abort_reason_after_return = None  # the cap's abort, proven wrong; the cap still holds (no resume)
+        if (claim["kind"], claim.get("key")) not in self._seen_keys:  # its checkmark counted it already
+            self._pending_claim = claim
+            self._confirm_pending_claim(kind=claim["kind"], still_present=False, frame=frame)
+
+    def _tap_reward_skip(self, frame: np.ndarray, disp: int | None, now: float, overlay: str) -> bool:
         """One verified SKIP tap on a reward reveal; every attempt counts against the cap, sent or not."""
-        if self._reward_screen_has_spend_text(frame, lines):
-            self._abort("forbidden or purchase text on a reward reveal — refusing tap")
-            return True
         if self._reward_taps >= _MAX_REWARD_TAPS:
             self._abort(f"reward reveal still showing after {self._reward_taps} SKIP taps — refusing more taps")
             return True
@@ -724,6 +758,10 @@ class BattleMenuRoutine:
         self._reward_waits = 0
         reason = f"battle_menu:skip_reward_{self.task}"
         self._safe_tap(pt, frame, reason=reason, input_display=disp, guild_guard=(self.task == "guild_rewards"), target=target)
+        if self.active and self._tap_gate_passed:
+            self._credit_reveal(frame)  # the gate passed this reveal (sent or not): it is proof of its claim
+        elif self._tap_gate_passed is False:
+            self._unrevealed_claim = None  # refused on what the gate saw: no later reveal proves that claim
         self._next_step_at = now + self._step_delay_sec
         return True
 
@@ -885,15 +923,6 @@ class BattleMenuRoutine:
                         return self._abort("battle HUD on screen before Home was confirmed")
                     if screens.identify(fresh).name == "home":
                         return self._complete_current_task()
-                    if self.task == store.TASK:
-                        return store.step_leave(self, fresh, disp, now)
-                    if not screens.is_return_bar_label(self._read_return_bar(fresh)):
-                        # Mid-transition or an unexpected screen: wait, never tap blind
-                        self._return_attempts += 1
-                        if self._return_attempts > _MAX_RETURN_ATTEMPTS:
-                            return self._abort("Home not confirmed after leaving the overlay")
-                        self._next_step_at = now + self._step_delay_sec
-                        return True
                 if mstate == "closed":
                     return self._complete_current_task()
                 if mstate == "open":
@@ -903,6 +932,25 @@ class BattleMenuRoutine:
                     return True
                 if self.task == store.TASK:
                     return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
+                if self.task == "guild_rewards" and self._claim_attempts and self._step_reward_screen(fresh, disp, now):
+                    # A claim's reveal can open after its claim settled or once leaving began: the post-claim step owns
+                    # the tick (its SKIP checks and cap, its bounded wait) until the overlay reads back, so the return
+                    # bar is tapped only from the overlay and the reveal is never left open
+                    return self.active
+                if self._resume_work_after_reveal:
+                    self._resume_work_after_reveal = False
+                    if not (self._abort_reason_after_return or self._cancelling or self._return_taps_sent):
+                        # A settled claim's reveal came and went before leaving began: back to the overlay's work
+                        self.phase = RoutinePhase.WORK
+                        self._next_step_at = now + self._step_delay_sec
+                        return True
+                if self.entry == RoutineEntry.HOME and not screens.is_return_bar_label(self._read_return_bar(fresh)):
+                    # Mid-transition or an unexpected screen: wait, never tap blind
+                    self._return_attempts += 1
+                    if self._return_attempts > _MAX_RETURN_ATTEMPTS:
+                        return self._abort("Home not confirmed after leaving the overlay")
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
                     return self._abort("could not return to battle from overlay")
@@ -1072,7 +1120,10 @@ class BattleMenuRoutine:
         """Save a reference frame and fail the routine via verified return when a claim refuses to clear."""
         reference_frames.save_reference_frame(frame, kind, keep=6)
         attempts = max(1, self._unverified_streak)
-        return self._abort_via_return(f"Claim target did not clear after {attempts} attempts ({kind})")
+        reason = f"Claim target did not clear after {attempts} attempts ({kind})"
+        if self._unrevealed_claim is not None:
+            self._unrevealed_claim["capped"] = reason  # its late reveal proves this abort wrong (_step_reward_screen)
+        return self._abort_via_return(reason)
 
     def _confirm_pending_claim(self, *, kind: str, still_present: bool, frame: np.ndarray) -> bool:
         """Verify on the next frame that the tapped claim target disappeared before counting/logging.
@@ -1117,6 +1168,7 @@ class BattleMenuRoutine:
             )
         elif kind == "guild_chest":
             thr = pending.get("key")
+            self._seen_keys.add(("guild_chest", thr))  # claimed this run: never tapped again, even while it reads stale
             self.detail = f"Claimed Guild chest ({thr})"
             self._log(
                 f"Guild reward chest ({thr}) claimed",

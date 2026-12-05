@@ -7,11 +7,14 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
 
+# Live 2026-12-01/02: a tapped chest read unclaimed for ~6 s before its reward reveal opened; retapped about once a
+# second, chests took 5 to 14 taps. Seconds from the claim tap to wait for the reveal before retapping.
+_REVEAL_WAIT_SEC = 15.0
 
 
 # Pixel-verified 1080px horizontal chest centers on Guild screen (measured from live_guild.png)
@@ -48,6 +51,7 @@ def detect_guild_claimables(
     forbidden_leave = detectors.scale_rect(REF_FORBIDDEN_GUILD_LEAVE, frame.shape)
     forbidden_store = detectors.scale_rect(REF_FORBIDDEN_GUILD_STORE, frame.shape)
     chest_claims: list[tuple[int, tuple[int, int, int, int]]] = []
+    chest_claimed: list[int] = []  # reached, label read and checkmarked: positive proof a chest was claimed
     if total_contribution is not None and total_contribution >= 100:
         num_y_lo, num_y_hi = int(round(710 * sy)), int(round(820 * sy))
         chest_w = int(round(105 * sx))
@@ -72,12 +76,14 @@ def detect_guild_claimables(
                     continue
                 crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
                 if _green_checkmark_ratio(crop) >= 0.035:
+                    chest_claimed.append(thr)
                     continue
                 chest_claims.append((thr, rect))
 
     return {
         "total_contribution": total_contribution,
         "chest_claims": chest_claims,
+        "chest_claimed": chest_claimed,
     }
 
 
@@ -90,13 +96,39 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     found = detect_guild_claimables(fresh, lines)
 
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
-        thr = rt._pending_claim.get("key")
-        still = any(t == thr for t, _ in found["chest_claims"])
-        if rt._confirm_pending_claim(kind="guild_chest", still_present=still, frame=fresh):
+        pending = rt._pending_claim
+        thr = pending.get("key")
+        # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
+        # its reward reveal (the game handing over the chest's reward, whatever the chest still looks like; the engine
+        # counts it once its SKIP passes the tap gate, ending this pending claim), or, once the wait is out with no
+        # reveal, the chest read claimed with its checkmark
+        waited = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC
+        past_wait = waited and bool(pending.get("rechecked"))
+        proven = thr in found["chest_claimed"]
+        claimable = any(t == thr for t, _ in found["chest_claims"])
+        if past_wait and not (proven or claimable):
+            pending["unread"] = int(pending.get("unread", 0)) + 1  # neither claimable nor claimed: no answer
+        if not (past_wait and (proven or claimable or pending["unread"] >= _MAX_FAILURES)):
+            # Wait the whole time for the reveal with no retap and no other chest; every tick checks for it first
+            # (_waiting_dismiss). The tick the wait runs out keeps the claim pending for one more look, and past it a
+            # checkmark counts it, while a read of it still claimable (or _MAX_FAILURES with no answer) settles it
+            # unverified.
+            pending["rechecked"] = waited
+            rt._waiting_dismiss = True
+            rt.detail = f"Waiting for Guild chest ({thr}) to open"
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
+        # Counted or not, its reveal may still open: owed to this chest, so no other chest is tapped before it comes
+        rt._unrevealed_claim = dict(pending)
+        if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
-    if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
-        thr, rect = found["chest_claims"][0]
+    claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]
+    if rt._unrevealed_claim is not None:
+        # Only the chest still owed its reveal may be tapped again, so that reveal can never be counted as another's
+        claims = [c for c in claims if c[0] == rt._unrevealed_claim.get("key")]
+    if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and claims:
+        thr, rect = claims[0]
         pt = rt._tap_point(rect, 12)
         if pt is None:
             return rt._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
@@ -115,12 +147,21 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 "kind": "guild_chest",
                 "key": thr,
                 "total_contribution": found["total_contribution"],
+                "tapped_at": now,
+                "reveal_proves": True,
             }
+            rt._unrevealed_claim = None  # the same chest: this pending claim's reveal now stands for both taps
             rt._waiting_dismiss = True
             rt._failures = 0
             rt.detail = f"Claiming Guild chest ({thr})"
             rt._next_step_at = now + rt._step_delay_sec
         return rt.active
+    # What the check read, so a "0 claimed" can be checked against the thresholds afterwards
+    rt._log(
+        f"Guild contribution read: {found['total_contribution']}",
+        event="guild_rewards_read",
+        total_contribution=found["total_contribution"],
+    )
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4
