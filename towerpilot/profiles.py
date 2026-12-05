@@ -296,6 +296,11 @@ _TOURNAMENT_ID_RE = re.compile(r"[A-Z0-9]{16}")
 _ANOTHER_TOURNAMENT_MIN_EDITS = 8
 
 
+def complete_tournament_id(tournament_id: str | None) -> bool:
+    """A Tournament ID read whole: 16 letters and digits."""
+    return bool(tournament_id and _TOURNAMENT_ID_RE.fullmatch(tournament_id))
+
+
 def another_tournament(stored_id: str | None, read_id: str | None) -> bool:
     """Only two complete IDs far apart are two tournaments; a partial, split or misread ID is the same one."""
     return bool(
@@ -652,6 +657,9 @@ class ProfileStore:
             existing_idx = next((i for i, p in enumerate(data["profiles"]) if p["id"] == raw_id), None) if raw_id else None
             if existing_idx is not None and isinstance(candidate, dict) and "runtime" not in candidate:
                 candidate["runtime"] = copy.deepcopy(data["profiles"][existing_idx]["runtime"])
+            if existing_idx is not None and isinstance(candidate, dict) and "enabled" not in candidate:
+                # An edit that leaves `enabled` out keeps the stored value (the Auto Tournament switch owns it)
+                candidate["enabled"] = data["profiles"][existing_idx]["enabled"]
             normalized = validate_profile(candidate)
             if (
                 existing_idx is not None and normalized["kind"] == "tournament" and not normalized["enabled"]

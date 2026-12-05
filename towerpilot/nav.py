@@ -274,6 +274,9 @@ class MenuNavigator:
         self._tourney_recheck_after_run = False
         self._own_return_check = False  # nav's own-board Return went out: the next identified read checks it is gone
         self._tourney_entry_board_id: str | None = None  # the Tournament ID on the board nav verified after its trophy
+        # A battle the person started during a held entry could not be saved: no tournament until it is (retried every
+        # tick) or a verified closed Home
+        self._person_entry_unsaved = False
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -390,7 +393,8 @@ class MenuNavigator:
     def tournament_enterable(self) -> bool:
         """Open and not entered yet: the profile scheduler sees an entered tournament as closed, so a tournament profile
         plays once per tournament and the next profile runs meanwhile."""
-        return self._last_tournament_open and not self.tournament_entered and not self._tourney_recheck_after_run
+        return (self._last_tournament_open and not self.tournament_entered and not self._tourney_recheck_after_run
+                and not self._person_entry_unsaved)
 
     def tournament_check_due(self, store_snap: dict[str, Any]) -> bool:
         """Auto Tournament: a run end goes Home rather than straight to RETRY while a tournament profile can still run
@@ -401,6 +405,8 @@ class MenuNavigator:
     def _sync_tourney_store(self, profile_store: ProfileStore) -> None:
         """Save a release a verified closed Home made, then read the store's one-entry limit. An unreadable store reads
         empty: the last value stays (the BATTLE tap's own reservation refuses an unreadable store)."""
+        if self._person_entry_unsaved:
+            self._save_person_entry(profile_store)
         if self._tourney_release_pending:
             try:
                 profile_store.release_tournament_entry()
@@ -450,6 +456,7 @@ class MenuNavigator:
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
             self._tourney_release_pending = True
             self._tourney_recheck_after_run = False
+            self._person_entry_unsaved = False
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
         # recognised screen re-arms it, so an unread frame between two reads of one dialog is not a new dialog.
         if screen.facts.get("tournament_offer") and not self.tournament_ticket_pending:
@@ -905,8 +912,11 @@ class MenuNavigator:
             if opening and (not screen.facts.get("tournament_open") or self.resume_pending):
                 return False
             board_id = self._tourney_entry_board_id
-            if not opening and board_id is not None and screen.facts.get("tournament_id") != board_id:
-                return False  # BATTLE's tap frame must show the tournament nav verified after its trophy tap
+            if not opening and not (profiles.complete_tournament_id(board_id)
+                                    and screen.facts.get("tournament_id") == board_id):
+                return False  # BATTLE's tap frame must show the complete ID nav read after its trophy tap
+            if not opening and self._person_entry_unsaved:
+                return False  # a battle the person started is not saved yet: no ticket until it is
             if not self._slot_still_starts(key, rules, profile_store):
                 return False
             nonlocal activated, reserved
@@ -1019,11 +1029,16 @@ class MenuNavigator:
         record: it blocks every board, so no recheck can take the tournament the person entered for a new one, until a
         verified closed Home releases it."""
         self._tourney_entry_board_id = None
+        self._person_entry_unsaved = True
+        self._save_person_entry(profile_store)
+
+    def _save_person_entry(self, profile_store: ProfileStore) -> None:
         try:
             profile_store.record_tournament_entry(None)
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
             return
+        self._person_entry_unsaved = False
         self._tourney_entered_stored = self._tourney_entry_saved = True
 
     def _release_unsent_entry(self, profile_store: ProfileStore) -> None:

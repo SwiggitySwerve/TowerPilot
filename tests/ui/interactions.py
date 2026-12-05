@@ -156,6 +156,19 @@ _TIER_PUSH_EDIT_BODY = {
 
 _OPEN_TIER_PUSH = {"click": _row("Tier Push", "Edit")}
 
+# No `enabled`: the Auto Tournament switch owns it, so a drawer opened before the switch moved saves no stale value
+_TOURNAMENT_EDIT_BODY = {
+    "id": "tournament",
+    "name": "Tournament",
+    "kind": "tournament",
+    "priority": 30,
+    "tier": {"mode": "ignore", "value": 0},
+    "presets": {"cards": None, "modules": None},
+    "max_runs": 1,
+    "quiet_window": {"enabled": False, "from": "23:00", "until": "07:00"},
+    "then": "farm-default",
+}
+
 _OBSERVED_ACCOUNT = {"account": {"$account": {}}, "observed": {"items": [], "screen": "home"}}
 _SCAN_CANCEL = {"scan": {"running": False, "queued": False, "phase": "idle"}, "account": {"$account": {}}}
 _SCAN_RUNNING = {"scan": {"running": True, "phase": "scanning", "detail": "Reading cards", "progress": "1/4"}}
@@ -502,6 +515,12 @@ INTERACTIONS: list[dict[str, Any]] = [
         "Edit a profile and save it unchanged",
         [_OPEN_TIER_PUSH, {"click": "#saveProfileBtn"}],
         {"requests": [_post("/api/profiles", _TIER_PUSH_EDIT_BODY)], "state": [_toast("Profile saved")]},
+    ),
+    _entry(
+        "profile_drawer",
+        "Editing the tournament profile leaves enabled to the Auto Tournament switch",
+        [{"click": _row("Tournament", "Edit")}, {"click": "#saveProfileBtn"}],
+        {"requests": [_post("/api/profiles", _TOURNAMENT_EDIT_BODY)], "state": [_toast("Profile saved")]},
     ),
     _entry(
         "profile_drawer",

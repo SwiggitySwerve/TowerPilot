@@ -934,6 +934,43 @@ def test_battle_needs_the_board_verified_after_the_trophy_on_its_tap_frame(tourn
     assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
 
 
+@pytest.mark.parametrize("first_id", [None, "FEEHFIEU"])
+def test_battle_needs_a_complete_id_read_on_both_frames(tournament_entry, monkeypatch, first_id):
+    """Sol S1 (round 13): the board verified after the trophy has no complete ID; BATTLE's tap frame reads one: no
+    BATTLE (and no reservation)."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    _tick_now(collector)  # trophy
+    first, other = _make_tournament_board(), _make_tournament_board()
+    first.facts["tournament_id"], other.facts["tournament_id"] = first_id, "QWERTYUIOPASDFGH"
+    reads = iter([first])
+    monkeypatch.setattr(screens, "identify", lambda frame: next(reads, other))
+    _tick_now(collector)
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+    assert store.snapshot()["tournament_entry"] is None
+
+
+def test_an_unsaved_person_entry_blocks_the_tournament_until_it_is_saved(tournament_entry, monkeypatch):
+    """Sol S24 (round 13): saving the ID-less entry for a battle the person started fails: no tournament BATTLE until
+    the save goes through on a later tick."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True
+    nav_ = collector._nav
+    nav_._tourney_ticket_profile, nav_._tourney_ticket_held, nav_._tourney_ticket_tried = "tournament", True, False
+    real_record = store.record_tournament_entry
+    monkeypatch.setattr(store, "record_tournament_entry", lambda _id: (_ for _ in ()).throw(OSError("disk busy")))
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("battle"))
+    _tick_now(collector)  # the person's battle: the save fails
+    assert nav_._person_entry_unsaved and not nav_.tournament_enterable
+    monkeypatch.setattr(screens, "identify", lambda _f: _make_home_screen(tournament_open=True))
+    sim["screen"] = "home"
+    for _ in range(3):
+        _tick_now(collector)
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+    monkeypatch.setattr(store, "record_tournament_entry", real_record)
+    _tick_now(collector)  # the retry saves it
+    assert not nav_._person_entry_unsaved and store.snapshot()["tournament_entry"]["id"] is None
+
+
 def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):
     """Sol S16: a board with another tournament's complete ID and no BATTLE read is left by Return, and the old entry
     is not pinned: the new tournament is rechecked at the next run end."""
@@ -1247,8 +1284,8 @@ def test_the_entry_keeps_the_boards_tournament_id_and_join_deadline(tournament_e
 def test_a_board_opened_for_an_already_entered_tournament_is_left_by_return(tournament_entry):
     """Sol S8 (round 4): BATTLE refused (same tournament id) on a board nav opened: nav taps Return, never BATTLE."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("SAMETOURNAMENT", time.time() - 1.0) is True  # deadline misread short
-    sim["fresh_board"].facts.update({"tournament_id": "SAMETOURNAMENT", "join_left_sec": 3600})
+    assert store.reserve_tournament_entry("SAMETOURNAMENT12", time.time() - 1.0) is True  # deadline misread short
+    sim["fresh_board"].facts.update({"tournament_id": "SAMETOURNAMENT12", "join_left_sec": 3600})
     for _ in range(3):
         _tick_now(collector)
     _assert_entered_then_left(tapper)

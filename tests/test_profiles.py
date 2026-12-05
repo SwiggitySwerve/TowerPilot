@@ -652,6 +652,16 @@ def test_an_enabled_open_tournament_comes_first_whatever_the_priorities():
     assert pick_active(noon, state, tournament_open=False)[0]["id"] == "farm"
 
 
+def test_an_edit_without_enabled_keeps_the_stored_value(tmp_path):
+    """Sol S23 (round 13): a drawer edit that leaves `enabled` out never turns Auto Tournament back on."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(False)
+    prof = {k: v for k, v in store.get("tournament").items() if k not in ("enabled", "runtime")}
+    assert store.upsert({**prof, "name": "Tourney"})["enabled"] is False
+    assert not profiles.auto_tournament_on(store.snapshot())
+
+
 def test_no_tournament_record_holds_forever(tmp_path):
     """Audit: a record with no join deadline read, or one pinned after a blocked board (here by a partial ID of another
     tournament), holds for the recheck interval, not until a closed Home that nav may never see."""
