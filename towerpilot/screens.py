@@ -59,9 +59,15 @@ _TOURNEY_FINISHED_RANK_RE = re.compile(r"\bYOU\s+FINISHED\s+RANK\s+(\d{1,3})\b",
 # dropped first: OCR read the colon as "\x07.")
 _TOURNEY_PRIZE_FOOT_RE = re.compile(r"^C[LI1]A[IL1]M TOURNAMENT [I1L]D [A-Z0-9]{6,}$")
 # Never on a prize screen: the open board's entry controls (read in the body), or a price in any currency (read in
-# any crop): a currency sign (Unicode category Sc), a currency code before an amount, or an amount with two decimals
+# any crop): a currency sign (Unicode category Sc), a currency code beside an amount, or an amount with two decimals
 _TOURNEY_PRIZE_REFUSED_RE = re.compile(r"\bBATTLE\b|\bTIME\s+LEFT\b", re.IGNORECASE)
-_PRICE_AMOUNT_RE = re.compile(r"\b[A-Z]{3}\s*\d|\d[.,]\d{2}\b")
+_CURRENCY_CODES = (
+    r"(?:USD|EUR|GBP|INR|JPY|CNY|KRW|RUB|BRL|CAD|AUD|NZD|MXN|TRY|PLN|CHF|SEK|NOK|DKK|IDR|PHP|THB|VND|MYR|SGD|HKD|TWD|"
+    r"ZAR|UAH|ARS|CLP|COP|PEN)"
+)
+_PRICE_AMOUNT_RE = re.compile(
+    rf"\b{_CURRENCY_CODES}\s*\d|\d\s*{_CURRENCY_CODES}\b|\d[.,]\d{{2}}\b", re.IGNORECASE
+)
 
 
 def _has_price(text: str) -> bool:

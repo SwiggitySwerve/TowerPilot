@@ -523,12 +523,14 @@ def test_tournament_finished_prize_screen_offers_only_its_claim(body_prize: str)
         {"extra_body": "€4.99"},
         {"extra_body": "BATTLE Time left to join 2h"},
         {"extra_body": "₹4.99"},
-        {"extra_body": "USD 4.99"},
+        {"extra_body": "usd 5"},
+        {"extra_body": "5 USD"},
         {"extra_body": "4,99"},
         {"rank_list": "Platinum League RANK NAME WAVE 12 Player 450 €4.99"},
     ],
     ids=["rank-line", "banner-rank", "row-range", "foot-text", "button-text", "foot-no-claim", "partial-bar",
-         "euro-price", "entry-controls", "rupee-price", "usd-code", "decimal-amount", "rank-list-price"],
+         "euro-price", "entry-controls", "rupee-price", "usd-code-before", "usd-code-after", "decimal-amount",
+         "rank-list-price"],
 )
 def test_a_prize_screen_that_is_not_exactly_its_layout_has_no_claim(kwargs: dict[str, str]):
     """Rank line, banner and prize row must name one rank; the button reads exactly CLAIM, the foot only CLAIM and
@@ -536,6 +538,12 @@ def test_a_prize_screen_that_is_not_exactly_its_layout_has_no_claim(kwargs: dict
     scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr(**kwargs))
     assert scr.name == "tournament_prize"
     assert scr.targets == {}
+
+
+@pytest.mark.parametrize("player", ["BOB 450", "BOB42 450"])
+def test_three_letter_player_names_are_not_prices(player: str):
+    scr = screens.identify(_blank(), ocr_fn=_prize_board_ocr(rank_list=f"Platinum League RANK NAME WAVE 12 {player}"))
+    assert scr.name == "tournament_prize" and set(scr.targets) == {"claim"}
 
 
 @pytest.mark.parametrize(
