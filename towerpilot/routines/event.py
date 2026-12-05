@@ -333,7 +333,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 return rt._abort_via_return("Event claim button too small for an inset tap")
             claim_target = screens.Target("event_claim", tap_rect, text, ("event",), label_box=label_box)
             res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
-            if res is not None:
+            if res is not None or rt._tap_maybe_sent:  # a lost reply may still have claimed: verified like a sent tap
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
                 rt._waiting_dismiss = True

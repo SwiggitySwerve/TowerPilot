@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from towerpilot import battle_menu, detectors, loadouts, screens
+from towerpilot.input import TapRefused
 from towerpilot.routines import store
 from towerpilot.routines.constants import _MAX_REWARD_TAPS
 from towerpilot.routines.geometry import REF_FORBIDDEN_EXIT, REF_MENU_STORE
@@ -586,3 +587,62 @@ def test_the_reveal_claim_is_re_read_on_its_frame(monkeypatch, tmp_path):
     pt = store.menu_tap_point(target.rect)
     assert ctrl._safe_tap(pt, frame, reason="battle_menu:collect_store_gift", input_display=None, target=target) is None
     assert taps == []
+
+
+def _lose_reply(ctrl, reason: str, *, sent: bool = True) -> None:
+    """The first tap for `reason` fails past the gate: with `sent`, it reached the game and only its ADB reply was lost
+    (TapRefused, sent, as for AdbCommandUnconfirmed); without, it never reached the game and changes nothing."""
+    real, done = ctrl._tap, []
+
+    def tap(pt, f, **kw):
+        if done or kw.get("reason") != reason:
+            return real(pt, f, **kw)
+        done.append(reason)
+        if not sent:
+            raise TapRefused("ADB tap failed: adb server down", sent=False)
+        real(pt, f, **kw)
+        raise TapRefused("ADB tap failed: reply timed out", sent=True)
+
+    ctrl._tap = tap
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_store_open_tap_whose_reply_was_lost_goes_on_to_the_gift(monkeypatch, tmp_path, battle):
+    """Independent check of #115 (P2): the open tap (the side menu's cart icon, or Home's cart tab) reached the game but
+    its reply was lost. Counted as never sent, the battle entry saw the opened Store as 'battle HUD obscured' and
+    aborted still in its open phase, so nothing was named for the escape; from Home it looked for Home to tap again."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle)
+    _lose_reply(ctrl, "battle_menu:open_store_gift" if battle else "battle_menu:home_open_store_gift")
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    reasons = [r for _pt, r in taps]
+    assert reasons.count("battle_menu:claim_store_gift") == 1 and reasons.count("battle_menu:collect_store_gift") == 1
+    assert state["screen"] == ("hud_closed" if battle else "home")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_gift_tap_whose_reply_was_lost_still_collects_its_reveal(monkeypatch, tmp_path, battle):
+    """P2: the gift tap opened the gem reveal but its reply was lost. Counted as never sent, the routine left at once
+    and its leave step, which collects only a reveal after this run's own gift tap, waited on the reveal and gave up
+    with it open over the Store. That tap is this run's own gift tap: its reveal is collected."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle)
+    _lose_reply(ctrl, "battle_menu:claim_store_gift")
+    _run(ctrl, frame)
+
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    reasons = [r for _pt, r in taps]
+    assert reasons.count("battle_menu:claim_store_gift") == 1 and reasons.count("battle_menu:collect_store_gift") == 1
+    assert state["screen"] == ("hud_closed" if battle else "home")
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_gift_tap_that_never_reached_the_game_still_claims_nothing(monkeypatch, tmp_path, battle):
+    """The other side of P2: a gift tap refused past the gate but never written (TapRefused, not sent) still means
+    no gift tap this run, so the routine leaves with no Store tap but the way back."""
+    ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=battle)
+    _lose_reply(ctrl, "battle_menu:claim_store_gift", sent=False)
+    _run(ctrl, frame)
+
+    assert "gift tap was not sent" in (ctrl.error or "")
+    assert not any("collect" in r for _pt, r in taps) and state["screen"] == ("hud_closed" if battle else "home")

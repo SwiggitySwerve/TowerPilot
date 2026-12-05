@@ -302,8 +302,8 @@ def _tap_gift(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     res = rt._safe_tap(pt, fresh, reason=f"battle_menu:claim_{TASK}", input_display=disp, target=target)
     if not rt.active or rt.phase != "work":
         return rt.active  # the gate refused and is already leaving with its own reason
-    if res is None:
-        return rt._abort_via_return("gift tap was not sent")  # refused by the dispatcher: one try per run
+    if res is None and not rt._tap_maybe_sent:
+        return rt._abort_via_return("gift tap was not sent")  # never reached the game: one try per run
     rt.cursor.stage = "reveal"
     rt._reward_waits = 0
     rt._failures = 0

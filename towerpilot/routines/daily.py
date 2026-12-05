@@ -210,7 +210,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rect = found["mission_claims"][0]
             pt = detectors.sample_interior_point(rect, inset_px=10)
             res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp)
-            if res is not None:
+            if res is not None or rt._tap_maybe_sent:  # a lost reply may still have claimed: verified like a sent tap
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_quest", "prev_count": len(found["mission_claims"])}
                 rt._waiting_dismiss = True
@@ -232,7 +232,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 input_display=disp,
                 target=screens.Target("daily_chest", rect, str(ms), ("daily",)),
             )
-            if res is not None:
+            if res is not None or rt._tap_maybe_sent:  # a lost reply may still have opened the chest
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
                 rt.cursor.chest_seen.add(ms)  # found: no swipe goes looking for it again this run
@@ -324,7 +324,7 @@ def _tap_home_daily_claim(
         return rt._abort_via_return("Daily CLAIM button too small for an inset tap")
     target = screens.Target("daily_claim", tap_rect, text, ("daily",), label_box=label_box)
     res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp, target=target)
-    if res is not None:
+    if res is not None or rt._tap_maybe_sent:  # a lost reply may still have claimed: verified like a sent tap
         rt._claim_attempts += 1
         rt._pending_claim = {"kind": "daily_quest", "prev_count": len(labels)}
         rt._waiting_dismiss = True

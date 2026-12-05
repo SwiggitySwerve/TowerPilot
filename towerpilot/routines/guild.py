@@ -150,6 +150,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 "key": thr,
                 "total_contribution": found["total_contribution"],
                 "tapped_at": now,
+                "reveal_due": now + _REVEAL_WAIT_SEC,  # the return phase holds the bar until then (engine)
                 "reveal_proves": True,
             }
             rt._unrevealed_claim = None  # the same chest: this pending claim's reveal now stands for both taps
