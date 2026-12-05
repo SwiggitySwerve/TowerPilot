@@ -384,10 +384,11 @@ class MenuNavigator:
         """The prize CLAIM's post-condition, read on a fresh ADB frame: the leaderboard without its prize, or Home.
         Any other read is retried for up to _MAX_STEP_FAILURES scans, then nav holds with no further tap until the
         person releases it (a hard hold), saving that frame and notifying once."""
+        expected = self._expected_next or ()
         fresh, after = self._fresh_verified_screen()
         if after is not None:
             self._note_screen(after, fresh, now, verified=True)
-        if after is not None and after.name in ("tournament_board", "home"):
+        if after is not None and after.name in expected:
             self._clear_expectation()
             self.step_failures = 0
             self.nav_state = "claimed tournament prize"
@@ -407,7 +408,7 @@ class MenuNavigator:
                "game." + (" Saved a reference frame." if saved else ""))
         self._set_hold(HoldReason.NAV_VERIFY_FAILED, rules, label_override="holding (tournament prize CLAIM unverified)",
                        notify_msg=None if self._tourney_offer_notified else msg)  # an offer read already notified
-        self._tourney_prize_notified = True
+        self._tourney_prize_notified = self._tourney_offer_notified = True  # one notice for this attempt and its hold
         return True
 
     @property
@@ -426,13 +427,18 @@ class MenuNavigator:
     def tournament_ticket_pending(self) -> bool:
         return self._tourney_ticket_profile is not None
 
+    @property
+    def prize_claim_pending(self) -> bool:
+        """A prize CLAIM was sent and its result is not yet read (_verify_prize_claim)."""
+        return self._expected_from == "tournament_prize" and self._expected_target == "claim"
+
     def owns_screen(self) -> bool:
         """A tap is scheduled, its result is being verified, or a tournament ticket needs manual action."""
         return self.pending_action is not None or self._expected_next is not None or self.tournament_ticket_pending
 
     def verify_on(self, screen: screens.Screen, *, cfg: dict[str, Any]) -> None:
         """Settle an outstanding tap's post-condition on a screen another routine just identified (no second read)."""
-        if self._expected_next is None or self._expected_from == "tournament_prize":
+        if self._expected_next is None or self.prize_claim_pending:
             return  # the prize CLAIM's result is read only on a fresh ADB frame (_verify_prize_claim)
         self._note_screen(screen)
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
@@ -989,7 +995,7 @@ class MenuNavigator:
         if action_key == "tournament_prize_claim":
             # Rule 2 carve-out: the finished tournament's free prize, one CLAIM before the next battle; identify
             # re-reads the whole prize layout on the tap frame, and _verify_prize_claim reads the result fresh
-            ok, res, _ = self._execute_verified_tap(
+            ok, res, scr = self._execute_verified_tap(
                 expected_screen="tournament_prize", target_name="claim", reason="run_flow:tournament_prize_claim",
                 profile_id=eff_pid, dst_screen="tournament_board", cooldown_sec=self._ctx.menu_cooldown_sec,
                 before_tap_fn=lambda _f, _s, _t: not self._tourney_prize_tapped,
@@ -997,11 +1003,12 @@ class MenuNavigator:
             if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
                 ok = False
                 self._clear_expectation()
-            if ok or (res or {}).get("outcome_unknown"):
+            if (ok or (res or {}).get("outcome_unknown")) and scr is not None:
                 self._tourney_prize_tapped = True
+                self._tourney_offer_notified = False  # an offer read while verifying is this attempt's one notice
                 # A send whose outcome is unknown is verified the same way as a confirmed one
                 self._expected_next, self._expected_from, self._expected_target = (
-                    ("tournament_board", "home"), "tournament_prize", "claim"
+                    scr.targets["claim"].expects, "tournament_prize", "claim"
                 )
             return ok
 
@@ -1303,6 +1310,13 @@ class MenuNavigator:
                 self.nav_state = "waiting (confirming BATTLE start)"
                 return False
 
+        if self.prize_claim_pending:
+            # The CLAIM's result is read before anything else, Run Flow on or off; nav keeps the screen meanwhile
+            if now < self.cooldown_until or now - self.last_scan < self._ctx.scan_interval_sec:
+                return True
+            self.last_scan = now
+            return self._verify_prize_claim(now, rules)
+
         if not (_flow_any_enabled(flow_cfg) or must_go_home):
             self.pending_action = None
             self.clear_hold()
@@ -1398,9 +1412,6 @@ class MenuNavigator:
             self._tourney_entry_profile = None
             self._clear_expectation()
             return False
-
-        if self._expected_from == "tournament_prize" and self._expected_target == "claim":
-            return self._verify_prize_claim(now, rules)
 
         try:
             screen = self._read_screen(frame, now, allow_resume=auto_resume)

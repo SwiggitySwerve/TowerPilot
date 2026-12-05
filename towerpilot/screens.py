@@ -7,6 +7,7 @@ fail-closed `unknown` handling for promo/unrecognized overlays.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import deque
 from collections.abc import Callable, Sequence, Set as AbstractSet
 from dataclasses import dataclass, field
@@ -57,8 +58,14 @@ _TOURNEY_FINISHED_RANK_RE = re.compile(r"\bYOU\s+FINISHED\s+RANK\s+(\d{1,3})\b",
 # The prize screen's foot: its CLAIM and the "Tournament ID: <id>" line, nothing else (punctuation and stray marks
 # dropped first: OCR read the colon as "\x07.")
 _TOURNEY_PRIZE_FOOT_RE = re.compile(r"^C[LI1]A[IL1]M TOURNAMENT [I1L]D [A-Z0-9]{6,}$")
-# Never on a prize screen: a price in any currency, or the open board's entry controls
-_TOURNEY_PRIZE_REFUSED_RE = re.compile(r"[$\u20ac\u00a3\u00a5]|\bBATTLE\b|\bTIME\s+LEFT\b", re.IGNORECASE)
+# Never on a prize screen: the open board's entry controls (read in the body), or a price in any currency (read in
+# any crop): a currency sign (Unicode category Sc), a currency code before an amount, or an amount with two decimals
+_TOURNEY_PRIZE_REFUSED_RE = re.compile(r"\bBATTLE\b|\bTIME\s+LEFT\b", re.IGNORECASE)
+_PRICE_AMOUNT_RE = re.compile(r"\b[A-Z]{3}\s*\d|\d[.,]\d{2}\b")
+
+
+def _has_price(text: str) -> bool:
+    return any(unicodedata.category(ch) == "Sc" for ch in text or "") or bool(_PRICE_AMOUNT_RE.search(text or ""))
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\bPRICE\b|\$\s*\d", re.IGNORECASE
@@ -1058,7 +1065,7 @@ def _is_tournament_prize_screen(
     return not _GEMS_WORD_RE.search(rest)
 
 
-def _prize_claim_ready(bar: str, body: str, foot: str, button: str, prizes: Sequence[str]) -> bool:
+def _prize_claim_ready(bar: str, body: str, rank_list: str, foot: str, button: str, prizes: Sequence[str]) -> bool:
     """On a verified prize screen (_is_tournament_prize_screen), whether its CLAIM may be tapped: the bar reads exactly
     "Tap To Return To Game", the button exactly CLAIM, the foot only CLAIM and its Tournament ID, and the rank line
     ("You finished rank N"), the prize banner ("...rank N in the tournament") and the prize row ("lo - hi ...") agree,
@@ -1067,7 +1074,7 @@ def _prize_claim_ready(bar: str, body: str, foot: str, button: str, prizes: Sequ
         return False
     if not _TOURNEY_PRIZE_FOOT_RE.match(" ".join(re.sub(r"[^A-Z0-9]+", " ", (foot or "").upper()).split())):
         return False
-    if _TOURNEY_PRIZE_REFUSED_RE.search(body or ""):
+    if _TOURNEY_PRIZE_REFUSED_RE.search(body or "") or any(_has_price(t) for t in (bar, body, rank_list, foot, button, *prizes)):
         return False
     finished = set(_TOURNEY_FINISHED_RANK_RE.findall(body or ""))
     panel = _finished_prize_gem_amount(prizes)
@@ -1110,7 +1117,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         return Screen("unknown", {"tournament_offer": True}, {})
     if _is_tournament_prize_screen(bar, body, rank_list, foot, button, prizes):
         raw = {}
-        if _prize_claim_ready(bar, body, foot, button, prizes):
+        if _prize_claim_ready(bar, body, rank_list, foot, button, prizes):
             claim_rect = sr(REF_TOURNEY_PRIZE_CLAIM, frame.shape)
             raw["claim"] = Target("claim", claim_rect, (button or "").strip(), ("tournament_board", "home"))
         return Screen("tournament_prize", {}, _filter_targets("tournament_prize", raw, frame.shape))

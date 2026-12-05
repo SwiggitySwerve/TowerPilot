@@ -612,11 +612,12 @@ class GemCollector(
         return self._battle_menu.active and bool(self._battle_menu.step(frame, now))
 
     def _tick_scanner(self, frame: np.ndarray, now: float) -> bool:
-        """Off battle: a running scan steps, a queued one starts on a confirmed Home; True when it consumed the tick."""
+        """Off battle: a running scan steps, a queued one starts on a confirmed Home (never while nav's prize CLAIM
+        result is unread); True when it consumed the tick."""
         if self._scanner.running:
             self._scanner.step(frame, now)
             return True
-        if self._scanner.queued and self._scanner.try_start_from_frame(frame, now):
+        if self._scanner.queued and not self._nav.prize_claim_pending and self._scanner.try_start_from_frame(frame, now):
             # nav's GAME STATS -> HOME tap landed on the Home the scan just confirmed (no second read)
             self._nav.verify_on(self._scanner.started_on, cfg=self._cfg)
             self._scanner.step(frame, now)

@@ -1778,6 +1778,7 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
         sim["screen"] = after_claim
 
     collector, tapper, toasts = _prize_collector(tmp_path, monkeypatch, identify, on_tap)
+    collector.navigator._tourney_offer_notified = True  # an earlier offer's notice never silences this attempt's
     for _ in range(8):
         _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
@@ -1786,9 +1787,10 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
     events = _events(tmp_path)
     assert events.count("tournament_prize_unverified") == 1 and "tournament_prize_claimed" not in events
     assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
-    # The person closes whatever showed: the leaderboard after a run, still held, so no Return tap
-    sim["screen"] = "board"
-    for _ in range(3):
+    # An offer shows during the hold (one notice per attempt), then the person closes whatever showed: the
+    # leaderboard after a run, still held, so no Return tap
+    for screen in ("offer", "board", "board", "board"):
+        sim["screen"] = screen
         _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"] and len(toasts) == 1
     # A new battle releases it: the next finished tournament's prize is claimed
@@ -1890,3 +1892,20 @@ def test_a_prize_opened_by_the_entry_trophy_is_claimed_then_the_entry_starts_ove
         "run_flow:tournament_open", "run_flow:tournament_battle",
     ]
     assert sim["screen"] == "battle" and toasts == []
+
+
+def test_a_queued_scan_waits_for_the_prize_claims_result(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    """CLAIM lands on Home and a scan is queued: the CLAIM's fresh read settles first; the scan starts after."""
+    sim = {"screen": "prize"}
+    collector, tapper, _toasts = _prize_collector(
+        tmp_path, monkeypatch,
+        lambda _f: _make_prize_screen() if sim["screen"] == "prize" else _make_home_screen(),
+        lambda rec: sim.update(screen="home"),
+    )
+    _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
+    assert collector.navigator.prize_claim_pending
+    collector._scanner.queued = True
+    _tick_now(collector)
+    assert not collector._scanner.running and not collector.navigator.prize_claim_pending
+    assert _events(tmp_path).count("tournament_prize_claimed") == 1

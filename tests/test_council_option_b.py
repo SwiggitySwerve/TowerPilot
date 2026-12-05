@@ -481,11 +481,11 @@ def _prize_board_ocr(
     foot: str | None = None,
     col0: str = "Your prize for reaching rank 12 in the tournament",
     col2: str = "11 - 12 230 56",
+    rank_list: str = "Platinum League RANK NAME WAVE 12 Player 450",
 ):
     body = body if body is not None else (
         f"Platinum League You finished rank 12 Your prize for reaching rank 12 in the tournament {body_prize} {extra_body}"
     )
-    rank_list = "Platinum League RANK NAME WAVE 12 Player 450"
     foot = (foot if foot is not None else "CLAIM Tournament ID: FEEHFIEUCHVTSFDR ") + extra_foot
     prizes = (col0, ("Prize Rank Gems Stones " + extra_prize_col).strip(), col2)
     seq = iter(["TOURNAMENT", bar, body, rank_list, foot, *prizes, button])
@@ -522,9 +522,13 @@ def test_tournament_finished_prize_screen_offers_only_its_claim(body_prize: str)
         {"bar": "Tap To Return"},
         {"extra_body": "€4.99"},
         {"extra_body": "BATTLE Time left to join 2h"},
+        {"extra_body": "₹4.99"},
+        {"extra_body": "USD 4.99"},
+        {"extra_body": "4,99"},
+        {"rank_list": "Platinum League RANK NAME WAVE 12 Player 450 €4.99"},
     ],
     ids=["rank-line", "banner-rank", "row-range", "foot-text", "button-text", "foot-no-claim", "partial-bar",
-         "euro-price", "entry-controls"],
+         "euro-price", "entry-controls", "rupee-price", "usd-code", "decimal-amount", "rank-list-price"],
 )
 def test_a_prize_screen_that_is_not_exactly_its_layout_has_no_claim(kwargs: dict[str, str]):
     """Rank line, banner and prize row must name one rank; the button reads exactly CLAIM, the foot only CLAIM and
@@ -658,12 +662,15 @@ def test_an_unconfirmed_prize_claim_send_is_verified_like_a_confirmed_one(tmp_pa
                    on_battle_started_fn=lambda **k: None)
     assert navigator._tourney_prize_tapped is True
     assert (navigator._expected_from, navigator._expected_target) == ("tournament_prize", "claim")
+    assert navigator._expected_next == claim.expects
     # Another routine's read (a queued scan's Home) never settles it: only the fresh ADB read does
     navigator.verify_on(screens.Screen("home", {}, {}), cfg=cfg)
     assert navigator._expected_target == "claim"
     monkeypatch.setattr(navigator, "_identify_screen", lambda frame, **_kw: screens.Screen("home", {}, {}))
     navigator.cooldown_until = 0.0
-    navigator.step(_blank(), now=100.0, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
+    off = {"run_flow": {"auto_battle": False, "auto_home": False, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
+    # Run Flow turned off meanwhile: the result is still read
+    navigator.step(_blank(), now=100.0, cfg=off, profile_store=store_p, on_run_ended_fn=lambda f: None,
                    on_battle_started_fn=lambda **k: None)
     assert navigator._expected_next is None
     assert any(e.get("event") == "tournament_prize_claimed" for e in logs)
