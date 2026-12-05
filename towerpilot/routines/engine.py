@@ -166,7 +166,7 @@ class BattleMenuRoutine:
         # then counts it, once, if it was not counted already
         self._unrevealed_claim: dict[str, Any] | None = None
         self._resume_work_after_reveal: bool = False
-        self._reveal_reread_missed: bool = False  # set by _safe_tap: the last SKIP's gate could not re-read the reveal
+        self._tap_gate_passed: bool = False  # set by _safe_tap: whether its last call's gate passed the tap
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -488,6 +488,7 @@ class BattleMenuRoutine:
         Home-entry taps are menu taps (CLAUDE.md rule 3): they also need `target`, validated on this frame. Every
         Store Gift tap on the Store itself, from either entry, needs a store_* target that passes store.tap_refusal.
         """
+        self._tap_gate_passed = False
         menu_state = detectors.side_menu_state(frame)
         layout = read_side_menu_layout(frame, self._read_lines) if menu_state == "open" else None
         unknown_reason = None
@@ -577,8 +578,7 @@ class BattleMenuRoutine:
                 why, where = self._home_tap_refusal(pt, frame, target), "Home"
             if why is not None:
                 if target is not None and target.name == "reward_skip" and why.startswith(_REVEAL_UNREAD):
-                    self._reveal_reread_missed = True  # not a refusal of what it saw: retried, under _MAX_REWARD_TAPS
-                    return None
+                    return None  # not a refusal of what it saw: retried on the next frame, under _MAX_REWARD_TAPS
                 msg = f"refused {where} tap ({reason}): {why}"
                 if reason.startswith(("battle_menu:return_", "battle_menu:home_open_")):
                     self._abort(msg)  # nothing to leave, or leaving is the refused tap
@@ -587,7 +587,9 @@ class BattleMenuRoutine:
                 return None
             # Jitter capped to the room inside the verified target (target is set: the gate passed)
             fit = _home_tap_fit(target.rect) if target is not None else None
+            self._tap_gate_passed = True
             return self._tap(pt, frame, reason=reason, input_display=input_display, jitter_px=fit[1] if fit else 0)
+        self._tap_gate_passed = True
         return self._tap(pt, frame, reason=reason, input_display=input_display)
 
     def _home_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
@@ -604,10 +606,10 @@ class BattleMenuRoutine:
                 lines = self._read_lines(frame)
             except ocr.ERRORS as exc:
                 return f"{_REVEAL_UNREAD} ({exc})"
+            if self._reward_screen_has_spend_text(frame, lines):
+                return "forbidden or purchase text on the reward reveal"  # seen, whatever else was missed: terminal
             if not self._is_reward_reveal(frame, lines):
                 return f"{_REVEAL_UNREAD} (SKIP with NEXT below not found)"
-            if self._reward_screen_has_spend_text(frame, lines):
-                return "forbidden or purchase text on the reward reveal"
             skip = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
             return None if target.rect == skip else "target reward_skip is not the SKIP button"
         if target.name.startswith("rail_") or target.name in ("home_missions", "nav_store"):
@@ -720,7 +722,7 @@ class BattleMenuRoutine:
 
     def _credit_reveal(self, frame: np.ndarray) -> None:
         """A reveal its SKIP gate passed proves the claim it belongs to, once: the pending claim a reveal proves
-        (Guild), else the claim settled unverified that it was still owed to (no tap on any other target since)."""
+        (Guild), else the settled claim it was still owed to (no tap on any other target since), unless counted."""
         pending = self._pending_claim
         if pending is not None and pending.get("reveal_proves"):
             self._confirm_pending_claim(kind=pending["kind"], still_present=False, frame=frame)
@@ -733,8 +735,9 @@ class BattleMenuRoutine:
             self._resume_work_after_reveal = True  # once the overlay is back, claim what else it offers
         elif self._abort_reason_after_return == capped:
             self._abort_reason_after_return = None  # the cap's abort, proven wrong; the cap still holds (no resume)
-        self._pending_claim = claim
-        self._confirm_pending_claim(kind=claim["kind"], still_present=False, frame=frame)
+        if (claim["kind"], claim.get("key")) not in self._seen_keys:  # its checkmark counted it already
+            self._pending_claim = claim
+            self._confirm_pending_claim(kind=claim["kind"], still_present=False, frame=frame)
 
     def _tap_reward_skip(self, frame: np.ndarray, disp: int | None, now: float, overlay: str) -> bool:
         """One verified SKIP tap on a reward reveal; every attempt counts against the cap, sent or not."""
@@ -751,9 +754,8 @@ class BattleMenuRoutine:
         self._reward_taps += 1
         self._reward_waits = 0
         reason = f"battle_menu:skip_reward_{self.task}"
-        before, self._reveal_reread_missed = self._abort_reason_after_return, False
         self._safe_tap(pt, frame, reason=reason, input_display=disp, guild_guard=(self.task == "guild_rewards"), target=target)
-        if self.active and self._abort_reason_after_return == before and not self._reveal_reread_missed:
+        if self.active and self._tap_gate_passed:
             self._credit_reveal(frame)  # the gate passed this reveal (sent or not): it is proof of its claim
         self._next_step_at = now + self._step_delay_sec
         return True

@@ -679,6 +679,29 @@ def test_spend_text_found_by_the_skip_re_read_counts_no_claim(tmp_path, monkeypa
     assert ctrl._claims_done == 0 and "forbidden or purchase text" in (ctrl.error or "")
 
 
+def test_spend_text_on_a_skip_re_read_that_also_missed_next_aborts(tmp_path, monkeypatch):
+    """Sol round 5 S7 on #113: a re-read that missed NEXT but read BUY took the unreadable-retry path, so a later SKIP
+    counted the claim. Spend text seen is terminal, whatever else the read missed."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["anim", "reveal"])
+    _second_reveal_read(ctrl, frame, lambda lines: [*(line for line in lines if line[2] != "NEXT"), (1600, 300, "BUY $4.99")])
+    _run(ctrl, frame)
+    assert ctrl._claims_done == 0 and "forbidden or purchase text" in (ctrl.error or "")
+
+
+def test_a_refused_skip_never_counts_a_claim_even_when_the_abort_reason_repeats(tmp_path, monkeypatch):
+    """Sol round 5 S11 on #113: a second SKIP refusal identical to the first left the deferred abort reason as it was,
+    which read as a passed gate and counted a settled claim with no SKIP sent."""
+    ctrl, taps, frame, task, _claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False)
+    lines_fn = ctrl._lines_fn
+    ctrl._lines_fn = lambda imgs: [_POPUP_LINES["reveal_buy"]] if imgs[0].shape[1] == frame.shape[1] else lines_fn(imgs)
+    reason = f"refused Home tap (battle_menu:skip_reward_{task}): forbidden or purchase text on the reward reveal"
+    ctrl.phase, ctrl._claim_attempts, ctrl._abort_reason_after_return = "return_to_game", 1, reason
+    ctrl._unrevealed_claim = {"kind": "guild_chest", "key": 100, "tapped_at": 0.0}
+    ctrl._tap_reward_skip(frame, None, 100.0, "guild")
+    assert [r for _pt, r in taps] == [] and ctrl._abort_reason_after_return == reason
+    assert ctrl._claims_done == 0
+
+
 def test_an_event_return_needs_no_full_frame_read(tmp_path, monkeypatch):
     """Sol round 4 S12 on #113: the late-reveal step in the return phase is the Guild's; an Event run's return must
     not hang on full-frame OCR once its overlay is back."""

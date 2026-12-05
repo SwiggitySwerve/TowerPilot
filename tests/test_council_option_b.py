@@ -589,6 +589,21 @@ def test_a_checkmark_with_no_reveal_counts_once_the_wait_is_out(tmp_path: Path, 
     assert ctrl.error is None and ctrl.last_results["guild_rewards"]["claimed"] == 1
 
 
+def test_a_reveal_after_a_checkmark_counted_its_chest_is_not_credited_to_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Sol round 5 S13: the 500 checkmark counted it once the wait was out and the 250 was tapped at once, so the 500's
+    # reveal at 17 s was credited to the 250. The checkmarked chest keeps its reveal: no other chest before it comes.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=17.0, checkmark_after=5.0, also=(_GUILD_250,)
+    )
+    reasons = [r for _t, r in taps]
+    assert reasons[:2] == ["battle_menu:claim_guild_500", "battle_menu:skip_reward_guild_rewards"]
+    assert [t for t, r in taps if r == "battle_menu:skip_reward_guild_rewards"] == [17.0]
+    claimed = [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"]
+    assert claimed[:1] == [(16.0, 500)] and all(thr != 250 for _at, thr in claimed)
+
+
 def test_another_chest_is_claimed_once_a_late_reveal_has_cleared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Sol round 3 S4: the 500's reveal opened after its claim settled and the routine had begun its return; once SKIP
     # brought the Guild screen back, the 250 that still read claimable was left for a later check that may not come

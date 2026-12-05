@@ -118,8 +118,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt.detail = f"Waiting for Guild chest ({thr}) to open"
             rt._next_step_at = now + rt._step_delay_sec
             return True
-        if not proven:
-            rt._unrevealed_claim = dict(pending)  # its reveal may still open: owed to this chest, so no other is tapped
+        # Counted or not, its reveal may still open: owed to this chest, so no other chest is tapped before it comes
+        rt._unrevealed_claim = dict(pending)
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
