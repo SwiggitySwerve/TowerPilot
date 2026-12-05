@@ -271,6 +271,7 @@ def test_auto_tournament_adds_a_tournament_profile_when_there_is_none(tmp_path: 
     snap = store.set_auto_tournament(True)
     added = [p for p in snap["profiles"] if p["kind"] == "tournament"]
     assert len(added) == 1 and added[0]["enabled"] is True and added[0]["max_runs"] == 0
+    store.release_tournament_entry()  # the switch's hold on an already-open tournament, released by a closed Home
     assert store.reserve_tournament_entry("A1B2C3D4E5", None) is True
     assert store.reserve_tournament_entry("A1B2C3D4E5", None) is False
     store.release_tournament_entry()

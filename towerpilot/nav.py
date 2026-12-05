@@ -919,6 +919,8 @@ class MenuNavigator:
                 return False  # BATTLE's tap frame must show the complete ID nav read after its trophy tap
             if not opening and self._person_entry_unsaved:
                 return False  # a battle the person started is not saved yet: no ticket until it is
+            if not opening and not self._trophy_tap_recent():
+                return False  # the read or this tap frame came too late after the trophy tap: maybe the person's board
             if not self._slot_still_starts(key, rules, profile_store):
                 return False
             nonlocal activated, reserved
@@ -995,6 +997,11 @@ class MenuNavigator:
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
 
+    def _trophy_tap_recent(self) -> bool:
+        """nav claims a board as its own only this soon after its trophy tap (checked on the read and at each tap)."""
+        window = self._ctx.menu_cooldown_sec + 2 * self._ctx.scan_interval_sec + 10.0
+        return time.monotonic() - self._tourney_trophy_at <= window
+
     def _leave_own_board(self, pid: str | None) -> None:
         """nav opened this board in this entry and sends no BATTLE: it leaves in the same tick, by the Return bar re-read
         on a fresh frame that shows the Tournament ID nav read on the board after its trophy tap. Nothing outlives the
@@ -1006,7 +1013,8 @@ class MenuNavigator:
         ok, res, _ = self._execute_verified_tap(
             expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
             profile_id=pid, dst_screen="home",
-            before_tap_fn=lambda _f, screen, _t: own_id is not None and screen.facts.get("tournament_id") == own_id,
+            before_tap_fn=lambda _f, screen, _t: (own_id is not None and screen.facts.get("tournament_id") == own_id
+                                                  and self._trophy_tap_recent()),
         )
         if ok or (res or {}).get("outcome_unknown"):
             self._own_return_check = True
@@ -1438,6 +1446,8 @@ class MenuNavigator:
             self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self._tourney_entry_profile = None
+            # nothing is watched while off: a board seen after Run Flow is back is of unknown origin
+            self._tourney_ok_tapped, self._home_since_battle = False, None
             self.nav_state = NAV_STATE_OFF
             if self._tourney_entry_saved and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
                 self._tourney_closed_checked_at = now
@@ -1500,8 +1510,7 @@ class MenuNavigator:
         self.last_scan = now
 
         if self._expected_from == "home" and self._expected_target == "tournament":
-            window = self._ctx.menu_cooldown_sec + 2 * self._ctx.scan_interval_sec + 10.0
-            if time.monotonic() - self._tourney_trophy_at > window:
+            if not self._trophy_tap_recent():
                 # Too long since nav's trophy tap (no frame could be read meanwhile): a board now may be the person's,
                 # so nav claims none (no BATTLE, no Return), tells the person once and waits for the next battle
                 self._tourney_entry_profile = None

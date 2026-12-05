@@ -726,6 +726,7 @@ class ProfileStore:
         value = _require_bool(enabled, "auto_tournament")
         with self._lock:
             data = self._read_readable()
+            was_on = auto_tournament_on(data)
             tourneys = [p for p in data["profiles"] if p["kind"] == "tournament"]
             if value and not tourneys:
                 existing = {p["id"] for p in data["profiles"]}
@@ -741,6 +742,10 @@ class ProfileStore:
                     prof["runtime"].pop("goal_done", None)
             if not value and data["queued_id"] in {p["id"] for p in tourneys}:
                 data["queued_id"] = None  # Off means no tournament at the next run boundary either
+            if value and not was_on and data["tournament_entry"] is None:
+                # The open tournament may already be entered (by hand, or by a build that kept no record): it waits for
+                # a verified closed Home rather than risk a second ticket
+                data["tournament_entry"] = {"id": None, "until": time.time() + _ENTRY_RECHECK_SEC}
             self._write_unlocked(data)
             return copy.deepcopy(data)
 

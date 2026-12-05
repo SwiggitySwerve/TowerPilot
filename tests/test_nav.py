@@ -449,6 +449,7 @@ def tournament_entry(tmp_path, monkeypatch):
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config(cfg)
     store.set_auto_tournament(True)
+    store.release_tournament_entry()  # the switch's hold on an already-open tournament, released by a closed Home
     store.activate("tournament")
     frames = SpyFrames()
     frames.frame[0, 0, 0] = 1
@@ -552,7 +553,7 @@ def test_auto_tournament_enters_an_open_tournament_after_a_farming_run(tournamen
     """The Auto Tournament switch: Farming is active, the tournament is open at Home, so the trophy is tapped."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     store.activate("farm-default")
-    store.set_auto_tournament(True)
+    store.set_auto_tournament(True)  # already on in the fixture: no new hold
     _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
 
@@ -1031,6 +1032,39 @@ def test_a_restart_during_a_held_entry_sends_no_ticket(tournament_entry, tmp_pat
     for _ in range(4):
         _tick_now(restarted)
     assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+
+
+def test_a_capture_that_stalls_past_the_window_sends_no_battle(tournament_entry, monkeypatch):
+    """Sol S29 (round 15): the board read starts in time, but BATTLE's tap frame comes back after the window: no
+    BATTLE (and the Return is refused too), one notice."""
+    collector, tapper, _store, _sim, _frames, _captures, toasts = tournament_entry
+    _tick_now(collector)  # trophy
+    nav_ = collector._nav
+    board = _make_tournament_board()
+    calls = {"n": 0}
+
+    def identify(_frame):
+        calls["n"] += 1
+        if calls["n"] == 2:  # BATTLE's tap frame: the capture stalled for ten minutes
+            nav_._tourney_trophy_at -= 600
+        return board
+
+    monkeypatch.setattr(screens, "identify", identify)
+    _tick_now(collector)
+    reasons = [c["reason"] for c in tapper.calls]
+    assert not [r for r in reasons if r in ("run_flow:tournament_battle", "run_flow:tournament_board_return")]
+    assert len(toasts) == 1
+
+
+def test_run_flow_off_ends_the_after_run_return_proofs(tournament_entry):
+    """Sol S30 (round 15): nav tapped TOURNAMENT STATS OK, then Run Flow is turned off: nothing is watched, so a board
+    seen after it is back on is of unknown origin."""
+    collector, _tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
+    collector._nav._tourney_ok_tapped, collector._nav._home_since_battle = True, False
+    for key in ("auto_home", "auto_battle", "auto_retry", "auto_resume"):
+        collector._cfg["run_flow"][key] = False
+    _tick_now(collector)
+    assert collector._nav._tourney_ok_tapped is False and collector._nav._home_since_battle is None
 
 
 def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):

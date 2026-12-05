@@ -688,6 +688,17 @@ def test_a_queued_profile_made_a_disabled_tournament_is_unqueued(tmp_path):
     assert store.snapshot()["queued_id"] is None
 
 
+def test_turning_auto_tournament_on_holds_the_open_tournament(tmp_path):
+    """Spend audit (upgrade): a tournament open when the switch goes ON may already be entered (by hand, or by a build
+    that kept no record): an ID-less entry blocks every board until a closed Home."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    assert store.snapshot()["tournament_entry"] is None
+    store.set_auto_tournament(True)
+    entry = store.snapshot()["tournament_entry"]
+    assert entry["id"] is None and store.reserve_tournament_entry("BOARDTOURNAMENT1", time.time() + 3600) is False
+
+
 def test_no_tournament_record_holds_forever(tmp_path):
     """Audit: a record with no join deadline read, or one pinned after a blocked board (here by a partial ID of another
     tournament), holds for the recheck interval, not until a closed Home that nav may never see."""
