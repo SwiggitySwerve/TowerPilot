@@ -603,6 +603,7 @@ def test_the_pre_join_screen_offers_its_battle_and_return():
         {"body": _JOIN_BODY + " SPECIAL OFFER $4.99"},
         {"body": _JOIN_BODY + " 50 Gems"},
         {"body": _JOIN_BODY + " Gems 50"},  # a gem price beyond the prize panel's own "Gems 425"
+        {"body": _JOIN_BODY.replace("Gems 425", "50. Gems 425")},  # a number-first price in front of it (Sol r2 S4)
         {"body": _JOIN_BODY + " BUY"},
         {"button": "BATTLE 50 Gems"},
         {"foot": _JOIN_FOOT + " CANCEL"},

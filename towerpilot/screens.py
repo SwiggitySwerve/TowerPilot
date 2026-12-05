@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Sequence, Set as AbstractSet
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -181,7 +181,6 @@ class NavEdge:
     src: str
     dst: str
     target_name: str
-    requires_policy: str | None = None
 
 
 # Declarative navigation graph: `battle` intentionally has ZERO outgoing edges. Tournament entry is not in it: only
@@ -1128,10 +1127,11 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
 
 def _tourney_overlay_text(texts: Sequence[str], *, gems: bool = True) -> bool:
     """A ticket, purchase, offer or denylisted word in any of these reads (a dialog over a tournament screen), or with
-    `gems` a gem price in either word order (reads where no prize amount belongs)."""
+    a gem price: "50 Gems" anywhere, and with `gems` "Gems 50" too (reads where no prize amount belongs)."""
+    price = _GEM_PRICE_EITHER_RE if gems else _TOURNEY_NUM_GEMS_RE
     return has_modal_offer_text(texts) or any(
         _has_promo_text(t or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(t or "") or is_forbidden_label(t or "")
-        or (gems and _GEM_PRICE_EITHER_RE.search(t or ""))
+        or price.search(t or "")
         for t in texts
     )
 
@@ -1318,12 +1318,7 @@ def identify(
     return _identify_tournament_stats(frame, reader) or Screen("unknown", {}, {})
 
 
-def plan_path(
-    src: str,
-    dst: str,
-    *,
-    allowed_policies: AbstractSet[str] = frozenset(),
-) -> list[NavEdge] | None:
+def plan_path(src: str, dst: str) -> list[NavEdge] | None:
     """Return the shortest declarative path from `src` to `dst`, or None if unreachable."""
     if src == dst:
         return []
@@ -1335,8 +1330,6 @@ def plan_path(
         node, path = queue.popleft()
         for edge in NAV_EDGES:
             if edge.src != node:
-                continue
-            if edge.requires_policy is not None and edge.requires_policy not in allowed_policies:
                 continue
             if is_forbidden_label(edge.target_name):
                 continue
