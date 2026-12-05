@@ -738,6 +738,16 @@ class BattleMenuRoutine:
         self._next_step_at = now + self._step_delay_sec
         return True
 
+    def _reward_reveal_after_claim(self, frame: np.ndarray) -> bool:
+        """A chest's reward reveal on `frame`, once this run has sent a claim tap; an OCR failure reads as none."""
+        if not self._claim_attempts:
+            return False
+        try:
+            lines = self._read_lines(frame)
+        except ocr.ERRORS:
+            return False
+        return self._is_reward_reveal(frame, lines)
+
     @staticmethod
     def _is_reward_reveal(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:
         """A chest's multi-item reward reveal: SKIP read inside its button and NEXT read below it."""
@@ -881,6 +891,11 @@ class BattleMenuRoutine:
                     return self.active
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
+                if mstate not in ("closed", "open") and self._reward_reveal_after_claim(fresh):
+                    # A claim's reveal can open after its claim settled or the routine began leaving: SKIP it by the
+                    # post-claim step's own checks and cap, then leave from the overlay behind it, never with it open
+                    self._step_reward_screen(fresh, disp, now)
+                    return self.active
                 if self.entry == RoutineEntry.HOME:
                     # Success only on a confirmed Home; a battle HUD here was not this routine's doing
                     if mstate in ("closed", "open"):

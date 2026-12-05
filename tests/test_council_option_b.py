@@ -351,12 +351,13 @@ def test_one_partial_guild_read_does_not_confirm_the_claim_before_its_reveal(
 
 
 def test_guild_chest_still_claimable_after_its_reveal_is_not_retapped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # The first Guild read after the reveal can still show the chest unclaimed: wait, never count it and retap at once
+    # The first Guild read after the reveal can still show the chest unclaimed: the reveal is the proof, so the claim
+    # counts on that read and the stale chest is never retapped
     ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
         tmp_path, monkeypatch, reveal_after=6.0, odd_reads={7.0: [*_GUILD_BODY, _GUILD_500]}
     )
     assert [r for _t, r in taps].count("battle_menu:claim_guild_500") == 1
-    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [8.0]
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [7.0]
     assert ctrl._claims_done == 1
 
 
@@ -399,6 +400,78 @@ def test_guild_chest_reveal_at_the_wait_end_is_counted_without_a_retap(
     ]
     assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
     assert ctrl._claims_done == 1 and ctrl.error is None
+
+
+_STALE_500 = [*_GUILD_BODY, _GUILD_500]  # the chest still drawn claimable, no checkmark yet
+
+
+@pytest.mark.parametrize(
+    ("reveal_after", "odd_reads"),
+    [
+        # R1: the reveal near the wait's end, then the chest kept reading claimable past it
+        pytest.param(13.0, {14.0: _STALE_500, 15.0: _STALE_500, 16.0: _STALE_500}, id="reveal-13-stale-to-16"),
+        # R2: the reveal on the tick after the extra look, then one stale read
+        pytest.param(16.0, {17.0: _STALE_500}, id="reveal-16-stale-at-17"),
+        # R2: an early reveal, then the chest kept reading claimable until past the wait
+        pytest.param(6.0, {float(t): _STALE_500 for t in range(7, 17)}, id="reveal-6-stale-to-16"),
+    ],
+)
+def test_guild_chest_whose_reveal_was_seen_is_never_tapped_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reveal_after: float, odd_reads
+):
+    # Re-check of #113: the reveal for the pending claim was seen and SKIPped, but the chest still read claimable when
+    # the wait ran out, so the claim settled unverified and the chest its first tap had opened was tapped again
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=reveal_after, odd_reads=odd_reads
+    )
+    assert [r for _t, r in taps] == [
+        "battle_menu:claim_guild_500",
+        "battle_menu:skip_reward_guild_rewards",
+        "battle_menu:return_guild_rewards",
+    ]
+    assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [reveal_after + 1.0]
+    assert ctrl._claims_done == 1 and ctrl.error is None
+
+
+@pytest.mark.parametrize(
+    "bad_read",
+    [
+        pytest.param(_GUILD_BODY, id="chest-label-dropped"),
+        pytest.param([(550, 120, "Total Contribution: 58"), _GUILD_500], id="total-misread-58"),
+    ],
+)
+def test_one_bad_guild_read_after_the_wait_does_not_end_the_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_read
+):
+    # R3: on the tick after the extra look one read lost the chest, the claim settled unverified and the routine
+    # headed back, so the reveal opening next tick met the return phase: abort, reveal left open over the overlay
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=17.0, odd_reads={16.0: bad_read}
+    )
+    assert [r for _t, r in taps] == [
+        "battle_menu:claim_guild_500",
+        "battle_menu:skip_reward_guild_rewards",
+        "battle_menu:return_guild_rewards",
+    ]
+    assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+    assert ctrl._claims_done == 1 and ctrl.error is None and ctrl.left_overlay is None
+
+
+def test_guild_reveal_opening_after_the_claim_settled_is_skipped_before_returning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # The chest stayed unreadable for _MAX_FAILURES ticks past the wait, so the claim settled unverified and the routine
+    # began its return; the reveal then opened. It is SKIPped by the same checks, never left open over the overlay.
+    unread = {float(t): _GUILD_BODY for t in range(16, 20)}
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=20.0, odd_reads=unread)
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (20.0, "battle_menu:skip_reward_guild_rewards"),
+        (21.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"] == [19.0]
+    assert ctrl.error is None and ctrl.left_overlay is None
 
 
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

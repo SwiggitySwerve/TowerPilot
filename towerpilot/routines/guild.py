@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
@@ -96,25 +96,34 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     found = detect_guild_claimables(fresh, lines)
 
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
-        thr = rt._pending_claim.get("key")
+        pending = rt._pending_claim
+        thr = pending.get("key")
         # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
-        # the chest read checkmarked, or its reward reveal opened and the chest no longer reads claimable
-        revealed = bool(rt._pending_claim.get("revealed")) and all(t != thr for t, _ in found["chest_claims"])
-        still = not (revealed or thr in found["chest_claimed"])
-        waited = now - rt._pending_claim["tapped_at"] >= _REVEAL_WAIT_SEC
-        if still and not (waited and rt._pending_claim.get("rechecked")):
-            # Wait for the reveal with no retap; every tick checks for it first (_waiting_dismiss). The tick the wait
-            # runs out keeps the claim pending for one more look, so a late reveal is still caught before any retap.
-            rt._pending_claim["rechecked"] = waited
-            rt._waiting_dismiss = True
-            rt.detail = f"Waiting for Guild chest ({thr}) to open"
-            rt._next_step_at = now + rt._step_delay_sec
-            return True
-        if rt._confirm_pending_claim(kind="guild_chest", still_present=still, frame=fresh):
+        # its reward reveal opened (the game handing over the chest's reward, whatever the chest still looks like), or
+        # the chest reads claimed with its checkmark
+        proven = bool(pending.get("revealed")) or thr in found["chest_claimed"]
+        if not proven:
+            past_wait = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC and bool(pending.get("rechecked"))
+            claimable = any(t == thr for t, _ in found["chest_claims"])
+            if past_wait and not claimable:
+                pending["unread"] = int(pending.get("unread", 0)) + 1  # neither claimable nor claimed: no answer
+            if not (past_wait and (claimable or pending["unread"] >= _MAX_FAILURES)):
+                # Wait for the reveal with no retap; every tick checks for it first (_waiting_dismiss). The tick the
+                # wait runs out keeps the claim pending for one more look, and past it only a read of the chest still
+                # claimable (or _MAX_FAILURES reads with no answer) settles it unverified.
+                pending["rechecked"] = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC
+                rt._waiting_dismiss = True
+                rt.detail = f"Waiting for Guild chest ({thr}) to open"
+                rt._next_step_at = now + rt._step_delay_sec
+                return True
+        else:
+            rt._seen_keys.add(("guild_chest", thr))  # claimed this run: never tapped again, even while it reads stale
+        if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
-    if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
-        thr, rect = found["chest_claims"][0]
+    claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]
+    if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and claims:
+        thr, rect = claims[0]
         pt = rt._tap_point(rect, 12)
         if pt is None:
             return rt._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
