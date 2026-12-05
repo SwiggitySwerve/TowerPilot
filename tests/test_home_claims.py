@@ -168,7 +168,6 @@ _GUILD_PAGE = [
     (755, 947, "750"),
     (834, 727, "Total Contribution: 180"),
 ]
-_GUILD_DONE = [line for line in _GUILD_PAGE if line[2] != "100"]
 
 # Live Daily Missions page opened from the Home MISSIONS button (d1_missions capture, 2026-11-30)
 _MISSIONS_LINES = [(210, 930, "MISSIONS")]
@@ -268,7 +267,7 @@ def _home_routine(
         return [(round(y * k), round(x * k), t) for y, x, t in lines]
 
     evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
-    guild_pages = [_scaled(_GUILD_PAGE), _scaled(_GUILD_DONE)]
+    guild_page = _scaled(_GUILD_PAGE)  # a claimed chest keeps its label and gains a checkmark (drawn on its tap)
     daily = [_scaled(p) for p in (daily_pages or [_DAILY_PAGE, _DAILY_DONE])]
     missions = list(_MISSIONS_LINES if missions_lines is None else missions_lines)
     mx, my, mw, _mh = detectors.scale_rect(screens.REF_HOME_MISSIONS_ROI, shape)
@@ -284,7 +283,7 @@ def _home_routine(
             _draw_event_claim_button(frame, y, k)  # the Daily CLAIM is the same dark, magenta-bordered button
         if chest_art and t in screens._DAILY_CHEST_LABELS:
             _draw_unlocked_chest(frame, x + round(22 * k), y - round(78 * k), k)  # the detector's chest box centre
-    state = {"screen": "home", "event_page": 0, "guild_page": 0, "daily_page": 0, "tap_kw": [], "popup": None, "popup_queue": []}
+    state = {"screen": "home", "event_page": 0, "daily_page": 0, "tap_kw": [], "popup": None, "popup_queue": []}
     taps: list[tuple[tuple[int, int], str]] = []
     opens = opens or {}
 
@@ -310,7 +309,7 @@ def _home_routine(
         if scr == "event":
             return [evt_pages[min(state["event_page"], len(evt_pages) - 1)]]
         if scr == "guild":
-            return [guild_pages[min(state["guild_page"], 1)]]
+            return [guild_page]
         if scr == "daily":
             return [daily[min(state["daily_page"], len(daily) - 1)]]
         return [[]]
@@ -335,7 +334,7 @@ def _home_routine(
         elif reason == "battle_menu:claim_event_mission":
             state["event_page"] += 1
         elif reason.startswith("battle_menu:claim_guild_"):
-            state["guild_page"] += 1
+            f[max(0, pt[1] - 30) : pt[1] + 30, max(0, pt[0] - 30) : pt[0] + 30] = (0, 255, 0)  # claimed checkmark
         elif reason == "battle_menu:claim_daily_quest" or reason.startswith("battle_menu:claim_weekly_"):
             state["daily_page"] += 1
             if chest_checkmark and reason.startswith("battle_menu:claim_weekly_"):

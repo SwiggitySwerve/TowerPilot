@@ -224,7 +224,7 @@ def test_guild_chest_aborts_and_saves_frame_after_three_unverified_attempts(tmp_
     ctrl.phase = "work"
 
     now = 100.0
-    for _ in range(30):
+    for _ in range(80):  # each attempt waits _REVEAL_WAIT_SEC (15 s) for the reveal before the next tap
         now += 1.0
         if not ctrl.step(battle_closed if state["returned"] else frame, now):
             break
@@ -238,54 +238,62 @@ def test_guild_chest_aborts_and_saves_frame_after_three_unverified_attempts(tmp_
     assert any(e.get("event") == "battle_menu_aborted" for e in logs)
 
 
-def test_guild_chest_claim_waits_for_a_slow_reveal_instead_of_retapping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # Live 2026-12-01 (250) and 2026-12-02 (500): the Guild screen kept showing the chest unclaimed for ~6 s after the
-    # claim tap before the reward reveal opened. Re-checked after one step, every chest took 5 to 14 taps, and with the
-    # 3-strike cap the routine would abort before the reveal ever arrived.
+_GUILD_BODY = [(550, 120, "Total Contribution: 580")]
+_GUILD_500 = (755, 680, "500")
+
+
+def _run_guild_chest_with_slow_reveal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    reveal_after: float,
+    odd_reads: dict[float, list[tuple[int, int, str]]] | None = None,
+) -> tuple[Any, list[tuple[float, str]], list[dict[str, Any]]]:
+    """Step the Guild routine 1 s apart against the 500 chest, whose reveal opens `reveal_after` s after its first tap.
+
+    `odd_reads` maps seconds since that tap to the Guild body OCR returns on that tick. Taps come back as
+    (seconds since the first claim tap, reason).
+    """
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: tmp_path / f"{kind}.png")
-    state = {"since_tap": None, "revealed": False, "skipped": False, "returned": False}
-    taps: list[str] = []
+    state: dict[str, Any] = {"clock": 100.0, "tapped_at": None, "skipped": False, "returned": False}
+    taps: list[tuple[float, str]] = []
     logs: list[dict[str, Any]] = []
     hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, _SHAPE)[2]
     bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, _SHAPE)[2]
-    guild_body = [(550, 120, "Total Contribution: 580")]
+
+    def since_tap() -> float | None:
+        return None if state["tapped_at"] is None else state["clock"] - state["tapped_at"]
 
     def fake_lines(crops):
         cw = crops[0].shape[1]
-        if state["revealed"] and not state["skipped"]:
+        elapsed = since_tap()
+        if elapsed is not None and elapsed >= reveal_after and not state["skipped"]:
             return [[]] if cw in (hdr_w, bar_w) else [[(358, 850, "SKIP"), (1439, 289, "150M COINS"), (1945, 451, "NEXT")]]
         if cw == hdr_w:
             return [[(100, 40, "GUILD")]]
         if cw == bar_w:
             return [[(2440, 300, "Tap To Return To Game")]]
-        if state["since_tap"] == 3:
-            return [[(755, 680, "500")]]  # one tick where OCR missed the contribution total
-        claimed = state["skipped"]
-        return [guild_body if claimed else [*guild_body, (755, 680, "500")]]
+        if elapsed in (odd_reads or {}):
+            return [(odd_reads or {})[elapsed]]
+        return [_GUILD_BODY if state["skipped"] else [*_GUILD_BODY, _GUILD_500]]
 
     def fake_tap(pt, f, *, reason="", input_display=None):
-        taps.append(reason)
-        if reason == "battle_menu:claim_guild_500" and state["since_tap"] is None:
-            state["since_tap"] = 0
+        if reason == "battle_menu:claim_guild_500" and state["tapped_at"] is None:
+            state["tapped_at"] = state["clock"]
+        taps.append((since_tap(), reason))
         if reason.startswith("battle_menu:skip_reward_"):
             state["skipped"] = True
         if reason.startswith("battle_menu:return_"):
             state["returned"] = True
         return {"ok": True}
 
-    def grab():
-        if state["since_tap"] is not None and not state["revealed"]:
-            state["since_tap"] += 1
-            state["revealed"] = state["since_tap"] > 5  # the game opens the reveal ~6 steps after the tap
-        return _blank(), None
-
     monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
     ctrl = battle_menu.BattleMenuRoutine(
-        grab_verified_frame=grab,
+        grab_verified_frame=lambda: (_blank(), None),
         check_foreground=lambda disp: (True, ""),
         tap=fake_tap,
         swipe=lambda *a, **k: {"ok": True},
-        log=lambda msg, **kw: logs.append({"msg": msg, **kw}),
+        log=lambda msg, **kw: logs.append({"msg": msg, "at": since_tap(), **kw}),
         notify=lambda *a, **k: None,
         stop_event=threading.Event(),
         account_store=loadouts.AccountStore(tmp_path / "account.json"),
@@ -294,19 +302,79 @@ def test_guild_chest_claim_waits_for_a_slow_reveal_instead_of_retapping(tmp_path
         lines_fn=fake_lines,
     )
     ctrl.active, ctrl.task, ctrl.phase = True, "guild_rewards", "work"
-
-    now = 100.0
-    for _ in range(40):
-        now += 1.0
-        if state["returned"] or not ctrl.step(_blank(), now):
+    for _ in range(60):
+        state["clock"] += 1.0
+        if state["returned"] or not ctrl.step(_blank(), state["clock"]):
             break
+    return ctrl, taps, logs
 
-    assert taps.count("battle_menu:claim_guild_500") == 1
-    assert taps.count("battle_menu:skip_reward_guild_rewards") == 1
+
+def test_guild_chest_claim_waits_for_a_slow_reveal_instead_of_retapping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Live 2026-12-01 (250) and 2026-12-02 (500): the Guild screen kept showing the chest unclaimed for ~6 s after the
+    # claim tap before the reward reveal opened. Re-checked after one step, every chest took 5 to 14 taps, and with the
+    # 3-strike cap the routine would abort before the reveal ever arrived.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=6.0, odd_reads={3.0: [_GUILD_500]}  # one tick missing the total
+    )
+    reasons = [r for _t, r in taps]
+    assert reasons.count("battle_menu:claim_guild_500") == 1
+    assert reasons.count("battle_menu:skip_reward_guild_rewards") == 1
     assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
     assert any(e.get("event") == "guild_reward_claimed" and e.get("threshold") == 500 for e in logs)
     assert ctrl._claims_done == 1
     assert any(e.get("event") == "guild_rewards_read" and e.get("total_contribution") == 580 for e in logs)
+
+
+@pytest.mark.parametrize(
+    "odd_read",
+    [
+        pytest.param(_GUILD_BODY, id="chest-label-dropped"),
+        pytest.param([(550, 120, "Total Contribution: 58"), _GUILD_500], id="total-misread-58"),
+        pytest.param([(550, 120, "Total Contribution: ,050"), _GUILD_500], id="total-misread-comma-050"),
+    ],
+)
+def test_one_partial_guild_read_does_not_confirm_the_claim_before_its_reveal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, odd_read: list[tuple[int, int, str]]
+):
+    # Review of #113: a tick where the tapped chest's label or the total misread made the chest look gone, so the
+    # claim counted and the routine tapped return before the reveal opened
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=6.0, odd_reads={3.0: odd_read})
+    assert [r for _t, r in taps] == [
+        "battle_menu:claim_guild_500",
+        "battle_menu:skip_reward_guild_rewards",
+        "battle_menu:return_guild_rewards",
+    ]
+    claimed = [e for e in logs if e.get("event") == "guild_reward_claimed"]
+    assert [e["at"] for e in claimed] == [7.0]  # counted on the Guild screen after the reveal, not at the bad read
+    assert ctrl._claims_done == 1
+    assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+
+
+def test_guild_chest_still_claimable_after_its_reveal_is_not_retapped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The first Guild read after the reveal can still show the chest unclaimed: wait, never count it and retap at once
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=6.0, odd_reads={7.0: [*_GUILD_BODY, _GUILD_500]}
+    )
+    assert [r for _t, r in taps].count("battle_menu:claim_guild_500") == 1
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [8.0]
+    assert ctrl._claims_done == 1
+
+
+def test_guild_chest_reveal_just_inside_the_wait_is_claimed_with_no_retap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=14.0)
+    assert [r for _t, r in taps].count("battle_menu:claim_guild_500") == 1
+    assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+    assert ctrl._claims_done == 1
+
+
+def test_guild_chest_wait_expiry_never_retaps_on_the_same_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The wait runs 15 s from the tap: the claim is recorded unverified on that tick, and the chest, still claimable,
+    # is retapped only on the next one. The late reveal then counts the retap's claim.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=17.0)
+    assert [t for t, r in taps if r == "battle_menu:claim_guild_500"] == [0.0, 16.0]
+    assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"] == [15.0]
+    assert [r for _t, r in taps].count("battle_menu:skip_reward_guild_rewards") == 1
+    assert ctrl._claims_done == 1
 
 
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

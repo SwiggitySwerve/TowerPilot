@@ -7,11 +7,14 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _REWARD_WAIT_TICKS
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
 
+# Live 2026-12-01/02: a tapped chest read unclaimed for ~6 s before its reward reveal opened; retapped about once a
+# second, chests took 5 to 14 taps. Seconds from the claim tap to wait for the reveal before retapping.
+_REVEAL_WAIT_SEC = 15.0
 
 
 # Pixel-verified 1080px horizontal chest centers on Guild screen (measured from live_guild.png)
@@ -48,6 +51,7 @@ def detect_guild_claimables(
     forbidden_leave = detectors.scale_rect(REF_FORBIDDEN_GUILD_LEAVE, frame.shape)
     forbidden_store = detectors.scale_rect(REF_FORBIDDEN_GUILD_STORE, frame.shape)
     chest_claims: list[tuple[int, tuple[int, int, int, int]]] = []
+    chest_claimed: list[int] = []  # reached, label read and checkmarked: positive proof a chest was claimed
     if total_contribution is not None and total_contribution >= 100:
         num_y_lo, num_y_hi = int(round(710 * sy)), int(round(820 * sy))
         chest_w = int(round(105 * sx))
@@ -72,12 +76,14 @@ def detect_guild_claimables(
                     continue
                 crop = frame[rect[1] : rect[1] + rect[3], rect[0] : rect[0] + rect[2]]
                 if _green_checkmark_ratio(crop) >= 0.035:
+                    chest_claimed.append(thr)
                     continue
                 chest_claims.append((thr, rect))
 
     return {
         "total_contribution": total_contribution,
         "chest_claims": chest_claims,
+        "chest_claimed": chest_claimed,
     }
 
 
@@ -91,18 +97,21 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
 
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
         thr = rt._pending_claim.get("key")
-        # An unreadable contribution total proves nothing: keep the claim pending, not counted
-        still = found["total_contribution"] is None or any(t == thr for t, _ in found["chest_claims"])
-        waits = int(rt._pending_claim.get("waits", 0))
-        if still and waits < _REWARD_WAIT_TICKS:
-            # Live 2026-12-01/02: the chest reads unclaimed for ~6 s after its tap before the reveal opens. Wait for
-            # it with no retap; every tick checks for the reveal first (_waiting_dismiss) and the wait is bounded.
-            rt._pending_claim["waits"] = waits + 1
+        # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
+        # the chest read checkmarked, or its reward reveal opened and the chest no longer reads claimable
+        revealed = bool(rt._pending_claim.get("revealed")) and all(t != thr for t, _ in found["chest_claims"])
+        still = not (revealed or thr in found["chest_claimed"])
+        if still and now - rt._pending_claim["tapped_at"] < _REVEAL_WAIT_SEC:
+            # Wait for the reveal with no retap; every tick checks for it first (_waiting_dismiss)
             rt._waiting_dismiss = True
             rt.detail = f"Waiting for Guild chest ({thr}) to open"
             rt._next_step_at = now + rt._step_delay_sec
             return True
         if rt._confirm_pending_claim(kind="guild_chest", still_present=still, frame=fresh):
+            return True
+        if still:
+            # The wait ran out and the claim stays unverified: look again next tick before any retap
+            rt._next_step_at = now + rt._step_delay_sec
             return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:
@@ -125,6 +134,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 "kind": "guild_chest",
                 "key": thr,
                 "total_contribution": found["total_contribution"],
+                "tapped_at": now,
             }
             rt._waiting_dismiss = True
             rt._failures = 0

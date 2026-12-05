@@ -690,6 +690,8 @@ class BattleMenuRoutine:
             self._abort(danger)
             return True
         if self._is_reward_reveal(frame, lines):
+            if self._pending_claim is not None:
+                self._pending_claim["revealed"] = True  # the game opened the claim's reward: evidence it went through
             return self._tap_reward_skip(frame, disp, now, lines, overlay)
         if self.entry == RoutineEntry.HOME:
             back = screens.identify_rail_overlay(hdr, bar) == overlay
