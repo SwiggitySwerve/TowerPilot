@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _REWARD_WAIT_TICKS
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
@@ -92,6 +92,15 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
         thr = rt._pending_claim.get("key")
         still = any(t == thr for t, _ in found["chest_claims"])
+        waits = int(rt._pending_claim.get("waits", 0))
+        if still and waits < _REWARD_WAIT_TICKS:
+            # Live 2026-12-01/02: the chest reads unclaimed for ~6 s after its tap before the reveal opens. Wait for
+            # it with no retap; every tick checks for the reveal first (_waiting_dismiss) and the wait is bounded.
+            rt._pending_claim["waits"] = waits + 1
+            rt._waiting_dismiss = True
+            rt.detail = f"Waiting for Guild chest ({thr}) to open"
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
         if rt._confirm_pending_claim(kind="guild_chest", still_present=still, frame=fresh):
             return True
 
@@ -121,6 +130,12 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt.detail = f"Claiming Guild chest ({thr})"
             rt._next_step_at = now + rt._step_delay_sec
         return rt.active
+    # What the check read, so a "0 claimed" can be checked against the thresholds afterwards
+    rt._log(
+        f"Guild contribution read: {found['total_contribution']}",
+        event="guild_rewards_read",
+        total_contribution=found["total_contribution"],
+    )
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4

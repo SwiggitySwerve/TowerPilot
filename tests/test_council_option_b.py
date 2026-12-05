@@ -238,6 +238,75 @@ def test_guild_chest_aborts_and_saves_frame_after_three_unverified_attempts(tmp_
     assert any(e.get("event") == "battle_menu_aborted" for e in logs)
 
 
+def test_guild_chest_claim_waits_for_a_slow_reveal_instead_of_retapping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Live 2026-12-01 (250) and 2026-12-02 (500): the Guild screen kept showing the chest unclaimed for ~6 s after the
+    # claim tap before the reward reveal opened. Re-checked after one step, every chest took 5 to 14 taps, and with the
+    # 3-strike cap the routine would abort before the reveal ever arrived.
+    monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: tmp_path / f"{kind}.png")
+    state = {"since_tap": None, "revealed": False, "skipped": False, "returned": False}
+    taps: list[str] = []
+    logs: list[dict[str, Any]] = []
+    hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, _SHAPE)[2]
+    bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, _SHAPE)[2]
+    guild_body = [(550, 120, "Total Contribution: 580")]
+
+    def fake_lines(crops):
+        cw = crops[0].shape[1]
+        if state["revealed"] and not state["skipped"]:
+            return [[]] if cw in (hdr_w, bar_w) else [[(358, 850, "SKIP"), (1439, 289, "150M COINS"), (1945, 451, "NEXT")]]
+        if cw == hdr_w:
+            return [[(100, 40, "GUILD")]]
+        if cw == bar_w:
+            return [[(2440, 300, "Tap To Return To Game")]]
+        claimed = state["skipped"]
+        return [guild_body if claimed else [*guild_body, (755, 680, "500")]]
+
+    def fake_tap(pt, f, *, reason="", input_display=None):
+        taps.append(reason)
+        if reason == "battle_menu:claim_guild_500" and state["since_tap"] is None:
+            state["since_tap"] = 0
+        if reason.startswith("battle_menu:skip_reward_"):
+            state["skipped"] = True
+        if reason.startswith("battle_menu:return_"):
+            state["returned"] = True
+        return {"ok": True}
+
+    def grab():
+        if state["since_tap"] is not None and not state["revealed"]:
+            state["since_tap"] += 1
+            state["revealed"] = state["since_tap"] > 5  # the game opens the reveal ~6 steps after the tap
+        return _blank(), None
+
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    ctrl = battle_menu.BattleMenuRoutine(
+        grab_verified_frame=grab,
+        check_foreground=lambda disp: (True, ""),
+        tap=fake_tap,
+        swipe=lambda *a, **k: {"ok": True},
+        log=lambda msg, **kw: logs.append({"msg": msg, **kw}),
+        notify=lambda *a, **k: None,
+        stop_event=threading.Event(),
+        account_store=loadouts.AccountStore(tmp_path / "account.json"),
+        history_store=battle_menu.BattleHistoryStore(tmp_path / "history.json"),
+        step_delay_sec=0.0,
+        lines_fn=fake_lines,
+    )
+    ctrl.active, ctrl.task, ctrl.phase = True, "guild_rewards", "work"
+
+    now = 100.0
+    for _ in range(40):
+        now += 1.0
+        if state["returned"] or not ctrl.step(_blank(), now):
+            break
+
+    assert taps.count("battle_menu:claim_guild_500") == 1
+    assert taps.count("battle_menu:skip_reward_guild_rewards") == 1
+    assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+    assert any(e.get("event") == "guild_reward_claimed" and e.get("threshold") == 500 for e in logs)
+    assert ctrl._claims_done == 1
+    assert any(e.get("event") == "guild_rewards_read" and e.get("total_contribution") == 580 for e in logs)
+
+
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     saved: list[str] = []
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: saved.append(kind) or tmp_path / "x.png")
