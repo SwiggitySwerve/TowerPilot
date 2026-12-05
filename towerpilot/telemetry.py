@@ -294,6 +294,8 @@ class MetricsStore:
         if not isinstance(record, dict):
             return
         event = str(record.get("event") or "info").strip()
+        if event == "run_ended":
+            record = run_rules.repair_run_coins(record)
         severity = derive_severity(event, record.get("severity_text"))
         raw_iter = record.get("iteration_id")
         iter_id = raw_iter if isinstance(raw_iter, str) else None

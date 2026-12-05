@@ -264,6 +264,36 @@ def test_legacy_jsonl_backwards_compatibility(tmp_path, monkeypatch):
     assert snap["by_profile"]["Legacy Farm"]["coins_per_hour_fmt"] == "5.00T"
 
 
+def test_a_stored_run_whose_total_lost_its_leading_one_reloads_repaired(tmp_path, monkeypatch):
+    """The live 2026-12-04 15:00 row as stored (total "03T", 3T): reloaded, history and coin stats count 1.03T."""
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file = tmp_path / "events.jsonl"
+    coins = {
+        "tier": 10, "wave": 1597, "highest_wave": 8254, "killed_by": None, "coins_raw": "691.95B", "ad_coins_raw": "345.23B",
+        "total_coins_raw": "03T", "coins_earned": 691950000000.0, "ad_coins_earned": 345230000000.0,
+        "total_coins": 3000000000000.0, "coins_verified": False, "duration_sec": 8229.9, "duration_exact": True,
+        "coins_per_hour": None, "coins_per_hour_fmt": None, "profile": "Farming",
+    }
+    row = {
+        "ts": 1796421653.751, "iso": "2026-12-04T15:00:53", "event": "run_ended", "msg": "Run ended: T10 W1597, 2h17m, 03T",
+        "schema_version": 1, "time_unix_nano": 1796421653750565376, "severity_text": "INFO", "otel_event": "towerpilot.run.ended",
+        "service": "towerpilot", "session_id": "5e8a3d1e", "iteration_id": "iter-0042", "profile_id": "farm-default",
+        "profile_name": "Farming", "attributes": dict(coins), **coins,
+    }
+    log_file.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    tel = Telemetry(log_file, session_id="repair01")
+    snap = tel.snapshot()
+    assert snap["all_time"]["total_coins"] == 1.03e12
+    farm = snap["by_profile"]["farm-default"]
+    assert farm["total_coins"] == 1.03e12 and farm["coins_per_hour_fmt"] == "450.6B"
+    assert snap["iterations"][0]["total_coins_raw"] == "1.03T"
+    assert snap["by_tier"][0]["coins_per_hour_fmt"] == "450.6B"
+    run = tel.runs_ledger()["runs"][0]
+    assert (run["total_coins_raw"], run["coins_verified"], run["coins_per_hour_fmt"]) == ("1.03T", True, "450.6B")
+    assert json.loads(log_file.read_text(encoding="utf-8"))["total_coins_raw"] == "03T"  # the log itself is never rewritten
+
+
 def test_prometheus_export_format_and_escaping(tmp_path, monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     log_file = tmp_path / "events.jsonl"
