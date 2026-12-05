@@ -101,17 +101,16 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         # the chest read checkmarked, or its reward reveal opened and the chest no longer reads claimable
         revealed = bool(rt._pending_claim.get("revealed")) and all(t != thr for t, _ in found["chest_claims"])
         still = not (revealed or thr in found["chest_claimed"])
-        if still and now - rt._pending_claim["tapped_at"] < _REVEAL_WAIT_SEC:
-            # Wait for the reveal with no retap; every tick checks for it first (_waiting_dismiss)
+        waited = now - rt._pending_claim["tapped_at"] >= _REVEAL_WAIT_SEC
+        if still and not (waited and rt._pending_claim.get("rechecked")):
+            # Wait for the reveal with no retap; every tick checks for it first (_waiting_dismiss). The tick the wait
+            # runs out keeps the claim pending for one more look, so a late reveal is still caught before any retap.
+            rt._pending_claim["rechecked"] = waited
             rt._waiting_dismiss = True
             rt.detail = f"Waiting for Guild chest ({thr}) to open"
             rt._next_step_at = now + rt._step_delay_sec
             return True
         if rt._confirm_pending_claim(kind="guild_chest", still_present=still, frame=fresh):
-            return True
-        if still:
-            # The wait ran out and the claim stays unverified: look again next tick before any retap
-            rt._next_step_at = now + rt._step_delay_sec
             return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and found["chest_claims"]:

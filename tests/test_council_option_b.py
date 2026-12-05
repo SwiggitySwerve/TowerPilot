@@ -368,13 +368,37 @@ def test_guild_chest_reveal_just_inside_the_wait_is_claimed_with_no_retap(tmp_pa
 
 
 def test_guild_chest_wait_expiry_never_retaps_on_the_same_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # The wait runs 15 s from the tap: the claim is recorded unverified on that tick, and the chest, still claimable,
-    # is retapped only on the next one. The late reveal then counts the retap's claim.
+    # The wait runs 15 s from the tap; the tick it runs out on keeps the claim pending for one more look, which
+    # records it unverified and retaps the still-claimable chest. The late reveal then counts the retap's claim.
     ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=17.0)
     assert [t for t, r in taps if r == "battle_menu:claim_guild_500"] == [0.0, 16.0]
-    assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"] == [15.0]
+    assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"] == [16.0]
     assert [r for _t, r in taps].count("battle_menu:skip_reward_guild_rewards") == 1
     assert ctrl._claims_done == 1
+
+
+@pytest.mark.parametrize(
+    ("reveal_after", "odd_reads"),
+    [
+        pytest.param(16.0, None, id="reveal-on-the-tick-after-the-wait"),
+        pytest.param(14.0, {15.0: [*_GUILD_BODY, _GUILD_500]}, id="stale-read-after-a-reveal-at-the-wait-end"),
+    ],
+)
+def test_guild_chest_reveal_at_the_wait_end_is_counted_without_a_retap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reveal_after: float, odd_reads
+):
+    # Review of #113: the wait's expiry dropped the pending claim, so a reveal on the next tick hit the worker as a
+    # wrong screen (abort, reveal left open), and a reveal then one stale read finished with 0 claimed
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=reveal_after, odd_reads=odd_reads
+    )
+    assert [r for _t, r in taps] == [
+        "battle_menu:claim_guild_500",
+        "battle_menu:skip_reward_guild_rewards",
+        "battle_menu:return_guild_rewards",
+    ]
+    assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
+    assert ctrl._claims_done == 1 and ctrl.error is None
 
 
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
