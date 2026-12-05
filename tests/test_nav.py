@@ -911,6 +911,29 @@ def test_a_split_or_partial_id_of_the_entered_tournament_sends_no_second_ticket(
     assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
 
 
+def test_two_misreads_of_one_tournament_id_send_no_second_ticket(tournament_entry):
+    """Sol S2 (round 12): two OCR reads of FEEHFIEUCHVTSFDR, each two characters off and four apart from each other,
+    are still one tournament: no BATTLE on the recheck."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry("FEEHF1EUCHVTSF0R", time.time() - 1.0) is True
+    sim["fresh_board"].facts.update({"tournament_id": "FEEHFIEUGHVT5FDR", "join_left_sec": 3600})
+    for _ in range(3):
+        _tick_now(collector)
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+
+
+def test_battle_needs_the_board_verified_after_the_trophy_on_its_tap_frame(tournament_entry, monkeypatch):
+    """Sol S1 (round 12): the board verified after the trophy shows A; BATTLE's tap frame shows B: no BATTLE."""
+    collector, tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
+    _tick_now(collector)  # trophy
+    first, other = _make_tournament_board(), _make_tournament_board()
+    first.facts["tournament_id"], other.facts["tournament_id"] = "FEEHFIEUCHVTSFDR", "QWERTYUIOPASDFGH"
+    reads = iter([first])
+    monkeypatch.setattr(screens, "identify", lambda frame: next(reads, other))
+    _tick_now(collector)
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+
+
 def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):
     """Sol S16: a board with another tournament's complete ID and no BATTLE read is left by Return, and the old entry
     is not pinned: the new tournament is rechecked at the next run end."""
@@ -1029,10 +1052,10 @@ def test_an_unconfirmed_trophy_tap_claims_no_board(tournament_entry, monkeypatch
     assert len(toasts) == 1 and "may not have gone through" in toasts[0]
 
 
-def test_a_battle_the_person_starts_during_a_held_entry_records_this_tournament(tournament_entry, monkeypatch):
-    """Audit (ticket): an expired record of the previous tournament, nav's entry held after it verified this board,
-    and the person starts the battle: this tournament's ID replaces the old record, so a later recheck of the same
-    board sends no second ticket."""
+def test_a_battle_the_person_starts_during_a_held_entry_blocks_every_board(tournament_entry, monkeypatch):
+    """Audits (ticket): an expired record of the previous tournament, nav's entry held after it verified a board, and
+    the person starts a battle (in that tournament or, after a rollover, a later one): an ID-less record replaces the
+    old one, so no recheck of any board sends a second ticket until a closed Home."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
     assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True
     nav_ = collector._nav
@@ -1041,8 +1064,9 @@ def test_a_battle_the_person_starts_during_a_held_entry_records_this_tournament(
     monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("battle"))
     _tick_now(collector)
     entry = store.snapshot()["tournament_entry"]
-    assert entry["id"] == "QWERTYUIOPASDFGH" and entry["until"] > time.time() + 5 * 3600
-    assert store.reserve_tournament_entry("QWERTYUIOPASDFGH", time.time() + 3600) is False
+    assert entry["id"] is None and entry["until"] > time.time() + 5 * 3600
+    for board_id in ("QWERTYUIOPASDFGH", "ZXCVBNMLKJHGFDSA"):
+        assert store.reserve_tournament_entry(board_id, time.time() + 3600) is False
     assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
 
 

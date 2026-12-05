@@ -904,6 +904,9 @@ class MenuNavigator:
         def before_tap(_frame: np.ndarray, screen: screens.Screen, _target: screens.Target) -> bool:
             if opening and (not screen.facts.get("tournament_open") or self.resume_pending):
                 return False
+            board_id = self._tourney_entry_board_id
+            if not opening and board_id is not None and screen.facts.get("tournament_id") != board_id:
+                return False  # BATTLE's tap frame must show the tournament nav verified after its trophy tap
             if not self._slot_still_starts(key, rules, profile_store):
                 return False
             nonlocal activated, reserved
@@ -1011,12 +1014,13 @@ class MenuNavigator:
         return pinned
 
     def _record_person_entry(self, profile_store: ProfileStore) -> None:
-        """A battle started while nav's entry was held, with no ticket tap from nav: the person may have spent this
-        tournament's ticket. Record this tournament by the ID nav read on its board in this entry, replacing any older
-        record, so a later recheck never sees it as a new tournament. With no ID read the record blocks every board."""
-        tournament_id, self._tourney_entry_board_id = self._tourney_entry_board_id, None
+        """A battle started while nav's entry was held, with no ticket tap from nav: the person may have spent a ticket,
+        in this tournament or (the hold has no time limit) a later one. Record an entry with no ID, replacing any older
+        record: it blocks every board, so no recheck can take the tournament the person entered for a new one, until a
+        verified closed Home releases it."""
+        self._tourney_entry_board_id = None
         try:
-            profile_store.record_tournament_entry(tournament_id)
+            profile_store.record_tournament_entry(None)
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
             return

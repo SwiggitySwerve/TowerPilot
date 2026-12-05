@@ -289,17 +289,18 @@ def auto_tournament_on(store_snap: dict[str, Any]) -> bool:
     )
 
 
-# A Tournament ID read whole is 16 letters and digits. A misread one is a character or two off, or cut short where OCR
-# split it; another tournament's ID differs almost everywhere.
+# A Tournament ID read whole is 16 letters and digits. A misread one is a few characters off, or cut short where OCR
+# split it, and two misreads of one ID can each be off in different places; another tournament's random ID differs
+# almost everywhere. Only half the ID or more changed counts as another tournament.
 _TOURNAMENT_ID_RE = re.compile(r"[A-Z0-9]{16}")
-_SAME_TOURNAMENT_MAX_EDITS = 3
+_ANOTHER_TOURNAMENT_MIN_EDITS = 8
 
 
 def another_tournament(stored_id: str | None, read_id: str | None) -> bool:
     """Only two complete IDs far apart are two tournaments; a partial, split or misread ID is the same one."""
     return bool(
         stored_id and read_id and _TOURNAMENT_ID_RE.fullmatch(stored_id) and _TOURNAMENT_ID_RE.fullmatch(read_id)
-        and _id_distance(stored_id, read_id) > _SAME_TOURNAMENT_MAX_EDITS
+        and _id_distance(stored_id, read_id) >= _ANOTHER_TOURNAMENT_MIN_EDITS
     )
 
 
