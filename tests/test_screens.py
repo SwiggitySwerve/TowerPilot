@@ -139,7 +139,8 @@ def test_home_tournament_open_emits_tournament_target():
     assert scr.name == "home"
     assert scr.facts["tournament_open"] is True
     assert "tournament" in scr.targets
-    assert scr.targets["tournament"].expects == ("tournament_board",)
+    # the free ticket reveal, the pre-join screen, or (already entered) the leaderboard
+    assert scr.targets["tournament"].expects == ("tournament_ticket", "tournament_join", "tournament_board")
 
 
 @pytest.mark.parametrize(
@@ -326,23 +327,21 @@ def test_plan_path_bfs_and_battle_no_exit():
     assert screens.plan_path("battle", "cards") is None
     assert screens.plan_path("battle", "game_stats") is None
 
-    # Tournament entry is a separate, policy-gated route.
-    assert screens.plan_path("home", "tournament_board") is None
-    assert screens.plan_path("tournament_board", "battle") is None
-    p_tourney = screens.plan_path(
-        "home",
-        "tournament_board",
-        allowed_policies=frozenset({"tournament_entry"}),
-    )
-    assert p_tourney is not None
-    assert [(e.src, e.dst, e.target_name) for e in p_tourney] == [
-        ("home", "tournament_board", "tournament"),
-    ]
+    # Tournament entry is a separate, policy-gated route: trophy -> pre-join screen -> Heat dialog -> battle
     policy = frozenset({"tournament_entry"})
-    p_battle = screens.plan_path("tournament_board", "battle", allowed_policies=policy)
-    assert p_battle is not None
-    assert [(e.src, e.dst, e.target_name) for e in p_battle] == [("tournament_board", "battle", "battle")]
-    assert screens.plan_path("battle", "tournament_board", allowed_policies=policy) is None
+    assert screens.plan_path("home", "tournament_join") is None
+    assert screens.plan_path("tournament_heat", "battle") is None
+    p_tourney = screens.plan_path("home", "battle", allowed_policies=policy)
+    assert [(e.src, e.dst, e.target_name) for e in p_tourney] == [("home", "battle", "battle")]  # farming BATTLE
+    p_entry = screens.plan_path("home", "tournament_heat", allowed_policies=policy)
+    assert [(e.src, e.dst, e.target_name) for e in p_entry] == [
+        ("home", "tournament_join", "tournament"), ("tournament_join", "tournament_heat", "battle"),
+    ]
+    assert [(e.src, e.dst) for e in screens.plan_path("tournament_heat", "battle", allowed_policies=policy)] == [
+        ("tournament_heat", "battle")]
+    # The leaderboard (an entered tournament) has no way to a battle at all, and battle none out
+    assert screens.plan_path("tournament_board", "battle", allowed_policies=policy) is None
+    assert screens.plan_path("battle", "tournament_join", allowed_policies=policy) is None
 
 
 def test_identify_synthetic_frames_battle_cards_modules_home():
@@ -454,26 +453,16 @@ def _tourney_board_ocr(
     return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
 
 
-def test_tournament_board_identifies_the_return_bar_and_ticket_button():
+def test_tournament_board_offers_only_its_return_bar():
+    """The leaderboard is an entered tournament: its BATTLE (a further ticket) is never a target, even read cleanly
+    with the join timer, and validate_target refuses one."""
     scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game"))
     assert scr.name == "tournament_board"
-    assert set(scr.targets) == {"return", "battle"}
-    assert scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
-    battle = scr.targets["battle"]
-    assert (battle.rect, battle.label, battle.expects, battle.inset_px) == ((290, 2109, 510, 140), "BATTLE", ("battle",), 16)
-    shifted = screens.Target("battle", (290, 2110, 510, 140), "BATTLE", ("battle",))
-    assert not screens.validate_target("tournament_board", shifted)
-
-
-@pytest.mark.parametrize(
-    ("button", "foot"),
-    [("BATTIE", _BOARD_FOOT), ("BATTLE NOW", _BOARD_FOOT), ("", _BOARD_FOOT), ("BATTLE", "Time left: 16h 29m")],
-)
-def test_tournament_ticket_needs_exact_button_text_and_the_join_timer(button, foot):
-    clean = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game"))
-    assert "battle" in clean.targets
-    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", foot=foot, button=button))
     assert set(scr.targets) == {"return"}
+    assert scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
+    assert scr.facts["tournament_id"] == "FEEHFIEUCHVTSFDR"
+    battle = screens.Target("battle", screens.REF_TOURNEY_BOARD_BATTLE, "BATTLE", ("battle",))
+    assert not screens.validate_target("tournament_board", battle)
 
 
 def test_offer_read_only_in_the_tournament_button_crop_removes_all_targets():
@@ -566,3 +555,208 @@ def test_the_view_all_prizes_button_still_refuses_numbers_or_extra_text(button):
         _blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=(*_BOARD_PRIZES[:2], button))
     )
     assert (scr.name, scr.targets) == ("unknown", {})
+
+
+# --- Tournament entry from Home (live 2026-12-05): free ticket reveal, pre-join screen, TOURNAMENT HEAT dialog ------
+# Fake OCR keyed by crop size, modelled on the real reads of the live frames (never committed: CLAUDE.md rule 5)
+
+
+def _size(rect: tuple[int, int, int, int]) -> tuple[int, int]:
+    return (rect[3], rect[2])
+
+
+_JOIN_BODY = (
+    "6 THE TOURNAMENT Platinum League Join a tournament and compete against up to 30 other players for prizes First "
+    "Prize Gems 425 A Stones 180 View All Prizes User Name: Swiggity BATTLE Time left to join: 15h 3m"
+)
+_JOIN_PRIZE = "First Prize Gems 425 A Stones 180 View All Prizes"
+_JOIN_FOOT = "BATTLE Time left to join: 15h 3m"
+
+
+def _join_ocr(
+    *, hdr: str = "TOURNAMENT", title: str = "THE TOURNAMENT", body: str = _JOIN_BODY, prize: str = _JOIN_PRIZE,
+    foot: str = _JOIN_FOOT, button: str = "BATTLE", bar: str = "Tap To Return To Game",
+):
+    sizes = {
+        _size(screens.REF_SCREEN_HEADER): hdr,
+        _size(screens.REF_TOURNEY_JOIN_TITLE): title,
+        _size(screens.REF_BATTLE_RETURN_BAR): bar,
+        _size(screens.REF_TOURNEY_BOARD_BODY): body,
+        _size(screens.REF_TOURNEY_JOIN_PRIZE): prize,
+        _size(screens.REF_TOURNEY_BOARD_FOOT): foot,
+        _size(screens.REF_TOURNEY_JOIN_BATTLE): button,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_the_pre_join_screen_offers_its_battle_and_return():
+    """On f40d8527 this screen read as an offer over the leaderboard (`unknown`, tournament_offer): no way to enter."""
+    scr = screens.identify(_blank_frame(), ocr_fn=_join_ocr())
+    assert scr.name == "tournament_join"
+    assert set(scr.targets) == {"battle", "return"}
+    battle = scr.targets["battle"]
+    assert (battle.rect, battle.label, battle.expects, battle.inset_px) == (
+        screens.REF_TOURNEY_JOIN_BATTLE, "BATTLE", ("tournament_heat",), 16)
+    assert scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
+    assert scr.facts["join_left_sec"] == 15 * 3600 + 3 * 60 and scr.facts["tournament_id"] is None
+    shifted = screens.Target("battle", (292, 2103, 499, 179), "BATTLE", ("tournament_heat",))
+    assert not screens.validate_target("tournament_join", shifted)
+    assert not screens.validate_target(
+        "tournament_join", screens.Target("battle", screens.REF_TOURNEY_JOIN_BATTLE, "BATTLE", ("battle",)))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"body": _JOIN_BODY + " GET ANOTHER TICKET"},
+        {"body": _JOIN_BODY + " GET ANOTHER T1CKET"},
+        {"body": _JOIN_BODY + " SPECIAL OFFER $4.99"},
+        {"body": _JOIN_BODY + " 50 Gems"},
+        {"body": _JOIN_BODY + " Gems 50"},  # a gem price beyond the prize panel's own "Gems 425"
+        {"body": _JOIN_BODY + " BUY"},
+        {"button": "BATTLE 50 Gems"},
+        {"foot": _JOIN_FOOT + " CANCEL"},
+        {"prize": _JOIN_PRIZE + " $4.99"},
+        {"bar": "Tap To Return To Game 50 Gems"},
+    ],
+)
+def test_anything_priced_or_offered_over_the_pre_join_screen_holds(kwargs):
+    scr = screens.identify(_blank_frame(), ocr_fn=_join_ocr(**kwargs))
+    assert (scr.name, scr.targets, scr.facts.get("tournament_offer")) == ("unknown", {}, True)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"body": _JOIN_BODY + " RANK NAME WAVE"},  # the leaderboard's text: not the pre-join screen
+        {"body": _JOIN_BODY + " Tournament ID: FEEHFIEUCHVTSFDR"},
+        {"prize": "First Prize Gems 425 A Stones"},  # the prize panel not read whole
+        {"prize": "Current Prize Rank 11 - 12 Gems 425 A Stones 180 View All Prizes"},
+        {"title": "THE TOURNAMENT 2"},
+        {"hdr": "TOURNAMENT 8"},
+        {"body": _JOIN_BODY.replace("Join a tournament", "Enter a tournament")},
+        {"bar": ""},
+        {"foot": "BATTLE"},  # no join timer
+    ],
+)
+def test_the_pre_join_screen_needs_its_own_text_and_nothing_of_the_leaderboard(kwargs):
+    scr = screens.identify(_blank_frame(), ocr_fn=_join_ocr(**kwargs))
+    assert scr.name != "tournament_join" and "battle" not in scr.targets
+
+
+@pytest.mark.parametrize("button", ["BATTIE", "BATTLE NOW", "", "User Name: Swiggity"])
+def test_a_misread_pre_join_battle_leaves_only_the_return_bar(button):
+    scr = screens.identify(_blank_frame(), ocr_fn=_join_ocr(button=button))
+    assert scr.name == "tournament_join" and set(scr.targets) == {"return"}
+
+
+def test_a_pre_join_timer_without_a_time_leaves_only_the_return_bar():
+    scr = screens.identify(_blank_frame(), ocr_fn=_join_ocr(foot="BATTLE Time left to join:"))
+    assert scr.name == "tournament_join" and set(scr.targets) == {"return"}
+
+
+_HEAT_WHOLE = (
+    "TOURNAMENT HEAT - Increasing Heat - Overheat Heat Thorns Resistance Level 5 Thorns deal 95.0% of normal damage "
+    "Knockback Resistance Level 5 Knockback force applied to enemies is reduced to 95.0% Enemy Attack Speed Level 1 "
+    "Enemy attack speed is increased by 5.0% Energy Shields Down Level 1 Energy Shield recharge time is increased by "
+    "1.0% BATTLE"
+)
+
+
+def _heat_ocr(*, title: str = "TOURNAMENT HEAT", tabs: str = "Overheat Heat", button: str = "BATTLE",
+              whole: str = _HEAT_WHOLE, hdr: str = ""):
+    sizes = {
+        _size(screens.REF_SCREEN_HEADER): hdr,
+        _size(screens.REF_TOURNEY_HEAT_TITLE): title,
+        _size(screens.REF_TOURNEY_HEAT_TABS): tabs,
+        _size(screens.REF_TOURNEY_HEAT_BATTLE): button,
+        (2560, 1080): whole,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+@pytest.mark.parametrize("hdr", ["", "TOURNAMENT"])  # the dimmed header behind the dialog may or may not read
+def test_the_heat_dialog_offers_only_its_battle(hdr):
+    scr = screens.identify(_blank_frame(), ocr_fn=_heat_ocr(hdr=hdr))
+    assert scr.name == "tournament_heat" and set(scr.targets) == {"battle"}
+    battle = scr.targets["battle"]
+    assert (battle.rect, battle.label, battle.expects, battle.inset_px) == (
+        screens.REF_TOURNEY_HEAT_BATTLE, "BATTLE", ("battle",), 16)
+    assert not screens.validate_target(
+        "tournament_heat", screens.Target("battle", screens.REF_TOURNEY_JOIN_BATTLE, "BATTLE", ("battle",)))
+    assert not screens.validate_target(
+        "tournament_heat", screens.Target("close", screens.REF_TOURNEY_HEAT_BATTLE, "BATTLE", ("battle",)))
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"whole": _HEAT_WHOLE + " GET ANOTHER TICKET"},
+        {"whole": _HEAT_WHOLE + " $4.99"},
+        {"whole": _HEAT_WHOLE + " 50 Gems"},
+        {"whole": _HEAT_WHOLE + " BUY"},
+        {"button": "BATTLE 1 TICKET"},
+    ],
+)
+def test_anything_priced_on_the_heat_dialog_holds(kwargs):
+    scr = screens.identify(_blank_frame(), ocr_fn=_heat_ocr(**kwargs))
+    assert (scr.name, scr.targets, scr.facts.get("tournament_offer")) == ("unknown", {}, True)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"tabs": "Heat"}, {"tabs": "Overheat Heat Extreme"}, {"button": "BATTIE"}, {"button": ""},
+     {"title": "TOURNAMENT HEAT 2"}],
+)
+def test_the_heat_dialog_needs_its_title_tabs_and_exact_battle(kwargs):
+    scr = screens.identify(_blank_frame(), ocr_fn=_heat_ocr(**kwargs))
+    assert scr.name != "tournament_heat" and not scr.targets
+
+
+def _ticket_ocr(*, skip: str = "SKIP", prize: str = "1 TICKET", claim: str = "CLAIM",
+                whole: str = "SKIP 1 TICKET CLAIM", hdr: str = ""):
+    sizes = {
+        _size(screens.REF_SCREEN_HEADER): hdr,
+        _size(screens.REF_TOURNEY_TICKET_SKIP): skip,
+        _size(screens.REF_TOURNEY_TICKET_PRIZE): prize,
+        _size(screens.REF_TOURNEY_TICKET_CLAIM_LABEL): claim,
+        (2560, 1080): whole,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_the_free_ticket_reveal_offers_only_its_claim():
+    scr = screens.identify(_blank_frame(), ocr_fn=_ticket_ocr())
+    assert scr.name == "tournament_ticket" and set(scr.targets) == {"claim"}
+    claim = scr.targets["claim"]
+    assert (claim.rect, claim.label, claim.expects) == (
+        screens.REF_TOURNEY_TICKET_CLAIM, "CLAIM", ("tournament_join", "tournament_board"))
+    # validate_target: only this CLAIM, at this rect; never SKIP, never CLAIM elsewhere or on another screen
+    assert screens.validate_target("tournament_ticket", claim)
+    assert not screens.validate_target(
+        "tournament_ticket", screens.Target("claim", (265, 1883, 550, 166), "CLAIM", ("tournament_join",)))
+    assert not screens.validate_target(
+        "tournament_ticket", screens.Target("skip", screens.REF_TOURNEY_TICKET_SKIP, "SKIP", ("tournament_join",)))
+    assert not screens.validate_target("tournament_join", claim)
+    assert not screens.validate_target("home", claim)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"prize": "20 GEMS", "whole": "SKIP 20 GEMS CLAIM"},  # the Store gift's gem reveal, or any other prize
+        {"prize": "2 TICKETS", "whole": "SKIP 2 TICKETS CLAIM"},
+        {"prize": "1 TICKET $0.99", "whole": "SKIP 1 TICKET $0.99 CLAIM"},
+        {"whole": "SKIP 1 TICKET CLAIM $0.99"},  # a price anywhere else on the frame
+        {"whole": "SKIP 1 TICKET CLAIM BUY"},
+        {"whole": "SKIP 1 TICKET NEXT CLAIM"},
+        {"claim": "CLAIM 50 Gems"},
+        {"claim": "BUY"},
+        {"claim": ""},  # CLAIM not read inside its button
+        {"skip": ""},
+        {"hdr": "TOURNAMENT"},  # a header over it: another screen
+    ],
+)
+def test_the_free_ticket_reveal_needs_exactly_its_three_texts(kwargs):
+    scr = screens.identify(_blank_frame(), ocr_fn=_ticket_ocr(**kwargs))
+    assert scr.name != "tournament_ticket" and not scr.targets

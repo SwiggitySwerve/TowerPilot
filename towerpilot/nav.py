@@ -36,7 +36,6 @@ _MAX_STEP_FAILURES = 3
 _MAX_TIER_STEPS = 25
 _CEILING_STALL_THRESHOLD = 2
 _HARD_NAV_HOLDS = HoldReason.HARD
-_TOURNAMENT_ENTRY_POLICIES = frozenset({screens.TOURNAMENT_ENTRY_POLICY})
 _TOURNEY_CLOSED_CHECK_SEC = 60.0  # with Run Flow off: how often a fresh read looks for the entered tournament's close
 # Screen OCR failing this long makes GAME STATS recognisable by its layout alone, for its HOME tap only (the run is
 # over; CLAUDE.md rule 3). RETRY, and every other screen, still need their text read.
@@ -266,18 +265,21 @@ class MenuNavigator:
         # The store's copy of that limit (tournament_entry, it survives a restart) as last read, and a release a
         # verified closed Home made that is not saved yet
         self._tourney_entered_stored = False
-        self._tourney_entry_saved = False  # any record in the store, expired or not: closure is still checked for it
         self._tourney_release_pending = False
         self._run_end_home_route = False  # End Stats -> Home and BATTLE are on: a run end can go Home and start there
-        # nav left a board it opened without sending BATTLE: no trophy until a battle starts or a verified closed Home
+        # nav left a screen it opened without entering: no trophy until a battle starts or a verified closed Home
         # (in memory only: it never authorizes a tap, it only stops a trophy/Return loop)
         self._tourney_recheck_after_run = False
-        self._own_return_check = False  # nav's own-board Return went out: the next identified read checks it is gone
-        self._tourney_entry_board_id: str | None = None  # the Tournament ID on the board nav verified after its trophy
+        # nav's own Return went out from this screen: the next identified read checks it is gone
+        self._own_return_check: str | None = None
+        # nav's entry episode: the last tap it sent ("trophy", "claim" for the free ticket, "join" for the pre-join
+        # BATTLE; None outside one), when (monotonic), and the store record it reserved before its join BATTLE
+        self._tourney_step: str | None = None
+        self._tourney_tap_at = float("-inf")
+        self._tourney_reservation: dict[str, Any] | None = None
         # A battle the person started during a held entry could not be saved: no tournament until it is (retried every
         # tick) or a verified closed Home
         self._person_entry_unsaved = False
-        self._tourney_trophy_at = float("-inf")  # when nav's trophy tap went out (monotonic)
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -416,9 +418,7 @@ class MenuNavigator:
                 self._ctx.log(f"Saving the closed tournament failed: {exc}", event="profile_save_failed", error=str(exc))
         snap = profile_store.snapshot()
         if snap.get("profiles"):
-            entry = snap.get("tournament_entry")
-            self._tourney_entry_saved = entry is not None
-            self._tourney_entered_stored = profiles.tournament_entry_holds(entry, time.time())
+            self._tourney_entered_stored = profiles.tournament_entry_holds(snap.get("tournament_entry"))
 
     @property
     def last_hold_reason(self) -> str | None:
@@ -526,7 +526,13 @@ class MenuNavigator:
         self._expected_next = self._expected_from = self._expected_target = None
         self._expected_tier_step = None
         self._expected_preset = None
+        self._end_entry_episode()
+
+    def _end_entry_episode(self) -> None:
+        """No entry episode: nothing nav reads next is its own tournament screen. A reservation stays in the store."""
         self._tourney_entry_profile = None
+        self._tourney_step = None
+        self._tourney_reservation = None
 
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
@@ -824,15 +830,21 @@ class MenuNavigator:
         """Re-pick right before a start tap: the slot may have changed since it was planned (Auto-Continue,
         queue, or a stats scrape that finished the profile). False means do not tap; replan from a fresh frame."""
         snap = profile_store.snapshot()
+        if key == "tournament_heat":
+            # The spend tap follows nav's own reservation at its join BATTLE: still the stored record, it is this entry
+            enterable = (self._tourney_reservation is not None and snap.get("tournament_entry") == self._tourney_reservation
+                         and self._last_tournament_open and not self._tourney_recheck_after_run
+                         and not self._person_entry_unsaved)
+        else:
+            enterable = self.tournament_enterable and (key != "end_stats_retry" or self._run_end_home_route)
         nxt, slot_hold = profiles.pick_active(
-            self._ctx.now_local_fn(), snap,
-            tournament_open=self.tournament_enterable and (key != "end_stats_retry" or self._run_end_home_route),
+            self._ctx.now_local_fn(), snap, tournament_open=enterable,
             global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
         )
         if slot_hold is not None:
             self._set_hold(slot_hold, rules, profile=nxt)
             return False
-        entering_tournament = key in ("tournament_open", "tournament_battle")
+        entering_tournament = key in ("tournament_open", "tournament_join", "tournament_heat")
         if entering_tournament:
             planned = self._tourney_entry_profile
         else:
@@ -894,193 +906,251 @@ class MenuNavigator:
         self._save_fail_notified = False
         return True
 
-    def _dispatch_tournament_entry(
-        self, key: str, *, rules: dict[str, Any], profile_store: ProfileStore,
-    ) -> bool:
+    def _open_tournament_trophy(self, *, rules: dict[str, Any], profile_store: ProfileStore) -> bool:
+        """Home's trophy, re-read open on its tap frame: it starts nav's entry episode (read on the next tick)."""
         pid = self._tourney_entry_profile
         if pid is None:
             self.pending_action = None
             return False
-        active_id = profile_store.snapshot().get("active_id")
-        opening = key == "tournament_open"
-        if opening:
-            self._tourney_ticket_tried = False  # whether this entry's ticket tap went out (settling and hold wording)
-        src, dst = ("home", "tournament_board") if opening else ("tournament_board", "battle")
-        path = screens.plan_path(src, dst, allowed_policies=_TOURNAMENT_ENTRY_POLICIES)
-        assert path and len(path) == 1
-        activated = reserved = False
+        self._tourney_ticket_tried = False  # whether this entry's ticket tap went out (settling and hold wording)
 
         def before_tap(_frame: np.ndarray, screen: screens.Screen, _target: screens.Target) -> bool:
-            if opening and (not screen.facts.get("tournament_open") or self.resume_pending):
+            if not screen.facts.get("tournament_open") or self.resume_pending:
                 return False
-            board_id = self._tourney_entry_board_id
-            if not opening and not (profiles.complete_tournament_id(board_id)
-                                    and screen.facts.get("tournament_id") == board_id):
-                return False  # BATTLE's tap frame must show the complete ID nav read after its trophy tap
-            if not opening and self._person_entry_unsaved:
-                return False  # a battle the person started is not saved yet: no ticket until it is
-            if not opening and not self._trophy_tap_recent():
-                return False  # the read or this tap frame came too late after the trophy tap: maybe the person's board
-            if not self._slot_still_starts(key, rules, profile_store):
-                return False
-            nonlocal activated, reserved
-            if not opening and pid != active_id:
-                name = (profile_store.get(pid) or {}).get("name", pid)
-                activated = self._activate_start_profile(profile_store, pid, rules, name=name)
-                if not activated:
-                    return False
-            if not opening:
-                reserved = self._reserve_tournament_entry(profile_store, screen)
-                return reserved
-            return True
+            return self._slot_still_starts("tournament_open", rules, profile_store)
 
-        ok, res, read = self._execute_verified_tap(
-            expected_screen=src, target_name=path[0].target_name, reason=f"run_flow:{key}",
-            profile_id=pid, dst_screen=dst, cooldown_sec=self._ctx.menu_cooldown_sec, before_tap_fn=before_tap,
+        ok, res, _ = self._execute_verified_tap(
+            expected_screen="home", target_name="tournament", reason="run_flow:tournament_open", profile_id=pid,
+            dst_screen="tournament_join", cooldown_sec=self._ctx.menu_cooldown_sec, before_tap_fn=before_tap,
         )
         if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
             ok = False
             self._clear_expectation()
-        if reserved and not (ok or (res or {}).get("outcome_unknown")):
-            self._release_unsent_entry(profile_store)
-        if opening and not ok and (res or {}).get("outcome_unknown"):
-            # The trophy send is unconfirmed: a board seen next may be the person's, so nav claims none of it (no BATTLE,
-            # no Return), tells the person once, and waits for the next battle before trying the trophy again.
+        if not ok and (res or {}).get("outcome_unknown"):
+            # The trophy send is unconfirmed: a screen seen next may be the person's, so nav claims none of it (no
+            # BATTLE, no Return), tells the person once, and waits for the next battle before trying the trophy again.
             self._tourney_recheck_after_run = True
             self._ctx.log("Tournament trophy tap unconfirmed; no further tournament tap", event="tournament_trophy_unconfirmed")
-            self._ctx.notify("Tower Pilot's tap on the Tournament trophy may not have gone through. If the Tournament "
-                             "board is open, tap Return To Game.", "Tower Pilot")
-        if opening and ok:
-            self._tourney_trophy_at = time.monotonic()
-            return True  # keep the profile until the trophy's transition has been verified
-        self._tourney_entry_profile = None
-        if not opening:
-            if ok or (res or {}).get("outcome_unknown"):
-                self._clear_expectation()
-                self._tourney_ticket_profile = pid
-                self._tourney_ticket_held = False
-                self._tourney_ticket_tried = True
-                self.nav_state = "waiting (confirming tournament entry)"
-            elif not self._entry_read_blocked(read):
-                if activated:
-                    self._restore_previous(profile_store, active_id, pid)
-                if not self._ctx.stop_event.is_set():
-                    self._leave_own_board(pid)
-            elif not self._ctx.stop_event.is_set():
-                # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
-                self._hold_tournament_entry(
-                    pid, self._last_verified_frame, read.name if read else "unread", time.monotonic(), rules,
-                    profile_store,
-                )
-            elif activated:
-                self._restore_previous(profile_store, active_id, pid)
-        return ok or (not opening and self.tournament_ticket_pending)  # a ticket tap or a hold: the tick is nav's
+            self._ctx.notify("Tower Pilot's tap on the Tournament trophy may not have gone through. If a Tournament "
+                             "screen is open, tap Return To Game.", "Tower Pilot")
+        if ok:
+            self._tourney_step, self._tourney_tap_at = "trophy", time.monotonic()
+            return True  # keep the profile until the trophy's result has been read
+        self._end_entry_episode()
+        return False
 
-    def _reserve_tournament_entry(self, profile_store: ProfileStore, board: screens.Screen | None = None) -> bool:
-        """Before the ticket tap: record the open tournament (the board's id and join deadline when read) as entered in
-        the store, so no restart or stale read can send a second ticket. No tap when that tournament already was entered
-        or the store cannot be saved."""
-        facts = board.facts if board is not None else {}
-        left = facts.get("join_left_sec")
+    # The entry episode's taps after the trophy: (the screen, its target, the step it records)
+    _ENTRY_STEPS: dict[str, tuple[str, str, str | None]] = {
+        "tournament_claim": ("tournament_ticket", "claim", "claim"),  # the free ticket reveal
+        "tournament_join": ("tournament_join", "battle", "join"),  # the pre-join BATTLE: opens the Heat dialog
+        "tournament_heat": ("tournament_heat", "battle", None),  # the Heat dialog's BATTLE: spends the ticket
+    }
+
+    def _entry_episode_tick(
+        self, now: float, rules: dict[str, Any], profile_store: ProfileStore, *, entering: bool,
+    ) -> bool:
+        """nav's own entry episode: read the result of its last tap on a fresh frame, then send the next step in this
+        same tick. A leaderboard means the tournament is already entered: recorded, and left by Return. nav's own
+        pre-join screen it does not enter is left by Return too. Anything else holds for the person."""
+        step, pid = self._tourney_step, self._tourney_entry_profile
+        if pid is None:
+            self._end_entry_episode()
+            return False
+        if not self._entry_tap_recent():
+            # Too long since nav's last entry tap (no frame could be read meanwhile): a screen now may be the person's,
+            # so nav claims none (no BATTLE, no Return), tells the person once and waits for the next battle
+            self._end_entry_episode()
+            self._clear_expectation()
+            self._tourney_recheck_after_run = True
+            self._ctx.log("Tournament screen not read in time after nav's tap; no tournament tap",
+                          event="tournament_board_late")
+            self._ctx.notify("Tower Pilot could not check the Tournament screen in time. If it is open, tap Return "
+                             "To Game.", "Tower Pilot")
+            return False
+        fresh, read = self._fresh_verified_screen()
+        if read is not None:
+            self._note_screen(read, fresh, now, verified=True)
+            self._verify_post_condition(read, rules)
+        if self._ctx.stop_event.is_set():
+            self._end_entry_episode()
+            return False
+        name = read.name if read is not None else "unread"
+        opened = step in ("trophy", "claim")  # nav's trophy (or the free ticket's CLAIM) opened what is read now
+        if opened and read is not None and name == "tournament_board":
+            # The leaderboard: this tournament was already entered (by hand). Recorded, so it is not tried again.
+            self._record_entered(profile_store)
+            self._leave_own_screen(pid, read)
+            return True
+        if step == "trophy" and read is not None and name == "tournament_ticket" and "claim" in read.targets:
+            return self._entry_step_tap("tournament_claim", rules=rules, profile_store=profile_store, read=read)
+        if opened and read is not None and name == "tournament_join":
+            if entering and "battle" in read.targets:
+                return self._entry_step_tap("tournament_join", rules=rules, profile_store=profile_store, read=read)
+            self._leave_own_screen(pid, read)  # nav opened it and enters nothing
+            return True
+        if step == "join" and entering and read is not None and name == "tournament_heat" and "battle" in read.targets:
+            return self._entry_step_tap("tournament_heat", rules=rules, profile_store=profile_store, read=read)
+        self._clear_expectation()
+        self._hold_tournament_entry(pid, self._last_verified_frame, name, now, rules, profile_store)
+        return True
+
+    def _entry_step_tap(
+        self, key: str, *, rules: dict[str, Any], profile_store: ProfileStore, read: screens.Screen,
+    ) -> bool:
+        """One entry step on the screen this tick verified, re-read on its own tap frame. The join BATTLE saves the
+        entry first (no save, no tap); the Heat BATTLE, the one that spends the ticket, needs that same record still
+        stored and activates the tournament profile first."""
+        screen_name, target_name, next_step = self._ENTRY_STEPS[key]
+        pid = self._tourney_entry_profile
+        active_id = profile_store.snapshot().get("active_id")
+        activated = False
+        reserved: dict[str, Any] | None = None
+
+        def before_tap(_frame: np.ndarray, _screen: screens.Screen, _target: screens.Target) -> bool:
+            nonlocal activated, reserved
+            if not self._entry_tap_recent():
+                return False  # this tap frame came too late after nav's last tap: maybe the person's screen
+            if key == "tournament_claim":
+                return True  # free: whatever it opens is read next tick
+            if self._person_entry_unsaved or not self._slot_still_starts(key, rules, profile_store):
+                return False
+            if key == "tournament_join":
+                reserved = self._reserve_tournament_entry(profile_store)
+                return reserved is not None
+            if pid != active_id:
+                name = (profile_store.get(pid) or {}).get("name", pid)
+                activated = self._activate_start_profile(profile_store, pid, rules, name=name)
+            return pid == active_id or activated
+
+        ok, res, tap_read = self._execute_verified_tap(
+            expected_screen=screen_name, target_name=target_name, reason=f"run_flow:{key}", profile_id=pid,
+            dst_screen=read.targets[target_name].expects[0], cooldown_sec=self._ctx.menu_cooldown_sec,
+            before_tap_fn=before_tap,
+        )
+        if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
+            ok = False
+            self._clear_expectation()
+        sent = ok or bool((res or {}).get("outcome_unknown"))  # an unconfirmed send may have reached the game
+        if reserved is not None:
+            if sent:
+                self._tourney_reservation = reserved
+            else:
+                self._release_unsent_entry(profile_store, reserved)
+        if sent and next_step is not None:
+            self._tourney_step, self._tourney_tap_at = next_step, time.monotonic()
+            return True
+        if sent:  # the Heat BATTLE went out: the ticket is spent, settled on the next verified frame
+            self._clear_expectation()
+            self._end_entry_episode()
+            self._tourney_ticket_profile = pid
+            self._tourney_ticket_held = False
+            self._tourney_ticket_tried = True
+            self.nav_state = "waiting (confirming tournament entry)"
+            return True
+        if activated:
+            self._restore_previous(profile_store, active_id, pid)
+        if self._ctx.stop_event.is_set():
+            self._end_entry_episode()
+            return False
+        if tap_read is not None and tap_read.name == screen_name == "tournament_join":
+            self._leave_own_screen(pid, tap_read)  # BATTLE refused on nav's own pre-join screen: nothing entered
+            return True
+        # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
+        self._hold_tournament_entry(
+            pid, self._last_verified_frame, tap_read.name if tap_read else "unread", time.monotonic(), rules,
+            profile_store,
+        )
+        return True
+
+    def _reserve_tournament_entry(self, profile_store: ProfileStore) -> dict[str, Any] | None:
+        """Before nav's join BATTLE: record the open tournament as entered in the store, so no restart or later read
+        can send a second ticket. None (no tap) when an entry is already stored or the store cannot be saved."""
         try:
-            reserved = profile_store.reserve_tournament_entry(
-                facts.get("tournament_id"), time.time() + left if isinstance(left, int) else None,
-            )
+            entry = profile_store.reserve_tournament_entry()
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed; BATTLE not tapped: {exc}", event="profile_save_failed",
                           error=str(exc))
-            return False
-        self._tourney_entered_stored = self._tourney_entry_saved = True  # reserved, or held until a closed Home
-        if reserved:
+            return None
+        self._tourney_entered_stored = True  # reserved now, or already stored
+        if entry is not None:
             self._tourney_release_pending = False  # an older closed Home's release must not erase this entry
-        if not reserved:
+        else:
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
-        return reserved
+        return entry
 
-    def _trophy_tap_recent(self) -> bool:
-        """nav claims a board as its own only this soon after its trophy tap (checked on the read and at each tap)."""
+    def _entry_tap_recent(self) -> bool:
+        """nav claims a tournament screen as its own only this soon after its last entry tap (checked on the read and
+        at each tap)."""
         window = self._ctx.menu_cooldown_sec + 2 * self._ctx.scan_interval_sec + 10.0
-        return time.monotonic() - self._tourney_trophy_at <= window
+        return time.monotonic() - self._tourney_tap_at <= window
 
-    def _leave_own_board(self, pid: str | None) -> None:
-        """nav opened this board in this entry and sends no BATTLE: it leaves in the same tick, by the Return bar re-read
-        on a fresh frame that shows the Tournament ID nav read on the board after its trophy tap. Nothing outlives the
-        tick, so a board seen later is never nav's; a Return that is refused (no ID read, or another one), fails or
-        leaves the board up is left to the person, notified once. The trophy waits for the next battle (or a closed
-        Home), so a board with nothing to enter is not reopened at every tick."""
+    def _leave_own_screen(self, pid: str | None, own: screens.Screen) -> None:
+        """nav opened this pre-join screen or leaderboard in this entry and enters nothing: it leaves in the same tick,
+        by the Return bar re-read on a fresh frame showing the same screen (and the same Tournament ID, on a
+        leaderboard). Nothing outlives the tick, so a screen seen later is never nav's; a Return that is refused, fails
+        or leaves the screen up is left to the person, notified once. The trophy waits for the next battle (or a
+        closed Home), so a tournament with nothing to enter is not reopened at every tick."""
+        self._end_entry_episode()
         self._tourney_recheck_after_run = True
-        own_id, self._tourney_entry_board_id = self._tourney_entry_board_id, None
+        own_id = own.facts.get("tournament_id")
         ok, res, _ = self._execute_verified_tap(
-            expected_screen="tournament_board", target_name="return", reason="run_flow:tournament_board_return",
+            expected_screen=own.name, target_name="return", reason="run_flow:tournament_board_return",
             profile_id=pid, dst_screen="home",
-            before_tap_fn=lambda _f, screen, _t: (own_id is not None and screen.facts.get("tournament_id") == own_id
-                                                  and self._trophy_tap_recent()),
+            before_tap_fn=lambda _f, screen, _t: screen.facts.get("tournament_id") == own_id and self._entry_tap_recent(),
         )
         if ok or (res or {}).get("outcome_unknown"):
-            self._own_return_check = True
+            self._own_return_check = own.name
         else:
             self._own_board_left_open()
 
     def _own_board_left_open(self) -> None:
-        self._ctx.log("Could not leave the Tournament board nav opened; no retry", event="tournament_board_left_open")
-        self._ctx.notify("Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game.",
+        self._ctx.log("Could not leave the Tournament screen nav opened; no retry", event="tournament_board_left_open")
+        self._ctx.notify("Tower Pilot opened a Tournament screen and could not leave it. Tap Return To Game.",
                          "Tower Pilot")
 
-    def _pin_entered_tournament(self, profile_store: ProfileStore, board: screens.Screen) -> bool:
-        """nav reopened the trophy of the tournament it already entered: its entry now holds until a closed Home."""
+    def _record_entered(self, profile_store: ProfileStore) -> None:
+        """nav's trophy opened the leaderboard: the open tournament is already entered. Stored, so a restart does not
+        open it again (a failed save only costs another look)."""
         try:
-            pinned = profile_store.pin_tournament_entry(board.facts.get("tournament_id"))
+            profile_store.record_tournament_entry()
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
-            return False
-        if pinned:
-            self._tourney_entered_stored = self._tourney_entry_saved = True
-        return pinned
+            return
+        self._tourney_entered_stored = True
 
     def _record_person_entry(self, profile_store: ProfileStore) -> None:
-        """A battle started while nav's entry was held, with no ticket tap from nav: the person may have spent a ticket,
-        in this tournament or (the hold has no time limit) a later one. Record an entry with no ID, replacing any older
-        record: it blocks every board, so no recheck can take the tournament the person entered for a new one, until a
+        """A battle started while nav's entry was held, with no ticket tap from nav (or nav held partway): the person
+        may have spent a ticket. An entry is stored (retried every tick until saved), so no ticket goes out until a
         verified closed Home releases it."""
-        self._tourney_entry_board_id = None
         self._person_entry_unsaved = True
         self._save_person_entry(profile_store)
 
     def _save_person_entry(self, profile_store: ProfileStore) -> None:
         try:
-            profile_store.record_tournament_entry(None)
+            profile_store.record_tournament_entry()
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
             return
         self._person_entry_unsaved = False
         self._tourney_release_pending = False  # an older closed Home's release must not erase this entry
-        self._tourney_entered_stored = self._tourney_entry_saved = True
+        self._tourney_entered_stored = True
 
-    def _release_unsent_entry(self, profile_store: ProfileStore) -> None:
-        """The ticket tap certainly was not sent: the tournament may still be entered, and the record that reservation
-        replaced comes back. A failed save keeps the limit."""
+    def _release_unsent_entry(self, profile_store: ProfileStore, entry: dict[str, Any]) -> None:
+        """The join BATTLE certainly was not sent: its reservation is removed, and only it. A failed save keeps it."""
         try:
-            entry = profile_store.unreserve_tournament_entry()
-            self._tourney_entry_saved = entry is not None
-            self._tourney_entered_stored = profiles.tournament_entry_holds(entry, time.time())
+            self._tourney_entered_stored = profiles.tournament_entry_holds(profile_store.unreserve_tournament_entry(entry))
         except OSError as exc:
             self._ctx.log(f"Releasing the unsent tournament entry failed: {exc}", event="profile_save_failed",
                           error=str(exc))
-
-    @staticmethod
-    def _entry_read_blocked(screen: screens.Screen | None) -> bool:
-        """During entry, any read other than the Tournament board with its BATTLE (Home bouncing back, or no read at
-        all) holds rather than starting over from the trophy."""
-        return not (screen is not None and screen.name == "tournament_board" and "battle" in screen.targets)
 
     def _hold_tournament_entry(
         self, pid: str, frame: np.ndarray | None, screen_name: str, now: float, rules: dict[str, Any],
         profile_store: ProfileStore,
     ) -> None:
         """No ticket tap was sent: hold now, saving the refusing frame and notifying once; the person settles it. The
-        person may enter this tournament themselves while it holds, so an ID-less entry is saved now (retried until
-        saved): a restart during the hold cannot forget it and buy a second ticket."""
-        self._tourney_entry_profile = None
+        person may enter this tournament themselves while it holds, so an entry is saved now (retried until saved): a
+        restart during the hold cannot forget it and buy a second ticket."""
+        self._end_entry_episode()
         self._tourney_ticket_profile = pid
         self._start_ticket_hold(frame, screen_name, now, rules)
         self._record_person_entry(profile_store)
@@ -1093,21 +1163,22 @@ class MenuNavigator:
         if not self._tourney_prize_notified:
             self._tourney_offer_notified = True  # ordinary board detection sees the same dialog after a release
         sent = self._tourney_ticket_tried
-        what = "Tournament ticket tap did not reach the battle HUD" if sent else "Tournament board changed before BATTLE"
+        what = "Tournament ticket tap did not reach the battle HUD" if sent else "Tournament entry stopped before BATTLE"
         self._ctx.log(f"{what}; holding for manual action", event="tournament_ticket_hold", actual=screen_name,
                       reference_saved=saved, ticket_sent=sent)
         reference = "saved a reference frame" if saved else "reference frame unavailable"
         self._set_hold(HoldReason.TOURNAMENT_TICKET_POPUP, rules, notify_msg=None if noticed else (
-            f"Tournament ticket popup: {reference}. If a confirmation is shown, tap it yourself."))
+            f"Tournament ticket popup: {reference}. If a confirmation is shown, tap it yourself." if sent else
+            f"Tournament entry stopped partway: {reference}. Finish or close the Tournament screen yourself."))
 
     def _schedule_tournament_trophy(
         self, target: screens.Target, now: float, *, rules: dict[str, Any], profile_store: ProfileStore,
     ) -> bool:
-        """The trophy tap may wait out the usual delay; BATTLE never does (sent in the tick that verified the board)."""
+        """The trophy tap may wait out the usual delay; every later entry step is sent in the tick that verified it."""
         return self._schedule_or_execute(
             action_key="tournament_open", target=target, now=now, status_prefix="tapping tournament trophy",
             detect_event="tournament_trophy_detected", detect_msg="Tournament is open -> trophy",
-            execute_fn=lambda: self._dispatch_tournament_entry("tournament_open", rules=rules, profile_store=profile_store),
+            execute_fn=lambda: self._open_tournament_trophy(rules=rules, profile_store=profile_store),
         )
 
     def _dispatch_boundary(
@@ -1115,7 +1186,7 @@ class MenuNavigator:
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], on_battle_started_fn: Callable[..., None],
     ) -> bool:
         if action_key == "tournament_open":
-            return self._dispatch_tournament_entry(action_key, rules=rules, profile_store=profile_store)
+            return self._open_tournament_trophy(rules=rules, profile_store=profile_store)
         eff_pid = profile_store.snapshot().get("active_id")
 
         def _scrape_once(fresh: np.ndarray) -> None:
@@ -1445,11 +1516,11 @@ class MenuNavigator:
             self.pending_action = None
             self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
-            self._tourney_entry_profile = None
+            self._end_entry_episode()
             # nothing is watched while off: a board seen after Run Flow is back is of unknown origin
             self._tourney_ok_tapped, self._home_since_battle = False, None
             self.nav_state = NAV_STATE_OFF
-            if self._tourney_entry_saved and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
+            if self._tourney_entered_stored and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
                 self._tourney_closed_checked_at = now
                 fresh_home, home = self._fresh_verified_screen()
                 if home is not None:
@@ -1486,7 +1557,7 @@ class MenuNavigator:
             if key in enabled_map and not enabled_map[key]:
                 self.pending_action = None
                 if key == "tournament_open":
-                    self._tourney_entry_profile = None
+                    self._end_entry_episode()
                 self.nav_state = "watching"
                 return False
             if key in ("home_battle", "end_stats_retry"):
@@ -1509,45 +1580,8 @@ class MenuNavigator:
             return False
         self.last_scan = now
 
-        if self._expected_from == "home" and self._expected_target == "tournament":
-            if not self._trophy_tap_recent():
-                # Too long since nav's trophy tap (no frame could be read meanwhile): a board now may be the person's,
-                # so nav claims none (no BATTLE, no Return), tells the person once and waits for the next battle
-                self._tourney_entry_profile = None
-                self._clear_expectation()
-                self._tourney_recheck_after_run = True
-                self._ctx.log("Tournament board not read in time after the trophy tap; no tournament tap",
-                              event="tournament_board_late")
-                self._ctx.notify("Tower Pilot could not check the Tournament board in time. If it is open, tap Return "
-                                 "To Game.", "Tower Pilot")
-                return False
-            fresh, board = self._fresh_verified_screen()
-            own_board = board is not None and board.name == "tournament_board"
-            self._tourney_entry_board_id = board.facts.get("tournament_id") if own_board else None
-            if board is not None:
-                self._note_screen(board, fresh, now, verified=True)
-                self._verify_post_condition(board, rules)
-                ticket = board.targets.get("battle")
-                if (own_board and ticket is not None and auto_battle and not must_go_home
-                        and self._tourney_entry_profile is not None):
-                    return self._dispatch_tournament_entry("tournament_battle", rules=rules, profile_store=profile_store)
-            if own_board and "battle" not in board.targets and self._tourney_entry_profile is not None:
-                # No BATTLE offered (the tournament nav already entered, past its stored deadline): nothing to enter
-                self._pin_entered_tournament(profile_store, board)
-            if self._tourney_entry_profile is not None and not own_board and not self._ctx.stop_event.is_set():
-                self._clear_expectation()
-                self._hold_tournament_entry(  # an unreadable read (capture failed, OCR error, game not in front) too
-                    self._tourney_entry_profile, self._last_verified_frame,
-                    board.name if board is not None else "unread", now, rules, profile_store,
-                )
-                return True
-            pid = self._tourney_entry_profile
-            self._tourney_entry_profile = None
-            self._clear_expectation()
-            if own_board and not self._ctx.stop_event.is_set():
-                self._leave_own_board(pid)  # nav's own board, no BATTLE sent
-                return True
-            return False
+        if self._tourney_step is not None:
+            return self._entry_episode_tick(now, rules, profile_store, entering=auto_battle and not must_go_home)
 
         try:
             screen = self._read_screen(frame, now, allow_resume=auto_resume)
@@ -1565,17 +1599,18 @@ class MenuNavigator:
             screen = pixel
 
         self._note_screen(screen, frame, now)
-        if self._own_return_check and screen.name != "unknown":
-            # The first identified read after nav's own-board Return: the board still up on a fresh frame means it failed
-            if screen.name != "tournament_board":
-                self._own_return_check = False
+        if self._own_return_check is not None and screen.name != "unknown":
+            # The first identified read after nav's own Return: that screen still up on a fresh frame means it failed
+            if screen.name != self._own_return_check:
+                self._own_return_check = None
             else:
                 _fresh_board, still = self._fresh_verified_screen()
                 if still is not None and still.name != "unknown":
-                    self._own_return_check = False
-                    if still.name == "tournament_board":
+                    left_open = still.name == self._own_return_check
+                    self._own_return_check = None
+                    if left_open:
                         self._own_board_left_open()
-        if ((self._tourney_entry_saved or self._tourney_recheck_after_run) and screen.name == "home"
+        if ((self._tourney_entered_stored or self._tourney_recheck_after_run) and screen.name == "home"
                 and screen.facts.get("tournament_closed")):
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             fresh_home, home = self._fresh_verified_screen()
@@ -1633,6 +1668,9 @@ class MenuNavigator:
                 detect_msg="Tournament leaderboard after the run -> Tap To Return To Game",
                 execute_fn=lambda: self._dispatch_boundary("tournament_board_return", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
             )
+        if screen.name in ("tournament_ticket", "tournament_join", "tournament_heat"):
+            self.nav_state = "watching (tournament)"  # only nav's own entry episode taps these (and only in its tick)
+            return False
         if screen.name == "tournament_stats":
             if not (auto_home or must_go_home) or "ok" not in screen.targets:
                 self.nav_state = "watching (tournament stats)"

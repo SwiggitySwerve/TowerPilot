@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import json
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -12,7 +11,6 @@ import pytest
 from towerpilot import profiles
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import (
-    tournament_entry_blocks_ticket,
     tournament_entry_holds,
     ProfileStore,
     next_goal,
@@ -690,29 +688,63 @@ def test_a_queued_profile_made_a_disabled_tournament_is_unqueued(tmp_path):
 
 def test_turning_auto_tournament_on_holds_the_open_tournament(tmp_path):
     """Spend audit (upgrade): a tournament open when the switch goes ON may already be entered (by hand, or by a build
-    that kept no record): an ID-less entry blocks every board until a closed Home."""
+    that kept no record): an entry is stored, so no join BATTLE until a verified closed Home releases it."""
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config({})
     assert store.snapshot()["tournament_entry"] is None
     store.set_auto_tournament(True)
-    entry = store.snapshot()["tournament_entry"]
-    assert entry["id"] is None and store.reserve_tournament_entry("BOARDTOURNAMENT1", time.time() + 3600) is False
+    assert store.snapshot()["tournament_entry"] is not None
+    assert store.reserve_tournament_entry() is None
 
 
-def test_no_tournament_record_holds_forever(tmp_path):
-    """Audit: a record with no join deadline read, or one pinned after a blocked board (here by a partial ID of another
-    tournament), holds for the recheck interval, not until a closed Home that nav may never see."""
+def test_a_tournament_entry_holds_until_released(tmp_path):
+    """No Tournament ID or deadline releases an entry: only release_tournament_entry (a verified closed Home)."""
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config({})
-    assert store.reserve_tournament_entry(None, None) is True
-    assert time.time() + 5 * 3600 < store.snapshot()["tournament_entry"]["until"] < time.time() + 7 * 3600
+    entry = store.reserve_tournament_entry()
+    assert entry is not None and store.snapshot()["tournament_entry"] == entry
+    assert store.reserve_tournament_entry() is None  # one ticket per tournament
+    assert tournament_entry_holds(store.snapshot()["tournament_entry"])
     store.release_tournament_entry()
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
-    assert store.reserve_tournament_entry("QWERTYUIOP", time.time() + 3600) is False  # partial ID: blocked, pinned
-    until = store.snapshot()["tournament_entry"]["until"]
-    assert time.time() + 5 * 3600 < until < time.time() + 7 * 3600
-    assert not profiles.tournament_entry_holds(store.snapshot()["tournament_entry"], until + 1)
-    assert store.reserve_tournament_entry("QWERTYUIOPASDFGH", time.time() + 3600) is True  # recheck: a new tournament
+    assert store.snapshot()["tournament_entry"] is None and not tournament_entry_holds(None)
+    assert store.reserve_tournament_entry() is not None  # the next tournament
+
+
+def test_an_older_record_shape_still_holds(tmp_path):
+    """A record an earlier build saved ({"id", "until"}, even past its deadline) still blocks the next ticket."""
+    path = tmp_path / "profiles.json"
+    store = ProfileStore(path)
+    store.seed_from_config({})
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["tournament_entry"] = {"id": "FEEHFIEUCHVTSFDR", "until": 1.0}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert tournament_entry_holds(store.snapshot()["tournament_entry"])
+    assert store.reserve_tournament_entry() is None
+
+
+def test_unreserve_removes_only_its_own_reservation(tmp_path):
+    """An unsent join BATTLE removes the reservation it made, never a record saved since (a person entry)."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    mine = store.reserve_tournament_entry()
+    assert store.unreserve_tournament_entry(mine) is None and store.snapshot()["tournament_entry"] is None
+    mine = store.reserve_tournament_entry()
+    store.release_tournament_entry()  # a closed Home, then the person enters: a record saved since
+    path = tmp_path / "profiles.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["tournament_entry"] = {"at": mine["at"] + 5.0}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    other = store.snapshot()["tournament_entry"]
+    assert store.unreserve_tournament_entry(mine) == other  # not its own: kept
+    assert store.snapshot()["tournament_entry"] == other
+
+
+def test_recording_an_entry_keeps_an_existing_one(tmp_path):
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    mine = store.reserve_tournament_entry()
+    store.record_tournament_entry()
+    assert store.snapshot()["tournament_entry"] == mine
 
 
 def test_auto_tournament_off_stops_an_active_or_queued_tournament(tmp_path):
@@ -733,24 +765,9 @@ def test_an_unreadable_store_refuses_a_tournament_reservation(tmp_path):
     """Sol S2: a store that reads empty never reads as "not entered"."""
     store = ProfileStore(tmp_path / "missing" / "profiles.json")
     with pytest.raises(OSError):
-        store.reserve_tournament_entry(None, None)
-
-
-def test_a_tournament_entry_schedules_by_its_deadline_and_blocks_a_ticket_by_its_id(tmp_path):
-    """Sol S8: the deadline only reopens the trophy; the same (or an unread) id never gets a second ticket."""
-    entry = {"id": "AAAAAAAAAAAAAAAA", "until": 100.0}
-    assert tournament_entry_holds(entry, 99.0) and not tournament_entry_holds(entry, 100.0)
-    assert tournament_entry_holds({"id": None, "until": None}, 1e12)  # nothing read: until a verified closed Home
-    assert not tournament_entry_holds(None, 0.0)
-    assert tournament_entry_blocks_ticket(entry, "AAAAAAAAAAAAAAAA") and tournament_entry_blocks_ticket(entry, None)
-    assert not tournament_entry_blocks_ticket(entry, "BBBBBBBBBBBBBBBB") and not tournament_entry_blocks_ticket(None, "A")
-    store = ProfileStore(tmp_path / "profiles.json")
-    store.seed_from_config({})
-    assert store.reserve_tournament_entry("AAAAAAAAAAAAAAAA", 100.0) is True
-    assert store.reserve_tournament_entry("AAAAAAAAAAAAAAAA", None) is False  # past its deadline, the same tournament
-    entry = store.snapshot()["tournament_entry"]  # held again until the next recheck (or a closed Home)
-    assert entry["id"] == "AAAAAAAAAAAAAAAA" and entry["until"] > time.time() + 5 * 3600
-    assert store.reserve_tournament_entry("BBBBBBBBBBBBBBBB", 200.0) is True
+        store.reserve_tournament_entry()
+    with pytest.raises(OSError):
+        store.record_tournament_entry()
 
 
 def test_a_tournament_switched_off_in_the_editor_leaves_the_queue(tmp_path):

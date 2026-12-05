@@ -255,30 +255,11 @@ def _block_reason(
     return None
 
 
-def tournament_entry_holds(entry: Any, now: float) -> bool:
-    """Scheduling: the stored tournament entry keeps the tournament profile out until that tournament's join deadline
-    (none read: until a verified Home shows it closed). Past it, the trophy may be opened to recheck."""
-    if not isinstance(entry, dict):
-        return False
-    until = entry.get("until")
-    return until is None or now < float(until)
-
-
-def _id_distance(a: str, b: str) -> int:
-    """Edit distance between two Tournament IDs."""
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, 1):
-        cur = [i]
-        for j, cb in enumerate(b, 1):
-            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
-        prev = cur
-    return prev[-1]
-
-
-# A record whose join deadline is unknown or has passed holds this long, then the trophy is rechecked: its board's
-# complete ID shows whether it is still the same tournament (blocked again) or a new one (entered). A missed closed Home
-# between two tournaments then costs at most this long, never the whole next tournament.
-_ENTRY_RECHECK_SEC = 6 * 3600
+def tournament_entry_holds(entry: Any) -> bool:
+    """The stored tournament entry: nav entered the open tournament (or the person may have), so no ticket and no
+    trophy until a fresh ADB Home shows the tournament closed. The pre-join screen shows no Tournament ID, so nothing
+    else can tell this tournament from the next one."""
+    return isinstance(entry, dict)
 
 
 def auto_tournament_on(store_snap: dict[str, Any]) -> bool:
@@ -289,42 +270,12 @@ def auto_tournament_on(store_snap: dict[str, Any]) -> bool:
     )
 
 
-# A Tournament ID read whole is 16 letters and digits. A misread one is a few characters off, or cut short where OCR
-# split it, and two misreads of one ID can each be off in different places; another tournament's random ID differs
-# almost everywhere. Only half the ID or more changed counts as another tournament.
-_TOURNAMENT_ID_RE = re.compile(r"[A-Z0-9]{16}")
-_ANOTHER_TOURNAMENT_MIN_EDITS = 8
-
-
-def complete_tournament_id(tournament_id: str | None) -> bool:
-    """A Tournament ID read whole: 16 letters and digits."""
-    return bool(tournament_id and _TOURNAMENT_ID_RE.fullmatch(tournament_id))
-
-
-def another_tournament(stored_id: str | None, read_id: str | None) -> bool:
-    """Only two complete IDs far apart are two tournaments; a partial, split or misread ID is the same one."""
-    return bool(
-        stored_id and read_id and _TOURNAMENT_ID_RE.fullmatch(stored_id) and _TOURNAMENT_ID_RE.fullmatch(read_id)
-        and _id_distance(stored_id, read_id) >= _ANOTHER_TOURNAMENT_MIN_EDITS
-    )
-
-
-def tournament_entry_blocks_ticket(entry: Any, tournament_id: str | None) -> bool:
-    """The ticket tap: any stored entry blocks it, whatever its deadline, unless the board shows another tournament's
-    complete id. Only a verified closed Home clears it otherwise."""
-    if not isinstance(entry, dict):
-        return False
-    return not another_tournament(entry.get("id"), tournament_id)
-
-
 def _clean_tournament_entry(raw: Any) -> dict[str, Any] | None:
+    """Any stored record holds (an older {"id", "until"} record too); `at` tells nav's own reservation from another."""
     if not isinstance(raw, dict):
         return None
-    tid, until = raw.get("id"), raw.get("until")
-    return {
-        "id": tid if isinstance(tid, str) and tid else None,
-        "until": float(until) if isinstance(until, (int, float)) and not isinstance(until, bool) else None,
-    }
+    at = raw.get("at")
+    return {"at": float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else 0.0}
 
 
 def _choose(
@@ -509,7 +460,6 @@ class ProfileStore:
     def __init__(self, path: Path = DEFAULT_PROFILES_PATH) -> None:
         self._path = Path(path)
         self._lock = threading.RLock()
-        self._replaced_entry: dict[str, Any] | None = None  # what the last reservation replaced (an unsent tap restores it)
 
     @staticmethod
     def _empty() -> dict[str, Any]:
@@ -563,7 +513,7 @@ class ProfileStore:
             "auto_continue": auto_continue if isinstance(auto_continue, bool) else True,
             "active_id": active,
             "queued_id": queued,
-            # nav's one entry per tournament: {"id", "until"} (see tournament_entry_holds), or None
+            # nav's one entry per tournament: {"at"} (see tournament_entry_holds), or None
             "tournament_entry": _clean_tournament_entry(raw.get("tournament_entry")),
             "profiles": profiles,
         }
@@ -745,7 +695,7 @@ class ProfileStore:
             if value and not was_on and data["tournament_entry"] is None:
                 # The open tournament may already be entered (by hand, or by a build that kept no record): it waits for
                 # a verified closed Home rather than risk a second ticket
-                data["tournament_entry"] = {"id": None, "until": time.time() + _ENTRY_RECHECK_SEC}
+                data["tournament_entry"] = {"at": time.time()}
             self._write_unlocked(data)
             return copy.deepcopy(data)
 
@@ -756,59 +706,37 @@ class ProfileStore:
             raise OSError("profile store unreadable")
         return data
 
-    def reserve_tournament_entry(self, tournament_id: str | None, until: float | None) -> bool:
-        """Record the open tournament as entered, before nav's ticket tap. False when an entry blocks it (no second
-        ticket): that entry then holds until a verified closed Home, so a passed deadline does not reopen the trophy
-        again. Raises OSError when the store cannot be read, so a lost file never reads as "not entered"."""
+    def reserve_tournament_entry(self) -> dict[str, Any] | None:
+        """Record the open tournament as entered, before nav's first BATTLE tap of its entry. None when an entry is
+        already stored (no second ticket). Raises OSError when the store cannot be read or saved, so a lost file never
+        reads as "not entered" and no BATTLE goes out unrecorded. Returns the saved record, for unreserve."""
         with self._lock:
             data = self._read_readable()
-            entry = data["tournament_entry"]
-            if tournament_entry_blocks_ticket(entry, tournament_id):
-                self._pin_unlocked(data)
-                return False
-            self._replaced_entry = entry
-            if until is None:  # no join deadline read: recheck later rather than hold until a closed Home
-                until = time.time() + _ENTRY_RECHECK_SEC
-            data["tournament_entry"] = {"id": tournament_id, "until": until}
+            if data["tournament_entry"] is not None:
+                return None
+            entry = {"at": time.time()}
+            data["tournament_entry"] = entry
             self._write_unlocked(data)
-            return True
+            return copy.deepcopy(entry)
 
-    def record_tournament_entry(self, tournament_id: str | None) -> None:
-        """The person may have entered this tournament (a battle started while nav's entry was held): it replaces the
-        stored record, an older tournament's included, until the next recheck. No ID blocks every board."""
+    def record_tournament_entry(self) -> None:
+        """The person may have entered the open tournament (nav saw its leaderboard, or a battle started while nav's
+        entry was held): stored, unless an entry already is."""
         with self._lock:
             data = self._read_readable()
-            data["tournament_entry"] = {"id": tournament_id, "until": time.time() + _ENTRY_RECHECK_SEC}
-            self._write_unlocked(data)
+            if data["tournament_entry"] is None:
+                data["tournament_entry"] = {"at": time.time()}
+                self._write_unlocked(data)
 
-    def pin_tournament_entry(self, tournament_id: str | None) -> bool:
-        """The stored entry holds until a verified closed Home (nav reopened its tournament: no BATTLE was offered).
-        False when there is none, or the board shows another tournament (rechecked at the next run end)."""
+    def unreserve_tournament_entry(self, entry: dict[str, Any]) -> dict[str, Any] | None:
+        """nav's BATTLE tap certainly was not sent: remove its reservation `entry`, and only it (a record saved since
+        stays). Returns the stored record after."""
         with self._lock:
             data = self._read_readable()
-            if tournament_entry_blocks_ticket(data["tournament_entry"], tournament_id):
-                return self._pin_unlocked(data)
-            return False
-
-    def _pin_unlocked(self, data: dict[str, Any]) -> bool:
-        """The stored entry blocked this board: it holds again, until a closed Home or the next recheck."""
-        entry = data["tournament_entry"]
-        if entry is None:
-            return False
-        until = time.time() + _ENTRY_RECHECK_SEC
-        if entry.get("until") is None or entry["until"] < until:
-            data["tournament_entry"] = {**entry, "until": until}
-            self._write_unlocked(data)
-        return True
-
-    def unreserve_tournament_entry(self) -> dict[str, Any] | None:
-        """The ticket tap certainly was not sent: put back the entry the last reservation replaced (none, or another
-        tournament's record, which must keep its limit). Returns it."""
-        with self._lock:
-            data = self._read_readable()
-            data["tournament_entry"] = self._replaced_entry
-            self._write_unlocked(data)
-            return copy.deepcopy(self._replaced_entry)
+            if data["tournament_entry"] == entry:
+                data["tournament_entry"] = None
+                self._write_unlocked(data)
+            return copy.deepcopy(data["tournament_entry"])
 
     def release_tournament_entry(self) -> None:
         """The tournament closed: the next one may be entered."""

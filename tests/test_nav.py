@@ -4,8 +4,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-import re
-import time
 from pathlib import Path
 from typing import Any
 
@@ -93,11 +91,41 @@ def _make_home_screen(
     )
 
 
+def _return_target() -> screens.Target:
+    return screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+
+
 def _make_tournament_board() -> screens.Screen:
-    return screens.Screen("tournament_board", {"tournament_id": "BOARDTOURNAMENT1"}, {
-        "return": screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",)),
-        "battle": screens.Target("battle", screens.REF_TOURNEY_BOARD_BATTLE, "BATTLE", ("battle",)),
+    """The leaderboard (an entered tournament): its Return bar is its only target."""
+    return screens.Screen("tournament_board", {"tournament_id": "BOARDTOURNAMENT1", "join_left_sec": 54180},
+                          {"return": _return_target()})
+
+
+def _make_tournament_ticket() -> screens.Screen:
+    return screens.Screen("tournament_ticket", {}, {
+        "claim": screens.Target("claim", screens.REF_TOURNEY_TICKET_CLAIM, "CLAIM", ("tournament_join", "tournament_board")),
     })
+
+
+def _make_tournament_join() -> screens.Screen:
+    return screens.Screen("tournament_join", {"tournament_id": None, "join_left_sec": 54180}, {
+        "battle": screens.Target("battle", screens.REF_TOURNEY_JOIN_BATTLE, "BATTLE", ("tournament_heat",)),
+        "return": _return_target(),
+    })
+
+
+def _make_tournament_heat() -> screens.Screen:
+    return screens.Screen("tournament_heat", {}, {
+        "battle": screens.Target("battle", screens.REF_TOURNEY_HEAT_BATTLE, "BATTLE", ("battle",)),
+    })
+
+
+_ENTRY_SCREENS = {
+    "tournament_ticket": _make_tournament_ticket,
+    "tournament_join": _make_tournament_join,
+    "tournament_heat": _make_tournament_heat,
+    "tournament_board": _make_tournament_board,
+}
 
 
 def _make_cards_screen(active_preset: str = "Preset 1") -> screens.Screen:
@@ -354,8 +382,8 @@ def test_tier_push_highest_unlocked_ceiling_detection_and_battle(tmp_path: Path,
     assert len(tapper.calls) == 4
 
 
-def test_tournament_switches_presets_then_enters_via_the_trophy_and_ticket(tmp_path: Path, monkeypatch):
-    """A scheduled Tournament profile equips presets, then starts only after a verified ticket tap."""
+def test_tournament_switches_presets_then_enters_via_the_trophy_join_and_heat(tmp_path: Path, monkeypatch):
+    """A scheduled Tournament profile equips presets, then starts only after the verified Heat BATTLE."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
 
@@ -376,8 +404,8 @@ def test_tournament_switches_presets_then_enters_via_the_trophy_and_ticket(tmp_p
             return _make_cards_screen(active_preset=sim["cards_preset"])
         if sim["screen"] == "modules":
             return _make_modules_screen(active_preset=sim["modules_preset"])
-        if sim["screen"] == "tournament_board":
-            return _make_tournament_board()
+        if sim["screen"] in _ENTRY_SCREENS:
+            return _ENTRY_SCREENS[sim["screen"]]()
         if sim["screen"] == "battle":
             return screens.Screen("battle")
         return screens.Screen("unknown", {}, {})
@@ -396,8 +424,11 @@ def test_tournament_switches_presets_then_enters_via_the_trophy_and_ticket(tmp_p
         elif cur == "modules" and _point_in_rect(x, y, screens.REF_NAV_HOME):
             sim["screen"] = "home"
         elif cur == "home" and _point_in_rect(x, y, screens.REF_HOME_DEFAULT_TROPHY):
-            sim["screen"] = "tournament_board"
-        elif cur == "tournament_board" and _point_in_rect(x, y, _make_tournament_board().targets["battle"].rect):
+            sim["screen"] = "tournament_join"
+        elif cur == "tournament_join" and _point_in_rect(x, y, screens.REF_TOURNEY_JOIN_BATTLE):
+            assert store.snapshot()["tournament_entry"] is not None  # saved before the join BATTLE
+            sim["screen"] = "tournament_heat"
+        elif cur == "tournament_heat" and _point_in_rect(x, y, screens.REF_TOURNEY_HEAT_BATTLE):
             assert store.snapshot()["active_id"] == "tournament"
             sim["screen"] = "battle"
         else:
@@ -425,25 +456,41 @@ def test_tournament_switches_presets_then_enters_via_the_trophy_and_ticket(tmp_p
     assert sim == {"screen": "home", "cards_preset": "Preset 4", "modules_preset": "Preset 2"}
     assert len(tapper.calls) == 5
 
-    # Home -> trophy -> verified board -> ticket -> verified battle.
-    _tick_now(collector)
-    _tick_now(collector)
+    # Home -> trophy -> verified pre-join screen -> join BATTLE -> verified Heat dialog -> its BATTLE -> verified battle
+    for _ in range(3):
+        _tick_now(collector)
     assert collector.runs_restarted == 0
     _tick_now(collector)
-    assert len(tapper.calls) == 7 and sim["screen"] == "battle"
+    assert len(tapper.calls) == 8 and sim["screen"] == "battle"
     assert collector.runs_restarted == 1
     assert collector.flow_hold_reason is None and not toasts
 
 
 def _assert_entered_then_left(tapper) -> None:
-    """nav opened the board, sent no BATTLE and left it by Return; afterwards no tournament tap (farming may go on)."""
+    """nav opened a Tournament screen, entered nothing and left it by Return; afterwards no tournament tap."""
     reasons = [c["reason"] for c in tapper.calls]
     assert reasons[:2] == ["run_flow:tournament_open", "run_flow:tournament_board_return"], reasons
     assert not [r for r in reasons[2:] if r.startswith("run_flow:tournament")], reasons
 
 
+_ENTRY = ["run_flow:tournament_open", "run_flow:tournament_join", "run_flow:tournament_heat"]
+_TAP_RECTS = {
+    "run_flow:tournament_open": screens.REF_HOME_DEFAULT_TROPHY,
+    "run_flow:tournament_claim": screens.REF_TOURNEY_TICKET_CLAIM,
+    "run_flow:tournament_join": screens.REF_TOURNEY_JOIN_BATTLE,
+    "run_flow:tournament_heat": screens.REF_TOURNEY_HEAT_BATTLE,
+    "run_flow:tournament_board_return": screens.REF_BATTLE_RETURN_BAR,
+}
+
+
+def _tourney_reasons(tapper) -> list[str]:
+    return [c["reason"] for c in tapper.calls if c["reason"].startswith("run_flow:tournament")]
+
+
 @pytest.fixture
 def tournament_entry(tmp_path, monkeypatch):
+    """Home -> trophy -> (the free ticket reveal) -> pre-join screen -> join BATTLE -> Heat dialog -> Heat BATTLE ->
+    `after_ticket`. `sim["fresh"]` overrides a screen on fresh ADB frames (marked pixel), never on a blank preview."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": True, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
@@ -453,25 +500,34 @@ def tournament_entry(tmp_path, monkeypatch):
     store.activate("tournament")
     frames = SpyFrames()
     frames.frame[0, 0, 0] = 1
-    board = _make_tournament_board()
     offer = screens.Screen("unknown", {"tournament_offer": True})
-    sim = {"screen": "home", "fresh_board": board, "after_ticket": offer}
+    sim = {"screen": "home", "fresh": {}, "after_ticket": offer, "free_ticket": False, "after_trophy": "tournament_join"}
     captures = []
 
     def identify(frame):
-        if sim["screen"] == "home":
+        name = sim["screen"]
+        if name == "home":
             return _make_home_screen(tournament_open=True)
-        if sim["screen"] == "tournament_board":
-            return sim["fresh_board"] if frame[0, 0, 0] == 1 else board
-        return sim["after_ticket"]
+        if name == "result":
+            return sim["after_ticket"]
+        base = _ENTRY_SCREENS[name]()
+        return sim["fresh"].get(name, base) if frame[0, 0, 0] == 1 else base
 
     def on_tap(rec):
-        if _point_in_rect(rec["x"], rec["y"], screens.REF_HOME_DEFAULT_TROPHY):
-            sim["screen"] = "tournament_board"
-        elif _point_in_rect(rec["x"], rec["y"], board.targets["battle"].rect):
+        rect = _TAP_RECTS.get(rec["reason"])
+        if rect is not None:
+            assert _point_in_rect(rec["x"], rec["y"], rect), rec
+        reason = rec["reason"]
+        if reason == "run_flow:tournament_open":
+            sim["screen"] = "tournament_ticket" if sim["free_ticket"] else sim["after_trophy"]
+        elif reason == "run_flow:tournament_claim":
+            sim["screen"] = "tournament_join"
+        elif reason == "run_flow:tournament_join":
+            sim["screen"] = "tournament_heat"
+        elif reason == "run_flow:tournament_heat":
             sim["screen"] = "result"
             frames.frame[100:150, 100:150] = 255
-        elif sim["screen"] == "tournament_board" and _point_in_rect(rec["x"], rec["y"], screens.REF_BATTLE_RETURN_BAR):
+        elif reason == "run_flow:tournament_board_return" and sim["screen"] in ("tournament_join", "tournament_board"):
             sim["screen"] = "home"
 
     def capture(frame, kind, **_kwargs):
@@ -494,13 +550,42 @@ def tournament_entry(tmp_path, monkeypatch):
     return collector, tapper, store, sim, frames, captures, toasts
 
 
+@pytest.mark.parametrize("free_ticket", [False, True])
+def test_a_full_entry_from_home_with_and_without_the_free_ticket(tournament_entry, free_ticket):
+    """The live flow (2026-12-05): trophy, the free 1 TICKET reveal when shown, the pre-join BATTLE, the Heat dialog's
+    BATTLE, then the battle HUD. On f40d8527 nav opened the trophy and then held on the pre-join screen."""
+    collector, tapper, store, sim, _frames, _captures, toasts = tournament_entry
+    store.activate("farm-default")  # Auto Tournament takes the slot; the tournament profile is saved before the spend
+    sim["free_ticket"], sim["after_ticket"] = free_ticket, screens.Screen("battle")
+    seen = []
+    original_tap = tapper.tap
+
+    def tap(*args, **kwargs):
+        snap = store.snapshot()
+        seen.append((kwargs.get("reason"), snap["tournament_entry"] is not None, snap["active_id"]))
+        return original_tap(*args, **kwargs)
+
+    tapper.tap = tap
+    for _ in range(6):
+        _tick_now(collector)
+    expected = _ENTRY[:1] + (["run_flow:tournament_claim"] if free_ticket else []) + _ENTRY[1:]
+    assert [c["reason"] for c in tapper.calls][:len(expected)] == expected
+    assert _tourney_reasons(tapper) == expected
+    by_reason = {r: (stored, active) for r, stored, active in seen}
+    assert by_reason["run_flow:tournament_open"][0] is False
+    assert by_reason["run_flow:tournament_join"] == (True, "farm-default")  # entry saved before the join BATTLE
+    assert by_reason["run_flow:tournament_heat"] == (True, "tournament")  # profile active before the spend
+    assert collector.runs_restarted == 1 and collector.flow_hold_reason is None and not toasts
+    assert collector._nav.tournament_entered
+
+
 @pytest.mark.parametrize("offer", [False, True])
 def test_tournament_ticket_popup_holds_captures_and_notifies_once(tournament_entry, tmp_path, offer):
     collector, tapper, _store, sim, frames, captures, toasts = tournament_entry
     sim["after_ticket"] = screens.Screen("unknown", {"tournament_offer": True} if offer else {})
-    for _ in range(5):
+    for _ in range(6):
         _tick_now(collector)
-    assert len(tapper.calls) == 2
+    assert [c["reason"] for c in tapper.calls] == _ENTRY
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     assert collector.runs_restarted == 0
     assert len(captures) == 1 and np.array_equal(captures[0], frames.frame)
@@ -508,11 +593,11 @@ def test_tournament_ticket_popup_holds_captures_and_notifies_once(tournament_ent
     assert len(toasts) == 1 and "saved a reference frame" in toasts[0]
     events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert sum(e["event"] == "tournament_ticket_hold" for e in events) == 1
-    # The user dismisses the popup back to the board, then Home. No second ticket on this open tournament.
-    for screen in ("tournament_board", "home", "tournament_board"):
+    # The user dismisses the popup back to the Tournament screens, then Home. No second ticket on this tournament.
+    for screen in ("tournament_join", "home", "tournament_board", "tournament_heat"):
         sim["screen"] = screen
         _tick_now(collector)
-    assert len(tapper.calls) == 2 and len(toasts) == 1
+    assert len(tapper.calls) == 3 and len(toasts) == 1
 
 
 def test_a_verified_entry_keeps_the_one_ticket_limit_and_farming_resumes(tournament_entry):
@@ -520,14 +605,14 @@ def test_a_verified_entry_keeps_the_one_ticket_limit_and_farming_resumes(tournam
     next profile runs instead of Home waiting until the tournament closes."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
     sim["after_ticket"] = screens.Screen("battle")
-    for _ in range(4):
+    for _ in range(5):
         _tick_now(collector)
-    assert collector.runs_restarted == 1 and len(tapper.calls) == 2
-    assert store.snapshot()["tournament_entry"] is not None  # saved before the tap: a restart keeps the limit
+    assert collector.runs_restarted == 1 and len(tapper.calls) == 3
+    assert store.snapshot()["tournament_entry"] is not None  # saved before the join tap: a restart keeps the limit
     for _ in range(3):
         sim["screen"] = "home"
         _tick_now(collector)
-    reasons = [c["reason"] for c in tapper.calls[2:]]
+    reasons = [c["reason"] for c in tapper.calls[3:]]
     assert reasons and all(r == "run_flow:home_battle" for r in reasons)
 
 
@@ -535,7 +620,7 @@ def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(t
     """The closure check runs on the tick's Home read, before any profile or run choice (Sol S1, round 3)."""
     collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
     sim["after_ticket"] = screens.Screen("battle")
-    for _ in range(4):
+    for _ in range(5):
         _tick_now(collector)
     assert collector._nav._tourney_ticket_tried
     collector._cfg["run_flow"]["auto_battle"] = False  # nothing would be started from Home
@@ -546,7 +631,7 @@ def test_a_closed_tournament_lifts_the_limit_even_when_run_flow_starts_nothing(t
     _tick_now(collector)
     assert not collector._nav._tourney_ticket_tried
     assert _store.snapshot()["tournament_entry"] is None  # saved at once (Sol S4): a restart keeps the release
-    assert len(tapper.calls) == 2
+    assert len(tapper.calls) == 3
 
 
 def test_auto_tournament_enters_an_open_tournament_after_a_farming_run(tournament_entry):
@@ -558,11 +643,20 @@ def test_auto_tournament_enters_an_open_tournament_after_a_farming_run(tournamen
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
 
 
-def test_an_entry_saved_before_a_restart_still_blocks_that_tournament(tournament_entry):
-    """The tray restarted after entering: the same open tournament is not entered again, the next profile runs."""
+@pytest.mark.parametrize("stored_by", ["earlier_entry", "switch_on", "person_entry"])
+def test_a_stored_entry_means_no_trophy_and_no_join(tournament_entry, stored_by):
+    """An entry in the store (nav's own, the switch-on hold, or a person entry; a restart reads the same store) means
+    no trophy and no join BATTLE: farming runs instead, until a fresh ADB Home reads the tournament closed."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
-    store.set_auto_tournament(True)
-    assert store.reserve_tournament_entry(None, None) is True
+    if stored_by == "earlier_entry":
+        assert store.reserve_tournament_entry() is not None
+    elif stored_by == "switch_on":
+        store.set_auto_tournament(False)
+        store.set_auto_tournament(True)
+        store.activate("tournament")
+    else:
+        store.record_tournament_entry()
+    collector._nav._tourney_ticket_tried = False  # whatever this session did
     for _ in range(3):
         _tick_now(collector)
     reasons = [c["reason"] for c in tapper.calls]
@@ -571,9 +665,9 @@ def test_an_entry_saved_before_a_restart_still_blocks_that_tournament(tournament
 
 def test_a_closed_tournament_lifts_the_limit_with_run_flow_off(tournament_entry, monkeypatch):
     """Run Flow switched off in the closed window still sees the closure (Sol S1, round 4)."""
-    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
     sim["after_ticket"] = screens.Screen("battle")
-    for _ in range(4):
+    for _ in range(5):
         _tick_now(collector)
     assert collector._nav._tourney_ticket_tried
     for key in collector._cfg["run_flow"]:
@@ -584,46 +678,61 @@ def test_a_closed_tournament_lifts_the_limit_with_run_flow_off(tournament_entry,
     monkeypatch.setattr(screens, "identify", lambda frame: closed)
     _tick_now(collector)
     assert not collector._nav._tourney_ticket_tried
-    assert len(tapper.calls) == 2
+    assert store.snapshot()["tournament_entry"] is None
+    assert len(tapper.calls) == 3
 
 
-@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
-def test_a_blocked_entry_holds_in_its_own_tick_and_nothing_else_acts(tournament_entry, monkeypatch, read):
-    """The hold saves and notifies in the tick that refused the entry; Home harvest never runs in the gap, and a
+# The fresh ADB reads after nav's trophy tap: 1 the pre-join screen, 2 its join BATTLE tap frame, 3 the Heat dialog,
+# 4 the Heat BATTLE tap frame. (the nth read, the tournament taps sent before it)
+_ENTRY_READS = [(1, _ENTRY[:1]), (2, _ENTRY[:1]), (3, _ENTRY[:2]), (4, _ENTRY[:2])]
+_READ_IDS = ["join_read", "join_tap_frame", "heat_read", "heat_tap_frame"]
+
+
+def _replace_read(monkeypatch, sim, n: int, replacement) -> dict[str, int]:
+    """From the trophy on, the nth fresh read (and every later one) returns `replacement(frame)`."""
+    reads = {"n": 0}
+    real = screens.identify
+
+    def identify(frame):
+        if sim["screen"] in _ENTRY_SCREENS and frame[0, 0, 0] == 1:
+            reads["n"] += 1
+            if reads["n"] >= n:
+                return replacement(frame)
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", identify)
+    return reads
+
+
+@pytest.mark.parametrize(("n", "sent"), _ENTRY_READS, ids=_READ_IDS)
+def test_a_blocked_entry_holds_in_its_own_tick_and_nothing_else_acts(tournament_entry, monkeypatch, n, sent):
+    """Home on any entry read holds and saves and notifies in that tick; Home harvest never runs in the gap, and a
     later battle is not credited as a tournament entry when no ticket was sent (Sol S6, round 4)."""
-    collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry
+    collector, tapper, store, sim, _frames, captures, toasts = tournament_entry
     harvest = []
     monkeypatch.setattr(collector, "_step_home_ad_gem", lambda *a, **kw: harvest.append(a))
     _tick_now(collector)  # the trophy
     harvest.clear()
-    board, home = _make_tournament_board(), _make_home_screen(tournament_open=True)
-    reads = {"n": 0}
-    real = screens.identify
-
-    def bounce_home(frame):
-        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
-            reads["n"] += 1
-            return board if (read == "battle_tap_frame" and reads["n"] == 1) else home
-        return real(frame)
-
-    monkeypatch.setattr(screens, "identify", bounce_home)
-    _tick_now(collector)  # the read that refuses the entry
+    home = _make_home_screen(tournament_open=True)
+    _replace_read(monkeypatch, sim, n, lambda _f: home)
+    for _ in range(2 if n >= 3 else 1):
+        _tick_now(collector)  # the read that refuses the entry
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     assert len(captures) == 1 and len(toasts) == 1 and harvest == []
     for _ in range(2):
         _tick_now(collector)
-    assert harvest == [] and len(tapper.calls) == 1
-    sim["screen"], sim["after_ticket"] = "result", screens.Screen("battle")
+    assert harvest == [] and [c["reason"] for c in tapper.calls] == sent
+    assert store.snapshot()["tournament_entry"] is not None  # the person may enter while it holds
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("battle"))
     _tick_now(collector)
     assert collector.runs_restarted == 0 and not collector._battle_is_tournament
     assert not collector._nav.tournament_ticket_pending
 
 
-@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
-def test_an_unreadable_entry_read_holds_and_says_no_frame(tournament_entry, monkeypatch, read):
-    """A capture that fails on either verification read holds too, consumes the tick and says no frame was saved
-    (Sol S6, round 5)."""
-    collector, tapper, _store, sim, frames, captures, toasts = tournament_entry
+@pytest.mark.parametrize(("n", "sent"), _ENTRY_READS, ids=_READ_IDS)
+def test_an_unreadable_entry_read_holds_and_says_no_frame(tournament_entry, monkeypatch, n, sent):
+    """A capture that fails on any entry read holds too, consumes the tick and says no frame was saved (Sol S6)."""
+    collector, tapper, _store, _sim, frames, captures, toasts = tournament_entry
     harvest = []
     monkeypatch.setattr(collector, "_step_home_ad_gem", lambda *a, **kw: harvest.append(a))
     _tick_now(collector)  # the trophy
@@ -633,38 +742,32 @@ def test_an_unreadable_entry_read_holds_and_says_no_frame(tournament_entry, monk
 
     def fail_grab():
         grabs["n"] += 1
-        if read == "trophy_result" or grabs["n"] >= 2:  # the post-trophy read, or BATTLE's tap-frame read
+        if grabs["n"] >= n:
             raise RuntimeError("adb socket closed")
         return real_grab()
 
     monkeypatch.setattr(frames, "grab_adb", fail_grab)
-    _tick_now(collector)
-    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    for _ in range(2 if n >= 3 else 1):
+        _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == sent
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     assert captures == [] and len(toasts) == 1 and "reference frame unavailable" in toasts[0]
     assert harvest == []
 
 
-@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
-def test_an_ocr_error_on_an_entry_read_still_saves_its_frame(tournament_entry, monkeypatch, read):
+@pytest.mark.parametrize(("n", "sent"), _ENTRY_READS, ids=_READ_IDS)
+def test_an_ocr_error_on_an_entry_read_still_saves_its_frame(tournament_entry, monkeypatch, n, sent):
     """Capture and foreground passed, only the read failed: that exact frame is saved (Sol S6, round 6)."""
     collector, tapper, _store, sim, frames, captures, toasts = tournament_entry
     _tick_now(collector)  # the trophy
-    board = _make_tournament_board()
-    reads = {"n": 0}
-    real = screens.identify
 
-    def ocr_fails(frame):
-        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
-            reads["n"] += 1
-            if read == "trophy_result" or reads["n"] >= 2:
-                raise TimeoutError("OCR timed out")
-            return board
-        return real(frame)
+    def ocr_fails(_frame):
+        raise TimeoutError("OCR timed out")
 
-    monkeypatch.setattr(screens, "identify", ocr_fails)
-    _tick_now(collector)
-    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    _replace_read(monkeypatch, sim, n, ocr_fails)
+    for _ in range(2 if n >= 3 else 1):
+        _tick_now(collector)
+    assert [tap["reason"] for tap in tapper.calls] == sent
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     assert len(captures) == 1 and np.array_equal(captures[0], frames.frame)
     assert len(toasts) == 1 and "saved a reference frame" in toasts[0]
@@ -685,95 +788,59 @@ def test_harvest_off_during_an_entry_read_sends_no_popup_notice(tournament_entry
     assert not collector._nav.tournament_ticket_pending and len(tapper.calls) == 1
 
 
-def test_a_rejected_battle_read_saves_that_read_not_a_later_one(tournament_entry, monkeypatch):
-    collector, tapper, _store, sim, frames, captures, _toasts = tournament_entry
+def test_a_rejected_join_read_saves_that_read_not_a_later_one(tournament_entry, monkeypatch):
+    collector, tapper, _store, sim, _frames, captures, _toasts = tournament_entry
     _tick_now(collector)  # the trophy
-    board = _make_tournament_board()
     changed = screens.Screen("unknown", {"tournament_offer": True})
-    reads = {"n": 0}
-    real = screens.identify
-
-    def verify_then_change(frame):
-        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
-            reads["n"] += 1
-            return board if reads["n"] == 1 else changed
-        return real(frame)
-
-    monkeypatch.setattr(screens, "identify", verify_then_change)
+    reads = _replace_read(monkeypatch, sim, 2, lambda _f: changed)
     _tick_now(collector)
-    assert reads["n"] == 2  # the board read and BATTLE's tap-frame read; the hold reads nothing again
+    assert reads["n"] == 2  # the pre-join read and the join BATTLE's tap-frame read; the hold reads nothing again
     assert len(captures) == 1 and len(tapper.calls) == 1
-
-
-@pytest.mark.parametrize("read", ["trophy_result", "battle_tap_frame"])
-def test_home_during_entry_holds_instead_of_tapping_the_trophy_again(tournament_entry, monkeypatch, read):
-    """Home on the read after the trophy, or on BATTLE's tap frame, holds and saves that frame (Sol S6, round 3)."""
-    collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry
-    _tick_now(collector)  # the trophy
-    board, home = _make_tournament_board(), _make_home_screen(tournament_open=True)
-    reads = {"n": 0}
-    real = screens.identify
-
-    def bounce_home(frame):
-        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
-            reads["n"] += 1
-            return board if (read == "battle_tap_frame" and reads["n"] == 1) else home
-        return real(frame)
-
-    monkeypatch.setattr(screens, "identify", bounce_home)
-    for _ in range(4):
-        _tick_now(collector)
-    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
-    assert collector.flow_hold_reason == "tournament_ticket_popup"
-    assert len(captures) == 1 and len(toasts) == 1
 
 
 def test_releasing_a_held_offer_does_not_notify_or_save_it_again(tournament_entry):
     collector, tapper, _store, _sim, _frames, captures, toasts = tournament_entry
-    for _ in range(5):
+    for _ in range(6):
         _tick_now(collector)
     assert len(captures) == 1 and len(toasts) == 1
     collector.unstick()
-    for _ in range(3):  # the same offer dialog, now read by the ordinary board detection (Sol S4)
+    for _ in range(3):  # the same offer dialog, now read by the ordinary screen detection (Sol S4)
         _tick_now(collector)
-    assert len(captures) == 1 and len(toasts) == 1 and len(tapper.calls) == 2
+    assert len(captures) == 1 and len(toasts) == 1 and len(tapper.calls) == 3
 
 
-@pytest.mark.parametrize("tap_frame", ["offer", "unread_button"])
-def test_a_board_that_changes_on_the_battle_tap_frame_holds_with_no_tap(tournament_entry, monkeypatch, tap_frame):
-    """The board verified, then the BATTLE tap frame shows something else: hold, save, notify; never loop (Sol S6)."""
-    collector, tapper, _store, sim, _frames, captures, toasts = tournament_entry
+@pytest.mark.parametrize("tap_frame", ["offer", "leaderboard", "heat_offer", "heat_without_battle"])
+def test_a_screen_that_changes_on_a_battle_tap_frame_holds_with_no_tap(tournament_entry, monkeypatch, tap_frame):
+    """The screen verified, then its BATTLE tap frame shows something else: hold, save, notify; never loop (Sol S6)."""
+    collector, tapper, store, sim, _frames, captures, toasts = tournament_entry
     _tick_now(collector)  # the trophy
-    board = _make_tournament_board()
-    changed = (screens.Screen("unknown", {"tournament_offer": True}) if tap_frame == "offer"
-               else screens.Screen(board.name, {}, {"return": board.targets["return"]}))
-    reads = {"n": 0}
-    real = screens.identify
-
-    def verify_then_change(frame):
-        if sim["screen"] == "tournament_board" and frame[0, 0, 0] == 1:
-            reads["n"] += 1
-            return board if reads["n"] == 1 else changed
-        return real(frame)
-
-    monkeypatch.setattr(screens, "identify", verify_then_change)
+    heat = tap_frame.startswith("heat")
+    changed = {
+        "offer": screens.Screen("unknown", {"tournament_offer": True}),
+        "leaderboard": _make_tournament_board(),
+        "heat_offer": screens.Screen("unknown", {"tournament_offer": True}),
+        "heat_without_battle": screens.Screen("tournament_heat", {}, {}),
+    }[tap_frame]
+    _replace_read(monkeypatch, sim, 4 if heat else 2, lambda _f: changed)
     for _ in range(4):
         _tick_now(collector)
-    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open"]
+    assert [tap["reason"] for tap in tapper.calls] == (_ENTRY[:2] if heat else _ENTRY[:1])
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     assert len(captures) == 1 and len(toasts) == 1
+    assert store.snapshot()["tournament_entry"] is not None
     sim["screen"] = "home"
+    monkeypatch.setattr(screens, "identify", lambda _f: _make_home_screen(tournament_open=True))
     for _ in range(3):
         _tick_now(collector)
-    assert len(tapper.calls) == 1  # held: no trophy loop
+    assert _tourney_reasons(tapper) == (_ENTRY[:2] if heat else _ENTRY[:1])  # held: no trophy loop
 
 
 def test_the_ticket_hold_saves_its_frame_even_right_after_another_capture(tournament_entry):
     collector, tapper, _store, _sim, frames, captures, toasts = tournament_entry
     collector._nav._last_capture_at = float("inf")  # any rate limit would refuse every save
-    for _ in range(5):
+    for _ in range(6):
         _tick_now(collector)
-    assert len(tapper.calls) == 2 and collector.flow_hold_reason == "tournament_ticket_popup"
+    assert len(tapper.calls) == 3 and collector.flow_hold_reason == "tournament_ticket_popup"
     assert len(captures) == 1 and np.array_equal(captures[0], frames.frame)
     assert "saved a reference frame" in toasts[0]
 
@@ -782,7 +849,7 @@ def test_the_ticket_hold_saves_its_frame_even_right_after_another_capture(tourna
 def test_a_person_can_release_the_ticket_hold(tournament_entry, release, monkeypatch):
     """A dismissed popup holds until the tournament closes; Unstick or Harvesting OFF hands nav back at once."""
     collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
-    for _ in range(5):
+    for _ in range(6):
         _tick_now(collector)
     assert collector._nav.tournament_ticket_pending and collector.flow_hold_reason == "tournament_ticket_popup"
     if release == "unstick":
@@ -791,15 +858,14 @@ def test_a_person_can_release_the_ticket_hold(tournament_entry, release, monkeyp
         collector.stop()
     assert not collector._nav.tournament_ticket_pending and not collector._nav.owns_screen()
     assert collector.flow_hold_reason is None
-    assert len(tapper.calls) == 2  # releasing taps nothing
+    assert len(tapper.calls) == 3  # releasing taps nothing
     collector.running = True  # Harvesting back ON (no loop thread here: ticks run by hand, so clear what start() clears)
     collector._stop_event.clear()
     # Home again with the same tournament still open: no second trophy or ticket tap (Sol S1); the next profile may run
-    for screen in ("home", "home", "tournament_board", "home"):
+    for screen in ("home", "home", "tournament_join", "home"):
         sim["screen"] = screen
         _tick_now(collector)
-    assert [c["reason"] for c in tapper.calls if "tournament" in c["reason"]] == [
-        "run_flow:tournament_open", "run_flow:tournament_battle"]
+    assert _tourney_reasons(tapper) == _ENTRY
     # Only a fresh ADB Home showing the tournament closed lifts the limit; the stream preview alone does not (Sol S1)
     closed = _make_home_screen(tournament_open=False)
     closed.facts["tournament_closed"] = True
@@ -812,153 +878,185 @@ def test_a_person_can_release_the_ticket_hold(tournament_entry, release, monkeyp
     monkeypatch.setattr(screens, "identify", lambda frame: closed)
     _tick_now(collector)
     assert not collector._nav._tourney_ticket_tried
-    # (a closed tournament hands Home to the ordinary Run Flow; no further tournament tap was sent)
-    assert [c["reason"] for c in tapper.calls if "tournament" in c["reason"]] == [
-        "run_flow:tournament_open", "run_flow:tournament_battle"]
+    assert _tourney_reasons(tapper) == _ENTRY
 
 
-@pytest.mark.parametrize("changed_to", ["offer", "unread_button", "switched_off", "end_stats"])
-def test_tournament_ticket_rechecks_trophy_result_and_tap_frame(tournament_entry, changed_to):
+@pytest.mark.parametrize("changed_to", ["offer", "unread_button", "switched_off", "end_stats", "home_bounce"])
+def test_tournament_entry_rechecks_the_trophy_result_and_tap_frame(tournament_entry, changed_to):
     collector, tapper, store, sim, frames, _captures, _toasts = tournament_entry
     _tick_now(collector)
-    assert len(tapper.calls) == 1 and sim["screen"] == "tournament_board"
+    assert len(tapper.calls) == 1 and sim["screen"] == "tournament_join"
+    join = _make_tournament_join()
     if changed_to == "switched_off":
-        store.set_auto_tournament(False)  # Auto Tournament off between the trophy and BATTLE (Sol S3)
+        store.set_auto_tournament(False)  # Auto Tournament off between the trophy and the join BATTLE (Sol S3)
     elif changed_to == "offer":
-        sim["fresh_board"] = screens.Screen("unknown", {"tournament_offer": True})
+        sim["fresh"]["tournament_join"] = screens.Screen("unknown", {"tournament_offer": True})
     elif changed_to == "end_stats":
-        sim["fresh_board"] = screens.Screen("tournament_stats")
+        sim["fresh"]["tournament_join"] = screens.Screen("tournament_stats")
+    elif changed_to == "home_bounce":
+        sim["fresh"]["tournament_join"] = _make_home_screen(tournament_open=True)
     else:
-        board = _make_tournament_board()
-        sim["fresh_board"] = screens.Screen(board.name, dict(board.facts), {"return": board.targets["return"]})
-    # Keep the preview board readable, even when the verified read loses its button or sees a dialog.
+        sim["fresh"]["tournament_join"] = screens.Screen(join.name, dict(join.facts), {"return": join.targets["return"]})
+    # Keep the preview readable, even when the verified read loses its button or sees a dialog.
     frames.latest_or_grab = lambda **_kw: (_blank_frame(), "mumu")
     for _ in range(3):
         _tick_now(collector)
-    # A readable board nav opened with no BATTLE sent (switched off, or no BATTLE read): nav backs out through Return
+    # nav's own pre-join screen with no BATTLE sent (switched off, or no BATTLE read): nav backs out through Return
     if changed_to in ("switched_off", "unread_button"):
         _assert_entered_then_left(tapper)
+        assert store.snapshot()["tournament_entry"] is None or changed_to == "switched_off"
     else:
         assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
+    assert "run_flow:tournament_join" not in [c["reason"] for c in tapper.calls]
 
 
 @pytest.mark.parametrize("auto_home", [True, False])
-def test_a_refused_board_is_left_by_return_whatever_end_stats_home_says(tournament_entry, auto_home):
-    """Sol S8 (round 5): nav's own board with no BATTLE sent is closed even with End Stats -> Home off."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+def test_a_join_refused_by_a_stored_entry_is_left_by_return_whatever_end_stats_home_says(tournament_entry, auto_home):
+    """Sol S8 (round 5): nav opened the trophy on a stale view, and the store refuses the reservation: no join BATTLE,
+    and nav's own pre-join screen is closed by Return even with End Stats -> Home off."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     collector._cfg["run_flow"]["auto_home"] = auto_home
-    assert store.reserve_tournament_entry("SAMETOURNAMENT", None) is True
-    sim["fresh_board"].facts.update({"tournament_id": "SAMETOURNAMENT"})
-    collector._nav._tourney_entered_stored = False  # as if its deadline had passed: the trophy is rechecked
+    entry = store.reserve_tournament_entry()
+    collector._nav._tourney_entered_stored = False  # a stale view: the trophy is opened
     collector._nav._sync_tourney_store = lambda _store: None
     for _ in range(3):
         _tick_now(collector)
     _assert_entered_then_left(tapper)
+    assert store.snapshot()["tournament_entry"] == entry  # the stored entry is never removed by the refusal
 
 
-def test_a_refused_board_is_left_in_the_same_tick_and_a_later_board_is_the_persons(tournament_entry):
-    """Audit / Sol S12, S14: BATTLE refused on nav's own board (Finish & Stop) is followed by Return in that tick; a
-    leaderboard the person opens later, whatever nav read in between, gets no nav tap."""
-    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+def test_a_refused_join_is_left_in_the_same_tick_and_a_later_screen_is_the_persons(tournament_entry):
+    """Audit / Sol S12, S14: the join BATTLE refused on nav's own pre-join screen (Finish & Stop) is followed by Return
+    in that tick; a Tournament screen the person opens later, whatever nav read in between, gets no nav tap."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
     _tick_now(collector)  # the verified trophy tap
     collector._cfg["run_rules"]["finish_and_stop"] = True
-    _tick_now(collector)  # the slot hold refuses BATTLE on nav's own board, and nav leaves it
+    _tick_now(collector)  # the slot hold refuses the join BATTLE on nav's own screen, and nav leaves it
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
+    assert store.snapshot()["tournament_entry"] is None  # no reservation kept
     sim["screen"] = "home"
     for _ in range(5):
         _tick_now(collector)
-    sim["screen"] = "tournament_board"  # later, the person opens the leaderboard
     collector._cfg["run_rules"]["finish_and_stop"] = False
-    for _ in range(4):
-        _tick_now(collector)
+    for screen in ("tournament_join", "tournament_ticket", "tournament_heat", "tournament_board"):
+        sim["screen"] = screen  # later, the person opens them
+        for _ in range(2):
+            _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
 
 
-@pytest.mark.parametrize("variant", ["auto_battle_off", "scan_queued"])
-def test_its_own_board_without_battle_sent_is_left_by_return(tournament_entry, variant):
-    """Audit: after nav's trophy tap, BATTLE is skipped (Run Flow BATTLE off, or a queued scan forcing Home): nav opened
-    that board, so it leaves by Return rather than staying on it."""
-    collector, tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
+@pytest.mark.parametrize("variant", ["auto_battle_off", "scan_queued", "switched_off"])
+def test_its_own_join_screen_without_battle_sent_is_left_by_return(tournament_entry, variant):
+    """Audit: after nav's trophy tap, the join BATTLE is skipped (Run Flow BATTLE off, a queued scan forcing Home, or
+    Auto Tournament off): nav opened that screen, so it leaves by Return, and no reservation is kept."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     _tick_now(collector)
     if variant == "auto_battle_off":
         collector._cfg["run_flow"]["auto_battle"] = False
-    else:
+    elif variant == "scan_queued":
         collector._scanner.queued = True
+    else:
+        store.set_auto_tournament(False)
     for _ in range(5):
         _tick_now(collector)
     _assert_entered_then_left(tapper)
+    if variant != "switched_off":  # (switching off on purpose leaves no hold of its own)
+        assert store.snapshot()["tournament_entry"] is None
 
 
-def test_a_misread_id_of_the_entered_tournament_sends_no_second_ticket(tournament_entry):
-    """Audit: past the stored deadline, a one-character misread of the entered tournament's ID is the same tournament."""
+def test_a_leaderboard_after_the_trophy_is_recorded_left_and_not_reopened(tournament_entry):
+    """The trophy opens the leaderboard: the tournament is already entered (by hand). Never its BATTLE: the entry is
+    recorded, nav leaves by Return, and farming runs rather than a trophy/Return loop."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
-    sim["fresh_board"].facts.update({"tournament_id": "FEEHFIEUCHVTSFD0", "join_left_sec": 30})
+    store.activate("farm-default")
+    sim["after_trophy"] = "tournament_board"
+    for _ in range(12):
+        _tick_now(collector)
+    _assert_entered_then_left(tapper)
+    assert "run_flow:home_battle" in [c["reason"] for c in tapper.calls]
+    assert store.snapshot()["tournament_entry"] is not None and collector._nav.tournament_entered
+
+
+def test_a_leaderboard_after_the_free_ticket_is_recorded_and_left(tournament_entry):
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    sim["free_ticket"] = True
+    tapper._on_tap_orig = tapper._on_tap
+
+    def on_tap(rec):
+        tapper._on_tap_orig(rec)
+        if rec["reason"] == "run_flow:tournament_claim":
+            sim["screen"] = "tournament_board"
+
+    tapper._on_tap = on_tap
+    for _ in range(4):
+        _tick_now(collector)
+    assert _tourney_reasons(tapper) == [
+        "run_flow:tournament_open", "run_flow:tournament_claim", "run_flow:tournament_board_return"]
+    assert store.snapshot()["tournament_entry"] is not None
+
+
+def test_the_free_claim_only_right_after_nav_s_own_trophy(tournament_entry, monkeypatch):
+    """The ticket reveal after nav's join BATTLE (not after its trophy) is not claimed: hold. A reveal seen outside an
+    episode is never claimed either."""
+    collector, tapper, _store, sim, _frames, _captures, toasts = tournament_entry
+    tapper._on_tap_orig = tapper._on_tap
+
+    def on_tap(rec):
+        tapper._on_tap_orig(rec)
+        if rec["reason"] == "run_flow:tournament_join":
+            sim["screen"] = "tournament_ticket"
+
+    tapper._on_tap = on_tap
+    for _ in range(4):
+        _tick_now(collector)
+    assert _tourney_reasons(tapper) == _ENTRY[:2]
+    assert collector.flow_hold_reason == "tournament_ticket_popup" and len(toasts) == 1
+
+
+@pytest.mark.parametrize("screen", ["tournament_ticket", "tournament_join", "tournament_heat"])
+def test_an_entry_screen_outside_nav_s_episode_gets_no_tap(tournament_entry, screen):
+    """The free reveal, the pre-join screen and the Heat dialog are tapped only in nav's own episode, in the tick after
+    its own tap; one the person opened (or one seen at startup, or after a battle) is never nav's."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    sim["screen"] = screen
     for _ in range(3):
         _tick_now(collector)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
-    entry = store.snapshot()["tournament_entry"]  # held again until the next recheck
-    assert entry["id"] == "FEEHFIEUCHVTSFDR" and entry["until"] > time.time() + 5 * 3600
-
-
-@pytest.mark.parametrize("read_id", ["FEEHFIEU", "FEEHFIEUCHVTSFDR7", "FEEHFIEUCHVTSFDX"])
-def test_a_split_or_partial_id_of_the_entered_tournament_sends_no_second_ticket(tournament_entry, read_id):
-    """Sol S13: past the stored deadline, an ID OCR cut short, ran on or misread is not another tournament."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
-    sim["fresh_board"].facts.update({"tournament_id": read_id, "join_left_sec": 30})
+    collector.navigator.on_enter_battle(flow_enabled=True)
     for _ in range(3):
         _tick_now(collector)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+    assert tapper.calls == [] and store.snapshot()["tournament_entry"] is None
 
 
-def test_two_misreads_of_one_tournament_id_send_no_second_ticket(tournament_entry):
-    """Sol S2 (round 12): two OCR reads of FEEHFIEUCHVTSFDR, each two characters off and four apart from each other,
-    are still one tournament: no BATTLE on the recheck."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("FEEHF1EUCHVTSF0R", time.time() - 1.0) is True
-    sim["fresh_board"].facts.update({"tournament_id": "FEEHFIEUGHVT5FDR", "join_left_sec": 3600})
-    for _ in range(3):
-        _tick_now(collector)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
-
-
-def test_battle_needs_the_board_verified_after_the_trophy_on_its_tap_frame(tournament_entry, monkeypatch):
-    """Sol S1 (round 12): the board verified after the trophy shows A; BATTLE's tap frame shows B: no BATTLE."""
-    collector, tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
+@pytest.mark.parametrize("why", ["switched_off", "reservation_gone", "finish_and_stop"])
+def test_a_refused_heat_battle_holds_with_no_tap_and_keeps_an_entry(tournament_entry, why):
+    """The spend tap needs the slot still the tournament's and this entry's own reservation still stored: otherwise no
+    Heat BATTLE, a hold (the Heat dialog has no allowlisted way out), and an entry stays stored."""
+    collector, tapper, store, _sim, _frames, _captures, toasts = tournament_entry
     _tick_now(collector)  # trophy
-    first, other = _make_tournament_board(), _make_tournament_board()
-    first.facts["tournament_id"], other.facts["tournament_id"] = "FEEHFIEUCHVTSFDR", "QWERTYUIOPASDFGH"
-    reads = iter([first])
-    monkeypatch.setattr(screens, "identify", lambda frame: next(reads, other))
-    _tick_now(collector)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
-
-
-@pytest.mark.parametrize("first_id", [None, "FEEHFIEU"])
-def test_battle_needs_a_complete_id_read_on_both_frames(tournament_entry, monkeypatch, first_id):
-    """Sol S1 (round 13): the board verified after the trophy has no complete ID; BATTLE's tap frame reads one: no
-    BATTLE (and no reservation)."""
-    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
-    _tick_now(collector)  # trophy
-    first, other = _make_tournament_board(), _make_tournament_board()
-    first.facts["tournament_id"], other.facts["tournament_id"] = first_id, "QWERTYUIOPASDFGH"
-    reads = iter([first])
-    monkeypatch.setattr(screens, "identify", lambda frame: next(reads, other))
-    _tick_now(collector)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
-    assert store.snapshot()["tournament_entry"] is None
+    _tick_now(collector)  # join BATTLE (reserved)
+    assert [c["reason"] for c in tapper.calls] == _ENTRY[:2]
+    if why == "switched_off":
+        store.set_auto_tournament(False)
+    elif why == "reservation_gone":
+        store.release_tournament_entry()
+    else:
+        collector._cfg["run_rules"]["finish_and_stop"] = True
+    for _ in range(3):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == _ENTRY[:2]
+    assert collector._nav.tournament_ticket_pending or collector.flow_hold_reason is not None
+    assert store.snapshot()["tournament_entry"] is not None
+    assert collector.runs_restarted == 0
 
 
 def test_an_unsaved_person_entry_blocks_the_tournament_until_it_is_saved(tournament_entry, monkeypatch):
-    """Sol S24 (round 13): saving the ID-less entry for a battle the person started fails: no tournament BATTLE until
-    the save goes through on a later tick."""
+    """Sol S24 (round 13): saving the entry for a battle the person started fails: no tournament tap until the save
+    goes through on a later tick."""
     collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True
     nav_ = collector._nav
     nav_._tourney_ticket_profile, nav_._tourney_ticket_held, nav_._tourney_ticket_tried = "tournament", True, False
     real_record = store.record_tournament_entry
-    monkeypatch.setattr(store, "record_tournament_entry", lambda _id: (_ for _ in ()).throw(OSError("disk busy")))
+    monkeypatch.setattr(store, "record_tournament_entry", lambda: (_ for _ in ()).throw(OSError("disk busy")))
     monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("battle"))
     _tick_now(collector)  # the person's battle: the save fails
     assert nav_._person_entry_unsaved and not nav_.tournament_enterable
@@ -966,27 +1064,32 @@ def test_an_unsaved_person_entry_blocks_the_tournament_until_it_is_saved(tournam
     sim["screen"] = "home"
     for _ in range(3):
         _tick_now(collector)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+    assert _tourney_reasons(tapper) == []
     monkeypatch.setattr(store, "record_tournament_entry", real_record)
     _tick_now(collector)  # the retry saves it
-    assert not nav_._person_entry_unsaved and store.snapshot()["tournament_entry"]["id"] is None
+    assert not nav_._person_entry_unsaved and store.snapshot()["tournament_entry"] is not None
 
 
+@pytest.mark.parametrize("late_after", ["trophy", "join"])
 @pytest.mark.parametrize("battle_shown", [True, False])
-def test_a_board_read_long_after_the_trophy_tap_is_not_claimed(tournament_entry, monkeypatch, battle_shown):
-    """Spend audit: capture fails right after nav's trophy tap; a board read minutes later may be the person's: no
-    BATTLE, no Return, one notice."""
-    collector, tapper, _store, sim, frames, _captures, toasts = tournament_entry
+def test_a_screen_read_long_after_nav_s_tap_is_not_claimed(tournament_entry, late_after, battle_shown):
+    """Spend audit: capture fails right after nav's trophy (or join) tap; a screen read minutes later may be the
+    person's: no BATTLE, no Return, one notice."""
+    collector, tapper, _store, sim, _frames, _captures, toasts = tournament_entry
     _tick_now(collector)  # nav's trophy tap
-    collector._nav._tourney_trophy_at -= 600  # ten minutes of failed captures since
+    if late_after == "join":
+        _tick_now(collector)  # nav's join tap
+    collector._nav._tourney_tap_at -= 600  # ten minutes of failed captures since
+    name = "tournament_heat" if late_after == "join" else "tournament_join"
     if not battle_shown:
-        board = sim["fresh_board"]
-        sim["fresh_board"] = screens.Screen(board.name, dict(board.facts), {"return": board.targets["return"]})
+        screen = _ENTRY_SCREENS[name]()
+        sim["fresh"][name] = screens.Screen(screen.name, dict(screen.facts),
+                                            {k: t for k, t in screen.targets.items() if k != "battle"})
     for _ in range(3):
         _tick_now(collector)
     reasons = [c["reason"] for c in tapper.calls]
-    assert not [r for r in reasons if r in ("run_flow:tournament_battle", "run_flow:tournament_board_return")]
-    assert len(toasts) == 1 and "could not check the Tournament board in time" in toasts[0]
+    assert reasons == (_ENTRY[:2] if late_after == "join" else _ENTRY[:1])
+    assert len(toasts) == 1 and "could not check the Tournament screen in time" in toasts[0]
 
 
 def test_a_newer_entry_cancels_an_older_pending_release(tournament_entry):
@@ -995,11 +1098,10 @@ def test_a_newer_entry_cancels_an_older_pending_release(tournament_entry):
     collector, _tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     nav_ = collector._nav
     nav_._tourney_release_pending = True  # an older closed Home, release not saved yet
-    board = _make_tournament_board()
-    board.facts["tournament_id"] = "QWERTYUIOPASDFGH"
-    assert nav_._reserve_tournament_entry(store, board) is True
+    entry = nav_._reserve_tournament_entry(store)
+    assert entry is not None
     nav_._sync_tourney_store(store)
-    assert store.snapshot()["tournament_entry"]["id"] == "QWERTYUIOPASDFGH"
+    assert store.snapshot()["tournament_entry"] == entry
 
 
 def test_harvesting_off_on_ends_an_ok_tap_s_return_authorization(tournament_entry):
@@ -1012,18 +1114,16 @@ def test_harvesting_off_on_ends_an_ok_tap_s_return_authorization(tournament_entr
 
 
 def test_a_restart_during_a_held_entry_sends_no_ticket(tournament_entry, tmp_path, monkeypatch):
-    """Spend audit / Sol S24 (round 14): nav's entry is held (BATTLE's tap frame showed an offer), the person may enter
-    from it, and Tower Pilot restarts before it sees the battle: the saved entry still blocks BATTLE afterwards."""
+    """Spend audit / Sol S24 (round 14): nav's entry is held (the pre-join read showed an offer), the person may enter
+    from it, and Tower Pilot restarts before it sees the battle: the saved entry still blocks every entry afterwards."""
     collector, tapper, store, sim, frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True  # an expired older record
-    sim["fresh_board"] = screens.Screen("unknown", {"tournament_offer": True})
+    sim["fresh"]["tournament_join"] = screens.Screen("unknown", {"tournament_offer": True})
     _tick_now(collector)  # trophy
-    _tick_now(collector)  # the board read is an offer dialog: entry held
+    _tick_now(collector)  # the pre-join read is an offer dialog: entry held
     assert collector._nav.tournament_ticket_pending
-    entry = store.snapshot()["tournament_entry"]
-    assert entry["id"] is None and entry["until"] > time.time() + 5 * 3600
-    # restart: a fresh collector on the same store; the board now offers BATTLE again
-    sim["fresh_board"], sim["screen"] = _make_tournament_board(), "home"
+    assert store.snapshot()["tournament_entry"] is not None
+    # restart: a fresh collector on the same store; the pre-join screen now offers BATTLE again
+    sim["fresh"], sim["screen"] = {}, "home"
     restarted = GemCollector(
         frames, collector._cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
         profile_store=store, telemetry=Telemetry(event_log_path=tmp_path / "events2.jsonl"),
@@ -1031,29 +1131,30 @@ def test_a_restart_during_a_held_entry_sends_no_ticket(tournament_entry, tmp_pat
     restarted.running = True
     for _ in range(4):
         _tick_now(restarted)
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+    assert _tourney_reasons(tapper) == ["run_flow:tournament_open"]
 
 
 def test_a_capture_that_stalls_past_the_window_sends_no_battle(tournament_entry, monkeypatch):
-    """Sol S29 (round 15): the board read starts in time, but BATTLE's tap frame comes back after the window: no
-    BATTLE (and the Return is refused too), one notice."""
-    collector, tapper, _store, _sim, _frames, _captures, toasts = tournament_entry
+    """Sol S29 (round 15): the pre-join read starts in time, but the join BATTLE's tap frame comes back after the
+    window: no BATTLE (and the Return is refused too), one notice."""
+    collector, tapper, store, _sim, _frames, _captures, toasts = tournament_entry
     _tick_now(collector)  # trophy
     nav_ = collector._nav
-    board = _make_tournament_board()
+    join = _make_tournament_join()
     calls = {"n": 0}
 
     def identify(_frame):
         calls["n"] += 1
-        if calls["n"] == 2:  # BATTLE's tap frame: the capture stalled for ten minutes
-            nav_._tourney_trophy_at -= 600
-        return board
+        if calls["n"] == 2:  # the join BATTLE's tap frame: the capture stalled for ten minutes
+            nav_._tourney_tap_at -= 600
+        return join
 
     monkeypatch.setattr(screens, "identify", identify)
     _tick_now(collector)
     reasons = [c["reason"] for c in tapper.calls]
-    assert not [r for r in reasons if r in ("run_flow:tournament_battle", "run_flow:tournament_board_return")]
+    assert not [r for r in reasons if r in ("run_flow:tournament_join", "run_flow:tournament_board_return")]
     assert len(toasts) == 1
+    assert store.snapshot()["tournament_entry"] is None  # nothing reserved for a tap that never went out
 
 
 def test_run_flow_off_ends_the_after_run_return_proofs(tournament_entry):
@@ -1067,87 +1168,55 @@ def test_run_flow_off_ends_the_after_run_return_proofs(tournament_entry):
     assert collector._nav._tourney_ok_tapped is False and collector._nav._home_since_battle is None
 
 
-def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):
-    """Sol S16: a board with another tournament's complete ID and no BATTLE read is left by Return, and the old entry
-    is not pinned: the new tournament is rechecked at the next run end."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    store.activate("farm-default")
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
-    sim["fresh_board"] = screens.Screen("tournament_board", {"tournament_id": "QWERTYUIOPASDFGH"}, {
-        "return": screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",)),
-    })
-    for _ in range(2):
-        _tick_now(collector)
-    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
-    assert store.snapshot()["tournament_entry"]["until"] is not None
-    assert not collector._nav.tournament_entered
-
-
-def test_a_board_with_nothing_to_enter_is_not_reopened_until_a_battle(tournament_entry):
-    """Audit (blocker) / Sol S16: a board nav opened offers no BATTLE and the store has no entry for it (the person
-    entered by hand, or the join line was not read): one trophy and Return, then farming, not a trophy/Return loop."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    store.activate("farm-default")
-    sim["fresh_board"] = screens.Screen("tournament_board", {"tournament_id": "QWERTYUIOPASDFGH"}, {
-        "return": screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",)),
-    })
-    for _ in range(12):
-        _tick_now(collector)
-    _assert_entered_then_left(tapper)
-    assert "run_flow:home_battle" in [c["reason"] for c in tapper.calls]
-    assert store.snapshot()["tournament_entry"] is None
-
-
-def test_the_same_tick_return_needs_the_same_tournament_on_its_tap_frame(tournament_entry, monkeypatch):
-    """Sol S19: the Return tap's fresh frame shows another tournament's board: no tap, one notice."""
-    collector, tapper, _store, sim, frames, _captures, toasts = tournament_entry
+def test_the_same_tick_return_needs_the_same_screen_on_its_tap_frame(tournament_entry, monkeypatch):
+    """Sol S19: the Return tap's fresh frame shows another Tournament screen than the one nav opened: no tap, one
+    notice."""
+    collector, tapper, _store, _sim, _frames, _captures, toasts = tournament_entry
     _tick_now(collector)  # trophy
-    collector._cfg["run_rules"]["finish_and_stop"] = True  # BATTLE will be refused
-    nav_board, other = sim["fresh_board"], _make_tournament_board()
-    nav_board.facts.update({"tournament_id": "FEEHFIEUCHVTSFDR"})
-    other.facts.update({"tournament_id": "QWERTYUIOPASDFGH"})
-    reads = iter([nav_board, nav_board])  # the board tick's read and BATTLE's tap frame; then the Return's frame
+    collector._cfg["run_rules"]["finish_and_stop"] = True  # the join BATTLE will be refused
+    join, other = _make_tournament_join(), _make_tournament_board()
+    reads = iter([join, join])  # the episode read and the join BATTLE's tap frame; then the Return's frame
     monkeypatch.setattr(screens, "identify", lambda frame: next(reads, other))
     _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
-    assert toasts == ["Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game."]
+    assert toasts == ["Tower Pilot opened a Tournament screen and could not leave it. Tap Return To Game."]
 
 
 @pytest.mark.parametrize("tap_frame_id", ["QWERTYUIOPASDFGH", None])
-def test_the_return_is_bound_to_the_board_verified_after_the_trophy(tournament_entry, monkeypatch, tap_frame_id):
-    """Sol S19 (round 10): nav verified tournament A after its trophy; BATTLE's tap frame and the Return's frame show
-    B (or no ID read): no Return on it, one notice."""
+def test_the_leaderboard_return_is_bound_to_the_board_read_after_the_trophy(tournament_entry, monkeypatch, tap_frame_id):
+    """Sol S19 (round 10): nav read leaderboard A after its trophy; the Return's frame shows B (or no ID read): no
+    Return on it, one notice."""
     collector, tapper, _store, sim, _frames, _captures, toasts = tournament_entry
+    sim["after_trophy"] = "tournament_board"
     _tick_now(collector)  # trophy
-    collector._cfg["run_rules"]["finish_and_stop"] = True  # BATTLE will be refused
     first, other = _make_tournament_board(), _make_tournament_board()
     first.facts["tournament_id"] = "FEEHFIEUCHVTSFDR"
     other.facts["tournament_id"] = tap_frame_id
-    reads = iter([first])  # the board tick's fresh read; every later frame shows the other board
+    reads = iter([first])  # the episode's fresh read; every later frame shows the other board
     monkeypatch.setattr(screens, "identify", lambda frame: next(reads, other))
     _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
-    assert toasts == ["Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game."]
+    assert toasts == ["Tower Pilot opened a Tournament screen and could not leave it. Tap Return To Game."]
 
 
 def test_an_unidentified_read_does_not_use_up_the_check_after_nav_s_own_return(tournament_entry, monkeypatch):
-    """Sol S20 (round 10): the first read after nav's own Return is unidentified; the board is still up later: one
+    """Sol S20 (round 10): the first read after nav's own Return is unidentified; the screen is still up later: one
     notice."""
     collector, tapper, _store, sim, frames, _captures, toasts = tournament_entry
-    tapper._on_tap = lambda rec: sim.update(screen="tournament_board") if rec["reason"] == "run_flow:tournament_open" else None
+    tapper._on_tap = lambda rec: sim.update(screen="tournament_join") if rec["reason"] == "run_flow:tournament_open" else None
     _tick_now(collector)
     collector._cfg["run_rules"]["finish_and_stop"] = True
-    _tick_now(collector)  # BATTLE refused, Return sent; the game ignores it
-    board = sim["fresh_board"]
+    _tick_now(collector)  # the join BATTLE refused, Return sent; the game ignores it
+    join = _make_tournament_join()
     reads = iter([screens.Screen("unknown")])
-    monkeypatch.setattr(screens, "identify", lambda frame: next(reads, board))
+    monkeypatch.setattr(screens, "identify", lambda frame: next(reads, join))
     for _ in range(3):
         _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
-    assert toasts == ["Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game."]
+    assert toasts == ["Tower Pilot opened a Tournament screen and could not leave it. Tap Return To Game."]
 
 
-def test_a_closed_home_ends_the_wait_after_leaving_its_board_with_no_entry_saved(tournament_entry, monkeypatch):
+def test_a_closed_home_ends_the_wait_after_leaving_its_screen_with_no_entry_saved(tournament_entry, monkeypatch):
     """Sol S16 (round 10): with no entry saved and nothing to farm, a closed Home is still verified fresh, which ends
     the wait, so the next tournament is entered."""
     collector, _tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
@@ -1161,67 +1230,62 @@ def test_a_closed_home_ends_the_wait_after_leaving_its_board_with_no_entry_saved
 
 
 @pytest.mark.parametrize("landed", [True, False])
-def test_an_unconfirmed_trophy_tap_claims_no_board(tournament_entry, monkeypatch, landed):
-    """Sol S22 (round 11) / audit: the trophy's ADB send is unconfirmed. Whether the board opened from it or the
-    person opens it afterwards, it is not nav's: no BATTLE, no Return, one notice."""
+def test_an_unconfirmed_trophy_tap_claims_no_screen(tournament_entry, monkeypatch, landed):
+    """Sol S22 (round 11) / audit: the trophy's ADB send is unconfirmed. Whether the pre-join screen opened from it or
+    the person opens it afterwards, it is not nav's: no BATTLE, no Return, one notice."""
     collector, tapper, store, sim, _frames, _captures, toasts = tournament_entry
     original_tap = tapper.tap
 
     def dispatch(*args, **kwargs):
         if kwargs.get("reason") == "run_flow:tournament_open":
             if landed:
-                original_tap(*args, **kwargs)  # the board opens
+                original_tap(*args, **kwargs)  # the screen opens
             raise TapRefused("Trophy tap delivered without confirmation", sent=True)
         return original_tap(*args, **kwargs)
 
     monkeypatch.setattr(tapper, "tap", dispatch)
     _tick_now(collector)
-    sim["screen"] = "tournament_board"  # opened by that tap, or by the person
+    sim["screen"] = "tournament_join"  # opened by that tap, or by the person
     for _ in range(4):
         _tick_now(collector)
     reasons = [c["reason"] for c in tapper.calls]
-    assert not [r for r in reasons if r in ("run_flow:tournament_battle", "run_flow:tournament_board_return")]
+    assert not [r for r in reasons if r in ("run_flow:tournament_join", "run_flow:tournament_board_return")]
     assert store.snapshot()["tournament_entry"] is None
     assert len(toasts) == 1 and "may not have gone through" in toasts[0]
 
 
-def test_a_battle_the_person_starts_during_a_held_entry_blocks_every_board(tournament_entry, monkeypatch):
-    """Audits (ticket): an expired record of the previous tournament, nav's entry held after it verified a board, and
-    the person starts a battle (in that tournament or, after a rollover, a later one): an ID-less record replaces the
-    old one, so no recheck of any board sends a second ticket until a closed Home."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True
+def test_a_battle_the_person_starts_during_a_held_entry_blocks_the_tournament(tournament_entry, monkeypatch):
+    """Audits (ticket): nav's entry held, and the person starts a battle (in that tournament or, after a rollover, a
+    later one): an entry is stored, so no join BATTLE goes out until a closed Home."""
+    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     nav_ = collector._nav
-    nav_._tourney_entry_board_id = "QWERTYUIOPASDFGH"  # verified after the trophy, then BATTLE's tap frame held
     nav_._tourney_ticket_profile, nav_._tourney_ticket_held, nav_._tourney_ticket_tried = "tournament", True, False
     monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("battle"))
     _tick_now(collector)
-    entry = store.snapshot()["tournament_entry"]
-    assert entry["id"] is None and entry["until"] > time.time() + 5 * 3600
-    for board_id in ("QWERTYUIOPASDFGH", "ZXCVBNMLKJHGFDSA"):
-        assert store.reserve_tournament_entry(board_id, time.time() + 3600) is False
-    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+    assert store.snapshot()["tournament_entry"] is not None
+    assert store.reserve_tournament_entry() is None
+    assert _tourney_reasons(tapper) == []
 
 
-def test_a_return_that_leaves_the_board_up_is_notified_once(tournament_entry, monkeypatch):
-    """Sol S20: the own-board Return went out but the board is still there: one notice, no second Return."""
+def test_a_return_that_leaves_the_screen_up_is_notified_once(tournament_entry, monkeypatch):
+    """Sol S20: the own-screen Return went out but the screen is still there: one notice, no second Return."""
     collector, tapper, _store, sim, _frames, _captures, toasts = tournament_entry
-    tapper._on_tap = lambda rec: sim.update(screen="tournament_board") if rec["reason"] == "run_flow:tournament_open" else None
+    tapper._on_tap = lambda rec: sim.update(screen="tournament_join") if rec["reason"] == "run_flow:tournament_open" else None
     _tick_now(collector)
     collector._cfg["run_rules"]["finish_and_stop"] = True
     for _ in range(4):
         _tick_now(collector)
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
-    assert toasts == ["Tower Pilot opened the Tournament board and could not leave it. Tap Return To Game."]
+    assert toasts == ["Tower Pilot opened a Tournament screen and could not leave it. Tap Return To Game."]
 
 
-def test_a_pinned_entry_still_sends_run_ends_home_so_its_closure_is_seen(tournament_entry, monkeypatch):
+def test_a_stored_entry_still_sends_run_ends_home_so_its_closure_is_seen(tournament_entry, monkeypatch):
     """Audit (blocker): with Auto Retry on, an entry only a closed Home releases does not turn every run end into
     RETRY; the run end goes Home, where the closed tournament releases it."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     collector._cfg["run_flow"]["auto_retry"] = True
     store.activate("farm-default")
-    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", None) is True  # pinned: held until a closed Home
+    assert store.reserve_tournament_entry() is not None
     collector._nav._sync_tourney_store(store)
     closed = _make_home_screen(tournament_open=False)
     closed.facts["tournament_closed"] = True
@@ -1270,45 +1334,6 @@ def test_auto_retry_is_held_back_only_when_the_tournament_can_run_and_home_is_re
     assert not nav_._slot_still_starts("end_stats_retry", rules, store)
 
 
-def test_an_unsent_ticket_tap_puts_back_the_entry_its_reservation_replaced(tournament_entry, monkeypatch):
-    """Audit: a reservation for another tournament replaced the stored entry, then BATTLE was refused unsent: the
-    earlier tournament's record comes back, so it still gets no second ticket."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", time.time() - 1.0) is True
-    sim["fresh_board"].facts.update({"tournament_id": "QWERTYUIOPASDFGH", "join_left_sec": 3600})
-    original_tap = tapper.tap
-
-    def refuse_battle(*args, **kwargs):
-        if kwargs.get("reason") == "run_flow:tournament_battle":
-            raise TapRefused("allow_taps is disabled")
-        return original_tap(*args, **kwargs)
-
-    monkeypatch.setattr(tapper, "tap", refuse_battle)
-    _tick_now(collector)
-    _tick_now(collector)
-    assert store.snapshot()["tournament_entry"]["id"] == "FEEHFIEUCHVTSFDR"
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", None) is False
-
-
-def test_a_reopened_entered_tournament_with_no_battle_is_left_not_held(tournament_entry):
-    """Audit: past the stored deadline nav reopens the trophy; the board offers no BATTLE. No ticket-popup hold: the
-    entry holds until a closed Home, and nav leaves by Return."""
-    collector, tapper, store, sim, _frames, _captures, toasts = tournament_entry
-    store.activate("farm-default")
-    assert store.reserve_tournament_entry("SAMETOURNAMENT", time.time() - 1.0) is True
-    sim["fresh_board"] = screens.Screen("tournament_board", {"tournament_id": "SAMETOURNAMENT"}, {
-        "return": screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",)),
-    })
-    for _ in range(4):
-        _tick_now(collector)
-    reasons = [c["reason"] for c in tapper.calls]
-    assert reasons[:2] == ["run_flow:tournament_open", "run_flow:tournament_board_return"]
-    assert collector.flow_hold_reason != "tournament_ticket_popup" and not toasts
-    entry = store.snapshot()["tournament_entry"]  # held again until the next recheck
-    assert entry["id"] == "SAMETOURNAMENT" and entry["until"] > time.time() + 5 * 3600
-    assert collector._nav.tournament_entered
-
-
 def test_auto_retry_goes_home_while_a_tournament_may_have_opened(tournament_entry, monkeypatch):
     """Audit: with Auto Retry on, a tournament that opened during a farm run is only seen on Home: the run end goes
     Home, not straight to RETRY."""
@@ -1337,61 +1362,22 @@ def test_auto_retry_goes_home_while_a_tournament_may_have_opened(tournament_entr
     assert [c["reason"] for c in tapper.calls][-1] == "run_flow:end_stats_home"
 
 
-def test_tournament_ticket_is_sent_in_the_tick_that_verified_the_board(tournament_entry):
-    """No countdown between the board read and BATTLE: nothing can change the screen in between (Sol S2)."""
+def test_each_entry_step_is_sent_in_the_tick_that_verified_its_screen(tournament_entry):
+    """No countdown between a step's read and its tap: nothing can change the screen in between (Sol S2)."""
     collector, tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
     _tick_now(collector)  # send the trophy
     collector.navigator._ctx.delay_sec = (1.0, 1.0)
-    _tick_now(collector)  # verify the board and send BATTLE, re-read on its own tap frame
+    _tick_now(collector)  # verify the pre-join screen and send its BATTLE, re-read on its own tap frame
     assert collector.navigator.pending_action is None
-    assert [tap["reason"] for tap in tapper.calls] == ["run_flow:tournament_open", "run_flow:tournament_battle"]
+    _tick_now(collector)  # verify the Heat dialog and send its BATTLE
+    assert collector.navigator.pending_action is None
+    assert [tap["reason"] for tap in tapper.calls] == _ENTRY
 
 
-def test_the_entry_is_saved_before_the_ticket_tap(tournament_entry):
-    """Sol S1: the store holds the entry before BATTLE is sent, so a restart right after the tap cannot send another."""
-    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
-    seen = []
-    original_tap = tapper.tap
-
-    def tap(*args, **kwargs):
-        seen.append((kwargs.get("reason"), store.snapshot()["tournament_entry"] is not None))
-        return original_tap(*args, **kwargs)
-
-    tapper.tap = tap
-    _tick_now(collector)
-    _tick_now(collector)
-    assert seen == [("run_flow:tournament_open", False), ("run_flow:tournament_battle", True)]
-
-
-def test_the_entry_keeps_the_boards_tournament_id_and_join_deadline(tournament_entry, monkeypatch):
-    """Sol S4: the reservation expires with that tournament's join deadline, so a missed closed window never blocks the
-    next tournament; a different tournament id is a new tournament."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    for board in (sim["fresh_board"],):
-        board.facts.update({"tournament_id": "FEEHFIEUCHVTSFDR", "join_left_sec": 3600})
-    _tick_now(collector)
-    _tick_now(collector)
-    entry = store.snapshot()["tournament_entry"]
-    assert entry["id"] == "FEEHFIEUCHVTSFDR" and 3500 < entry["until"] - time.time() <= 3600
-    assert store.reserve_tournament_entry("FEEHFIEUCHVTSFDR", None) is False
-    assert store.reserve_tournament_entry("NEXTTOURNAMENT12", None) is True
-
-
-def test_a_board_opened_for_an_already_entered_tournament_is_left_by_return(tournament_entry):
-    """Sol S8 (round 4): BATTLE refused (same tournament id) on a board nav opened: nav taps Return, never BATTLE."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry("SAMETOURNAMENT12", time.time() - 1.0) is True  # deadline misread short
-    sim["fresh_board"].facts.update({"tournament_id": "SAMETOURNAMENT12", "join_left_sec": 3600})
-    for _ in range(3):
-        _tick_now(collector)
-    _assert_entered_then_left(tapper)
-    assert store.snapshot()["tournament_entry"]["until"] > time.time() + 5 * 3600  # held until the next recheck
-
-
-def test_an_expired_entry_still_clears_on_a_closed_home(tournament_entry, monkeypatch):
-    """Sol S4 (round 4): a record past its deadline (id unread) is still released by a verified closed Home."""
-    collector, _tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    assert store.reserve_tournament_entry(None, time.time() - 1.0) is True
+def test_a_stored_entry_clears_on_a_closed_home(tournament_entry, monkeypatch):
+    """Sol S4 (round 4): an entry is released by a verified closed Home (BATTLE off: nothing else would read Home)."""
+    collector, _tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry() is not None
     collector._cfg["run_flow"]["auto_battle"] = False
     closed = _make_home_screen(tournament_open=False)
     closed.facts["tournament_closed"] = True
@@ -1399,17 +1385,6 @@ def test_an_expired_entry_still_clears_on_a_closed_home(tournament_entry, monkey
     _tick_now(collector)
     _tick_now(collector)
     assert store.snapshot()["tournament_entry"] is None
-
-
-def test_an_expired_entry_reopens_the_trophy_even_after_this_session_sent_a_ticket(tournament_entry):
-    """Sol S4: scheduling follows the stored entry alone. Past its join deadline (the closed window was missed), the
-    next tournament's trophy is tapped; the board's id decides at BATTLE."""
-    collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
-    store.activate("farm-default")
-    assert store.reserve_tournament_entry("OLDTOURNAMENT1", time.time() - 1.0) is True
-    collector._nav._tourney_ticket_tried = True  # this session's last ticket
-    _tick_now(collector)
-    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_open"]
 
 
 def test_a_stale_closed_preview_never_sends_farming_battle_over_an_open_tournament(tournament_entry, monkeypatch):
@@ -1426,8 +1401,9 @@ def test_a_stale_closed_preview_never_sends_farming_battle_over_an_open_tourname
     assert "run_flow:home_battle" not in [c["reason"] for c in tapper.calls]
 
 
-def test_no_ticket_tap_when_the_entry_cannot_be_saved(tournament_entry, monkeypatch):
-    """Sol S1 / S2: an unsaved (or unreadable) entry limit never reads as "not entered": no BATTLE tap."""
+def test_no_join_tap_when_the_entry_cannot_be_saved(tournament_entry, monkeypatch):
+    """Sol S1 / S2: an unsaved (or unreadable) entry limit never reads as "not entered": no join BATTLE, and nav's own
+    pre-join screen is left by Return."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
 
     def unreadable(*_a):
@@ -1436,23 +1412,26 @@ def test_no_ticket_tap_when_the_entry_cannot_be_saved(tournament_entry, monkeypa
     monkeypatch.setattr(store, "reserve_tournament_entry", unreadable)
     for _ in range(3):
         _tick_now(collector)
-    assert [c["reason"] for c in tapper.calls if c["reason"] == "run_flow:tournament_battle"] == []
+    reasons = [c["reason"] for c in tapper.calls]
+    assert "run_flow:tournament_join" not in reasons and "run_flow:tournament_heat" not in reasons
+    _assert_entered_then_left(tapper)
 
 
-def test_an_unsent_ticket_tap_releases_the_entry(tournament_entry, monkeypatch):
-    """A BATTLE tap the tapper refused before sending: the tournament may still be entered."""
+def test_an_unsent_join_tap_removes_its_own_reservation(tournament_entry, monkeypatch):
+    """A join BATTLE the tapper refused before sending: nothing was entered, so its reservation is removed."""
     collector, tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
     original_tap = tapper.tap
 
-    def refuse_battle(*args, **kwargs):
-        if kwargs.get("reason") == "run_flow:tournament_battle":
+    def refuse_join(*args, **kwargs):
+        if kwargs.get("reason") == "run_flow:tournament_join":
             raise TapRefused("allow_taps is disabled")
         return original_tap(*args, **kwargs)
 
-    monkeypatch.setattr(tapper, "tap", refuse_battle)
+    monkeypatch.setattr(tapper, "tap", refuse_join)
     _tick_now(collector)
     _tick_now(collector)
     assert store.snapshot()["tournament_entry"] is None
+    assert "run_flow:tournament_heat" not in [c["reason"] for c in tapper.calls]
 
 
 def test_dry_run_trophy_cannot_authorize_a_ticket(tournament_entry, monkeypatch):
@@ -1461,33 +1440,55 @@ def test_dry_run_trophy_cannot_authorize_a_ticket(tournament_entry, monkeypatch)
     monkeypatch.setattr(tapper, "tap", lambda _serial, x, y, **_kw: {"x": x, "y": y, "dry_run": True, "dispatched": False})
     _tick_now(collector)
     assert not tapper.calls
-    sim["screen"] = "tournament_board"  # the user opened it
+    sim["screen"] = "tournament_join"  # the user opened it
     monkeypatch.setattr(tapper, "tap", original_tap)
     _tick_now(collector)
     assert not tapper.calls
 
 
-def test_unconfirmed_tournament_ticket_dispatch_holds_without_resending(tournament_entry, monkeypatch):
+def test_unconfirmed_heat_dispatch_holds_without_resending(tournament_entry, monkeypatch):
     collector, tapper, _store, _sim, _frames, captures, toasts = tournament_entry
     original_tap = tapper.tap
 
     def dispatch(*args, **kwargs):
         result = original_tap(*args, **kwargs)
-        if result["reason"] == "run_flow:tournament_battle":
+        if result["reason"] == "run_flow:tournament_heat":
             raise TapRefused("Ticket tap delivered without confirmation", sent=True)
         return result
 
     monkeypatch.setattr(tapper, "tap", dispatch)
-    for _ in range(5):
+    for _ in range(6):
         _tick_now(collector)
-    assert len(tapper.calls) == 2
+    assert len(tapper.calls) == 3
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     assert len(captures) == len(toasts) == 1
 
 
+def test_an_unconfirmed_join_dispatch_keeps_its_reservation_and_goes_on_once(tournament_entry, monkeypatch):
+    """The join BATTLE's send is unconfirmed: it may have reached the game, so its reservation stays, and the Heat
+    dialog read next (nav's own, in the window) gets its one BATTLE."""
+    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
+    sim["after_ticket"] = screens.Screen("battle")
+    original_tap = tapper.tap
+
+    def dispatch(*args, **kwargs):
+        result = original_tap(*args, **kwargs)
+        if result["reason"] == "run_flow:tournament_join":
+            raise TapRefused("Join tap delivered without confirmation", sent=True)
+        return result
+
+    monkeypatch.setattr(tapper, "tap", dispatch)
+    _tick_now(collector)
+    _tick_now(collector)
+    assert store.snapshot()["tournament_entry"] is not None
+    for _ in range(3):
+        _tick_now(collector)
+    assert _tourney_reasons(tapper) == _ENTRY and collector.runs_restarted == 1
+
+
 def test_tournament_ticket_waits_for_the_verified_hud_even_on_a_battle_preview(tournament_entry, monkeypatch):
     collector, tapper, _store, sim, frames, _captures, _toasts = tournament_entry
-    for _ in range(2):
+    for _ in range(3):
         _tick_now(collector)
     monkeypatch.setattr(detectors, "side_menu_state", lambda *_a, **_kw: "closed")
     monkeypatch.setattr(frames, "latest_or_grab", lambda **_kw: (_blank_frame(), "mumu"))
@@ -1495,7 +1496,7 @@ def test_tournament_ticket_waits_for_the_verified_hud_even_on_a_battle_preview(t
     monkeypatch.setattr(detectors, "read_battle_hud_meta", lambda _f: {})
     _tick_now(collector)
     assert collector.flow_hold_reason == "tournament_ticket_popup"
-    assert len(tapper.calls) == 2 and collector.runs_restarted == 0
+    assert len(tapper.calls) == 3 and collector.runs_restarted == 0
     offer = sim["after_ticket"]
     adb_identify = screens.identify
 
@@ -1504,11 +1505,11 @@ def test_tournament_ticket_waits_for_the_verified_hud_even_on_a_battle_preview(t
 
     monkeypatch.setattr(screens, "identify", preview_battle_adb_offer)
     _tick_now(collector)
-    assert len(tapper.calls) == 2 and collector.runs_restarted == 0
+    assert len(tapper.calls) == 3 and collector.runs_restarted == 0
     assert collector.flow_hold_reason == "tournament_ticket_popup"
     monkeypatch.setattr(screens, "identify", lambda frame: screens.Screen("battle") if frame[0, 0, 0] == 1 else adb_identify(frame))
     _tick_now(collector)
-    assert len(tapper.calls) == 2 and collector.runs_restarted == 1
+    assert len(tapper.calls) == 3 and collector.runs_restarted == 1
     assert collector.flow_hold_reason is None
 
 
