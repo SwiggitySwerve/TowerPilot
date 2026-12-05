@@ -312,6 +312,17 @@ def test_routine_tap_returns_none_but_records_a_refusal_that_may_have_reached_th
     assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is None
     assert routine._tap_maybe_sent is False
 
+    # Sol round 1 S2: a transport error before the command was written (re-raised, it has a cause) was never sent
+    try:
+        try:
+            raise ConnectionRefusedError("adb server down")
+        except OSError as cause:
+            raise TapRefused("ADB tap failed: adb server down", sent=False) from cause
+    except TapRefused as unsent_exc:
+        routine = _collector_with(_CfgSpy(unsent_exc))._battle_menu
+    assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is None
+    assert routine._tap_maybe_sent is False
+
     routine = _collector_with(_CfgSpy())._battle_menu
     assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is not None
     assert routine._tap_maybe_sent is True

@@ -734,6 +734,19 @@ def test_one_guild_read_timeout_while_a_settled_claim_still_owes_its_reveal_does
     assert ctrl._claims_done == 1 and ctrl.error is None
 
 
+def test_guild_body_reads_that_keep_timing_out_while_a_claim_waits_still_abort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Sol round 1 S1: the Guild screen reading back must not reset the failure count before a worker read that keeps
+    # failing, or the routine owns every tick forever instead of aborting after _MAX_FAILURES
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=99.0, body_read_fails_at=frozenset(float(t) for t in range(1, 80))
+    )
+    assert [r for _t, r in taps] == ["battle_menu:claim_guild_500"]
+    assert [e["at"] for e in logs if e.get("event") == "battle_menu_step_error"] == [1.0, 2.0, 3.0, 4.0]
+    assert ctrl.active is False and (ctrl.error or "").startswith("step kept failing")
+
+
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     saved: list[str] = []
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: saved.append(kind) or tmp_path / "x.png")

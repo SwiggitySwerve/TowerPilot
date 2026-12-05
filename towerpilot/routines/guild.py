@@ -115,6 +115,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             # unverified.
             pending["rechecked"] = waited
             rt._waiting_dismiss = True
+            rt._failures = 0  # this tick's reads succeeded
             rt.detail = f"Waiting for Guild chest ({thr}) to open"
             rt._next_step_at = now + rt._step_delay_sec
             return True

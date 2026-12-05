@@ -598,10 +598,10 @@ class BattleMenuRoutine:
         self._tap_gate_passed = True
         try:
             res = self._tap(pt, frame, reason=reason, input_display=input_display, **jitter)
-        except TapRefused:
-            # Raised only when the tap may have reached the game (its ADB reply lost, an input error): None to the
-            # caller like any refusal, with the possible send recorded
-            self._tap_maybe_sent = True
+        except TapRefused as exc:
+            # Raised for a refusal past ADB: None to the caller like any refusal, with whether the command was written
+            # (its reply lost, an input error) recorded, so the tap may have reached the game
+            self._tap_maybe_sent = exc.sent
             return None
         self._tap_maybe_sent = res is not None
         return res
@@ -732,7 +732,8 @@ class BattleMenuRoutine:
             pending = self._pending_claim
             self._waiting_dismiss = bool(pending and pending.get("reveal_proves")) or self._unrevealed_claim is not None
             self._reward_waits = self._reward_taps = 0
-            self._failures = 0
+            if not self._waiting_dismiss:
+                self._failures = 0  # else the worker resets it once its own reads succeed: failing reads still abort
             return False
         seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
         return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
