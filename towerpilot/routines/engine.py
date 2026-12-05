@@ -160,6 +160,8 @@ class BattleMenuRoutine:
         self._claims_done: int = 0
         self._claim_attempts: int = 0
         self._pending_claim: dict[str, Any] | None = None
+        # A claim settled unverified whose reveal may still open (Guild): a later reveal counts it, once
+        self._unproven_claim: dict[str, Any] | None = None
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -243,6 +245,7 @@ class BattleMenuRoutine:
             self._claim_attempts = 0
             self._unverified_streak = 0
             self._pending_claim = None
+            self._unproven_claim = None
             self._accumulated_runs = []
             self._seen_keys = set()
             self._seen_items = set()
@@ -692,6 +695,11 @@ class BattleMenuRoutine:
         if self._is_reward_reveal(frame, lines):
             if self._pending_claim is not None:
                 self._pending_claim["revealed"] = True  # the game opened the claim's reward: evidence it went through
+            elif self._unproven_claim is not None:
+                # The reveal of a claim already settled unverified, with no tap on any other target since: count it
+                self._pending_claim, self._unproven_claim = self._unproven_claim, None
+                self._seen_keys.add((self._pending_claim["kind"], self._pending_claim.get("key")))
+                self._confirm_pending_claim(kind=self._pending_claim["kind"], still_present=False, frame=frame)
             return self._tap_reward_skip(frame, disp, now, lines, overlay)
         if self.entry == RoutineEntry.HOME:
             back = screens.identify_rail_overlay(hdr, bar) == overlay
@@ -737,16 +745,6 @@ class BattleMenuRoutine:
             return True
         self._next_step_at = now + self._step_delay_sec
         return True
-
-    def _reward_reveal_after_claim(self, frame: np.ndarray) -> bool:
-        """A chest's reward reveal on `frame`, once this run has sent a claim tap; an OCR failure reads as none."""
-        if not self._claim_attempts:
-            return False
-        try:
-            lines = self._read_lines(frame)
-        except ocr.ERRORS:
-            return False
-        return self._is_reward_reveal(frame, lines)
 
     @staticmethod
     def _is_reward_reveal(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:
@@ -891,26 +889,12 @@ class BattleMenuRoutine:
                     return self.active
                 fresh, disp = grabbed
                 mstate = detectors.side_menu_state(fresh)
-                if mstate not in ("closed", "open") and self._reward_reveal_after_claim(fresh):
-                    # A claim's reveal can open after its claim settled or the routine began leaving: SKIP it by the
-                    # post-claim step's own checks and cap, then leave from the overlay behind it, never with it open
-                    self._step_reward_screen(fresh, disp, now)
-                    return self.active
                 if self.entry == RoutineEntry.HOME:
                     # Success only on a confirmed Home; a battle HUD here was not this routine's doing
                     if mstate in ("closed", "open"):
                         return self._abort("battle HUD on screen before Home was confirmed")
                     if screens.identify(fresh).name == "home":
                         return self._complete_current_task()
-                    if self.task == store.TASK:
-                        return store.step_leave(self, fresh, disp, now)
-                    if not screens.is_return_bar_label(self._read_return_bar(fresh)):
-                        # Mid-transition or an unexpected screen: wait, never tap blind
-                        self._return_attempts += 1
-                        if self._return_attempts > _MAX_RETURN_ATTEMPTS:
-                            return self._abort("Home not confirmed after leaving the overlay")
-                        self._next_step_at = now + self._step_delay_sec
-                        return True
                 if mstate == "closed":
                     return self._complete_current_task()
                 if mstate == "open":
@@ -920,6 +904,18 @@ class BattleMenuRoutine:
                     return True
                 if self.task == store.TASK:
                     return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
+                if self._claim_attempts and self._step_reward_screen(fresh, disp, now):
+                    # A claim's reveal can open after its claim settled or once leaving began: the post-claim step owns
+                    # the tick (its SKIP checks and cap, its bounded wait) until the overlay reads back, so the return
+                    # bar is tapped only from the overlay and the reveal is never left open
+                    return self.active
+                if self.entry == RoutineEntry.HOME and not screens.is_return_bar_label(self._read_return_bar(fresh)):
+                    # Mid-transition or an unexpected screen: wait, never tap blind
+                    self._return_attempts += 1
+                    if self._return_attempts > _MAX_RETURN_ATTEMPTS:
+                        return self._abort("Home not confirmed after leaving the overlay")
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
                     return self._abort("could not return to battle from overlay")

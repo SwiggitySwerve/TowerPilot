@@ -116,12 +116,16 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt.detail = f"Waiting for Guild chest ({thr}) to open"
                 rt._next_step_at = now + rt._step_delay_sec
                 return True
+            rt._unproven_claim = dict(pending)  # its reveal may still open: counted then, wherever the routine is
         else:
             rt._seen_keys.add(("guild_chest", thr))  # claimed this run: never tapped again, even while it reads stale
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
     claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]
+    if rt._unproven_claim is not None:
+        # Only the unproven chest may be tapped again, so a reveal that opens late can belong to no other chest
+        claims = [c for c in claims if c[0] == rt._unproven_claim.get("key")]
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and claims:
         thr, rect = claims[0]
         pt = rt._tap_point(rect, 12)
@@ -144,6 +148,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 "total_contribution": found["total_contribution"],
                 "tapped_at": now,
             }
+            rt._unproven_claim = None  # the same chest: this pending claim's reveal now stands for both taps
             rt._waiting_dismiss = True
             rt._failures = 0
             rt.detail = f"Claiming Guild chest ({thr})"

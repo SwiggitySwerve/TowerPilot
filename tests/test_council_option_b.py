@@ -248,10 +248,12 @@ def _run_guild_chest_with_slow_reveal(
     *,
     reveal_after: float,
     odd_reads: dict[float, list[tuple[int, int, str]]] | None = None,
+    next_missed: frozenset[float] = frozenset(),
 ) -> tuple[Any, list[tuple[float, str]], list[dict[str, Any]]]:
     """Step the Guild routine 1 s apart against the 500 chest, whose reveal opens `reveal_after` s after its first tap.
 
-    `odd_reads` maps seconds since that tap to the Guild body OCR returns on that tick. Taps come back as
+    `odd_reads` maps seconds since that tap to the Guild body OCR returns on that tick; on a `next_missed` tick the
+    reveal's NEXT goes unread. Taps come back as
     (seconds since the first claim tap, reason).
     """
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: tmp_path / f"{kind}.png")
@@ -268,7 +270,8 @@ def _run_guild_chest_with_slow_reveal(
         cw = crops[0].shape[1]
         elapsed = since_tap()
         if elapsed is not None and elapsed >= reveal_after and not state["skipped"]:
-            return [[]] if cw in (hdr_w, bar_w) else [[(358, 850, "SKIP"), (1439, 289, "150M COINS"), (1945, 451, "NEXT")]]
+            body = [(358, 850, "SKIP"), (1439, 289, "150M COINS"), (1945, 451, "NEXT")]
+            return [[]] if cw in (hdr_w, bar_w) else [body[:2] if elapsed in next_missed else body]
         if cw == hdr_w:
             return [[(100, 40, "GUILD")]]
         if cw == bar_w:
@@ -471,7 +474,40 @@ def test_guild_reveal_opening_after_the_claim_settled_is_skipped_before_returnin
         (21.0, "battle_menu:return_guild_rewards"),
     ]
     assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"] == [19.0]
-    assert ctrl.error is None and ctrl.left_overlay is None
+    # Sol round 1 S3: the settled claim's own reveal still counts it, once
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"] == [(20.0, 500)]
+    assert ctrl._claims_done == 1 and ctrl.error is None and ctrl.left_overlay is None
+
+
+def test_late_guild_reveal_with_next_unread_once_is_still_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Sol round 1 S1: on the return tick the reveal's NEXT went unread, so the frame went down the return-bar path,
+    # whose missing bar aborted the routine with the reveal left open. The post-claim step waits and SKIPs it instead.
+    unread = {float(t): _GUILD_BODY for t in range(16, 20)}
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=20.0, odd_reads=unread, next_missed=frozenset({20.0})
+    )
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (21.0, "battle_menu:skip_reward_guild_rewards"),
+        (22.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert ctrl._claims_done == 1 and ctrl.error is None and ctrl.left_overlay is None
+
+
+def test_no_other_guild_chest_is_tapped_while_a_settled_claim_may_still_reveal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Sol round 1 S2: the 500 chest went unread until its claim settled, the 250 chest read claimable on that tick and
+    # was tapped, and the 500's late reveal was then counted as the 250's, which was never tapped again
+    unread_500 = {float(t): [*_GUILD_BODY, (755, 360, "250")] for t in range(16, 20)}
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=20.0, odd_reads=unread_500)
+    assert [r for _t, r in taps] == [
+        "battle_menu:claim_guild_500",
+        "battle_menu:skip_reward_guild_rewards",
+        "battle_menu:return_guild_rewards",
+    ]
+    assert [e["threshold"] for e in logs if e.get("event") == "guild_reward_claimed"] == [500]
+    assert ctrl._claims_done == 1 and ctrl.error is None
 
 
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
