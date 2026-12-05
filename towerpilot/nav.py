@@ -968,6 +968,7 @@ class MenuNavigator:
                 # BATTLE's own tap frame (kept through an OCR error); None when its capture or foreground check failed
                 self._hold_tournament_entry(
                     pid, self._last_verified_frame, read.name if read else "unread", time.monotonic(), rules,
+                    profile_store,
                 )
             elif activated:
                 self._restore_previous(profile_store, active_id, pid)
@@ -1066,11 +1067,15 @@ class MenuNavigator:
 
     def _hold_tournament_entry(
         self, pid: str, frame: np.ndarray | None, screen_name: str, now: float, rules: dict[str, Any],
+        profile_store: ProfileStore,
     ) -> None:
-        """No ticket tap was sent: hold now, saving the refusing frame and notifying once; the person settles it."""
+        """No ticket tap was sent: hold now, saving the refusing frame and notifying once; the person settles it. The
+        person may enter this tournament themselves while it holds, so an ID-less entry is saved now (retried until
+        saved): a restart during the hold cannot forget it and buy a second ticket."""
         self._tourney_entry_profile = None
         self._tourney_ticket_profile = pid
         self._start_ticket_hold(frame, screen_name, now, rules)
+        self._record_person_entry(profile_store)
 
     def _start_ticket_hold(self, frame: np.ndarray | None, screen_name: str, now: float, rules: dict[str, Any]) -> None:
         """Hold for the person: the first frame saved and one notice (none when this screen already had both)."""
@@ -1524,7 +1529,7 @@ class MenuNavigator:
                 self._clear_expectation()
                 self._hold_tournament_entry(  # an unreadable read (capture failed, OCR error, game not in front) too
                     self._tourney_entry_profile, self._last_verified_frame,
-                    board.name if board is not None else "unread", now, rules,
+                    board.name if board is not None else "unread", now, rules, profile_store,
                 )
                 return True
             pid = self._tourney_entry_profile

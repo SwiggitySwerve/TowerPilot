@@ -1010,6 +1010,29 @@ def test_harvesting_off_on_ends_an_ok_tap_s_return_authorization(tournament_entr
     assert collector._nav._tourney_ok_tapped is False
 
 
+def test_a_restart_during_a_held_entry_sends_no_ticket(tournament_entry, tmp_path, monkeypatch):
+    """Spend audit / Sol S24 (round 14): nav's entry is held (BATTLE's tap frame showed an offer), the person may enter
+    from it, and Tower Pilot restarts before it sees the battle: the saved entry still blocks BATTLE afterwards."""
+    collector, tapper, store, sim, frames, _captures, _toasts = tournament_entry
+    assert store.reserve_tournament_entry("OLDTOURNAMENTAAA", time.time() - 1.0) is True  # an expired older record
+    sim["fresh_board"] = screens.Screen("unknown", {"tournament_offer": True})
+    _tick_now(collector)  # trophy
+    _tick_now(collector)  # the board read is an offer dialog: entry held
+    assert collector._nav.tournament_ticket_pending
+    entry = store.snapshot()["tournament_entry"]
+    assert entry["id"] is None and entry["until"] > time.time() + 5 * 3600
+    # restart: a fresh collector on the same store; the board now offers BATTLE again
+    sim["fresh_board"], sim["screen"] = _make_tournament_board(), "home"
+    restarted = GemCollector(
+        frames, collector._cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        profile_store=store, telemetry=Telemetry(event_log_path=tmp_path / "events2.jsonl"),
+    )
+    restarted.running = True
+    for _ in range(4):
+        _tick_now(restarted)
+    assert "run_flow:tournament_battle" not in [c["reason"] for c in tapper.calls]
+
+
 def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):
     """Sol S16: a board with another tournament's complete ID and no BATTLE read is left by Return, and the old entry
     is not pinned: the new tournament is rechecked at the next run end."""
