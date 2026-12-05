@@ -234,16 +234,9 @@ class RunObserverMixin:
             self.current_tier = tier
 
         total_coins = parsed.get("total_coins")
-        coins_per_hour: float | None = None
-        if (
-            duration_exact
-            and parsed.get("coins_verified", True)
-            and isinstance(total_coins, (int, float))
-            and total_coins > 0
-            and duration_sec is not None
-            and duration_sec >= 30.0
-        ):
-            coins_per_hour = total_coins / (duration_sec / 3600.0)
+        coins_per_hour = run_rules.coins_per_hour(
+            total_coins, duration_sec, exact=duration_exact, verified=bool(parsed.get("coins_verified", True))
+        )
 
         rules = self._rules_cfg()
         snap = self._profile_store.snapshot()

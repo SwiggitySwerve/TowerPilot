@@ -264,6 +264,34 @@ def test_legacy_jsonl_backwards_compatibility(tmp_path, monkeypatch):
     assert snap["by_profile"]["Legacy Farm"]["coins_per_hour_fmt"] == "5.00T"
 
 
+def test_a_stored_run_whose_total_lost_its_leading_one_reloads_repaired(tmp_path, monkeypatch):
+    """A run stored before the leading-1 repair (total "03T", 3T): reloaded, history and coin stats count 1.03T."""
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file = tmp_path / "events.jsonl"
+    coins = {
+        "tier": 10, "wave": 1597, "coins_raw": "691.95B", "ad_coins_raw": "345.23B", "total_coins_raw": "03T",
+        "total_coins": 3e12, "coins_verified": False, "duration_sec": 8229.9, "duration_exact": True,
+        "coins_per_hour": None, "coins_per_hour_fmt": None,
+    }
+    row = {
+        "ts": 1700000000.0, "iso": "2025-01-01T00:00:00", "event": "run_ended", "msg": "Run ended", "schema_version": 1,
+        "session_id": "sess0001", "iteration_id": "iter-0001", "profile_id": "farm-default", "profile_name": "Farm",
+        "attributes": dict(coins), **coins,
+    }
+    log_file.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+    tel = Telemetry(log_file, session_id="repair01")
+    snap = tel.snapshot()
+    assert snap["all_time"]["total_coins"] == 1.03e12
+    farm = snap["by_profile"]["farm-default"]
+    assert farm["total_coins"] == 1.03e12 and farm["coins_per_hour_fmt"] == "450.6B"
+    assert snap["iterations"][0]["total_coins_raw"] == "1.03T"
+    assert snap["by_tier"][0]["coins_per_hour_fmt"] == "450.6B"
+    run = tel.runs_ledger()["runs"][0]
+    assert (run["total_coins_raw"], run["coins_verified"], run["coins_per_hour_fmt"]) == ("1.03T", True, "450.6B")
+    assert json.loads(log_file.read_text(encoding="utf-8"))["total_coins_raw"] == "03T"  # the log itself is never rewritten
+
+
 def test_prometheus_export_format_and_escaping(tmp_path, monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     log_file = tmp_path / "events.jsonl"

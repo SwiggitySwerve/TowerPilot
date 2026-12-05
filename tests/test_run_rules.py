@@ -125,6 +125,50 @@ def test_a_misread_total_within_the_sum_tolerance_is_still_repaired(total, opera
     assert parsed["total_coins_raw"] == "1.01T" and parsed["coins_verified"] is True
 
 
+# The live run_ended record from 2026-12-04 15:00, stored before the leading-1 repair (logs/events.jsonl)
+_LIVE_03T_RUN = {
+    "event": "run_ended", "tier": 10, "wave": 1597, "coins_raw": "691.95B", "ad_coins_raw": "345.23B",
+    "total_coins_raw": "03T", "coins_earned": 691.95e9, "ad_coins_earned": 345.23e9, "total_coins": 3e12,
+    "coins_verified": False, "duration_sec": 8229.9, "duration_exact": True, "coins_per_hour": None,
+    "coins_per_hour_fmt": None,
+}
+
+
+def test_a_stored_run_whose_total_lost_its_leading_one_is_repaired_once():
+    """A run stored as "03T" (3T) before the repair reads 1.03T from its stored amounts, with Coins/hr; a second pass is a no-op."""
+    fixed = run_rules.repair_run_coins(_LIVE_03T_RUN)
+    assert fixed["total_coins_raw"] == "1.03T" and fixed["total_coins"] == pytest.approx(1.03e12)
+    assert fixed["coins_verified"] is True
+    assert fixed["coins_per_hour"] == pytest.approx(1.03e12 / (8229.9 / 3600.0))
+    assert fixed["coins_per_hour_fmt"] == "450.6B"
+    assert _LIVE_03T_RUN["total_coins_raw"] == "03T"  # the stored record itself is left as it was
+    assert run_rules.repair_run_coins(fixed) == fixed
+
+
+def test_a_stored_total_within_the_sum_tolerance_is_repaired_and_coins_per_hour_follows():
+    """Sol S3 on stored runs: "01T" (1T) passed the 3% check and got a Coins/hr from 1T; both now come from 1.01T."""
+    run = {**_LIVE_03T_RUN, "coins_raw": "670B", "ad_coins_raw": "340B", "total_coins_raw": "01T", "total_coins": 1e12,
+           "coins_verified": True, "duration_sec": 3600.0, "coins_per_hour": 1e12, "coins_per_hour_fmt": "1.00T"}
+    fixed = run_rules.repair_run_coins(run)
+    assert fixed["total_coins_raw"] == "1.01T" and fixed["coins_per_hour_fmt"] == "1.01T"
+
+
+@pytest.mark.parametrize(
+    "coins",
+    [
+        {"coins_raw": "12.23T", "ad_coins_raw": "6.10T", "total_coins_raw": "18.34T"},  # read right
+        {"coins_raw": "100", "ad_coins_raw": "23", "total_coins_raw": "123"},  # adds up as read, no decimal
+        {"coins_raw": "691.95B", "ad_coins_raw": "345.23B", "total_coins_raw": "25T"},  # 1.25T does not add up either
+        {"coins_raw": None, "ad_coins_raw": None, "total_coins_raw": "03T"},  # nothing to check the total against
+        {"coins_raw": "691.95B", "ad_coins_raw": None, "total_coins_raw": "03T"},
+        {"coins_raw": None, "ad_coins_raw": None, "total_coins_raw": None},
+    ],
+)
+def test_a_stored_run_is_left_alone_unless_its_repaired_total_adds_up(coins):
+    run = {**_LIVE_03T_RUN, **coins}
+    assert run_rules.repair_run_coins(run) is run
+
+
 def test_decide_home_action_conditions_and_midnight_wrap():
     rules = copy.deepcopy(DEFAULT_CONFIG["run_rules"])
     noon = datetime(2026, 11, 26, 12, 0)
