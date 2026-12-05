@@ -234,6 +234,7 @@ def test_collector_status_matches_minimal_contract():
         "queued_id",
         "queued_name",
         "auto_continue",
+        "auto_tournament",
         "next_id",
         "next_name",
         "next_source",

@@ -389,6 +389,10 @@
           "title": "Auto Continue",
           "type": "boolean"
         },
+        "auto_tournament": {
+          "title": "Auto Tournament",
+          "type": "boolean"
+        },
         "done": {
           "additionalProperties": true,
           "title": "Done",
@@ -509,6 +513,7 @@
         "queued_id",
         "queued_name",
         "auto_continue",
+        "auto_tournament",
         "next_id",
         "next_name",
         "next_source",

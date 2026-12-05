@@ -134,6 +134,9 @@ function DrawerForm({ session }) {
       then: form.then || null,
     };
     if (editingId) payload.id = editingId;
+    // A tournament profile's `enabled` belongs to the Auto Tournament switch: an edit sends it only when changed here,
+    // so a drawer opened before the switch moved never saves the old value back (the server keeps the stored one)
+    if (isEdit && profile.kind === "tournament" && form.enabled === Boolean(profile.enabled)) delete payload.enabled;
 
     setSaving(true);
     try {

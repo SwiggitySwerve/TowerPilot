@@ -62,6 +62,7 @@ class Profile(_Closed):  # GemCollector.status "profile"
     queued_id: str | None
     queued_name: str | None
     auto_continue: bool
+    auto_tournament: bool
     next_id: str | None
     next_name: str | None
     next_source: str | None

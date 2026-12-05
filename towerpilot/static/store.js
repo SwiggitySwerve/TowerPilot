@@ -233,10 +233,11 @@ function statusTriggers() {
     const flow = data.run_flow || {};
     const profileInfo = data.profile || {};
 
-    const storeSig = `${profileInfo.active_id || ""}|${profileInfo.queued_id || ""}|${flow.runs_logged || 0}`;
+    // Auto Tournament flips every tournament profile's `enabled`: refetch, so no open drawer saves a stale value back
+    const storeSig = `${profileInfo.active_id || ""}|${profileInfo.queued_id || ""}|${flow.runs_logged || 0}|${profileInfo.auto_tournament === true ? "1" : "0"}`;
     const nextProfileSig = `${storeSig}|${profileInfo.auto_continue !== false ? "1" : "0"}|${profileInfo.next_id || ""}|${profileInfo.next_source || ""}|${profileInfo.next_wait || ""}|${Object.keys(profileInfo.done || {}).join(",")}`;
     if (nextProfileSig !== lastProfileSig) {
-      const changedIds = lastProfileSig.split("|").slice(0, 3).join("|") !== storeSig;
+      const changedIds = lastProfileSig.split("|").slice(0, 4).join("|") !== storeSig;
       lastProfileSig = nextProfileSig;
       if (changedIds) refetchProfiles(); // otherwise the profiles panel re-renders from the status signal
     }

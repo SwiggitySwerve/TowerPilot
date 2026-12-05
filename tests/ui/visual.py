@@ -35,6 +35,9 @@ _STATIC = "towerpilot/static"
 # Their new height would move every panel below them, so pixel_pair removes both from layout on both pages and the
 # other ten panels are compared at identical positions.
 LEGACY_DIVERGED = frozenset({"alerts", "routines"})
+# Rows added since the legacy page (Auto Tournament, user request 2026-12-04): removed from layout on the current page
+# only, so the rest of their card still has to match the legacy pixels. Their DOM goldens keep the rows honest.
+NEW_ROWS = ".rule-row:has(#autoTournamentBtn)"
 
 
 @lru_cache(maxsize=1)
@@ -202,6 +205,7 @@ def pixel_pair(dashboard: Dashboard, scenario: str) -> Iterator[PixelPair]:
         hide = ", ".join(PANELS[name] for name in sorted(LEGACY_DIVERGED))
         for pg in (dashboard.page, legacy.page):
             pg.add_style_tag(content=f"{hide} {{ display: none !important; }}")
+        dashboard.page.add_style_tag(content=f"{NEW_ROWS} {{ display: none !important; }}")
         yield PixelPair(dashboard, legacy)
         assert legacy.page_errors == []
     finally:
