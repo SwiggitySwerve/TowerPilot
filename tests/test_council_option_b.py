@@ -788,6 +788,27 @@ def test_screencaps_that_keep_failing_while_a_guild_reveal_is_owed_still_skip_an
     assert ctrl.active is False and (ctrl.error or "").startswith("capture failed")
 
 
+def test_intermittent_screencap_failures_while_holding_for_an_owed_reveal_do_not_end_the_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Sol round 2 S1: in the return phase's hold, screencaps failing every other tick kept adding up across the
+    # readable frames between them, so the cap hard-aborted at 11 s before the reveal opened at 12 s
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path,
+        monkeypatch,
+        reveal_after=12.0,
+        body_read_fails_at=frozenset({1.0, 2.0, 3.0, 4.0}),
+        capture_fails_at=frozenset({5.0, 7.0, 9.0, 11.0}),
+    )
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (12.0, "battle_menu:skip_reward_guild_rewards"),
+        (13.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"] == [(12.0, 500)]
+    assert ctrl.active is False and (ctrl.error or "").startswith("step kept failing")
+
+
 def test_guild_reads_that_keep_failing_after_a_settled_claim_still_skip_its_late_reveal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

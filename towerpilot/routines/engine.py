@@ -921,10 +921,10 @@ class BattleMenuRoutine:
                 is_store = self.task == store.TASK
                 if is_store and not store.cart_icon_visible(fresh):
                     return self._abort("Store icon not identified in the side menu")
-                res = self._safe_tap(
+                self._safe_tap(
                     None, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp, allow_store_icon=is_store
                 )
-                if res is not None or self._tap_maybe_sent:  # a lost reply may still have opened the overlay
+                if self._tap_maybe_sent:  # sent, or its reply lost: either may have opened the overlay
                     self._menu_tap_frame = fresh
                     self._unknown_side_menu_notified = False  # a layout that worked: a later unknown one notifies
                     self.phase = RoutinePhase.WORK
@@ -972,6 +972,7 @@ class BattleMenuRoutine:
                 if owed is not None and now < owed.get("reveal_due", now):
                     # The overlay is back but the claim's reveal wait is not out (the failure cap left early): leaving
                     # now could let that reveal open over the battle. Keep looking for it, then take the bar.
+                    self._failures = 0  # this tick's capture and reads succeeded: only consecutive failures abort
                     self.detail = f"Waiting for Guild chest ({owed.get('key')}) to open before returning"
                     self._next_step_at = now + self._step_delay_sec
                     return True
@@ -1066,10 +1067,10 @@ class BattleMenuRoutine:
             pt = self._tap_point(target.rect, target.inset_px)
             why = "rail label too small for an inset tap"
         if pt is not None:
-            res = self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp, target=target)
+            self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp, target=target)
             if not self.active:
                 return False
-            if res is not None or self._tap_maybe_sent:  # a lost reply may still have opened it: verify, never retap
+            if self._tap_maybe_sent:  # sent, or its reply lost: either may have opened it, so verify, never retap
                 self.phase = RoutinePhase.VERIFY_HOME_TARGET
                 self.detail = f"Opening {_TASK_LABELS[task]} from Home"
                 self._failures = 0
