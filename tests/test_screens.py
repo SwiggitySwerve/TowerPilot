@@ -327,21 +327,11 @@ def test_plan_path_bfs_and_battle_no_exit():
     assert screens.plan_path("battle", "cards") is None
     assert screens.plan_path("battle", "game_stats") is None
 
-    # Tournament entry is a separate, policy-gated route: trophy -> pre-join screen -> Heat dialog -> battle
-    policy = frozenset({"tournament_entry"})
-    assert screens.plan_path("home", "tournament_join") is None
-    assert screens.plan_path("tournament_heat", "battle") is None
-    p_tourney = screens.plan_path("home", "battle", allowed_policies=policy)
-    assert [(e.src, e.dst, e.target_name) for e in p_tourney] == [("home", "battle", "battle")]  # farming BATTLE
-    p_entry = screens.plan_path("home", "tournament_heat", allowed_policies=policy)
-    assert [(e.src, e.dst, e.target_name) for e in p_entry] == [
-        ("home", "tournament_join", "tournament"), ("tournament_join", "tournament_heat", "battle"),
-    ]
-    assert [(e.src, e.dst) for e in screens.plan_path("tournament_heat", "battle", allowed_policies=policy)] == [
-        ("tournament_heat", "battle")]
-    # The leaderboard (an entered tournament) has no way to a battle at all, and battle none out
-    assert screens.plan_path("tournament_board", "battle", allowed_policies=policy) is None
-    assert screens.plan_path("battle", "tournament_join", allowed_policies=policy) is None
+    # Tournament entry is never a planner route: only nav's own entry episode taps the trophy and its screens
+    # (Sol round 1 S3)
+    tournament_screens = ("tournament_ticket", "tournament_join", "tournament_heat", "tournament_board")
+    assert not [e for e in screens.NAV_EDGES if e.src in tournament_screens or e.dst in tournament_screens]
+    assert not hasattr(screens, "TOURNAMENT_ENTRY_POLICY")
 
 
 def test_identify_synthetic_frames_battle_cards_modules_home():
@@ -616,6 +606,8 @@ def test_the_pre_join_screen_offers_its_battle_and_return():
         {"body": _JOIN_BODY + " BUY"},
         {"button": "BATTLE 50 Gems"},
         {"foot": _JOIN_FOOT + " CANCEL"},
+        {"foot": _JOIN_FOOT + " Gems 50"},  # a gem price in the footer alone, either word order (Sol round 1 S2)
+        {"button": "BATTLE Gems 50"},
         {"prize": _JOIN_PRIZE + " $4.99"},
         {"bar": "Tap To Return To Game 50 Gems"},
     ],
@@ -694,6 +686,8 @@ def test_the_heat_dialog_offers_only_its_battle(hdr):
         {"whole": _HEAT_WHOLE + " GET ANOTHER TICKET"},
         {"whole": _HEAT_WHOLE + " $4.99"},
         {"whole": _HEAT_WHOLE + " 50 Gems"},
+        {"whole": _HEAT_WHOLE + " Gems 50"},  # either word order (Sol round 1 S2)
+        {"button": "BATTLE Gems 50"},
         {"whole": _HEAT_WHOLE + " BUY"},
         {"button": "BATTLE 1 TICKET"},
     ],
@@ -706,6 +700,7 @@ def test_anything_priced_on_the_heat_dialog_holds(kwargs):
 @pytest.mark.parametrize(
     "kwargs",
     [{"tabs": "Heat"}, {"tabs": "Overheat Heat Extreme"}, {"button": "BATTIE"}, {"button": ""},
+     {"whole": ""},  # the whole frame unread: nothing proves no price on it (Sol round 1 S2)
      {"title": "TOURNAMENT HEAT 2"}],
 )
 def test_the_heat_dialog_needs_its_title_tabs_and_exact_battle(kwargs):

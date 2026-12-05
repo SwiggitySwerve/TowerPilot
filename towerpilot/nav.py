@@ -1030,14 +1030,20 @@ class MenuNavigator:
         if res is not None and (res.get("dry_run") or not res.get("dispatched", True)):
             ok = False
             self._clear_expectation()
-        sent = ok or bool((res or {}).get("outcome_unknown"))  # an unconfirmed send may have reached the game
+        unconfirmed = bool((res or {}).get("outcome_unknown"))  # it may or may not have reached the game
+        sent = ok or unconfirmed
         if reserved is not None:
             if sent:
                 self._tourney_reservation = reserved
             else:
                 self._release_unsent_entry(profile_store, reserved)
-        if sent and next_step is not None:
+        if ok and next_step is not None:
             self._tourney_step, self._tourney_tap_at = next_step, time.monotonic()
+            return True
+        if unconfirmed and next_step is not None:
+            # If it never arrived, the screen read next may be the person's: nav taps nothing more (the entry stays)
+            self._hold_tournament_entry(pid, self._last_verified_frame, screen_name, time.monotonic(), rules,
+                                        profile_store)
             return True
         if sent:  # the Heat BATTLE went out: the ticket is spent, settled on the next verified frame
             self._clear_expectation()

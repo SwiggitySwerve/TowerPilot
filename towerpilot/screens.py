@@ -184,19 +184,14 @@ class NavEdge:
     requires_policy: str | None = None
 
 
-TOURNAMENT_ENTRY_POLICY = "tournament_entry"
-
-# Declarative navigation graph: `battle` intentionally has ZERO outgoing edges.
+# Declarative navigation graph: `battle` intentionally has ZERO outgoing edges. Tournament entry is not in it: only
+# nav's own entry episode taps the trophy and the screens it opens.
 NAV_EDGES: tuple[NavEdge, ...] = (
     NavEdge("game_stats", "home", "home"),
     NavEdge("game_stats", "battle", "retry"),
     NavEdge("home", "cards", "nav_cards"),
     NavEdge("home", "modules", "nav_modules"),
     NavEdge("home", "battle", "battle"),
-    # Tournament entry (nav's own episode only; the free ticket reveal's CLAIM is a Rule 2 carve-out outside the graph)
-    NavEdge("home", "tournament_join", "tournament", requires_policy=TOURNAMENT_ENTRY_POLICY),
-    NavEdge("tournament_join", "tournament_heat", "battle", requires_policy=TOURNAMENT_ENTRY_POLICY),
-    NavEdge("tournament_heat", "battle", "battle", requires_policy=TOURNAMENT_ENTRY_POLICY),
     NavEdge("cards", "home", "nav_home"),
     NavEdge("cards", "modules", "nav_modules"),
     NavEdge("modules", "home", "nav_home"),
@@ -1131,11 +1126,12 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     return Screen("tournament_board", tournament_join_facts(foot), _filter_targets("tournament_board", raw, frame.shape))
 
 
-def _tourney_overlay_text(texts: Sequence[str]) -> bool:
-    """A ticket, purchase, offer or denylisted word in any of these reads (a dialog over a tournament screen)."""
+def _tourney_overlay_text(texts: Sequence[str], *, gems: bool = True) -> bool:
+    """A ticket, purchase, offer or denylisted word in any of these reads (a dialog over a tournament screen), or with
+    `gems` a gem price in either word order (reads where no prize amount belongs)."""
     return has_modal_offer_text(texts) or any(
         _has_promo_text(t or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(t or "") or is_forbidden_label(t or "")
-        or _TOURNEY_NUM_GEMS_RE.search(t or "")
+        or (gems and _GEM_PRICE_EITHER_RE.search(t or ""))
         for t in texts
     )
 
@@ -1156,7 +1152,8 @@ def _identify_tournament_join(
     if len(texts) < 1 + len(regions):
         return None
     bar, body, prize, foot, button = ((t or "").strip() for t in texts[:5])
-    if _tourney_overlay_text((bar, prize, foot, button)) or _tourney_overlay_text((body,)) or _unexplained_gems(body, [prize]):
+    if (_tourney_overlay_text((bar, foot, button)) or _tourney_overlay_text((body, prize), gems=False)
+            or _unexplained_gems(body, [prize])):
         return Screen("unknown", {"tournament_offer": True}, {})
     prize_words = " ".join(w for w in prize.upper().split() if len(w) > 1 or w.isdigit())
     if (
@@ -1186,6 +1183,8 @@ def _identify_tournament_heat(
     if len(texts) < 3:
         return None
     tabs, button, whole = ((t or "").strip() for t in texts[:3])
+    if not whole:
+        return None  # the whole frame unread: nothing shows it is free of a price
     if _tourney_overlay_text((whole, button)):
         return Screen("unknown", {"tournament_offer": True}, {})
     if sorted(tabs.upper().split()) != ["HEAT", "OVERHEAT"] or button.upper() != "BATTLE":

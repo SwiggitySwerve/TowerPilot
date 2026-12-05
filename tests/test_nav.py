@@ -1464,26 +1464,28 @@ def test_unconfirmed_heat_dispatch_holds_without_resending(tournament_entry, mon
     assert len(captures) == len(toasts) == 1
 
 
-def test_an_unconfirmed_join_dispatch_keeps_its_reservation_and_goes_on_once(tournament_entry, monkeypatch):
-    """The join BATTLE's send is unconfirmed: it may have reached the game, so its reservation stays, and the Heat
-    dialog read next (nav's own, in the window) gets its one BATTLE."""
-    collector, tapper, store, sim, _frames, _captures, _toasts = tournament_entry
-    sim["after_ticket"] = screens.Screen("battle")
+@pytest.mark.parametrize("step", ["run_flow:tournament_join", "run_flow:tournament_claim"])
+def test_an_unconfirmed_entry_step_holds_and_keeps_the_entry(tournament_entry, monkeypatch, step):
+    """Sol round 1 S1: the join BATTLE's (or the free CLAIM's) send is unconfirmed. If it never arrived, the Heat dialog
+    or pre-join screen read next may be the person's, so nav taps nothing more: it holds, notifies once, and the entry
+    stays stored (it may have been spent)."""
+    collector, tapper, store, sim, _frames, _captures, toasts = tournament_entry
+    sim["free_ticket"], sim["after_ticket"] = step == "run_flow:tournament_claim", screens.Screen("battle")
     original_tap = tapper.tap
 
     def dispatch(*args, **kwargs):
         result = original_tap(*args, **kwargs)
-        if result["reason"] == "run_flow:tournament_join":
-            raise TapRefused("Join tap delivered without confirmation", sent=True)
+        if result["reason"] == step:
+            raise TapRefused("Tap delivered without confirmation", sent=True)
         return result
 
     monkeypatch.setattr(tapper, "tap", dispatch)
-    _tick_now(collector)
-    _tick_now(collector)
-    assert store.snapshot()["tournament_entry"] is not None
-    for _ in range(3):
+    for _ in range(5):
         _tick_now(collector)
-    assert _tourney_reasons(tapper) == _ENTRY and collector.runs_restarted == 1
+    reasons = _tourney_reasons(tapper)
+    assert reasons[-1] == step and "run_flow:tournament_heat" not in reasons
+    assert collector.flow_hold_reason == "tournament_ticket_popup" and len(toasts) == 1
+    assert store.snapshot()["tournament_entry"] is not None and collector.runs_restarted == 0
 
 
 def test_tournament_ticket_waits_for_the_verified_hud_even_on_a_battle_preview(tournament_entry, monkeypatch):
