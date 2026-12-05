@@ -642,6 +642,26 @@ def test_every_skip_attempt_counts_against_the_cap_even_when_the_send_fails(tmp_
     assert ctrl.phase == "aborted"
 
 
+def test_a_guild_reveal_counts_even_when_the_skip_re_read_misses_next(tmp_path, monkeypatch):
+    """Sol round 3 S7 on #113: the Home SKIP gate's own re-read missed NEXT once, refused the tap and dropped the
+    pending claim, so the reveal SKIPped on the way out counted nothing. The reveal is proof when first verified."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["anim", "reveal"])
+    lines_fn, reads = ctrl._lines_fn, {"reveal": 0}
+
+    def flaky(imgs):
+        out = lines_fn(imgs)
+        if imgs[0].shape[1] == frame.shape[1] and any(t == "NEXT" for _y, _x, t in out[0]):
+            reads["reveal"] += 1
+            if reads["reveal"] == 2:  # the SKIP gate's re-read of the first reveal frame
+                return [[line for line in out[0] if line[2] != "NEXT"]]
+        return out
+
+    ctrl._lines_fn = flaky
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
+    assert ctrl._claims_done == 1 and "refused Home tap" in (ctrl.error or "")  # the refused tap still ends the run
+
+
 def test_home_daily_does_not_tap_without_an_unambiguous_missions_label(tmp_path, monkeypatch):
     for lines in ([], [(210, 930, "MISSIONS"), (300, 930, "MISSIONS")], [(210, 400, "MISSIONS")]):
         ctrl, _state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, missions_lines=lines)

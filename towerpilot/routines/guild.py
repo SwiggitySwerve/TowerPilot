@@ -99,9 +99,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         pending = rt._pending_claim
         thr = pending.get("key")
         # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
-        # its reward reveal opened (the game handing over the chest's reward, whatever the chest still looks like), or
-        # the chest reads claimed with its checkmark
-        proven = bool(pending.get("revealed")) or thr in found["chest_claimed"]
+        # its reward reveal (the game handing over the chest's reward, whatever the chest still looks like; the engine
+        # counts it on sight, ending this pending claim), or the chest read claimed with its checkmark
+        proven = thr in found["chest_claimed"]
         if not proven:
             past_wait = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC and bool(pending.get("rechecked"))
             claimable = any(t == thr for t, _ in found["chest_claims"])
@@ -116,14 +116,15 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt.detail = f"Waiting for Guild chest ({thr}) to open"
                 rt._next_step_at = now + rt._step_delay_sec
                 return True
-            rt._unproven_claim = dict(pending)  # its reveal may still open: counted then, wherever the routine is
+        # Counted or not, its reveal may still open and belongs to this chest: no other chest is tapped before it
+        rt._unrevealed_claim = {**pending, "counted": proven}
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
     claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]
-    if rt._unproven_claim is not None:
-        # Only the unproven chest may be tapped again, so a reveal that opens late can belong to no other chest
-        claims = [c for c in claims if c[0] == rt._unproven_claim.get("key")]
+    if rt._unrevealed_claim is not None:
+        # Only the chest still owed its reveal may be tapped again (if not counted), so the reveal is never another's
+        claims = [c for c in claims if c[0] == rt._unrevealed_claim.get("key")]
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and claims:
         thr, rect = claims[0]
         pt = rt._tap_point(rect, 12)
@@ -145,8 +146,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 "key": thr,
                 "total_contribution": found["total_contribution"],
                 "tapped_at": now,
+                "reveal_proves": True,
             }
-            rt._unproven_claim = None  # the same chest: this pending claim's reveal now stands for both taps
+            rt._unrevealed_claim = None  # the same chest: this pending claim's reveal now stands for both taps
             rt._waiting_dismiss = True
             rt._failures = 0
             rt.detail = f"Claiming Guild chest ({thr})"

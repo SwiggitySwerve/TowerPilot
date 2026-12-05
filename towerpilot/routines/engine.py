@@ -160,8 +160,10 @@ class BattleMenuRoutine:
         self._claims_done: int = 0
         self._claim_attempts: int = 0
         self._pending_claim: dict[str, Any] | None = None
-        # A claim settled unverified whose reveal may still open (Guild): a later reveal counts it, once
-        self._unproven_claim: dict[str, Any] | None = None
+        # A settled claim whose reveal may still open (Guild): no other target is tapped until it does, and a reveal
+        # then counts it, once, if it was not counted already
+        self._unrevealed_claim: dict[str, Any] | None = None
+        self._resume_work_after_reveal: bool = False
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -245,7 +247,8 @@ class BattleMenuRoutine:
             self._claim_attempts = 0
             self._unverified_streak = 0
             self._pending_claim = None
-            self._unproven_claim = None
+            self._unrevealed_claim = None
+            self._resume_work_after_reveal = False
             self._accumulated_runs = []
             self._seen_keys = set()
             self._seen_items = set()
@@ -694,18 +697,10 @@ class BattleMenuRoutine:
             return True
         if self._is_reward_reveal(frame, lines):
             if self._reward_screen_has_spend_text(frame, lines):
-                pass  # no proof of anything: _tap_reward_skip refuses the tap and aborts
-            elif self._pending_claim is not None:
-                self._pending_claim["revealed"] = True  # the game opened the claim's reward: evidence it went through
-            elif self._unproven_claim is not None:
-                # The reveal of a claim already settled unverified, with no tap on any other target since: count it,
-                # and drop the abort its unverified attempts set (the cap still holds: no tap but SKIP and return)
-                claim, self._unproven_claim = self._unproven_claim, None
-                if self._abort_reason_after_return == claim.get("capped"):
-                    self._abort_reason_after_return = None
-                self._pending_claim = claim
-                self._confirm_pending_claim(kind=claim["kind"], still_present=False, frame=frame)
-            return self._tap_reward_skip(frame, disp, now, lines, overlay)
+                self._abort("forbidden or purchase text on a reward reveal — refusing tap")
+                return True
+            self._credit_reveal(frame)
+            return self._tap_reward_skip(frame, disp, now, overlay)
         if self.entry == RoutineEntry.HOME:
             back = screens.identify_rail_overlay(hdr, bar) == overlay
         else:
@@ -718,13 +713,27 @@ class BattleMenuRoutine:
         seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
         return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
 
-    def _tap_reward_skip(
-        self, frame: np.ndarray, disp: int | None, now: float, lines: list[tuple[int, int, str]], overlay: str
-    ) -> bool:
+    def _credit_reveal(self, frame: np.ndarray) -> None:
+        """A verified reveal (no spend text) proves the claim it belongs to, once: the pending claim a reveal proves
+        (Guild), else the settled claim it was still owed to (no tap on any other target since)."""
+        pending = self._pending_claim
+        if pending is not None and pending.get("reveal_proves"):
+            self._confirm_pending_claim(kind=pending["kind"], still_present=False, frame=frame)
+            return
+        claim, self._unrevealed_claim = self._unrevealed_claim, None
+        if claim is None:
+            return
+        capped = claim.get("capped")
+        if capped is None:
+            self._resume_work_after_reveal = True  # once the overlay is back, claim what else it offers
+        elif self._abort_reason_after_return == capped:
+            self._abort_reason_after_return = None  # the cap's abort, proven wrong; the cap still holds (no resume)
+        if not claim.get("counted"):
+            self._pending_claim = claim
+            self._confirm_pending_claim(kind=claim["kind"], still_present=False, frame=frame)
+
+    def _tap_reward_skip(self, frame: np.ndarray, disp: int | None, now: float, overlay: str) -> bool:
         """One verified SKIP tap on a reward reveal; every attempt counts against the cap, sent or not."""
-        if self._reward_screen_has_spend_text(frame, lines):
-            self._abort("forbidden or purchase text on a reward reveal — refusing tap")
-            return True
         if self._reward_taps >= _MAX_REWARD_TAPS:
             self._abort(f"reward reveal still showing after {self._reward_taps} SKIP taps — refusing more taps")
             return True
@@ -914,6 +923,13 @@ class BattleMenuRoutine:
                     # the tick (its SKIP checks and cap, its bounded wait) until the overlay reads back, so the return
                     # bar is tapped only from the overlay and the reveal is never left open
                     return self.active
+                if self._resume_work_after_reveal:
+                    self._resume_work_after_reveal = False
+                    if not (self._abort_reason_after_return or self._cancelling or self._return_taps_sent):
+                        # A settled claim's reveal came and went before leaving began: back to the overlay's work
+                        self.phase = RoutinePhase.WORK
+                        self._next_step_at = now + self._step_delay_sec
+                        return True
                 if self.entry == RoutineEntry.HOME and not screens.is_return_bar_label(self._read_return_bar(fresh)):
                     # Mid-transition or an unexpected screen: wait, never tap blind
                     self._return_attempts += 1
@@ -1091,8 +1107,8 @@ class BattleMenuRoutine:
         reference_frames.save_reference_frame(frame, kind, keep=6)
         attempts = max(1, self._unverified_streak)
         reason = f"Claim target did not clear after {attempts} attempts ({kind})"
-        if self._unproven_claim is not None:
-            self._unproven_claim["capped"] = reason  # its late reveal proves this abort wrong (_step_reward_screen)
+        if self._unrevealed_claim is not None:
+            self._unrevealed_claim["capped"] = reason  # its late reveal proves this abort wrong (_step_reward_screen)
         return self._abort_via_return(reason)
 
     def _confirm_pending_claim(self, *, kind: str, still_present: bool, frame: np.ndarray) -> bool:

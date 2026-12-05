@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from towerpilot import battle_menu, detectors, loadouts, nav, ocr, profiles, reference_frames, screens
-from towerpilot.routines import store
+from towerpilot.routines import guild, store
 from towerpilot.runtime.routine_scheduler import RoutineSchedulerMixin
 
 _SHAPE = (2560, 1080, 3)
@@ -250,11 +250,14 @@ def _run_guild_chest_with_slow_reveal(
     odd_reads: dict[float, list[tuple[int, int, str]]] | None = None,
     next_missed: frozenset[float] = frozenset(),
     reveal_text: tuple[tuple[int, int, str], ...] = ((1439, 289, "150M COINS"),),
+    also: tuple[tuple[int, int, str], ...] = (),
+    checkmark_after: float | None = None,
 ) -> tuple[Any, list[tuple[float, str]], list[dict[str, Any]]]:
     """Step the Guild routine 1 s apart against the 500 chest, whose reveal opens `reveal_after` s after its first tap.
 
     `odd_reads` maps seconds since that tap to the Guild body OCR returns on that tick; on a `next_missed` tick the
-    reveal's NEXT goes unread. `reveal_text` is what the reveal shows between SKIP and NEXT. Once the return bar is
+    reveal's NEXT goes unread. `reveal_text` is what the reveal shows between SKIP and NEXT. `also` adds chest labels
+    to every default Guild read; from `checkmark_after` s the 500 chest shows its checkmark. Once the return bar is
     tapped the battle HUD is back. Taps come back as (seconds since the first claim tap, reason).
     """
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: tmp_path / f"{kind}.png")
@@ -280,7 +283,7 @@ def _run_guild_chest_with_slow_reveal(
             return [[(2440, 300, "Tap To Return To Game")]]
         if elapsed in (odd_reads or {}):
             return [(odd_reads or {})[elapsed]]
-        return [_GUILD_BODY if state["skipped"] else [*_GUILD_BODY, _GUILD_500]]
+        return [[*_GUILD_BODY, *also] if state["skipped"] else [*_GUILD_BODY, _GUILD_500, *also]]
 
     def fake_tap(pt, f, *, reason="", input_display=None):
         if reason == "battle_menu:claim_guild_500" and state["tapped_at"] is None:
@@ -293,8 +296,17 @@ def _run_guild_chest_with_slow_reveal(
         return {"ok": True}
 
     monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["returned"] else "obscured")
+    x, y, w, h = guild.detect_guild_claimables(_blank(), [*_GUILD_BODY, _GUILD_500])["chest_claims"][0][1]
+
+    def grab():
+        frame = _blank()
+        elapsed = since_tap()
+        if checkmark_after is not None and elapsed is not None and elapsed >= checkmark_after:
+            frame[y : y + h, x : x + w] = (0, 255, 0)  # the 500 chest's claimed checkmark
+        return frame, None
+
     ctrl = battle_menu.BattleMenuRoutine(
-        grab_verified_frame=lambda: (_blank(), None),
+        grab_verified_frame=grab,
         check_foreground=lambda disp: (True, ""),
         tap=fake_tap,
         swipe=lambda *a, **k: {"ok": True},
@@ -350,19 +362,19 @@ def test_one_partial_guild_read_does_not_confirm_the_claim_before_its_reveal(
         "battle_menu:return_guild_rewards",
     ]
     claimed = [e for e in logs if e.get("event") == "guild_reward_claimed"]
-    assert [e["at"] for e in claimed] == [7.0]  # counted on the Guild screen after the reveal, not at the bad read
+    assert [e["at"] for e in claimed] == [6.0]  # counted at the reveal, not at the bad read
     assert ctrl._claims_done == 1
     assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
 
 
 def test_guild_chest_still_claimable_after_its_reveal_is_not_retapped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # The first Guild read after the reveal can still show the chest unclaimed: the reveal is the proof, so the claim
-    # counts on that read and the stale chest is never retapped
+    # counts at the reveal and the stale chest is never retapped
     ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
         tmp_path, monkeypatch, reveal_after=6.0, odd_reads={7.0: [*_GUILD_BODY, _GUILD_500]}
     )
     assert [r for _t, r in taps].count("battle_menu:claim_guild_500") == 1
-    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [7.0]
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [6.0]
     assert ctrl._claims_done == 1
 
 
@@ -435,7 +447,7 @@ def test_guild_chest_whose_reveal_was_seen_is_never_tapped_again(
         "battle_menu:return_guild_rewards",
     ]
     assert not any(e.get("event") == "battle_menu_claim_unverified" for e in logs)
-    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [reveal_after + 1.0]
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [reveal_after]
     assert ctrl._claims_done == 1 and ctrl.error is None
 
 
@@ -473,7 +485,7 @@ def test_guild_reveal_opening_after_the_claim_settled_is_skipped_before_returnin
     assert [(t, r) for t, r in taps] == [
         (0.0, "battle_menu:claim_guild_500"),
         (20.0, "battle_menu:skip_reward_guild_rewards"),
-        (21.0, "battle_menu:return_guild_rewards"),
+        (23.0, "battle_menu:return_guild_rewards"),  # 21 back on the Guild screen, 22 nothing more to claim
     ]
     assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"] == [19.0]
     # Sol round 1 S3: the settled claim's own reveal still counts it, once
@@ -491,7 +503,7 @@ def test_late_guild_reveal_with_next_unread_once_is_still_skipped(tmp_path: Path
     assert [(t, r) for t, r in taps] == [
         (0.0, "battle_menu:claim_guild_500"),
         (21.0, "battle_menu:skip_reward_guild_rewards"),
-        (22.0, "battle_menu:return_guild_rewards"),
+        (24.0, "battle_menu:return_guild_rewards"),
     ]
     assert ctrl._claims_done == 1 and ctrl.error is None and ctrl.left_overlay is None
 
@@ -538,6 +550,37 @@ def test_late_guild_reveal_with_spend_text_counts_nothing_and_aborts(tmp_path: P
     assert [r for _t, r in taps] == ["battle_menu:claim_guild_500"]
     assert not any(e.get("event") == "guild_reward_claimed" for e in logs)
     assert ctrl._claims_done == 0 and ctrl.error is not None
+
+
+_GUILD_250 = (755, 360, "250")
+
+
+def test_a_checkmark_before_the_reveal_keeps_the_reveal_owed_to_its_chest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Sol round 3 S8: the 500 checkmark showed a tick before its reveal, the routine tapped the 250, and the 500's reveal
+    # was counted as the 250's. The 500 still owes its reveal: no other chest is tapped until it has come and gone.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=6.0, checkmark_after=5.0, also=(_GUILD_250,)
+    )
+    reasons = [r for _t, r in taps]
+    assert reasons[:2] == ["battle_menu:claim_guild_500", "battle_menu:skip_reward_guild_rewards"]
+    assert reasons.index("battle_menu:claim_guild_250") > reasons.index("battle_menu:skip_reward_guild_rewards")
+    assert [e["threshold"] for e in logs if e.get("event") == "guild_reward_claimed"][:1] == [500]
+    assert reasons.count("battle_menu:claim_guild_500") == 1
+
+
+def test_another_chest_is_claimed_once_a_late_reveal_has_cleared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Sol round 3 S4: the 500's reveal opened after its claim settled and the routine had begun its return; once SKIP
+    # brought the Guild screen back, the 250 that still read claimable was left for a later check that may not come
+    unread = {float(t): [*_GUILD_BODY, _GUILD_250] for t in range(16, 20)}
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=20.0, odd_reads=unread, also=(_GUILD_250,)
+    )
+    assert [(t, r) for t, r in taps][:3] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (20.0, "battle_menu:skip_reward_guild_rewards"),
+        (22.0, "battle_menu:claim_guild_250"),
+    ]
+    assert [e["threshold"] for e in logs if e.get("event") == "guild_reward_claimed"] == [500]
 
 
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
