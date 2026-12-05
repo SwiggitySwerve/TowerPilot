@@ -528,11 +528,12 @@ def test_tournament_finished_prize_screen_offers_only_its_claim(body_prize: str)
         {"extra_body": "AED 5"},
         {"extra_body": "SAR 5"},
         {"extra_body": "5 KWD"},
+        {"extra_body": "ZWG 5"},
         {"extra_body": "4,99"},
         {"rank_list": "Platinum League RANK NAME WAVE 12 Player 450 €4.99"},
     ],
     ids=["rank-line", "banner-rank", "row-range", "foot-text", "button-text", "foot-no-claim", "partial-bar",
-         "euro-price", "entry-controls", "rupee-price", "usd-code-before", "usd-code-after", "aed", "sar", "kwd-after",
+         "euro-price", "entry-controls", "rupee-price", "usd-code-before", "usd-code-after", "aed", "sar", "kwd-after", "zwg",
          "decimal-amount", "rank-list-price"],
 )
 def test_a_prize_screen_that_is_not_exactly_its_layout_has_no_claim(kwargs: dict[str, str]):
