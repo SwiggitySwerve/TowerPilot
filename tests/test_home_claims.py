@@ -642,24 +642,60 @@ def test_every_skip_attempt_counts_against_the_cap_even_when_the_send_fails(tmp_
     assert ctrl.phase == "aborted"
 
 
-def test_a_guild_reveal_counts_even_when_the_skip_re_read_misses_next(tmp_path, monkeypatch):
-    """Sol round 3 S7 on #113: the Home SKIP gate's own re-read missed NEXT once, refused the tap and dropped the
-    pending claim, so the reveal SKIPped on the way out counted nothing. The reveal is proof when first verified."""
-    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["anim", "reveal"])
-    lines_fn, reads = ctrl._lines_fn, {"reveal": 0}
+def _second_reveal_read(ctrl, frame, edit):
+    """From now on, the second full-frame read of a reveal (the Home SKIP gate's re-read of the first reveal frame)
+    comes back through `edit`."""
+    lines_fn, reads = ctrl._lines_fn, {"n": 0}
 
     def flaky(imgs):
         out = lines_fn(imgs)
         if imgs[0].shape[1] == frame.shape[1] and any(t == "NEXT" for _y, _x, t in out[0]):
-            reads["reveal"] += 1
-            if reads["reveal"] == 2:  # the SKIP gate's re-read of the first reveal frame
-                return [[line for line in out[0] if line[2] != "NEXT"]]
+            reads["n"] += 1
+            if reads["n"] == 2:
+                return [edit(out[0])]
         return out
 
     ctrl._lines_fn = flaky
+
+
+def test_a_guild_reveal_counts_even_when_the_skip_re_read_misses_next(tmp_path, monkeypatch):
+    """Sol rounds 3-4 S7 on #113: the Home SKIP gate's own re-read missed NEXT once, refused the tap and aborted,
+    dropping the pending claim. An unreadable re-read is no refusal: no tap, look again on the next frame."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["anim", "reveal"])
+    _second_reveal_read(ctrl, frame, lambda lines: [line for line in lines if line[2] != "NEXT"])
     _run(ctrl, frame)
     assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
-    assert ctrl._claims_done == 1 and "refused Home tap" in (ctrl.error or "")  # the refused tap still ends the run
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+
+
+def test_spend_text_found_by_the_skip_re_read_counts_no_claim(tmp_path, monkeypatch):
+    """Sol round 4 S11 on #113: the first read of a reveal missed BUY and the SKIP gate's re-read found it; the claim
+    was counted before the gate refused the tap. Only a reveal the gate passes counts."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "guild", battle=False, popups=["anim", "reveal"])
+    _second_reveal_read(ctrl, frame, lambda lines: [*lines, (1600, 300, "BUY $4.99")])
+    _run(ctrl, frame)
+    # The refused SKIP sends the routine back; a later clean read of the reveal is SKIPped on the way out, uncounted
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:skip_reward_{task}", f"battle_menu:return_{task}"]
+    assert ctrl._claims_done == 0 and "forbidden or purchase text" in (ctrl.error or "")
+
+
+def test_an_event_return_needs_no_full_frame_read(tmp_path, monkeypatch):
+    """Sol round 4 S12 on #113: the late-reveal step in the return phase is the Guild's; an Event run's return must
+    not hang on full-frame OCR once its overlay is back."""
+    from towerpilot import ocr
+
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, "event", battle=True)
+    lines_fn = ctrl._lines_fn
+
+    def flaky(imgs):
+        if ctrl.phase == "return_to_game" and imgs[0].shape[1] == frame.shape[1]:
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return lines_fn(imgs)
+
+    ctrl._lines_fn = flaky
+    _run(ctrl, frame)
+    assert [r for _pt, r in taps] == [claim, f"battle_menu:return_{task}"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
 
 
 def test_home_daily_does_not_tap_without_an_unambiguous_missions_label(tmp_path, monkeypatch):

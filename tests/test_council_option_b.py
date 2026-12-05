@@ -568,6 +568,27 @@ def test_a_checkmark_before_the_reveal_keeps_the_reveal_owed_to_its_chest(tmp_pa
     assert reasons.count("battle_menu:claim_guild_500") == 1
 
 
+def test_a_checkmark_does_not_end_the_wait_for_a_later_reveal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Sol round 4 S10: the 500 checkmark at 5 s counted the claim and sent the routine to the return bar at 6 s, before
+    # its reveal at 7 s, with the 250 still claimable. The wait runs its full time for the reveal.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=7.0, checkmark_after=5.0, also=(_GUILD_250,)
+    )
+    assert [(t, r) for t, r in taps][:3] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (7.0, "battle_menu:skip_reward_guild_rewards"),
+        (8.0, "battle_menu:claim_guild_250"),
+    ]
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"][:1] == [(7.0, 500)]
+
+
+def test_a_checkmark_with_no_reveal_counts_once_the_wait_is_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=99.0, checkmark_after=5.0)
+    assert [(t, r) for t, r in taps] == [(0.0, "battle_menu:claim_guild_500"), (17.0, "battle_menu:return_guild_rewards")]
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [16.0]
+    assert ctrl.error is None and ctrl.last_results["guild_rewards"]["claimed"] == 1
+
+
 def test_another_chest_is_claimed_once_a_late_reveal_has_cleared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Sol round 3 S4: the 500's reveal opened after its claim settled and the routine had begun its return; once SKIP
     # brought the Guild screen back, the 250 that still read claimable was left for a later check that may not come

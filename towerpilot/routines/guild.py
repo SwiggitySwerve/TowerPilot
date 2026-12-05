@@ -100,30 +100,32 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         thr = pending.get("key")
         # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
         # its reward reveal (the game handing over the chest's reward, whatever the chest still looks like; the engine
-        # counts it on sight, ending this pending claim), or the chest read claimed with its checkmark
+        # counts it once its SKIP passes the tap gate, ending this pending claim), or, once the wait is out with no
+        # reveal, the chest read claimed with its checkmark
+        waited = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC
+        past_wait = waited and bool(pending.get("rechecked"))
         proven = thr in found["chest_claimed"]
+        claimable = any(t == thr for t, _ in found["chest_claims"])
+        if past_wait and not (proven or claimable):
+            pending["unread"] = int(pending.get("unread", 0)) + 1  # neither claimable nor claimed: no answer
+        if not (past_wait and (proven or claimable or pending["unread"] >= _MAX_FAILURES)):
+            # Wait the whole time for the reveal with no retap and no other chest; every tick checks for it first
+            # (_waiting_dismiss). The tick the wait runs out keeps the claim pending for one more look, and past it a
+            # checkmark counts it, while a read of it still claimable (or _MAX_FAILURES with no answer) settles it
+            # unverified.
+            pending["rechecked"] = waited
+            rt._waiting_dismiss = True
+            rt.detail = f"Waiting for Guild chest ({thr}) to open"
+            rt._next_step_at = now + rt._step_delay_sec
+            return True
         if not proven:
-            past_wait = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC and bool(pending.get("rechecked"))
-            claimable = any(t == thr for t, _ in found["chest_claims"])
-            if past_wait and not claimable:
-                pending["unread"] = int(pending.get("unread", 0)) + 1  # neither claimable nor claimed: no answer
-            if not (past_wait and (claimable or pending["unread"] >= _MAX_FAILURES)):
-                # Wait for the reveal with no retap; every tick checks for it first (_waiting_dismiss). The tick the
-                # wait runs out keeps the claim pending for one more look, and past it only a read of the chest still
-                # claimable (or _MAX_FAILURES reads with no answer) settles it unverified.
-                pending["rechecked"] = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC
-                rt._waiting_dismiss = True
-                rt.detail = f"Waiting for Guild chest ({thr}) to open"
-                rt._next_step_at = now + rt._step_delay_sec
-                return True
-        # Counted or not, its reveal may still open and belongs to this chest: no other chest is tapped before it
-        rt._unrevealed_claim = {**pending, "counted": proven}
+            rt._unrevealed_claim = dict(pending)  # its reveal may still open: owed to this chest, so no other is tapped
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
     claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]
     if rt._unrevealed_claim is not None:
-        # Only the chest still owed its reveal may be tapped again (if not counted), so the reveal is never another's
+        # Only the chest still owed its reveal may be tapped again, so that reveal can never be counted as another's
         claims = [c for c in claims if c[0] == rt._unrevealed_claim.get("key")]
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and claims:
         thr, rect = claims[0]
