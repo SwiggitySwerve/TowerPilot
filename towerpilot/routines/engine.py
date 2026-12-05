@@ -17,7 +17,7 @@ import numpy as np
 from towerpilot import detectors, frame_compare, loadouts, ocr, reference_frames, screens
 from towerpilot.enums import RoutineEntry, RoutinePhase
 from towerpilot.gates import FrameRefusal, verified_frame
-from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX, TapRefused
 from towerpilot.routines import registry
 from towerpilot.routines import cards, daily, event, guild, history, modules, store
 from towerpilot.routines.constants import (
@@ -169,6 +169,8 @@ class BattleMenuRoutine:
         # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
         # re-read was unreadable (retried, not refused)
         self._tap_gate_passed: bool | None = False
+        # Set by _safe_tap: its last call's tap may have reached the game, a reply included or lost (TapRefused, sent)
+        self._tap_maybe_sent: bool = False
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -491,6 +493,7 @@ class BattleMenuRoutine:
         Store Gift tap on the Store itself, from either entry, needs a store_* target that passes store.tap_refusal.
         """
         self._tap_gate_passed = False
+        self._tap_maybe_sent = False
         menu_state = detectors.side_menu_state(frame)
         layout = read_side_menu_layout(frame, self._read_lines) if menu_state == "open" else None
         unknown_reason = None
@@ -573,6 +576,7 @@ class BattleMenuRoutine:
         store_tap = self.task == store.TASK and (
             reason not in _STORE_NON_STORE_REASONS or (target is not None and target.name.startswith("store_"))
         )
+        jitter: dict[str, int] = {}
         if self.entry == "home" or store_tap:
             if store_tap:
                 why, where = store.tap_refusal(self, pt, frame, target), "Store"
@@ -590,10 +594,17 @@ class BattleMenuRoutine:
                 return None
             # Jitter capped to the room inside the verified target (target is set: the gate passed)
             fit = _home_tap_fit(target.rect) if target is not None else None
-            self._tap_gate_passed = True
-            return self._tap(pt, frame, reason=reason, input_display=input_display, jitter_px=fit[1] if fit else 0)
+            jitter["jitter_px"] = fit[1] if fit else 0
         self._tap_gate_passed = True
-        return self._tap(pt, frame, reason=reason, input_display=input_display)
+        try:
+            res = self._tap(pt, frame, reason=reason, input_display=input_display, **jitter)
+        except TapRefused:
+            # Raised only when the tap may have reached the game (its ADB reply lost, an input error): None to the
+            # caller like any refusal, with the possible send recorded
+            self._tap_maybe_sent = True
+            return None
+        self._tap_maybe_sent = res is not None
+        return res
 
     def _home_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
         """Rule 3 menu-tap gate for a Home-entry tap: why it is refused on this frame, or None."""
@@ -716,7 +727,10 @@ class BattleMenuRoutine:
         else:
             back = token in hdr and screens.is_return_bar_label(bar)
         if back:
-            self._waiting_dismiss = False
+            # A Guild claim's reveal still owed (pending, or settled unrevealed) keeps this step first on every tick, so
+            # a worker read that fails after this one cannot hand that reveal to the worker as a wrong screen
+            pending = self._pending_claim
+            self._waiting_dismiss = bool(pending and pending.get("reveal_proves")) or self._unrevealed_claim is not None
             self._reward_waits = self._reward_taps = 0
             self._failures = 0
             return False

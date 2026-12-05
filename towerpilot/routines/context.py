@@ -27,6 +27,7 @@ class WorkerContext(Protocol):
     _pending_claim: dict[str, Any] | None
     _unrevealed_claim: dict[str, Any] | None
     _waiting_dismiss: bool
+    _tap_maybe_sent: bool
     _reward_waits: int
     _reward_taps: int
     _return_attempts: int

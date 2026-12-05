@@ -158,7 +158,7 @@ def test_tapper_calls_only_inside_dispatchers():
 
 EXPECTED_TAP_INVENTORY = {
     # battle_menu / routines
-    ("_safe_tap", "_tap"): 2,
+    ("_safe_tap", "_tap"): 1,
     # was _step_work 2 + _step_modules_work 1 + _advance_mod_inv_page 1 + _step_event_work 2: the
     # branches now live in routines/{history,cards,modules,event}.step_work, the page advance stays named
     # history's step_work also scrolls the list to its top before reading (+1)
@@ -188,7 +188,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 15, "_swipe": 9, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 14, "_swipe": 9, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
@@ -328,7 +328,7 @@ def test_routine_code_taps_only_through_safe_tap():
                 if fn != "_safe_tap":
                     offenders.append(f"{_rel(path)}:{node.lineno} in {fn}")
     assert offenders == []
-    assert seen == 2
+    assert seen == 1
 
 
 # ----------------------------------------------------------- (5) forbidden rects
