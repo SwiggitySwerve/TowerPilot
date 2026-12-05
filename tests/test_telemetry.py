@@ -265,20 +265,18 @@ def test_legacy_jsonl_backwards_compatibility(tmp_path, monkeypatch):
 
 
 def test_a_stored_run_whose_total_lost_its_leading_one_reloads_repaired(tmp_path, monkeypatch):
-    """The live 2026-12-04 15:00 row as stored (total "03T", 3T): reloaded, history and coin stats count 1.03T."""
+    """A run stored before the leading-1 repair (total "03T", 3T): reloaded, history and coin stats count 1.03T."""
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     log_file = tmp_path / "events.jsonl"
     coins = {
-        "tier": 10, "wave": 1597, "highest_wave": 8254, "killed_by": None, "coins_raw": "691.95B", "ad_coins_raw": "345.23B",
-        "total_coins_raw": "03T", "coins_earned": 691950000000.0, "ad_coins_earned": 345230000000.0,
-        "total_coins": 3000000000000.0, "coins_verified": False, "duration_sec": 8229.9, "duration_exact": True,
-        "coins_per_hour": None, "coins_per_hour_fmt": None, "profile": "Farming",
+        "tier": 10, "wave": 1597, "coins_raw": "691.95B", "ad_coins_raw": "345.23B", "total_coins_raw": "03T",
+        "total_coins": 3e12, "coins_verified": False, "duration_sec": 8229.9, "duration_exact": True,
+        "coins_per_hour": None, "coins_per_hour_fmt": None,
     }
     row = {
-        "ts": 1796421653.751, "iso": "2026-12-04T15:00:53", "event": "run_ended", "msg": "Run ended: T10 W1597, 2h17m, 03T",
-        "schema_version": 1, "time_unix_nano": 1796421653750565376, "severity_text": "INFO", "otel_event": "towerpilot.run.ended",
-        "service": "towerpilot", "session_id": "5e8a3d1e", "iteration_id": "iter-0042", "profile_id": "farm-default",
-        "profile_name": "Farming", "attributes": dict(coins), **coins,
+        "ts": 1700000000.0, "iso": "2025-01-01T00:00:00", "event": "run_ended", "msg": "Run ended", "schema_version": 1,
+        "session_id": "sess0001", "iteration_id": "iter-0001", "profile_id": "farm-default", "profile_name": "Farm",
+        "attributes": dict(coins), **coins,
     }
     log_file.write_text(json.dumps(row) + "\n", encoding="utf-8")
 

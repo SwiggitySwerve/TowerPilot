@@ -332,8 +332,8 @@ class MetricsStore:
             dur, dur_exact = _num(record.get("duration_sec")), bool(record.get("duration_exact", True))
             tc, coins_ok = _num(record.get("total_coins")), bool(record.get("coins_verified", True))
             cph = _num(record.get("coins_per_hour"))
-            if cph is None and dur_exact and coins_ok and tc is not None and tc > 0 and dur is not None and dur >= 30.0:
-                cph = tc / (dur / 3600.0)
+            if cph is None:
+                cph = run_rules.coins_per_hour(tc, dur, exact=dur_exact, verified=coins_ok)
             cph_fmt = record.get("coins_per_hour_fmt") or (run_rules.format_coins(cph) if cph is not None else None)
 
             if pkey:

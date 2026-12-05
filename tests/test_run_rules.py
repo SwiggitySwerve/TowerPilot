@@ -138,7 +138,7 @@ def test_a_stored_run_whose_total_lost_its_leading_one_is_repaired_once():
     """A run stored as "03T" (3T) before the repair reads 1.03T from its stored amounts, with Coins/hr; a second pass is a no-op."""
     fixed = run_rules.repair_run_coins(_LIVE_03T_RUN)
     assert fixed["total_coins_raw"] == "1.03T" and fixed["total_coins"] == pytest.approx(1.03e12)
-    assert fixed["coins_verified"] is True and fixed["total_coins_repaired_from"] == "03T"
+    assert fixed["coins_verified"] is True
     assert fixed["coins_per_hour"] == pytest.approx(1.03e12 / (8229.9 / 3600.0))
     assert fixed["coins_per_hour_fmt"] == "450.6B"
     assert _LIVE_03T_RUN["total_coins_raw"] == "03T"  # the stored record itself is left as it was

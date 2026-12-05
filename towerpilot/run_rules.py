@@ -180,6 +180,20 @@ def _coin_tokens(coins_text: str, *, repair: bool) -> tuple[str | None, str | No
     return None, None, None
 
 
+def coins_per_hour(total: float | None, duration_sec: float | None, *, exact: bool, verified: bool) -> float | None:
+    """A run's Coins/hr: only from a verified total over an exact duration of at least 30 s."""
+    if (
+        exact
+        and verified
+        and isinstance(total, (int, float))
+        and total > 0
+        and isinstance(duration_sec, (int, float))
+        and duration_sec >= 30.0
+    ):
+        return total / (duration_sec / 3600.0)
+    return None
+
+
 def repair_run_coins(record: dict[str, Any]) -> dict[str, Any]:
     """A `run_ended` record stored before the leading-1 repair, its total read without its 1 ("03T" for 1.03T): its line
     as read ("<base> + <ad> = 1. 03T") is re-read by `_extract_coin_equation` and a copy comes back with the repaired
@@ -193,10 +207,7 @@ def repair_run_coins(record: dict[str, Any]) -> dict[str, Any]:
         return record
     if new_total is None or not _coins_sum_consistent(base_val, ad_val, new_total):
         return record
-    # Coins/hr as `_record_run_ended` computes it for a verified total
-    dur = record.get("duration_sec")
-    exact = bool(record.get("duration_exact", True)) and isinstance(dur, (int, float)) and dur >= 30.0
-    cph = new_total / (dur / 3600.0) if exact and new_total > 0 else None
+    cph = coins_per_hour(new_total, record.get("duration_sec"), exact=bool(record.get("duration_exact", True)), verified=True)
     return {
         **record,
         "total_coins_raw": total_raw,
@@ -204,7 +215,6 @@ def repair_run_coins(record: dict[str, Any]) -> dict[str, Any]:
         "coins_verified": True,
         "coins_per_hour": cph,
         "coins_per_hour_fmt": format_coins(cph) if cph else None,
-        "total_coins_repaired_from": total,
     }
 
 
