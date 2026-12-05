@@ -117,8 +117,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt._next_step_at = now + rt._step_delay_sec
                 return True
             rt._unproven_claim = dict(pending)  # its reveal may still open: counted then, wherever the routine is
-        else:
-            rt._seen_keys.add(("guild_chest", thr))  # claimed this run: never tapped again, even while it reads stale
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 

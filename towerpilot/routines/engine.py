@@ -693,13 +693,18 @@ class BattleMenuRoutine:
             self._abort(danger)
             return True
         if self._is_reward_reveal(frame, lines):
-            if self._pending_claim is not None:
+            if self._reward_screen_has_spend_text(frame, lines):
+                pass  # no proof of anything: _tap_reward_skip refuses the tap and aborts
+            elif self._pending_claim is not None:
                 self._pending_claim["revealed"] = True  # the game opened the claim's reward: evidence it went through
             elif self._unproven_claim is not None:
-                # The reveal of a claim already settled unverified, with no tap on any other target since: count it
-                self._pending_claim, self._unproven_claim = self._unproven_claim, None
-                self._seen_keys.add((self._pending_claim["kind"], self._pending_claim.get("key")))
-                self._confirm_pending_claim(kind=self._pending_claim["kind"], still_present=False, frame=frame)
+                # The reveal of a claim already settled unverified, with no tap on any other target since: count it,
+                # and drop the abort its unverified attempts set (the cap still holds: no tap but SKIP and return)
+                claim, self._unproven_claim = self._unproven_claim, None
+                if self._abort_reason_after_return == claim.get("capped"):
+                    self._abort_reason_after_return = None
+                self._pending_claim = claim
+                self._confirm_pending_claim(kind=claim["kind"], still_present=False, frame=frame)
             return self._tap_reward_skip(frame, disp, now, lines, overlay)
         if self.entry == RoutineEntry.HOME:
             back = screens.identify_rail_overlay(hdr, bar) == overlay
@@ -1085,7 +1090,10 @@ class BattleMenuRoutine:
         """Save a reference frame and fail the routine via verified return when a claim refuses to clear."""
         reference_frames.save_reference_frame(frame, kind, keep=6)
         attempts = max(1, self._unverified_streak)
-        return self._abort_via_return(f"Claim target did not clear after {attempts} attempts ({kind})")
+        reason = f"Claim target did not clear after {attempts} attempts ({kind})"
+        if self._unproven_claim is not None:
+            self._unproven_claim["capped"] = reason  # its late reveal proves this abort wrong (_step_reward_screen)
+        return self._abort_via_return(reason)
 
     def _confirm_pending_claim(self, *, kind: str, still_present: bool, frame: np.ndarray) -> bool:
         """Verify on the next frame that the tapped claim target disappeared before counting/logging.
@@ -1130,6 +1138,7 @@ class BattleMenuRoutine:
             )
         elif kind == "guild_chest":
             thr = pending.get("key")
+            self._seen_keys.add(("guild_chest", thr))  # claimed this run: never tapped again, even while it reads stale
             self.detail = f"Claimed Guild chest ({thr})"
             self._log(
                 f"Guild reward chest ({thr}) claimed",
