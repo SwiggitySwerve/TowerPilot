@@ -91,7 +91,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
 
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
         thr = rt._pending_claim.get("key")
-        still = any(t == thr for t, _ in found["chest_claims"])
+        # An unreadable contribution total proves nothing: keep the claim pending, not counted
+        still = found["total_contribution"] is None or any(t == thr for t, _ in found["chest_claims"])
         waits = int(rt._pending_claim.get("waits", 0))
         if still and waits < _REWARD_WAIT_TICKS:
             # Live 2026-12-01/02: the chest reads unclaimed for ~6 s after its tap before the reveal opens. Wait for

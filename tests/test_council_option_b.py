@@ -258,6 +258,8 @@ def test_guild_chest_claim_waits_for_a_slow_reveal_instead_of_retapping(tmp_path
             return [[(100, 40, "GUILD")]]
         if cw == bar_w:
             return [[(2440, 300, "Tap To Return To Game")]]
+        if state["since_tap"] == 3:
+            return [[(755, 680, "500")]]  # one tick where OCR missed the contribution total
         claimed = state["skipped"]
         return [guild_body if claimed else [*guild_body, (755, 680, "500")]]
 
