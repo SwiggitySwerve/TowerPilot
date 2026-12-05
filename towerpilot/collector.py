@@ -227,7 +227,7 @@ class GemCollector(
         self._battle_menu = BattleMenuRoutine(
             grab_verified_frame=self._grab_verified_frame,
             check_foreground=self._check_foreground,
-            tap=self._dispatch_menu_tap,
+            tap=functools.partial(self._dispatch_menu_tap, raise_if_sent=True),  # _safe_tap records a possible send
             swipe=self._dispatch_menu_swipe,
             log=self.log,
             history_store=self._history_store,

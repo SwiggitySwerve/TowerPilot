@@ -115,6 +115,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             # unverified.
             pending["rechecked"] = waited
             rt._waiting_dismiss = True
+            rt._failures = 0  # this tick's reads succeeded
             rt.detail = f"Waiting for Guild chest ({thr}) to open"
             rt._next_step_at = now + rt._step_delay_sec
             return True
@@ -141,7 +142,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             allow_guild_750_chest=(thr == 750),
             target=screens.Target("guild_chest", rect, str(thr), ("guild",)),
         )
-        if res is not None:
+        if res is not None or rt._tap_maybe_sent:
+            # A tap whose reply was lost may still have opened the chest: wait for its reveal like any sent claim
             rt._claim_attempts += 1
             rt._pending_claim = {
                 "kind": "guild_chest",
