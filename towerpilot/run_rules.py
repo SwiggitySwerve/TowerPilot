@@ -180,6 +180,44 @@ def _coin_tokens(coins_text: str, *, repair: bool) -> tuple[str | None, str | No
     return None, None, None
 
 
+def coins_per_hour(total: float | None, duration_sec: float | None, *, exact: bool, verified: bool) -> float | None:
+    """A run's Coins/hr: only from a verified total over an exact duration of at least 30 s."""
+    if (
+        exact
+        and verified
+        and isinstance(total, (int, float))
+        and total > 0
+        and isinstance(duration_sec, (int, float))
+        and duration_sec >= 30.0
+    ):
+        return total / (duration_sec / 3600.0)
+    return None
+
+
+def repair_run_coins(record: dict[str, Any]) -> dict[str, Any]:
+    """A `run_ended` record stored before the leading-1 repair, its total read without its 1 ("03T" for 1.03T): its line
+    as read ("<base> + <ad> = 1. 03T") is re-read by `_extract_coin_equation` and a copy comes back with the repaired
+    total and Coins/hr only when that total adds up. Any other record comes back as it is, so a second pass is a no-op."""
+    base, ad, total = record.get("coins_raw"), record.get("ad_coins_raw"), record.get("total_coins_raw")
+    if not (isinstance(base, str) and isinstance(ad, str) and isinstance(total, str)) or "." in total:
+        return record
+    coins_raw, ad_raw, total_raw = _extract_coin_equation(f"{base} + {ad} = 1. {total}")
+    base_val, ad_val, new_total = parse_coins(base), parse_coins(ad), parse_coins(total_raw)
+    if (coins_raw, ad_raw) != (base, ad) or base_val is None or ad_val is None or total_raw == total:
+        return record
+    if new_total is None or not _coins_sum_consistent(base_val, ad_val, new_total):
+        return record
+    cph = coins_per_hour(new_total, record.get("duration_sec"), exact=bool(record.get("duration_exact", True)), verified=True)
+    return {
+        **record,
+        "total_coins_raw": total_raw,
+        "total_coins": new_total,
+        "coins_verified": True,
+        "coins_per_hour": cph,
+        "coins_per_hour_fmt": format_coins(cph) if cph else None,
+    }
+
+
 def _coins_sum_consistent(base: float | None, ad: float | None, total: float | None) -> bool:
     """Built-in OCR sanity check: base + ad_coins should equal total_coins within rounding."""
     if total is None:
