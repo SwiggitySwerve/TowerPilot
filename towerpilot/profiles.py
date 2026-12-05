@@ -8,6 +8,7 @@ import copy
 import json
 import re
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -254,6 +255,29 @@ def _block_reason(
     return None
 
 
+def tournament_entry_holds(entry: Any) -> bool:
+    """The stored tournament entry: nav entered the open tournament (or the person may have), so no ticket and no
+    trophy until a fresh ADB Home shows the tournament closed. The pre-join screen shows no Tournament ID, so nothing
+    else can tell this tournament from the next one."""
+    return isinstance(entry, dict)
+
+
+def auto_tournament_on(store_snap: dict[str, Any]) -> bool:
+    """What the Auto Tournament switch shows and nav plans by: an enabled tournament profile that can still run."""
+    return any(
+        p.get("kind") == "tournament" and p.get("enabled") and done_reason(p) is None
+        for p in store_snap.get("profiles", [])
+    )
+
+
+def _clean_tournament_entry(raw: Any) -> dict[str, Any] | None:
+    """Any stored record holds (an older {"id", "until"} record too); `at` tells nav's own reservation from another."""
+    if not isinstance(raw, dict):
+        return None
+    at = raw.get("at")
+    return {"at": float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else 0.0}
+
+
 def _choose(
     now_local: datetime,
     store_state: dict[str, Any],
@@ -277,6 +301,10 @@ def _choose(
     def blocked(prof: dict[str, Any]) -> str | None:
         return _block_reason(prof, now_local, tournament_open=tournament_open, tourney_cycle=cycle)
 
+    def off(prof: dict[str, Any]) -> bool:
+        """Auto Tournament off: a disabled tournament profile runs only when the person queues it."""
+        return prof.get("kind") == "tournament" and not prof.get("enabled")
+
     if global_finish_and_stop:
         return (active, "finish_and_stop", None, None)
     if not by_id:
@@ -292,18 +320,25 @@ def _choose(
         return (active, "auto_continue_off", None, None)
 
     active_id = active["id"] if active is not None else None
+    # An enabled tournament profile that may enter (Auto Tournament) comes first, whatever the priorities
     eligible = sorted(
         (
             (-int(p.get("priority", 10)), idx, p)
             for idx, p in enumerate(profiles)
             if p.get("enabled") and p["id"] != active_id and blocked(p) is None
         ),
-        key=lambda item: (item[0], item[1]),
+        key=lambda item: (item[2].get("kind") != "tournament", item[0], item[1]),
     )
     a_reason = blocked(active) if active is not None else None
+    if a_reason is None and active is not None and off(active):
+        a_reason = "tournament_off"
     if active is not None and a_reason is None:
-        if eligible and -eligible[0][0] > int(active.get("priority", 10)):
-            return (eligible[0][2], None, "scheduled", wait)
+        first = eligible[0][2] if eligible else None
+        if first is not None and (
+            (first.get("kind") == "tournament" and active.get("kind") != "tournament")
+            or -eligible[0][0] > int(active.get("priority", 10))
+        ):
+            return (first, None, "scheduled", wait)
         return (active, None, "loop", wait)
 
     chain_hold: tuple[dict[str, Any], str] | None = None
@@ -313,7 +348,7 @@ def _choose(
         while nxt_id and nxt_id not in visited and nxt_id in by_id:
             visited.add(nxt_id)
             cand = by_id[nxt_id]
-            c_reason = blocked(cand)
+            c_reason = "tournament_off" if off(cand) else blocked(cand)
             if c_reason is None:
                 return (cand, None, "then", wait)
             if c_reason in _DONE_REASONS and cand.get("then"):
@@ -428,7 +463,10 @@ class ProfileStore:
 
     @staticmethod
     def _empty() -> dict[str, Any]:
-        return {"schema_version": SCHEMA_VERSION, "auto_continue": True, "active_id": None, "queued_id": None, "profiles": []}
+        return {
+            "schema_version": SCHEMA_VERSION, "auto_continue": True, "active_id": None, "queued_id": None,
+            "tournament_entry": None, "profiles": [],
+        }
 
     @staticmethod
     def _find(data: dict[str, Any], profile_id: str) -> tuple[int, dict[str, Any]]:
@@ -438,13 +476,18 @@ class ProfileStore:
         raise KeyError(f"Profile {profile_id!r} not found")
 
     def _read_unlocked(self) -> dict[str, Any]:
+        # Set when an existing file could not be read: every write refuses until a read succeeds again, so a
+        # transient failure never replaces the profiles (or the tournament entry) with an empty store
+        self._read_failed = False
         if not self._path.is_file():
             return self._empty()
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            self._read_failed = True
             return self._empty()
         if not isinstance(raw, dict) or not isinstance(raw.get("profiles"), list):
+            self._read_failed = True
             return self._empty()
         profiles, seen = [], set()
         for item in raw["profiles"]:
@@ -470,19 +513,22 @@ class ProfileStore:
             "auto_continue": auto_continue if isinstance(auto_continue, bool) else True,
             "active_id": active,
             "queued_id": queued,
+            # nav's one entry per tournament: {"at"} (see tournament_entry_holds), or None
+            "tournament_entry": _clean_tournament_entry(raw.get("tournament_entry")),
             "profiles": profiles,
         }
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
+        if getattr(self, "_read_failed", False):
+            raise OSError(f"profile store {self._path} could not be read; not overwritten")
         atomic_write_json(self._path, data, prefix=".profiles_", ensure_ascii=False, indent=2)
 
     def seed_from_config(self, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         """Populate 3 starter profiles on first load if the store file does not yet exist."""
         with self._lock:
             if self._path.is_file():
-                existing = self._read_unlocked()
-                if existing["profiles"]:
-                    return copy.deepcopy(existing)
+                # An existing file is never replaced by the starters, even when it reads empty (unreadable for now)
+                return copy.deepcopy(self._read_unlocked())
 
             rules = (cfg or {}).get("run_rules") or {}
             farm_name = str(rules.get("profile_name") or "").strip()[:40] or "Farming"
@@ -518,7 +564,7 @@ class ProfileStore:
             ]
             data = {
                 "schema_version": SCHEMA_VERSION, "auto_continue": True,
-                "active_id": "farm-default", "queued_id": None, "profiles": starters,
+                "active_id": "farm-default", "queued_id": None, "tournament_entry": None, "profiles": starters,
             }
             self._write_unlocked(data)
             return copy.deepcopy(data)
@@ -554,6 +600,7 @@ class ProfileStore:
         with self._lock:
             data = self._read_unlocked()
             candidate = dict(raw) if isinstance(raw, dict) else raw
+            is_edit = isinstance(candidate, dict) and candidate.get("id") is not None
             if isinstance(candidate, dict) and ("id" not in candidate or candidate["id"] is None):
                 existing_ids = {p["id"] for p in data["profiles"]}
                 candidate["id"] = self._generate_id(candidate.get("name"), existing_ids)
@@ -561,7 +608,17 @@ class ProfileStore:
             existing_idx = next((i for i, p in enumerate(data["profiles"]) if p["id"] == raw_id), None) if raw_id else None
             if existing_idx is not None and isinstance(candidate, dict) and "runtime" not in candidate:
                 candidate["runtime"] = copy.deepcopy(data["profiles"][existing_idx]["runtime"])
+            if is_edit and "enabled" not in candidate:
+                if existing_idx is not None:
+                    # An edit that leaves `enabled` out keeps the stored value (the Auto Tournament switch owns it)
+                    candidate["enabled"] = data["profiles"][existing_idx]["enabled"]
+                elif candidate.get("kind") == "tournament":
+                    # a drawer edit of a tournament profile deleted meanwhile never recreates it (enabled by default)
+                    raise ValueError("Profile no longer exists")
             normalized = validate_profile(candidate)
+            if normalized["kind"] == "tournament" and not normalized["enabled"] and data["queued_id"] == normalized["id"]:
+                # switched off, or made a tournament profile while off: not left queued (Run next queues it again)
+                data["queued_id"] = None
             if existing_idx is not None:
                 data["profiles"][existing_idx] = normalized
             else:
@@ -612,6 +669,81 @@ class ProfileStore:
             data["auto_continue"] = value
             self._write_unlocked(data)
             return copy.deepcopy(data)
+
+    def set_auto_tournament(self, enabled: bool) -> dict[str, Any]:
+        """Auto Tournament: enable or disable every tournament profile. On, each plays once per tournament (no run cap:
+        nav skips a tournament already entered), and the starter Tournament profile is added if there is none."""
+        value = _require_bool(enabled, "auto_tournament")
+        with self._lock:
+            data = self._read_readable()
+            was_on = auto_tournament_on(data)
+            tourneys = [p for p in data["profiles"] if p["kind"] == "tournament"]
+            if value and not tourneys:
+                existing = {p["id"] for p in data["profiles"]}
+                tourneys = [validate_profile({
+                    "id": self._generate_id("tournament", existing), "name": "Tournament", "kind": "tournament",
+                    "tier": {"mode": "ignore", "value": 0},
+                })]
+                data["profiles"].extend(tourneys)
+            for prof in tourneys:
+                prof["enabled"] = value
+                if value:
+                    prof["max_runs"] = 0
+                    prof["runtime"].pop("goal_done", None)
+            if not value and data["queued_id"] in {p["id"] for p in tourneys}:
+                data["queued_id"] = None  # Off means no tournament at the next run boundary either
+            if value and not was_on and data["tournament_entry"] is None:
+                # The open tournament may already be entered (by hand, or by a build that kept no record): it waits for
+                # a verified closed Home rather than risk a second ticket
+                data["tournament_entry"] = {"at": time.time()}
+            self._write_unlocked(data)
+            return copy.deepcopy(data)
+
+    def _read_readable(self) -> dict[str, Any]:
+        """The store for a write that must not replace it: an empty read is a file that could not be read."""
+        data = self._read_unlocked()
+        if not data["profiles"]:
+            raise OSError("profile store unreadable")
+        return data
+
+    def reserve_tournament_entry(self) -> dict[str, Any] | None:
+        """Record the open tournament as entered, before nav's first BATTLE tap of its entry. None when an entry is
+        already stored (no second ticket). Raises OSError when the store cannot be read or saved, so a lost file never
+        reads as "not entered" and no BATTLE goes out unrecorded. Returns the saved record, for unreserve."""
+        with self._lock:
+            data = self._read_readable()
+            if data["tournament_entry"] is not None:
+                return None
+            entry = {"at": time.time()}
+            data["tournament_entry"] = entry
+            self._write_unlocked(data)
+            return copy.deepcopy(entry)
+
+    def record_tournament_entry(self) -> None:
+        """The person may have entered the open tournament (nav saw its leaderboard, or a battle started while nav's
+        entry was held): stored, unless an entry already is."""
+        with self._lock:
+            data = self._read_readable()
+            if data["tournament_entry"] is None:
+                data["tournament_entry"] = {"at": time.time()}
+                self._write_unlocked(data)
+
+    def unreserve_tournament_entry(self, entry: dict[str, Any]) -> dict[str, Any] | None:
+        """nav's BATTLE tap certainly was not sent: remove its reservation `entry`, and only it (a record saved since
+        stays). Returns the stored record after."""
+        with self._lock:
+            data = self._read_readable()
+            if data["tournament_entry"] == entry:
+                data["tournament_entry"] = None
+                self._write_unlocked(data)
+            return copy.deepcopy(data["tournament_entry"])
+
+    def release_tournament_entry(self) -> None:
+        """The tournament closed: the next one may be entered."""
+        with self._lock:
+            data = self._read_readable()
+            data["tournament_entry"] = None
+            self._write_unlocked(data)
 
     def activate(self, profile_id: str) -> dict[str, Any]:
         with self._lock:
@@ -670,7 +802,10 @@ class ProfileStore:
 
             transition_to = None
             then_id = prof.get("then")
-            if (max_runs_reached or goal_completed) and then_id and any(p["id"] == then_id for p in data["profiles"]):
+            then_prof = next((p for p in data["profiles"] if p["id"] == then_id), None)
+            if then_prof is not None and then_prof["kind"] == "tournament" and not then_prof["enabled"]:
+                then_prof = None  # Auto Tournament off: never queued automatically
+            if (max_runs_reached or goal_completed) and then_prof is not None:
                 transition_to = then_id
                 if data["queued_id"] is None:
                     data["queued_id"] = then_id

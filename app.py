@@ -360,10 +360,15 @@ def create_app(
             return jsonify(profile_store.snapshot())
         payload = request.get_json(silent=True)
         try:
-            prof = profile_store.upsert(payload)
+            # Serialized with collector ticks, like the Auto Tournament switch: switching a profile off can't land
+            # between a tick's final slot pick and its start tap.
+            with gem_collector.nav_lock:
+                prof = profile_store.upsert(payload)
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except (ValueError, TypeError) as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:  # the profile store could not be read: nothing was written
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profiles/<profile_id>/activate", methods=["POST"])
     def api_profile_activate(profile_id: str) -> tuple[Response, int] | Response:
@@ -404,6 +409,8 @@ def create_app(
             return jsonify({"error": str(exc)}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profiles/<profile_id>/reset", methods=["POST"])
     def api_profile_reset(profile_id: str) -> tuple[Response, int] | Response:
@@ -412,23 +419,37 @@ def create_app(
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profile-slot", methods=["POST"])
     def api_profile_slot() -> tuple[Response, int] | Response:
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or set(payload) != {"auto_continue"}:
-            return jsonify({"error": "JSON object with only 'auto_continue' expected"}), 400
+        if not isinstance(payload, dict) or set(payload) not in ({"auto_continue"}, {"auto_tournament"}):
+            return jsonify({"error": "JSON object with only 'auto_continue' or only 'auto_tournament' expected"}), 400
         try:
             # Serialized with collector ticks: a tick's final slot pick and its start tap see one value.
             with gem_collector.nav_lock:
-                store_snap = profile_store.set_auto_continue(payload["auto_continue"])
+                if "auto_tournament" in payload:
+                    store_snap = profile_store.set_auto_tournament(payload["auto_tournament"])
+                else:
+                    store_snap = profile_store.set_auto_continue(payload["auto_continue"])
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        telemetry.log(
-            f"Auto-Continue {'ON' if store_snap['auto_continue'] else 'OFF'}",
-            event="profile_slot_changed",
-            auto_continue=store_snap["auto_continue"],
-        )
+        except OSError as exc:  # the profile store could not be read: nothing was written
+            return jsonify({"error": str(exc)}), 503
+        if "auto_tournament" in payload:
+            telemetry.log(
+                f"Auto Tournament {'ON' if payload['auto_tournament'] else 'OFF'}",
+                event="profile_slot_changed",
+                auto_tournament=payload["auto_tournament"],
+            )
+        else:
+            telemetry.log(
+                f"Auto-Continue {'ON' if store_snap['auto_continue'] else 'OFF'}",
+                event="profile_slot_changed",
+                auto_continue=store_snap["auto_continue"],
+            )
         return jsonify({"store": store_snap, "status": status_payload()})
 
     @app.route("/api/profiles/<profile_id>", methods=["DELETE"])
@@ -447,6 +468,8 @@ def create_app(
             return jsonify({"error": str(exc)}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/metrics")
     def api_metrics() -> Response:

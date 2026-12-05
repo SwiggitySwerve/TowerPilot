@@ -241,6 +241,15 @@ def test_profile_id_change_refetches_profiles_only(running):
     assert running.delta(before) == {"/api/status": 1, "/api/profiles": 1}
 
 
+def test_auto_tournament_change_refetches_profiles(running):
+    """Spend audit: the switch flips every tournament profile's `enabled` on the server; the list (and any drawer
+    opened from it) must not keep the old value, or a save would turn Auto Tournament back on."""
+    before = running.gets()
+    running.serve(profile__auto_tournament=True)
+    running.tick()
+    assert running.delta(before) == {"/api/status": 1, "/api/profiles": 1}
+
+
 def test_next_profile_preview_change_does_not_refetch(running):
     before = running.gets()
     running.serve(profile__next_id="push-1")

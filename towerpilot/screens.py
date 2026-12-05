@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
-from collections.abc import Callable, Sequence, Set as AbstractSet
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,13 +27,50 @@ REF_TOURNEY_STATS_TITLE = (140, 650, 800, 100)
 REF_TOURNEY_STATS_OK = (384, 1719, 312, 154)
 _TOURNEY_STATS_TITLE_RE = re.compile(r"^\s*TOURNAMENT\s+STATS\s*$", re.IGNORECASE)
 _TOURNEY_STATS_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
-# The Tournament leaderboard opened from Home or after TOURNAMENT STATS.
+# The Tournament leaderboard opened from Home (an entered tournament) or after TOURNAMENT STATS. Its BATTLE (a further
+# ticket) is read only to refuse an offer over it, never a target.
 _TOURNEY_BOARD_HDR_RE = re.compile(r"^\s*TOURNAMENT\s*$", re.IGNORECASE)
 REF_TOURNEY_BOARD_BODY = (0, 200, 1080, 2180)  # everything between the header and the return bar
 REF_TOURNEY_BOARD_LIST = (0, 200, 1080, 1660)  # the rank list, above the prize panel (whose "Gems 230" is a prize)
 REF_TOURNEY_BOARD_FOOT = (0, 2090, 1080, 290)  # below the prize panel: the ticket BATTLE button and "Time left to join"
 REF_TOURNEY_BOARD_BATTLE = (290, 2109, 510, 140)
+# Entering from Home (live 2026-12-05): the trophy may first show a free ticket reveal (SKIP / 1 TICKET / CLAIM), then
+# the pre-join screen (THE TOURNAMENT, a First Prize panel, BATTLE, "Time left to join"; no rank list, no Tournament
+# ID). Its BATTLE opens the TOURNAMENT HEAT dialog, whose own BATTLE spends the ticket and starts the run.
+REF_TOURNEY_TICKET_SKIP = (780, 330, 236, 86)  # the reveal's SKIP button (never a target)
+REF_TOURNEY_TICKET_PRIZE = (60, 1370, 960, 180)  # "1 TICKET", below the ticket icon
+REF_TOURNEY_TICKET_CLAIM = (265, 1882, 550, 166)  # the CLAIM button (the tap rect)
+REF_TOURNEY_TICKET_CLAIM_LABEL = (300, 1910, 480, 110)  # its label, read inside the button
+_TOURNEY_TICKET_PRIZE_RE = re.compile(r"^\s*1\s+TICKET\s*$", re.IGNORECASE)
+_TOURNEY_TICKET_WORDS = ["1", "CLAIM", "SKIP", "TICKET"]  # the whole frame reads these and nothing else
+REF_TOURNEY_JOIN_TITLE = (150, 225, 780, 110)  # "THE TOURNAMENT", right of the side icons
+REF_TOURNEY_JOIN_PRIZE = (230, 1180, 620, 445)  # the First Prize panel
+REF_TOURNEY_JOIN_BATTLE = (292, 2102, 499, 179)
+_TOURNEY_JOIN_TITLE_RE = re.compile(r"^\s*THE\s+TOURNAMENT\s*$", re.IGNORECASE)
+_TOURNEY_JOIN_TEXT_RE = re.compile(r"\bJOIN\s+A\s+TOURNAMENT\b", re.IGNORECASE)
+_TOURNEY_JOIN_PRIZE_RE = re.compile(r"^FIRST PRIZE GEMS \d+ STONES \d+ VIEW A[A-Z]{2} (?:P?R)?IZES$")
+_TOURNEY_LEADERBOARD_TEXT_RE = re.compile(r"\bRANK\b|\bWAVE\b|\bTOURNAMENT\s+ID\b|\bCURRENT\s+PRIZE\b", re.IGNORECASE)
+REF_TOURNEY_HEAT_TITLE = (150, 465, 780, 90)  # "TOURNAMENT HEAT", between the dialog's info icon and its X
+REF_TOURNEY_HEAT_TABS = (80, 715, 980, 145)  # the Heat and Overheat tabs
+REF_TOURNEY_HEAT_BATTLE = (292, 2010, 499, 181)  # below the dialog
+_TOURNEY_HEAT_TITLE_RE = re.compile(r"^\s*TOURNAMENT\s+HEAT\s*$", re.IGNORECASE)
 _TOURNEY_JOIN_TIMER_RE = re.compile(r"\bTIME\s+LEFT\s+TO\s+JOIN\b", re.IGNORECASE)
+# The board's footer, live: "BATTLE Time left to join: 16h 29m Tournament ID: FEEHFIEUCHVTSFDR"
+_TOURNEY_JOIN_LEFT_RE = re.compile(
+    r"\bTIME\s+LEFT\s+TO\s+JOIN\s*:?\s*(?:(\d+)\s*d)?\s*(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", re.IGNORECASE
+)
+_TOURNEY_ID_RE = re.compile(r"\bTOURNAMENT\s+ID\s*:?\s*([A-Z0-9]{8,})\b", re.IGNORECASE)
+
+
+def tournament_join_facts(foot: str) -> dict[str, Any]:
+    """The board footer's tournament id and seconds left to join, each None when not read."""
+    m_id = _TOURNEY_ID_RE.search(foot or "")
+    m_left = _TOURNEY_JOIN_LEFT_RE.search(foot or "")
+    left = None
+    if m_left and any(m_left.groups()):
+        d, h, mins = (int(g) if g else 0 for g in m_left.groups())
+        left = (d * 24 + h) * 3600 + mins * 60
+    return {"tournament_id": m_id.group(1).upper() if m_id else None, "join_left_sec": left}
 _TOURNEY_NEXT_TIMER_RE = re.compile(r"\bNEXT\s+IN\b", re.IGNORECASE)
 # The prize panel, read column by column (OCR runs adjacent columns together): each must read exactly as itself
 REF_TOURNEY_PRIZE_CURRENT = (40, 1860, 380, 230)
@@ -144,20 +181,16 @@ class NavEdge:
     src: str
     dst: str
     target_name: str
-    requires_policy: str | None = None
 
 
-TOURNAMENT_ENTRY_POLICY = "tournament_entry"
-
-# Declarative navigation graph: `battle` intentionally has ZERO outgoing edges.
+# Declarative navigation graph: `battle` intentionally has ZERO outgoing edges. Tournament entry is not in it: only
+# nav's own entry episode taps the trophy and the screens it opens.
 NAV_EDGES: tuple[NavEdge, ...] = (
     NavEdge("game_stats", "home", "home"),
     NavEdge("game_stats", "battle", "retry"),
     NavEdge("home", "cards", "nav_cards"),
     NavEdge("home", "modules", "nav_modules"),
     NavEdge("home", "battle", "battle"),
-    NavEdge("home", "tournament_board", "tournament", requires_policy=TOURNAMENT_ENTRY_POLICY),
-    NavEdge("tournament_board", "battle", "battle", requires_policy=TOURNAMENT_ENTRY_POLICY),
     NavEdge("cards", "home", "nav_home"),
     NavEdge("cards", "modules", "nav_modules"),
     NavEdge("modules", "home", "nav_home"),
@@ -603,6 +636,12 @@ def validate_target(
     if screen_name in BATTLE_INFO_POPUPS:
         # The one close target: exactly the empty-battlefield spot above the dialog
         return target.name == "battlefield" and target.rect == detectors.scale_rect(REF_INFO_POPUP_FIELD, frame_shape)
+    if screen_name == "tournament_ticket":
+        # Rule 2 carve-out: the free ticket reveal's CLAIM button, its exact label read inside it by identify
+        return (
+            target.name == "claim" and target.label == "CLAIM"
+            and target.rect == detectors.scale_rect(REF_TOURNEY_TICKET_CLAIM, frame_shape)
+        )
     if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
 
@@ -638,16 +677,20 @@ def validate_target(
     if screen_name == "tournament_stats":
         # The dialog's one button, at its fixed place; its label is re-read on the tap frame by identify
         return target.name == "ok" and target.rect == detectors.scale_rect(REF_TOURNEY_STATS_OK, frame_shape)
-    if screen_name == "tournament_board":
-        if target.name == "battle":
-            return (
-                target.label.upper() == "BATTLE"
-                and target.rect == detectors.scale_rect(REF_TOURNEY_BOARD_BATTLE, frame_shape)
-                and target.inset_px == 16
-                and target.expects == ("battle",)
-                and min(w, h) >= 4 * target.inset_px
-            )
-        return target.name == "return" and target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+    if screen_name in ("tournament_board", "tournament_join") and target.name == "return":
+        return target.rect == detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame_shape)
+    if (screen_name, target.name) in (("tournament_join", "battle"), ("tournament_heat", "battle")):
+        rect, expects = (
+            (REF_TOURNEY_JOIN_BATTLE, ("tournament_heat",)) if screen_name == "tournament_join"
+            else (REF_TOURNEY_HEAT_BATTLE, ("battle",))
+        )
+        return (
+            target.label == "BATTLE"
+            and target.rect == detectors.scale_rect(rect, frame_shape)
+            and target.inset_px == 16
+            and target.expects == expects
+            and min(w, h) >= 4 * target.inset_px
+        )
     return False
 
 
@@ -667,7 +710,8 @@ def _parse_tournament_pill(timer_text: str) -> tuple[bool, str | None]:
     upper = cleaned.upper()
     if _TOURNEY_NEXT_TIMER_RE.search(cleaned):
         return False, cleaned
-    return bool(re.search(r"\b(ENDS\s+IN|JOIN)\b", upper)), cleaned
+    # Live 2026-12-02: a tournament open for joining reads just "OPEN" (no timer); "ENDS IN" / "JOIN" also mean open
+    return upper == "OPEN" or bool(re.search(r"\b(ENDS\s+IN|JOIN)\b", upper)), cleaned
 
 
 def _build_home_screen(
@@ -691,7 +735,10 @@ def _build_home_screen(
         "nav_modules": Target("nav_modules", sr(REF_NAV_MODULES, frame_shape), "MODULES", ("modules",)),
     }
     if tournament_open and trophy_rect is not None:
-        raw["tournament"] = Target("tournament", trophy_rect, "TOURNAMENT", ("tournament_board",))
+        # the free ticket reveal, the pre-join screen, or (already entered) the leaderboard
+        raw["tournament"] = Target(
+            "tournament", trophy_rect, "TOURNAMENT", ("tournament_ticket", "tournament_join", "tournament_board")
+        )
     facts = {
         "tier": tier,
         "highest_wave": highest_wave,
@@ -1044,7 +1091,6 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
         return None
     bar_rect = detectors.scale_rect(REF_BATTLE_RETURN_BAR, frame.shape)
     sr = detectors.scale_rect
-    button_rect = sr(REF_TOURNEY_BOARD_BATTLE, frame.shape)
     regions = (REF_TOURNEY_BOARD_BODY, REF_TOURNEY_BOARD_LIST, REF_TOURNEY_BOARD_FOOT, *_TOURNEY_PRIZE_REGIONS,
                REF_TOURNEY_BOARD_BATTLE)
     texts = reader([_crop(frame, bar_rect), *(_crop(frame, sr(r, frame.shape)) for r in regions)])
@@ -1076,9 +1122,110 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     if not all(re.search(pat, txt, re.IGNORECASE) for txt, pat in anchors):
         return None
     raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
-    if _TOURNEY_JOIN_TIMER_RE.search(foot):
-        raw["battle"] = Target("battle", button_rect, (button or "").strip(), ("battle",))
-    return Screen("tournament_board", {}, _filter_targets("tournament_board", raw, frame.shape))
+    return Screen("tournament_board", tournament_join_facts(foot), _filter_targets("tournament_board", raw, frame.shape))
+
+
+def _tourney_overlay_text(texts: Sequence[str], *, gems: bool = True) -> bool:
+    """A ticket, purchase, offer or denylisted word in any of these reads (a dialog over a tournament screen), or with
+    a gem price: "50 Gems" anywhere, and with `gems` "Gems 50" too (reads where no prize amount belongs)."""
+    price = _GEM_PRICE_EITHER_RE if gems else _TOURNEY_NUM_GEMS_RE
+    return has_modal_offer_text(texts) or any(
+        _has_promo_text(t or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(t or "") or is_forbidden_label(t or "")
+        or price.search(t or "")
+        for t in texts
+    )
+
+
+def _identify_tournament_join(
+    frame: np.ndarray, hdr: str, title: str, reader: Callable[[list[np.ndarray]], list[str]]
+) -> Screen | None:
+    """The pre-join Tournament screen: header exactly "TOURNAMENT", title exactly "THE TOURNAMENT", its "Join a
+    tournament" text, the First Prize panel reading exactly as itself, the "Time left to join" line and the exact return
+    bar, and none of the leaderboard's text. Anything priced or offered over it means hold (`tournament_offer`). BATTLE
+    is a target only when read exactly inside its button."""
+    if not _TOURNEY_BOARD_HDR_RE.match(hdr or "") or not _TOURNEY_JOIN_TITLE_RE.match(title or ""):
+        return None
+    sr = detectors.scale_rect
+    bar_rect = sr(REF_BATTLE_RETURN_BAR, frame.shape)
+    regions = (REF_TOURNEY_BOARD_BODY, REF_TOURNEY_JOIN_PRIZE, REF_TOURNEY_BOARD_FOOT, REF_TOURNEY_JOIN_BATTLE)
+    texts = reader([_crop(frame, bar_rect), *(_crop(frame, sr(r, frame.shape)) for r in regions)])
+    if len(texts) < 1 + len(regions):
+        return None
+    bar, body, prize, foot, button = ((t or "").strip() for t in texts[:5])
+    if (_tourney_overlay_text((bar, foot, button)) or _tourney_overlay_text((body, prize), gems=False)
+            or _unexplained_gems(body, [prize])):
+        return Screen("unknown", {"tournament_offer": True}, {})
+    prize_words = " ".join(w for w in prize.upper().split() if len(w) > 1 or w.isdigit())
+    if (
+        not is_return_bar_label(bar)
+        or not _TOURNEY_JOIN_PRIZE_RE.match(prize_words)
+        or not _TOURNEY_JOIN_TEXT_RE.search(body)
+        or _TOURNEY_LEADERBOARD_TEXT_RE.search(body)
+        or not _TOURNEY_JOIN_TIMER_RE.search(foot)
+    ):
+        return None
+    facts = tournament_join_facts(foot)
+    raw = {"return": Target("return", bar_rect, "Tap To Return To Game", ("home",))}
+    if button.upper() == "BATTLE" and facts["join_left_sec"] is not None:
+        raw["battle"] = Target("battle", sr(REF_TOURNEY_JOIN_BATTLE, frame.shape), "BATTLE", ("tournament_heat",))
+    return Screen("tournament_join", facts, _filter_targets("tournament_join", raw, frame.shape))
+
+
+def _identify_tournament_heat(
+    frame: np.ndarray, title: str, reader: Callable[[list[np.ndarray]], list[str]]
+) -> Screen | None:
+    """The TOURNAMENT HEAT dialog the pre-join BATTLE opens: its exact title, its Heat and Overheat tabs, nothing
+    priced, offered or denylisted anywhere on the frame, and exact BATTLE read inside its button below the dialog."""
+    if not _TOURNEY_HEAT_TITLE_RE.match(title or ""):
+        return None
+    sr = detectors.scale_rect
+    texts = reader([_crop(frame, sr(REF_TOURNEY_HEAT_TABS, frame.shape)), _crop(frame, sr(REF_TOURNEY_HEAT_BATTLE, frame.shape)), frame])
+    if len(texts) < 3:
+        return None
+    tabs, button, whole = ((t or "").strip() for t in texts[:3])
+    if not whole:
+        return None  # the whole frame unread: nothing shows it is free of a price
+    # The dialog itself shows no gems and no Store: any such word is a dialog or offer over it
+    if _tourney_overlay_text((whole, button)) or _GEMS_WORD_RE.search(whole) or re.search(r"\bSTORE\b", whole, re.I):
+        return Screen("unknown", {"tournament_offer": True}, {})
+    if sorted(tabs.upper().split()) != ["HEAT", "OVERHEAT"] or button.upper() != "BATTLE":
+        return None
+    raw = {"battle": Target("battle", sr(REF_TOURNEY_HEAT_BATTLE, frame.shape), "BATTLE", ("battle",))}
+    return Screen("tournament_heat", {}, _filter_targets("tournament_heat", raw, frame.shape))
+
+
+def _identify_tournament_ticket(
+    frame: np.ndarray, skip: str, claim: str, reader: Callable[[list[np.ndarray]], list[str]]
+) -> Screen | None:
+    """The free ticket reveal the trophy may open: SKIP in its button, exactly "1 TICKET" under the icon, CLAIM read
+    inside its button, and the whole frame reading those words and nothing else (no price, no other prize)."""
+    if (skip or "").strip().upper() != "SKIP" or (claim or "").strip().upper() != "CLAIM":
+        return None
+    texts = reader([_crop(frame, detectors.scale_rect(REF_TOURNEY_TICKET_PRIZE, frame.shape)), frame])
+    if len(texts) < 2 or not _TOURNEY_TICKET_PRIZE_RE.match(texts[0] or ""):
+        return None
+    if sorted((texts[1] or "").upper().split()) != _TOURNEY_TICKET_WORDS:
+        return None
+    raw = {"claim": Target("claim", detectors.scale_rect(REF_TOURNEY_TICKET_CLAIM, frame.shape), "CLAIM",
+                           ("tournament_join", "tournament_board"))}
+    return Screen("tournament_ticket", {}, _filter_targets("tournament_ticket", raw, frame.shape))
+
+
+def _identify_tournament_entry(
+    frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]
+) -> Screen | None:
+    """The entry flow's screens (Heat dialog, pre-join screen, free ticket reveal), from one read of their anchors."""
+    sr = detectors.scale_rect
+    anchors = (REF_TOURNEY_HEAT_TITLE, REF_TOURNEY_JOIN_TITLE, REF_TOURNEY_TICKET_SKIP, REF_TOURNEY_TICKET_CLAIM_LABEL)
+    texts = reader([_crop(frame, sr(r, frame.shape)) for r in anchors])
+    if len(texts) < len(anchors):
+        return None
+    heat_title, join_title, skip, claim = ((t or "").strip() for t in texts[:4])
+    return (
+        _identify_tournament_heat(frame, heat_title, reader)
+        or _identify_tournament_join(frame, hdr, join_title, reader)
+        or (_identify_tournament_ticket(frame, skip, claim, reader) if not hdr else None)
+    )
 
 
 def identify(
@@ -1120,7 +1267,8 @@ def identify(
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:
         return (
-            _identify_tournament_board(frame, hdr, reader)
+            _identify_tournament_entry(frame, hdr, reader)
+            or _identify_tournament_board(frame, hdr, reader)
             or _identify_tournament_stats(frame, reader)
             or Screen("unknown", {}, {})
         )
@@ -1171,12 +1319,7 @@ def identify(
     return _identify_tournament_stats(frame, reader) or Screen("unknown", {}, {})
 
 
-def plan_path(
-    src: str,
-    dst: str,
-    *,
-    allowed_policies: AbstractSet[str] = frozenset(),
-) -> list[NavEdge] | None:
+def plan_path(src: str, dst: str) -> list[NavEdge] | None:
     """Return the shortest declarative path from `src` to `dst`, or None if unreachable."""
     if src == dst:
         return []
@@ -1188,8 +1331,6 @@ def plan_path(
         node, path = queue.popleft()
         for edge in NAV_EDGES:
             if edge.src != node:
-                continue
-            if edge.requires_policy is not None and edge.requires_policy not in allowed_policies:
                 continue
             if is_forbidden_label(edge.target_name):
                 continue

@@ -156,6 +156,63 @@
               "attrs": {},
               "children": [
                 {
+                  "attrs": {},
+                  "children": [
+                    "Auto Tournament"
+                  ],
+                  "classes": [
+                    "rule-name"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Tournaments are skipped"
+                  ],
+                  "classes": [
+                    "gem-status"
+                  ],
+                  "id": "autoTournamentHint",
+                  "tag": "div"
+                }
+              ],
+              "classes": [
+                "rule-info"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "aria-pressed": "false",
+                "type": "button"
+              },
+              "children": [
+                "OFF"
+              ],
+              "classes": [
+                "flow",
+                "toggle-btn"
+              ],
+              "id": "autoTournamentBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "rule-row"
+          ],
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
                   "attrs": {
                     "title": "Up next: Tournament (scheduled) · Tier Push waiting (quiet hours)"
                   },

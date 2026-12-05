@@ -70,6 +70,7 @@
     "active_kind": "farm",
     "active_name": "Farming",
     "auto_continue": true,
+    "auto_tournament": false,
     "done": {},
     "nav_state": "battle",
     "next_hold": null,
