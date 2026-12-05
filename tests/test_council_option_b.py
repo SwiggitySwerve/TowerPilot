@@ -520,8 +520,11 @@ def test_tournament_finished_prize_screen_offers_only_its_claim(body_prize: str)
         {"button": "CLAIM REWARDS"},
         {"button": "cLAlM", "foot": "Tournament ID: FEEHFIEUCHVTSFDR"},
         {"bar": "Tap To Return"},
+        {"extra_body": "€4.99"},
+        {"extra_body": "BATTLE Time left to join 2h"},
     ],
-    ids=["rank-line", "banner-rank", "row-range", "foot-text", "button-text", "foot-no-claim", "partial-bar"],
+    ids=["rank-line", "banner-rank", "row-range", "foot-text", "button-text", "foot-no-claim", "partial-bar",
+         "euro-price", "entry-controls"],
 )
 def test_a_prize_screen_that_is_not_exactly_its_layout_has_no_claim(kwargs: dict[str, str]):
     """Rank line, banner and prize row must name one rank; the button reads exactly CLAIM, the foot only CLAIM and
@@ -569,6 +572,13 @@ def test_modal_offer_over_tournament_prize_screen_still_flags_tournament_offer(k
     assert scr.name == "unknown"
     assert scr.targets == {}
     assert scr.facts.get("tournament_offer") is True
+
+
+def test_tournament_stats_ok_may_open_the_prize_screen():
+    """The run's TOURNAMENT STATS OK may land on the finished tournament's prize: a verified result, not a failure."""
+    reads = iter(["TOURNAMENT STATS", "OK"])
+    scr = screens._identify_tournament_stats(_blank(), lambda crops: [next(reads, "") for _ in crops])
+    assert scr is not None and scr.targets["ok"].expects == ("home", "tournament_board", "tournament_prize")
 
 
 def _prize_nav(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, screen: screens.Screen):
@@ -630,3 +640,30 @@ def test_tournament_trophy_opening_a_prize_screen_ends_the_entry_with_no_ticket_
     assert navigator.tournament_ticket_pending is False and navigator.hold_reason is None
     assert navigator._tourney_entry_profile is None and navigator._expected_next is None
     assert navigator.step_failures == 0 and navigator._tourney_ok_tapped is True
+
+
+def test_an_unconfirmed_prize_claim_send_is_verified_like_a_confirmed_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The CLAIM went out over ADB but its transport failed: the result is still read on a fresh frame."""
+    claim = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
+    navigator, logs, _notifies, _taps, store_p = _prize_nav(
+        tmp_path, monkeypatch, screens.Screen("tournament_prize", {}, {"claim": claim}),
+    )
+
+    def refused(*_a, **_k):
+        raise nav.TapRefused("adb timeout", sent=True)
+
+    navigator._ctx.tap = refused
+    cfg = {"run_flow": {"auto_battle": False, "auto_home": True, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
+    navigator.step(_blank(), now=10.0, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
+                   on_battle_started_fn=lambda **k: None)
+    assert navigator._tourney_prize_tapped is True
+    assert (navigator._expected_from, navigator._expected_target) == ("tournament_prize", "claim")
+    # Another routine's read (a queued scan's Home) never settles it: only the fresh ADB read does
+    navigator.verify_on(screens.Screen("home", {}, {}), cfg=cfg)
+    assert navigator._expected_target == "claim"
+    monkeypatch.setattr(navigator, "_identify_screen", lambda frame, **_kw: screens.Screen("home", {}, {}))
+    navigator.cooldown_until = 0.0
+    navigator.step(_blank(), now=100.0, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
+                   on_battle_started_fn=lambda **k: None)
+    assert navigator._expected_next is None
+    assert any(e.get("event") == "tournament_prize_claimed" for e in logs)

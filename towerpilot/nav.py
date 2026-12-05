@@ -380,10 +380,10 @@ class MenuNavigator:
         self._tourney_prize_notified = True
         self.nav_state = "holding (tournament prize)"
 
-    def _verify_prize_claim(self, now: float) -> bool:
+    def _verify_prize_claim(self, now: float, rules: dict[str, Any]) -> bool:
         """The prize CLAIM's post-condition, read on a fresh ADB frame: the leaderboard without its prize, or Home.
-        Any other read is retried for up to _MAX_STEP_FAILURES scans, then nav holds there with no tap (no second
-        CLAIM before the next battle), saving that frame and notifying once."""
+        Any other read is retried for up to _MAX_STEP_FAILURES scans, then nav holds with no further tap until the
+        person releases it (a hard hold), saving that frame and notifying once."""
         fresh, after = self._fresh_verified_screen()
         if after is not None:
             self._note_screen(after, fresh, now, verified=True)
@@ -403,10 +403,11 @@ class MenuNavigator:
         actual = after.name if after is not None else "unread"
         self._ctx.log(f"Tournament prize CLAIM sent but not verified (got {actual}): holding, no tap",
                       event="tournament_prize_unverified", actual=actual, reference_saved=saved)
-        self._ctx.notify("Tower Pilot tapped CLAIM on your Tournament prize but could not confirm it. Holding; please "
-                         "check the game." + (" Saved a reference frame." if saved else ""), "Tower Pilot")
+        msg = ("Tower Pilot tapped CLAIM on your Tournament prize but could not confirm it. Holding; please check the "
+               "game." + (" Saved a reference frame." if saved else ""))
+        self._set_hold(HoldReason.NAV_VERIFY_FAILED, rules, label_override="holding (tournament prize CLAIM unverified)",
+                       notify_msg=None if self._tourney_offer_notified else msg)  # an offer read already notified
         self._tourney_prize_notified = True
-        self.nav_state = "holding (tournament prize)"
         return True
 
     @property
@@ -431,8 +432,8 @@ class MenuNavigator:
 
     def verify_on(self, screen: screens.Screen, *, cfg: dict[str, Any]) -> None:
         """Settle an outstanding tap's post-condition on a screen another routine just identified (no second read)."""
-        if self._expected_next is None:
-            return
+        if self._expected_next is None or self._expected_from == "tournament_prize":
+            return  # the prize CLAIM's result is read only on a fresh ADB frame (_verify_prize_claim)
         self._note_screen(screen)
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         self._verify_post_condition(screen, rules)
@@ -998,6 +999,10 @@ class MenuNavigator:
                 self._clear_expectation()
             if ok or (res or {}).get("outcome_unknown"):
                 self._tourney_prize_tapped = True
+                # A send whose outcome is unknown is verified the same way as a confirmed one
+                self._expected_next, self._expected_from, self._expected_target = (
+                    ("tournament_board", "home"), "tournament_prize", "claim"
+                )
             return ok
 
         if action_key == "tournament_board_return":
@@ -1395,7 +1400,7 @@ class MenuNavigator:
             return False
 
         if self._expected_from == "tournament_prize" and self._expected_target == "claim":
-            return self._verify_prize_claim(now)
+            return self._verify_prize_claim(now, rules)
 
         try:
             screen = self._read_screen(frame, now, allow_resume=auto_resume)
