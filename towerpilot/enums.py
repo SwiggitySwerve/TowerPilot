@@ -20,6 +20,7 @@ class ScreenName(StrEnum):
     GAME_STATS = "game_stats"
     TOURNAMENT_STATS = "tournament_stats"  # the end-of-tournament dialog; its OK goes Home
     TOURNAMENT_BOARD = "tournament_board"  # the leaderboard opened from Home or the end-of-run OK
+    TOURNAMENT_PRIZE = "tournament_prize"  # that leaderboard once the tournament is over: its free prize CLAIM
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"
