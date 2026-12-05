@@ -277,6 +277,7 @@ class MenuNavigator:
         # A battle the person started during a held entry could not be saved: no tournament until it is (retried every
         # tick) or a verified closed Home
         self._person_entry_unsaved = False
+        self._tourney_trophy_at = float("-inf")  # when nav's trophy tap went out (monotonic)
         self._tourney_closed_checked_at: float = float("-inf")
         # The last fresh ADB frame that passed the foreground check (kept through an OCR error), None after a read
         # whose capture or foreground check failed
@@ -506,6 +507,7 @@ class MenuNavigator:
         """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
         if clear_home:
             self._home_since_battle = None
+            self._tourney_ok_tapped = False  # nothing was watched meanwhile: a board seen next is of unknown origin
             self.current_screen = "unknown"
         if clear_presets:
             self.verified_cards_preset = None
@@ -947,6 +949,7 @@ class MenuNavigator:
             self._ctx.notify("Tower Pilot's tap on the Tournament trophy may not have gone through. If the Tournament "
                              "board is open, tap Return To Game.", "Tower Pilot")
         if opening and ok:
+            self._tourney_trophy_at = time.monotonic()
             return True  # keep the profile until the trophy's transition has been verified
         self._tourney_entry_profile = None
         if not opening:
@@ -985,6 +988,8 @@ class MenuNavigator:
                           error=str(exc))
             return False
         self._tourney_entered_stored = self._tourney_entry_saved = True  # reserved, or held until a closed Home
+        if reserved:
+            self._tourney_release_pending = False  # an older closed Home's release must not erase this entry
         if not reserved:
             self._ctx.log("This tournament was already entered; BATTLE not tapped", event="tournament_already_entered")
         return reserved
@@ -1039,6 +1044,7 @@ class MenuNavigator:
             self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
             return
         self._person_entry_unsaved = False
+        self._tourney_release_pending = False  # an older closed Home's release must not erase this entry
         self._tourney_entered_stored = self._tourney_entry_saved = True
 
     def _release_unsent_entry(self, profile_store: ProfileStore) -> None:
@@ -1489,6 +1495,18 @@ class MenuNavigator:
         self.last_scan = now
 
         if self._expected_from == "home" and self._expected_target == "tournament":
+            window = self._ctx.menu_cooldown_sec + 2 * self._ctx.scan_interval_sec + 10.0
+            if time.monotonic() - self._tourney_trophy_at > window:
+                # Too long since nav's trophy tap (no frame could be read meanwhile): a board now may be the person's,
+                # so nav claims none (no BATTLE, no Return), tells the person once and waits for the next battle
+                self._tourney_entry_profile = None
+                self._clear_expectation()
+                self._tourney_recheck_after_run = True
+                self._ctx.log("Tournament board not read in time after the trophy tap; no tournament tap",
+                              event="tournament_board_late")
+                self._ctx.notify("Tower Pilot could not check the Tournament board in time. If it is open, tap Return "
+                                 "To Game.", "Tower Pilot")
+                return False
             fresh, board = self._fresh_verified_screen()
             own_board = board is not None and board.name == "tournament_board"
             self._tourney_entry_board_id = board.facts.get("tournament_id") if own_board else None

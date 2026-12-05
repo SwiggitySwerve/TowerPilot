@@ -650,6 +650,7 @@ class ProfileStore:
         with self._lock:
             data = self._read_unlocked()
             candidate = dict(raw) if isinstance(raw, dict) else raw
+            is_edit = isinstance(candidate, dict) and candidate.get("id") is not None
             if isinstance(candidate, dict) and ("id" not in candidate or candidate["id"] is None):
                 existing_ids = {p["id"] for p in data["profiles"]}
                 candidate["id"] = self._generate_id(candidate.get("name"), existing_ids)
@@ -657,15 +658,17 @@ class ProfileStore:
             existing_idx = next((i for i, p in enumerate(data["profiles"]) if p["id"] == raw_id), None) if raw_id else None
             if existing_idx is not None and isinstance(candidate, dict) and "runtime" not in candidate:
                 candidate["runtime"] = copy.deepcopy(data["profiles"][existing_idx]["runtime"])
-            if existing_idx is not None and isinstance(candidate, dict) and "enabled" not in candidate:
-                # An edit that leaves `enabled` out keeps the stored value (the Auto Tournament switch owns it)
-                candidate["enabled"] = data["profiles"][existing_idx]["enabled"]
+            if is_edit and "enabled" not in candidate:
+                if existing_idx is not None:
+                    # An edit that leaves `enabled` out keeps the stored value (the Auto Tournament switch owns it)
+                    candidate["enabled"] = data["profiles"][existing_idx]["enabled"]
+                elif candidate.get("kind") == "tournament":
+                    # a drawer edit of a tournament profile deleted meanwhile never recreates it (enabled by default)
+                    raise ValueError("Profile no longer exists")
             normalized = validate_profile(candidate)
-            if (
-                existing_idx is not None and normalized["kind"] == "tournament" and not normalized["enabled"]
-                and data["profiles"][existing_idx]["enabled"] and data["queued_id"] == normalized["id"]
-            ):
-                data["queued_id"] = None  # switched off: not left queued (a later Run next queues it again)
+            if normalized["kind"] == "tournament" and not normalized["enabled"] and data["queued_id"] == normalized["id"]:
+                # switched off, or made a tournament profile while off: not left queued (Run next queues it again)
+                data["queued_id"] = None
             if existing_idx is not None:
                 data["profiles"][existing_idx] = normalized
             else:

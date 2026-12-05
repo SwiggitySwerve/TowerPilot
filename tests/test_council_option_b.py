@@ -584,6 +584,7 @@ def test_tournament_trophy_opening_prize_screen_captures_and_notifies_once_while
     navigator._expected_from = "home"
     navigator._expected_target = "tournament"
     navigator._tourney_entry_profile = "tournament"
+    navigator._tourney_trophy_at = time.monotonic()  # nav's trophy tap just went out
 
     prize_scr = screens.Screen("unknown", {"tournament_prize": True}, {})
     monkeypatch.setattr(navigator, "_identify_screen", lambda frame, allow_resume=False: prize_scr)

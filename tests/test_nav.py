@@ -971,6 +971,45 @@ def test_an_unsaved_person_entry_blocks_the_tournament_until_it_is_saved(tournam
     assert not nav_._person_entry_unsaved and store.snapshot()["tournament_entry"]["id"] is None
 
 
+@pytest.mark.parametrize("battle_shown", [True, False])
+def test_a_board_read_long_after_the_trophy_tap_is_not_claimed(tournament_entry, monkeypatch, battle_shown):
+    """Spend audit: capture fails right after nav's trophy tap; a board read minutes later may be the person's: no
+    BATTLE, no Return, one notice."""
+    collector, tapper, _store, sim, frames, _captures, toasts = tournament_entry
+    _tick_now(collector)  # nav's trophy tap
+    collector._nav._tourney_trophy_at -= 600  # ten minutes of failed captures since
+    if not battle_shown:
+        board = sim["fresh_board"]
+        sim["fresh_board"] = screens.Screen(board.name, dict(board.facts), {"return": board.targets["return"]})
+    for _ in range(3):
+        _tick_now(collector)
+    reasons = [c["reason"] for c in tapper.calls]
+    assert not [r for r in reasons if r in ("run_flow:tournament_battle", "run_flow:tournament_board_return")]
+    assert len(toasts) == 1 and "could not check the Tournament board in time" in toasts[0]
+
+
+def test_a_newer_entry_cancels_an_older_pending_release(tournament_entry):
+    """Sol S25 (round 14): a closed Home's release failed and is still pending when nav reserves the next tournament;
+    the late release must not erase that reservation."""
+    collector, _tapper, store, _sim, _frames, _captures, _toasts = tournament_entry
+    nav_ = collector._nav
+    nav_._tourney_release_pending = True  # an older closed Home, release not saved yet
+    board = _make_tournament_board()
+    board.facts["tournament_id"] = "QWERTYUIOPASDFGH"
+    assert nav_._reserve_tournament_entry(store, board) is True
+    nav_._sync_tourney_store(store)
+    assert store.snapshot()["tournament_entry"]["id"] == "QWERTYUIOPASDFGH"
+
+
+def test_harvesting_off_on_ends_an_ok_tap_s_return_authorization(tournament_entry):
+    """Sol S28 (round 14): nav tapped TOURNAMENT STATS OK, then Harvesting OFF/ON: a board seen next is of unknown
+    origin, so no Return."""
+    collector, _tapper, _store, _sim, _frames, _captures, _toasts = tournament_entry
+    collector._nav._tourney_ok_tapped = True
+    collector._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
+    assert collector._nav._tourney_ok_tapped is False
+
+
 def test_another_tournaments_board_without_battle_does_not_pin_the_old_entry(tournament_entry):
     """Sol S16: a board with another tournament's complete ID and no BATTLE read is left by Return, and the old entry
     is not pinned: the new tournament is rechecked at the next run end."""

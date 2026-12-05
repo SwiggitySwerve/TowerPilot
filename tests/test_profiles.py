@@ -662,6 +662,32 @@ def test_an_edit_without_enabled_keeps_the_stored_value(tmp_path):
     assert not profiles.auto_tournament_on(store.snapshot())
 
 
+def test_an_edit_of_a_deleted_profile_is_refused(tmp_path):
+    """Sol S26 (round 14): a drawer edit (no `enabled`) saved after the profile was deleted elsewhere is refused, not
+    recreated as an enabled tournament profile."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    prof = {k: v for k, v in store.get("tournament").items() if k not in ("enabled", "runtime")}
+    store.delete("tournament")
+    with pytest.raises(ValueError):
+        store.upsert({**prof, "name": "Tourney"})
+    assert store.get("tournament") is None
+
+
+def test_a_queued_profile_made_a_disabled_tournament_is_unqueued(tmp_path):
+    """Sol S27 (round 14): a queued profile turned into a tournament profile while off is not left queued."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(False)
+    farm = next(p for p in store.snapshot()["profiles"] if p["kind"] == "farm" and p["id"] != store.snapshot()["active_id"]) \
+        if any(p["kind"] == "farm" and p["id"] != store.snapshot()["active_id"] for p in store.snapshot()["profiles"]) \
+        else store.get(store.upsert({"name": "Fallback", "kind": "farm", "enabled": False})["id"])
+    store.queue_next(farm["id"])
+    assert store.snapshot()["queued_id"] == farm["id"]
+    store.upsert({**{k: v for k, v in farm.items() if k != "runtime"}, "kind": "tournament", "enabled": False})
+    assert store.snapshot()["queued_id"] is None
+
+
 def test_no_tournament_record_holds_forever(tmp_path):
     """Audit: a record with no join deadline read, or one pinned after a blocked board (here by a partial ID of another
     tournament), holds for the recheck interval, not until a closed Home that nav may never see."""
