@@ -1185,7 +1185,8 @@ def _identify_tournament_heat(
     tabs, button, whole = ((t or "").strip() for t in texts[:3])
     if not whole:
         return None  # the whole frame unread: nothing shows it is free of a price
-    if _tourney_overlay_text((whole, button)):
+    # The dialog itself shows no gems and no Store: any such word is a dialog or offer over it
+    if _tourney_overlay_text((whole, button)) or _GEMS_WORD_RE.search(whole) or re.search(r"\bSTORE\b", whole, re.I):
         return Screen("unknown", {"tournament_offer": True}, {})
     if sorted(tabs.upper().split()) != ["HEAT", "OVERHEAT"] or button.upper() != "BATTLE":
         return None

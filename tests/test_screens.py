@@ -688,6 +688,9 @@ def test_the_heat_dialog_offers_only_its_battle(hdr):
         {"whole": _HEAT_WHOLE + " $4.99"},
         {"whole": _HEAT_WHOLE + " 50 Gems"},
         {"whole": _HEAT_WHOLE + " Gems 50"},  # either word order (Sol round 1 S2)
+        {"whole": _HEAT_WHOLE + " Not enough Gems"},  # any gem or Store wording on the dialog (spend audit)
+        {"whole": _HEAT_WHOLE + " 1.5K Gems"},
+        {"whole": _HEAT_WHOLE + " Go to Store"},
         {"button": "BATTLE Gems 50"},
         {"whole": _HEAT_WHOLE + " BUY"},
         {"button": "BATTLE 1 TICKET"},
