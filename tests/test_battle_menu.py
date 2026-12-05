@@ -16,6 +16,7 @@ from towerpilot import battle_menu, detectors, loadouts, run_rules
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.enums import RoutinePhase
+from towerpilot.input import TapRefused
 from towerpilot.routines import modules as routine_modules
 
 
@@ -1381,7 +1382,10 @@ def test_p2_c_api_observe_refuses_workshop_when_collector_reports_battle_live(tm
     assert body["account"]["counts"]["workshop_owned"] == 0
 
 
-def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_path: Path):
+@pytest.mark.parametrize("lose", [None, "battle_menu:mod_slot_cannon", "battle_menu:mod_inv_0"])
+def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_path: Path, lose: str | None):
+    """`lose`: that tap reaches the game but its ADB reply is lost (TapRefused, sent). Independent check of #115 (P2):
+    counted as never sent, the next tick tapped a slot or tile again under the detail popup that tap had opened."""
     import threading
 
     mod_frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
@@ -1402,8 +1406,15 @@ def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_
         {"slug": None, "name": "", "slot": "", "level": 1, "rarity": "Legendary+", "substats": [], "close_center": (820, 260), "forbidden": False, "non_unique": True},
     ]
 
+    under_popup: list[str] = []
+
     def fake_tap(pt, frame, *, reason="", input_display=None):
         taps.append((pt[0], pt[1], reason))
+        opens = reason.startswith("battle_menu:mod_slot_") or (
+            reason.startswith("battle_menu:mod_inv_") and not reason.startswith("battle_menu:mod_inv_close")
+        )
+        if opens and state["popup"] is not None:
+            under_popup.append(reason)  # a slot / tile tap with a detail popup over it
         if reason.startswith("battle_menu:mod_slot_"):
             slot = reason.split("battle_menu:mod_slot_")[1]
             state["popup"] = slot_details[slot]
@@ -1414,6 +1425,9 @@ def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_
             state["popup"] = inv_details[idx]
         elif reason.startswith("battle_menu:return_"):
             state["frame"] = battle_closed
+        if reason == lose and state.get("lose_armed", True):
+            state["lose_armed"] = False
+            raise TapRefused("ADB tap failed: reply timed out", sent=True)
         return {"ok": True}
 
     def fake_lines(crops):
@@ -1485,6 +1499,8 @@ def test_battle_menu_modules_sweep_reads_main_slots_and_epic_plus_inventory(tmp_
     # Only 2 inventory tiles tapped (3rd was visual duplicate)
     inv_taps = [r for _, _, r in taps if r.startswith("battle_menu:mod_inv_") and not r.startswith("battle_menu:mod_inv_close")]
     assert len(inv_taps) == 2
+    assert under_popup == []
+    assert lose is None or state.get("lose_armed") is False  # the lost reply happened
 
 
 def test_battle_menu_modules_scrolls_inventory_to_top_when_opened_at_bottom(tmp_path: Path):

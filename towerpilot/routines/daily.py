@@ -209,8 +209,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         if found["mission_claims"] and rt.entry != "home":
             rect = found["mission_claims"][0]
             pt = detectors.sample_interior_point(rect, inset_px=10)
-            res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp)
-            if res is not None:
+            rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp)
+            if rt._tap_maybe_sent:  # sent, or its reply lost: either may have claimed, verified alike
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_quest", "prev_count": len(found["mission_claims"])}
                 rt._waiting_dismiss = True
@@ -225,14 +225,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             pt = rt._tap_point(rect, 14)
             if pt is None:
                 return rt._abort_via_return(f"Weekly chest ({ms}) too small for an inset tap")
-            res = rt._safe_tap(
+            rt._safe_tap(
                 pt,
                 fresh,
                 reason=f"battle_menu:claim_weekly_{ms}",
                 input_display=disp,
                 target=screens.Target("daily_chest", rect, str(ms), ("daily",)),
             )
-            if res is not None:
+            if rt._tap_maybe_sent:  # sent, or its reply lost: either may have opened the chest
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
                 rt.cursor.chest_seen.add(ms)  # found: no swipe goes looking for it again this run
@@ -323,8 +323,8 @@ def _tap_home_daily_claim(
     if pt is None:
         return rt._abort_via_return("Daily CLAIM button too small for an inset tap")
     target = screens.Target("daily_claim", tap_rect, text, ("daily",), label_box=label_box)
-    res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp, target=target)
-    if res is not None:
+    rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp, target=target)
+    if rt._tap_maybe_sent:  # sent, or its reply lost: either may have claimed, verified alike
         rt._claim_attempts += 1
         rt._pending_claim = {"kind": "daily_quest", "prev_count": len(labels)}
         rt._waiting_dismiss = True

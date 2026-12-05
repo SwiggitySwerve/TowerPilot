@@ -21,6 +21,7 @@ from tests.test_nav import (
 from towerpilot import adb, detectors, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG, deep_merge, save_config
+from towerpilot.input import TapRefused
 
 _SHAPE = (2560, 1080, 3)
 
@@ -82,6 +83,25 @@ class SpyTapper:
         if self._on_tap is not None:
             self._on_tap(rec)
         return rec
+
+
+def lose_tap_reply(routine: Any, reason: str, *, sent: bool = True) -> list[str]:
+    """The routine's first tap for exactly `reason` fails past its gate, as the collector's dispatcher raises it: with
+    `sent` the tap reached the game and only its ADB reply was lost (TapRefused, sent; AdbCommandUnconfirmed), without
+    it the command was never written and the game sees nothing. Returns the reasons that failed, for assertions."""
+    real, failed = routine._tap, []
+
+    def tap(pt, frame, **kw):
+        if failed or kw.get("reason") != reason:
+            return real(pt, frame, **kw)
+        failed.append(reason)
+        if sent:
+            real(pt, frame, **kw)
+            raise TapRefused("ADB tap failed: reply timed out", sent=True)
+        raise TapRefused("ADB tap failed: adb server down", sent=False)
+
+    routine._tap = tap
+    return failed
 
 
 def record_adb_taps(monkeypatch) -> list[str]:

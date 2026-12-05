@@ -102,7 +102,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         # its reward reveal (the game handing over the chest's reward, whatever the chest still looks like; the engine
         # counts it once its SKIP passes the tap gate, ending this pending claim), or, once the wait is out with no
         # reveal, the chest read claimed with its checkmark
-        waited = now - pending["tapped_at"] >= _REVEAL_WAIT_SEC
+        waited = now >= pending["reveal_due"]
         past_wait = waited and bool(pending.get("rechecked"))
         proven = thr in found["chest_claimed"]
         claimable = any(t == thr for t, _ in found["chest_claims"])
@@ -133,7 +133,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         pt = rt._tap_point(rect, 12)
         if pt is None:
             return rt._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
-        res = rt._safe_tap(
+        rt._safe_tap(
             pt,
             fresh,
             reason=f"battle_menu:claim_guild_{thr}",
@@ -142,14 +142,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             allow_guild_750_chest=(thr == 750),
             target=screens.Target("guild_chest", rect, str(thr), ("guild",)),
         )
-        if res is not None or rt._tap_maybe_sent:
+        if rt._tap_maybe_sent:
             # A tap whose reply was lost may still have opened the chest: wait for its reveal like any sent claim
             rt._claim_attempts += 1
             rt._pending_claim = {
                 "kind": "guild_chest",
                 "key": thr,
                 "total_contribution": found["total_contribution"],
-                "tapped_at": now,
+                "reveal_due": now + _REVEAL_WAIT_SEC,  # the wait for its reveal, here and in the return phase (engine)
                 "reveal_proves": True,
             }
             rt._unrevealed_claim = None  # the same chest: this pending claim's reveal now stands for both taps

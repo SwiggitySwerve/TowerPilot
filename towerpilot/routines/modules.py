@@ -152,8 +152,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             ):
                 rt.cursor.slot_idx += 1
                 return True
-            res = rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_slot_{slot}", input_display=disp)
-            if res is None:
+            rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_slot_{slot}", input_display=disp)
+            if not rt._tap_maybe_sent:  # sent, or its reply lost: either may have opened its popup, read next
                 return rt.active
             rt.cursor.current_slot = slot
             rt.cursor.current_base = slot_info
@@ -301,8 +301,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         ):
             rt._next_step_at = now + 0.1
             return True
-        res = rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_inv_{rt.cursor.inv_taps}", input_display=disp)
-        if res is None:
+        rt._safe_tap((cx, cy), fresh, reason=f"battle_menu:mod_inv_{rt.cursor.inv_taps}", input_display=disp)
+        if not rt._tap_maybe_sent:  # sent, or its reply lost: either may have opened its popup, read next
             return rt.active
         rt.cursor.inv_taps += 1
         rt.cursor.current_tile = tile

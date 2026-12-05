@@ -256,6 +256,7 @@ def _run_guild_chest_with_slow_reveal(
     lost_replies: int = 0,
     refused_claims: frozenset[int] = frozenset(),
     body_read_fails_at: frozenset[float] = frozenset(),
+    capture_fails_at: frozenset[float] = frozenset(),
 ) -> tuple[Any, list[tuple[float, str]], list[dict[str, Any]]]:
     """Step the Guild routine 1 s apart against the 500 chest, whose reveal opens `reveal_after` s after its first tap.
 
@@ -265,7 +266,7 @@ def _run_guild_chest_with_slow_reveal(
     tapped the battle HUD is back. Taps come back as (seconds since the first claim tap, reason).
     The claim taps numbered in `refused_claims` (from 0) are refused before ADB (None, never sent); the first
     `lost_replies` claim taps sent reach the game but lose their reply (TapRefused, sent). On a `body_read_fails_at` tick the
-    worker's Guild body read (full frame, scale 1.5) times out.
+    worker's Guild body read (full frame, scale 1.5) times out; on a `capture_fails_at` tick the screencap fails.
     """
     monkeypatch.setattr(reference_frames, "save_reference_frame", lambda f, kind, keep=None: tmp_path / f"{kind}.png")
     state: dict[str, Any] = {
@@ -324,6 +325,8 @@ def _run_guild_chest_with_slow_reveal(
     def grab():
         frame = _blank()
         elapsed = since_tap()
+        if elapsed in capture_fails_at:
+            raise OSError("screencap timed out")
         if checkmark_after is not None and elapsed is not None and elapsed >= checkmark_after:
             frame[y : y + h, x : x + w] = (0, 255, 0)  # the 500 chest's claimed checkmark
         return frame, None
@@ -742,9 +745,90 @@ def test_guild_body_reads_that_keep_timing_out_while_a_claim_waits_still_abort(
     ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
         tmp_path, monkeypatch, reveal_after=99.0, body_read_fails_at=frozenset(float(t) for t in range(1, 80))
     )
-    assert [r for _t, r in taps] == ["battle_menu:claim_guild_500"]
+    # The reveal still owed, the cap leaves through the return phase: it waits out the reveal's 15 s, then the bar
+    assert [(t, r) for t, r in taps] == [(0.0, "battle_menu:claim_guild_500"), (15.0, "battle_menu:return_guild_rewards")]
     assert [e["at"] for e in logs if e.get("event") == "battle_menu_step_error"] == [1.0, 2.0, 3.0, 4.0]
     assert ctrl.active is False and (ctrl.error or "").startswith("step kept failing")
+    assert ctrl._claims_done == 0
+
+
+def test_guild_reads_that_keep_failing_while_its_reveal_is_owed_still_skip_and_count_the_reveal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Independent check of #115 (P1): four body reads in a row timed out while the 500's reveal was owed, so the
+    # failure cap hard-aborted. The pending claim was dropped, the Guild overlay was left for the popup escape (which
+    # has no SKIP path) and the reveal opening at 6 s sat over it with the battle behind; the claim was never counted.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=6.0, body_read_fails_at=frozenset({1.0, 2.0, 3.0, 4.0})
+    )
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (6.0, "battle_menu:skip_reward_guild_rewards"),
+        (7.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"] == [(6.0, 500)]
+    assert ctrl.active is False and ctrl._claims_done == 1
+    assert (ctrl.error or "").startswith("step kept failing")  # the reads did keep failing: still reported
+
+
+def test_screencaps_that_keep_failing_while_a_guild_reveal_is_owed_still_skip_and_count_the_reveal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # P1 through the capture cap: four screencaps in a row failed while the 500's reveal was owed, and the same hard
+    # abort dropped the claim and left the overlay for an escape that cannot SKIP the reveal opening behind it
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=6.0, capture_fails_at=frozenset({1.0, 2.0, 3.0, 4.0})
+    )
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (6.0, "battle_menu:skip_reward_guild_rewards"),
+        (7.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"] == [(6.0, 500)]
+    assert ctrl.active is False and (ctrl.error or "").startswith("capture failed")
+
+
+def test_intermittent_screencap_failures_while_holding_for_an_owed_reveal_do_not_end_the_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Sol round 2 S1: in the return phase's hold, screencaps failing every other tick kept adding up across the
+    # readable frames between them, so the cap hard-aborted at 11 s before the reveal opened at 12 s
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path,
+        monkeypatch,
+        reveal_after=12.0,
+        body_read_fails_at=frozenset({1.0, 2.0, 3.0, 4.0}),
+        capture_fails_at=frozenset({5.0, 7.0, 9.0, 11.0}),
+    )
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (12.0, "battle_menu:skip_reward_guild_rewards"),
+        (13.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"] == [(12.0, 500)]
+    assert ctrl.active is False and (ctrl.error or "").startswith("step kept failing")
+
+
+def test_guild_reads_that_keep_failing_after_a_settled_claim_still_skip_its_late_reveal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # P1 for a settled claim: the wait ran out with the chest still claimable, its retap was refused before ADB, and
+    # the next four body reads timed out. The reveal opening after that is the first tap's: SKIPped and counted.
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path,
+        monkeypatch,
+        reveal_after=21.0,
+        refused_claims=frozenset({1}),
+        body_read_fails_at=frozenset({17.0, 18.0, 19.0, 20.0}),
+    )
+    assert [(t, r) for t, r in taps] == [
+        (0.0, "battle_menu:claim_guild_500"),
+        (16.0, "battle_menu:claim_guild_500"),  # refused before ADB
+        (21.0, "battle_menu:skip_reward_guild_rewards"),
+        (22.0, "battle_menu:return_guild_rewards"),
+    ]
+    assert [(e["at"], e["threshold"]) for e in logs if e.get("event") == "guild_reward_claimed"] == [(21.0, 500)]
+    assert ctrl.active is False and ctrl._claims_done == 1
 
 
 def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

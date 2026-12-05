@@ -353,7 +353,7 @@ class BattleMenuRoutine:
             elif result.kind == "capture_failed":
                 self._failures += 1
                 if self._failures >= _MAX_FAILURES:
-                    self._abort(f"capture failed: {result.error}")
+                    self._abort_after_failures(f"capture failed: {result.error}")
             else:
                 self._abort(f"foreground blocked: {result.detail}")
             return None
@@ -729,8 +729,7 @@ class BattleMenuRoutine:
         if back:
             # A Guild claim's reveal still owed (pending, or settled unrevealed) keeps this step first on every tick, so
             # a worker read that fails after this one cannot hand that reveal to the worker as a wrong screen
-            pending = self._pending_claim
-            self._waiting_dismiss = bool(pending and pending.get("reveal_proves")) or self._unrevealed_claim is not None
+            self._waiting_dismiss = self._reveal_owed()
             self._reward_waits = self._reward_taps = 0
             if not self._waiting_dismiss:
                 self._failures = 0  # else the worker resets it once its own reads succeed: failing reads still abort
@@ -844,9 +843,26 @@ class BattleMenuRoutine:
                     error=str(exc),
                 )
                 if self._failures >= _MAX_FAILURES:
-                    return self._abort(f"step kept failing: {exc}")
+                    return self._abort_after_failures(f"step kept failing: {exc}")
                 self._next_step_at = now + self._step_delay_sec
                 return True
+
+    def _reveal_owed(self) -> bool:
+        """A Guild claim's reveal may still open: its pending claim a reveal proves, or a settled claim still owed one."""
+        pending = self._pending_claim
+        return bool(pending and pending.get("reveal_proves")) or self._unrevealed_claim is not None
+
+    def _abort_after_failures(self, reason: str) -> bool:
+        """The failure cap. With a claim's reveal still owed from the overlay's work, leave through the return phase,
+        whose post-claim step SKIPs and counts a reveal that opens late (and waits out the reveal's time before the
+        return bar); a hard abort would leave that reveal over the overlay, where the popup escape has no SKIP."""
+        if not (self.phase == RoutinePhase.WORK and self._reveal_owed()):
+            return self._abort(reason)
+        pending = self._pending_claim
+        if pending is not None and pending.get("reveal_proves"):
+            self._unrevealed_claim = dict(pending)  # its reveal now settles it, once, in the return phase
+        self._failures = 0  # the return phase's own reads get the full count; it never comes back here (not WORK)
+        return self._abort_via_return(reason)
 
     def _step_phase(self, frame: np.ndarray, now: float) -> bool:
         with self._lock:
@@ -905,10 +921,10 @@ class BattleMenuRoutine:
                 is_store = self.task == store.TASK
                 if is_store and not store.cart_icon_visible(fresh):
                     return self._abort("Store icon not identified in the side menu")
-                res = self._safe_tap(
+                self._safe_tap(
                     None, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp, allow_store_icon=is_store
                 )
-                if res is not None:
+                if self._tap_maybe_sent:  # sent, or its reply lost: either may have opened the overlay
                     self._menu_tap_frame = fresh
                     self._unknown_side_menu_notified = False  # a layout that worked: a later unknown one notifies
                     self.phase = RoutinePhase.WORK
@@ -952,6 +968,14 @@ class BattleMenuRoutine:
                     # the tick (its SKIP checks and cap, its bounded wait) until the overlay reads back, so the return
                     # bar is tapped only from the overlay and the reveal is never left open
                     return self.active
+                owed = self._unrevealed_claim
+                if owed is not None and now < owed.get("reveal_due", now):
+                    # The overlay is back but the claim's reveal wait is not out (the failure cap left early): leaving
+                    # now could let that reveal open over the battle. Keep looking for it, then take the bar.
+                    self._failures = 0  # this tick's capture and reads succeeded: only consecutive failures abort
+                    self.detail = f"Waiting for Guild chest ({owed.get('key')}) to open before returning"
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
                 if self._resume_work_after_reveal:
                     self._resume_work_after_reveal = False
                     if not (self._abort_reason_after_return or self._cancelling or self._return_taps_sent):
@@ -1043,10 +1067,10 @@ class BattleMenuRoutine:
             pt = self._tap_point(target.rect, target.inset_px)
             why = "rail label too small for an inset tap"
         if pt is not None:
-            res = self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp, target=target)
+            self._safe_tap(pt, fresh, reason=f"battle_menu:home_open_{task}", input_display=disp, target=target)
             if not self.active:
                 return False
-            if res is not None:
+            if self._tap_maybe_sent:  # sent, or its reply lost: either may have opened it, so verify, never retap
                 self.phase = RoutinePhase.VERIFY_HOME_TARGET
                 self.detail = f"Opening {_TASK_LABELS[task]} from Home"
                 self._failures = 0

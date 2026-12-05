@@ -19,6 +19,7 @@ from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.routines.constants import _MAX_REWARD_TAPS
 
+from tests.support.fakes import lose_tap_reply
 from tests.test_battle_menu import _EVENT_TOP_LINES
 from tests.test_collector import FakeFrames, _battle_frame
 
@@ -659,6 +660,42 @@ def test_every_skip_attempt_counts_against_the_cap_even_when_the_send_fails(tmp_
     _run(ctrl, frame)
     assert [r for _pt, r in taps] == [claim] + [f"battle_menu:skip_reward_{task}"] * _MAX_REWARD_TAPS
     assert ctrl.phase == "aborted"
+
+
+@pytest.mark.parametrize("popups", [None, _LIVE_REVEAL], ids=["overlay-back", "reveal"])
+@pytest.mark.parametrize(
+    "case,battle", [("weekly", False), ("weekly", True), ("mission", False), ("event", False), ("event", True)]
+)
+def test_a_claim_tap_whose_reply_was_lost_is_treated_as_sent(tmp_path, monkeypatch, case, battle, popups):
+    """Independent check of #115 (P2): only the Guild chest read _tap_maybe_sent. A Daily / Event CLAIM or a weekly chest
+    whose ADB reply was lost recorded no pending claim and no reveal wait, so the claim was never counted and its reveal
+    reached the worker as a wrong screen (aborted, reveal left open), or a CLAIM still reading claimable was retapped."""
+    ctrl, taps, frame, task, claim = _claim_routine(tmp_path, monkeypatch, case, battle=battle, popups=popups)
+    lost = lose_tap_reply(ctrl, claim)
+    _run(ctrl, frame)
+
+    assert lost == [claim]
+    skip = [f"battle_menu:skip_reward_{task}"] if popups else []
+    assert [r for _pt, r in taps] == [claim, *skip, f"battle_menu:return_{task}"]
+    assert ctrl.error is None and ctrl.active is False
+    assert ctrl.last_result["claimed"] == 1
+
+
+@pytest.mark.parametrize("task", ["event_missions", "guild_rewards", "daily_quests"])
+def test_a_home_open_tap_whose_reply_was_lost_goes_on_to_verify_the_opened_screen(tmp_path, monkeypatch, task):
+    """P2: the Home entry tap reached the game but its reply was lost. Counted as never sent, the next ticks looked for
+    Home to tap again, found the opened screen instead and aborted with it unverified, so no escape left it either."""
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch)
+    ctrl.start(task, battle_live=False, trigger="manual", entry="home")
+    lost = lose_tap_reply(ctrl, f"battle_menu:home_open_{task}")
+    _run(ctrl, frame)
+
+    assert lost == [f"battle_menu:home_open_{task}"]
+    reasons = [r for _pt, r in taps]
+    assert reasons.count(f"battle_menu:home_open_{task}") == 1
+    assert reasons[-1] == f"battle_menu:return_{task}"
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    assert state["screen"] == "home"
 
 
 def _second_reveal_read(ctrl, frame, edit):
