@@ -36,9 +36,10 @@ _STATIC = "towerpilot/static"
 # - 'header': dashboard polish (2026-12-06) adds grouped status pills, 23px rhythm, and downward .has-tip tooltips.
 # - 'master' & 'flow': dashboard polish (2026-12-06) compacts controls to single-line rows with .has-tip info triggers.
 # - 'loadout' & 'telemetry': dashboard polish (2026-12-06) compacts KPI strip, aligns per-profile grid, and adds edge-aware tooltips.
+# - 'stream': user redesign (2026-12-06) compacts docked Live Stats to an inline 2x2 footer inside a viewport-fit flex card.
 # Their DOM goldens and interaction tests stay enforced; only the legacy-pixel check is skipped. Their new height would
 # shift sibling panels, so pixel_pair removes them from layout on both pages and compares the remaining panels in place.
-LEGACY_DIVERGED = frozenset({"header", "alerts", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry"})
+LEGACY_DIVERGED = frozenset({"header", "alerts", "stream", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry"})
 
 
 @lru_cache(maxsize=1)

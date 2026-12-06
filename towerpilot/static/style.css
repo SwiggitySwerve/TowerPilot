@@ -233,15 +233,23 @@
     .viewport-col {
       position: sticky;
       top: 12px;
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 134px);
     }
 
     .viewport-col .stream-stage {
-      max-height: calc(100vh - 175px);
+      flex: 0 1 auto;
+      min-height: 0;
+      max-height: none;
+      border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
     }
 
     .docked-telemetry {
+      flex: 0 0 auto;
       border-top: 1px solid var(--border);
       border-bottom: none;
+      border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px);
     }
 
     .master-card {
@@ -348,6 +356,7 @@
       .viewport-col {
         position: static;
         grid-row: auto;
+        max-height: none;
       }
       .viewport-col .stream-stage {
         width: auto;
@@ -371,7 +380,6 @@
       z-index: 15;
     }
 
-    .card.stream-card,
     .card.workspace-col:not(.workspace-auto) {
       overflow: hidden;
     }
@@ -1074,10 +1082,12 @@
     }
 
     .stat-cell {
-      padding: 7px 10px;
+      padding: 5px 9px;
       display: flex;
-      flex-direction: column;
-      gap: 2px;
+      flex-direction: row;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
       border-right: 1px solid var(--border);
       border-bottom: 1px solid var(--border);
       min-width: 0;
@@ -1092,22 +1102,34 @@
     }
 
     .stat-label {
-      font-size: 10px;
+      font-size: 9.5px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       text-transform: uppercase;
       color: var(--muted);
+      flex: 0 0 auto;
     }
 
     .stat-value {
       font-family: var(--mono);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
       color: var(--text);
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      text-align: right;
+    }
+
+    .stat-value.is-rate {
+      color: var(--green);
+    }
+
+    .stat-value.has-tip {
+      overflow: visible;
+      cursor: help;
     }
 
     .alert-banner {
@@ -1525,7 +1547,8 @@
     .tier-col-tier,
     .ledger-tier,
     .ledger-wave,
-    .ledger-dur {
+    .ledger-dur,
+    .ledger-cells {
       justify-self: start;
     }
 
@@ -1595,8 +1618,8 @@
       white-space: nowrap;
     }
 
-    /* Run Ledger: nine cells per run. At sidebar width they sit on two lines of one seven-column grid (Tier over Time,
-       Wave over Killed by, Coins over Profile, Rate over Ended); once the box is wide enough they become one line. */
+    /* Run Ledger: ten cells per run. At sidebar width they sit on two lines of one seven-column grid (Tier over Time,
+       Wave over Cells, Coins over Profile, Rate over Ended; Killed by moves to Wave hover); wide layout shows all ten. */
     .ledger-table {
       container: ledger / inline-size;
     }
@@ -1619,7 +1642,7 @@
     .ledger-item {
       grid-template-areas:
         "tier wave  gems  .     .       coins   rate"
-        "dur  cause cause cause profile profile when";
+        "dur  cells cells cells profile profile when";
     }
 
     .ledger-tier { grid-area: tier; }
@@ -1628,14 +1651,17 @@
     .ledger-coins { grid-area: coins; }
     .ledger-cph { grid-area: rate; }
     .ledger-dur { grid-area: dur; }
+    .ledger-cells { grid-area: cells; }
     .ledger-cause { grid-area: cause; }
     .ledger-profile { grid-area: profile; justify-self: end; }
     .ledger-when { grid-area: when; }
 
     .ledger-head .ledger-dur,
+    .ledger-head .ledger-cells,
     .ledger-head .ledger-cause,
     .ledger-head .ledger-profile,
-    .ledger-head .ledger-when {
+    .ledger-head .ledger-when,
+    .ledger-item .ledger-cause {
       display: none;
     }
 
@@ -1654,6 +1680,7 @@
     }
 
     .ledger-item .ledger-dur,
+    .ledger-item .ledger-cells,
     .ledger-item .ledger-cause,
     .ledger-item .ledger-when {
       color: var(--muted);
@@ -1683,17 +1710,23 @@
       .ledger-head,
       .ledger-item {
         grid-template-columns:
-          minmax(34px, 0.6fr) minmax(40px, 0.8fr) minmax(44px, 0.8fr) minmax(52px, 1fr) minmax(96px, 1.6fr)
-          minmax(80px, 1.4fr) minmax(48px, 1fr) minmax(60px, 1fr) minmax(76px, 1fr);
-        grid-template-areas: "tier wave gems dur cause profile coins rate when";
-        column-gap: 10px;
+          minmax(34px, 0.6fr) minmax(40px, 0.8fr) minmax(44px, 0.8fr) minmax(52px, 1fr)
+          minmax(46px, 0.8fr) minmax(64px, 1.1fr) minmax(72px, 1.3fr) minmax(48px, 1fr)
+          minmax(60px, 1fr) minmax(76px, 1fr);
+        grid-template-areas: "tier wave gems dur cells cause profile coins rate when";
+        column-gap: 8px;
       }
 
       .ledger-head .ledger-dur,
+      .ledger-head .ledger-cells,
       .ledger-head .ledger-cause,
       .ledger-head .ledger-profile,
       .ledger-head .ledger-when {
         display: block;
+      }
+
+      .ledger-item .ledger-cause {
+        display: flex;
       }
 
       .ledger-profile {

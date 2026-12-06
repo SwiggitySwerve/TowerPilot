@@ -113,7 +113,7 @@
             {
               "attrs": {},
               "children": [
-                "Elapsed"
+                "Time"
               ],
               "classes": [
                 "stat-label"
@@ -145,7 +145,7 @@
             {
               "attrs": {},
               "children": [
-                "Live Coins/hr"
+                "Rate"
               ],
               "classes": [
                 "stat-label"
