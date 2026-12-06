@@ -257,36 +257,46 @@ def recover(
     mumu_install_dir: str = "",
     attempts: int = 2,
     settle: float = 1.5,
+    wait: bool = True,
 ) -> str:
     """Reconnect a dropped TCP emulator serial without killing the ADB server.
 
     Serialized: a caller that waited reads the transport only after the previous recovery finished, so it never
-    disconnects a link another caller just restored."""
-    with _RECOVER_LOCK:
-        state = get_state(serial)
-        if state == "no_server" and _server_refuses():
-            if start_server(adb_exe, mumu_install_dir=mumu_install_dir):
-                state = get_state(serial)
-        if ":" not in serial:
-            return state
-        key = (HOST, serial)
-        for _ in range(attempts):
-            if state == "offline":
-                now = time.monotonic()
-                if now - _offline_since.get(key, now) >= _OFFLINE_STALE_S:
-                    disconnect(serial)
-                    _offline_since.pop(key, None)
-            elif state != "missing":
-                return state
-            if reconnect(serial):
-                deadline = time.monotonic() + settle
-                state = get_state(serial)
-                while state != "device" and time.monotonic() < deadline:
-                    time.sleep(0.2)
-                    state = get_state(serial)
-            else:
-                state = get_state(serial)
+    disconnects a link another caller just restored. With `wait=False` a caller that finds a recovery in progress
+    returns "recovering" at once (the capture path: its tick fails promptly and the next tick retries)."""
+    if not _RECOVER_LOCK.acquire(blocking=wait):
+        return "recovering"
+    try:
+        return _recover_locked(serial, adb_exe, mumu_install_dir, attempts, settle)
+    finally:
+        _RECOVER_LOCK.release()
+
+
+def _recover_locked(serial: str, adb_exe: str, mumu_install_dir: str, attempts: int, settle: float) -> str:
+    state = get_state(serial)
+    if state == "no_server" and _server_refuses():
+        if start_server(adb_exe, mumu_install_dir=mumu_install_dir):
+            state = get_state(serial)
+    if ":" not in serial:
         return state
+    key = (HOST, serial)
+    for _ in range(attempts):
+        if state == "offline":
+            now = time.monotonic()
+            if now - _offline_since.get(key, now) >= _OFFLINE_STALE_S:
+                disconnect(serial)
+                _offline_since.pop(key, None)
+        elif state != "missing":
+            return state
+        if reconnect(serial):
+            deadline = time.monotonic() + settle
+            state = get_state(serial)
+            while state != "device" and time.monotonic() < deadline:
+                time.sleep(0.2)
+                state = get_state(serial)
+        else:
+            state = get_state(serial)
+    return state
 
 
 # --- Multi-display helpers (MuMu secondary mumuscreen) -------------------

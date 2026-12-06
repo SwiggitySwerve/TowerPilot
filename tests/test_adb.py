@@ -172,34 +172,42 @@ def test_adb_recover_starts_server_when_refused(monkeypatch):
 
 
 def test_concurrent_recoveries_never_interleave(monkeypatch):
-    """Two callers (the startup check and the capture path) both recovering: the second reads the transport only after
-    the first finished, so it sees the restored link and never disconnects it."""
+    """Two callers (the startup check and the capture path) both recovering: a caller that waits reads the transport
+    only after the first finished, so it sees the restored link and never reconnects or disconnects it; a caller that
+    will not wait gets "recovering" at once."""
     import threading
-    import time as _time
 
     link = {"state": "missing"}
     order: list[str] = []
-    entered = threading.Event()
+    second_waiting = threading.Event()
+    real_lock = threading.Lock()
 
-    def get_state(serial, timeout=2.0):
-        return link["state"]
+    class SpyLock:
+        def acquire(self, blocking=True, timeout=-1):
+            if real_lock.locked():
+                second_waiting.set()
+            return real_lock.acquire(blocking, timeout)
+
+        def release(self):
+            real_lock.release()
 
     def reconnect(serial):
         order.append("reconnect")
-        entered.set()
-        _time.sleep(0.2)  # the window where an unserialized second caller would read a stale state
+        # Busy caller: refused at once without touching the transport
+        assert adb.recover("127.0.0.1:16384", attempts=1, wait=False) == "recovering"
+        waiter.start()
+        assert second_waiting.wait(2.0)  # the waiting caller is blocked on the lock while this one is mid-reconnect
         link["state"] = "device"
         return True
 
-    monkeypatch.setattr(adb, "get_state", get_state)
+    monkeypatch.setattr(adb, "_RECOVER_LOCK", SpyLock())
+    monkeypatch.setattr(adb, "get_state", lambda serial, timeout=2.0: link["state"])
     monkeypatch.setattr(adb, "reconnect", reconnect)
     monkeypatch.setattr(adb, "disconnect", lambda serial: order.append("disconnect") or True)
     results: list[str] = []
-    first = threading.Thread(target=lambda: results.append(adb.recover("127.0.0.1:16384", attempts=1)))
-    first.start()
-    assert entered.wait(2.0)
+    waiter = threading.Thread(target=lambda: results.append(adb.recover("127.0.0.1:16384", attempts=1)))
     results.append(adb.recover("127.0.0.1:16384", attempts=1))
-    first.join(2.0)
+    waiter.join(2.0)
     assert order == ["reconnect"]
     assert results == ["device", "device"]
 
@@ -265,10 +273,13 @@ def test_frame_source_refuses_display_lookup_failure_closed(monkeypatch):
         "resolve_game_display",
         lambda serial: (_ for _ in ()).throw(adb.AdbError("display lookup failed")),
     )
-    monkeypatch.setattr(adb, "recover", lambda *a, **kw: "missing")
+    recovers: list[tuple] = []
+    monkeypatch.setattr(adb, "recover", lambda *a, **kw: recovers.append((a, kw)) or "missing")
     fs = capture.FrameSource(cfg)
     with pytest.raises(capture.CaptureError, match="Display lookup failed"):
         fs.grab_adb_with_display()
+    # The capture never waits behind another recovery (the startup check's): its tick fails promptly and retries
+    assert [kw["wait"] for _, kw in recovers] == [False]
 
 
 def test_tapper_cancels_during_rate_limit_wait(monkeypatch):
