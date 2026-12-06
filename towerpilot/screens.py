@@ -515,6 +515,68 @@ def _validate_store_target(screen_name: str, target: Target, frame_shape: tuple[
     return False
 
 
+# The paid "Supercharge your rewards!" / EVENT BOOST offer the game opens over Home (live 2026-12-05: it held Run Flow
+# until closed by hand). Its one target is the dialog's X, top right; never its price button or anything else on it.
+# Home's dimmed "BATTLE" header behind it reads only after a contrast stretch.
+REF_EVENT_BOOST_TITLE = (100, 900, 880, 110)  # "Supercharge your rewards!"
+REF_EVENT_BOOST_PANEL = (110, 1130, 520, 90)  # the panel heading "EVENT BOOST", left of its relic icons
+REF_EVENT_BOOST_X = (911, 828, 80, 80)  # the X button (the tap rect); its glyph spans about 925-978 x 842-893
+_EVENT_BOOST_X_CENTRE = (951, 867)
+_EVENT_BOOST_X_ARM_PX = 18  # centre to each arm's sample, along the diagonals
+_EVENT_BOOST_X_GAP_PX = 20  # centre to the empty gap between two arms, straight up / down / left / right
+_EVENT_BOOST_FRAME_TOP = (150, 806, 750, 11)  # the dialog's white top border, above the title
+_EVENT_BOOST_FRAME_RIGHT = (998, 900, 13, 750)  # its right border, below the X
+_EVENT_BOOST_TITLE_RE = re.compile(r"^\s*SUPERCHARGE\s+YOUR\s+REWARDS\s*!?\s*$", re.IGNORECASE)
+_EVENT_BOOST_PANEL_RE = re.compile(r"^\s*EVENT\s+BOOST\s*$", re.IGNORECASE)
+_HOME_HEADER_RE = re.compile(r"^\s*BATTLE\s*$", re.IGNORECASE)
+
+
+def event_boost_layout(frame: np.ndarray) -> bool:
+    """The offer's frame by pixels alone: a white X (four arms, empty between them) at the dialog's top right, under
+    its white top border and beside its right border. Cheap: it gates the offer's OCR on every Home read."""
+    if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+        return False
+    sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
+    white = frame.min(axis=2) > 200
+    r = max(2, int(round(4 * min(sx, sy))))
+
+    def share(dx: int, dy: int) -> float:
+        x = int(round((_EVENT_BOOST_X_CENTRE[0] + dx) * sx))
+        y = int(round((_EVENT_BOOST_X_CENTRE[1] + dy) * sy))
+        return float(white[max(0, y - r) : y + r + 1, max(0, x - r) : x + r + 1].mean())
+
+    arm, gap = _EVENT_BOOST_X_ARM_PX, _EVENT_BOOST_X_GAP_PX
+    arms = [share(0, 0)] + [share(dx, dy) for dx in (-arm, arm) for dy in (-arm, arm)]
+    gaps = [share(0, -gap), share(0, gap), share(-gap, 0), share(gap, 0)]
+    if min(arms) < 0.6 or max(gaps) > 0.15:
+        return False
+    tx, ty, tw, th = detectors.scale_rect(_EVENT_BOOST_FRAME_TOP, frame.shape)
+    rx, ry, rw, rh = detectors.scale_rect(_EVENT_BOOST_FRAME_RIGHT, frame.shape)
+    top = white[ty : ty + th, tx : tx + tw].any(axis=0)
+    right = white[ry : ry + rh, rx : rx + rw].any(axis=1)
+    return top.size > 0 and right.size > 0 and float(top.mean()) >= 0.9 and float(right.mean()) >= 0.9
+
+
+def _identify_event_boost_offer(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The EVENT BOOST offer over Home: its layout, then exactly its title and panel heading and Home's "BATTLE" header
+    behind the dim, all read on this frame. Its one target is the X; any other dialog stays unknown."""
+    if not event_boost_layout(frame):
+        return None
+    sr = detectors.scale_rect
+    hdr = cv2.cvtColor(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)), cv2.COLOR_BGR2GRAY)
+    hdr = cv2.cvtColor(cv2.normalize(hdr, None, 0, 255, cv2.NORM_MINMAX), cv2.COLOR_GRAY2BGR)
+    texts = reader([hdr, _crop(frame, sr(REF_EVENT_BOOST_TITLE, frame.shape)), _crop(frame, sr(REF_EVENT_BOOST_PANEL, frame.shape))])
+    if len(texts) < 3:
+        return None
+    header, title, panel = (" ".join(str(t or "").split()) for t in texts[:3])
+    if not (_HOME_HEADER_RE.match(header) and _EVENT_BOOST_TITLE_RE.match(title) and _EVENT_BOOST_PANEL_RE.match(panel)):
+        return None
+    close = Target("close", sr(REF_EVENT_BOOST_X, frame.shape), "X", ("home",))
+    if not validate_target("event_boost_offer", close, frame.shape):
+        return None
+    return Screen("event_boost_offer", {"title": title, "panel": panel}, {"close": close})
+
+
 # Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
 # "All Coins Bonuses", an Ultimate Weapon card opens that weapon's info. They carry no price, reward or button,
 # and one tap on empty battlefield above the dialog closes either (live, 2026-11-30). Never their X: the open
@@ -685,6 +747,12 @@ def validate_target(
             and target.inset_px == 16
             and target.expects == ("tournament_board", "home")
             and min(w, h) >= 4 * target.inset_px
+        )
+    if screen_name == "event_boost_offer":
+        # Rule 2/3 exception: the EVENT BOOST offer's X at its fixed place, nothing else on that dialog
+        return (
+            target.name == "close" and target.label == "X" and target.expects == ("home",) and target.inset_px == 16
+            and target.rect == detectors.scale_rect(REF_EVENT_BOOST_X, frame_shape)
         )
     if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
@@ -1337,6 +1405,9 @@ def identify(
 
     hdr_texts = reader([_crop(frame, sr(REF_SCREEN_HEADER, frame.shape))])
     hdr = (hdr_texts[0] if hdr_texts else "").strip().upper()
+    offer = _identify_event_boost_offer(frame, reader)
+    if offer is not None:
+        return offer
     if _is_offer_text(hdr):
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:
