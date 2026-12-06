@@ -359,6 +359,11 @@
       gap: 8px;
     }
 
+    .brand-icon {
+      align-self: center;
+      border-radius: 5px;
+    }
+
     .brand h1 {
       margin: 0;
       font-size: 18px;
