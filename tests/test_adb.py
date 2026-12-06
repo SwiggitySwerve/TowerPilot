@@ -171,6 +171,47 @@ def test_adb_recover_starts_server_when_refused(monkeypatch):
     assert started == [("C:/adb.exe", "D:/MuMu")]
 
 
+def test_concurrent_recoveries_never_interleave(monkeypatch):
+    """Two callers (the startup check and the capture path) both recovering: a caller that waits reads the transport
+    only after the first finished, so it sees the restored link and never reconnects or disconnects it; a caller that
+    will not wait gets "recovering" at once."""
+    import threading
+
+    link = {"state": "missing"}
+    order: list[str] = []
+    second_waiting = threading.Event()
+    real_lock = threading.Lock()
+
+    class SpyLock:
+        def acquire(self, blocking=True, timeout=-1):
+            if blocking and real_lock.locked():  # only a caller that will wait for the held lock
+                second_waiting.set()
+            return real_lock.acquire(blocking, timeout)
+
+        def release(self):
+            real_lock.release()
+
+    def reconnect(serial):
+        order.append("reconnect")
+        # Busy caller: refused at once without touching the transport
+        assert adb.recover("127.0.0.1:16384", attempts=1, wait=False) == "recovering"
+        waiter.start()
+        assert second_waiting.wait(2.0)  # the waiting caller is blocked on the lock while this one is mid-reconnect
+        link["state"] = "device"
+        return True
+
+    monkeypatch.setattr(adb, "_RECOVER_LOCK", SpyLock())
+    monkeypatch.setattr(adb, "get_state", lambda serial, timeout=2.0: link["state"])
+    monkeypatch.setattr(adb, "reconnect", reconnect)
+    monkeypatch.setattr(adb, "disconnect", lambda serial: order.append("disconnect") or True)
+    results: list[str] = []
+    waiter = threading.Thread(target=lambda: results.append(adb.recover("127.0.0.1:16384", attempts=1)))
+    results.append(adb.recover("127.0.0.1:16384", attempts=1))
+    waiter.join(2.0)
+    assert order == ["reconnect"]
+    assert results == ["device", "device"]
+
+
 def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, monkeypatch):
     adb_path = tmp_path / "nx_main" / "adb.exe"
     adb_path.parent.mkdir(parents=True)
@@ -232,10 +273,13 @@ def test_frame_source_refuses_display_lookup_failure_closed(monkeypatch):
         "resolve_game_display",
         lambda serial: (_ for _ in ()).throw(adb.AdbError("display lookup failed")),
     )
-    monkeypatch.setattr(adb, "recover", lambda *a, **kw: "missing")
+    recovers: list[tuple] = []
+    monkeypatch.setattr(adb, "recover", lambda *a, **kw: recovers.append((a, kw)) or "missing")
     fs = capture.FrameSource(cfg)
     with pytest.raises(capture.CaptureError, match="Display lookup failed"):
         fs.grab_adb_with_display()
+    # The capture never waits behind another recovery (the startup check's): its tick fails promptly and retries
+    assert [kw["wait"] for _, kw in recovers] == [False]
 
 
 def test_tapper_cancels_during_rate_limit_wait(monkeypatch):
