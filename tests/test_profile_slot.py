@@ -247,6 +247,78 @@ def test_delete_refuses_the_active_profile_and_clears_a_deleted_queue(tmp_path: 
         ext["shutdown"]()
 
 
+def test_auto_tournament_switch_turns_every_tournament_profile_on_with_no_run_cap(tmp_path: Path):
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
+    client = app.test_client()
+    ext = app.extensions["towerpilot"]
+    try:
+        r_on = client.post("/api/profile-slot", json={"auto_tournament": True})
+        assert r_on.status_code == 200
+        tourney = next(p for p in r_on.get_json()["store"]["profiles"] if p["kind"] == "tournament")
+        assert tourney["enabled"] is True and tourney["max_runs"] == 0  # the starter's 1-run cap would end it for good
+        r_off = client.post("/api/profile-slot", json={"auto_tournament": False})
+        assert not any(p["enabled"] for p in r_off.get_json()["store"]["profiles"] if p["kind"] == "tournament")
+        for bad in ({"auto_tournament": "yes"}, {"auto_tournament": True, "auto_continue": True}):
+            assert client.post("/api/profile-slot", json=bad).status_code == 400
+    finally:
+        ext["shutdown"]()
+
+
+def test_auto_tournament_adds_a_tournament_profile_when_there_is_none(tmp_path: Path):
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.delete("tournament")
+    snap = store.set_auto_tournament(True)
+    added = [p for p in snap["profiles"] if p["kind"] == "tournament"]
+    assert len(added) == 1 and added[0]["enabled"] is True and added[0]["max_runs"] == 0
+    store.release_tournament_entry()  # the switch's hold on an already-open tournament, released by a closed Home
+    assert store.reserve_tournament_entry() is not None
+    assert store.reserve_tournament_entry() is None
+    store.release_tournament_entry()
+    assert store.snapshot()["tournament_entry"] is None
+
+
+def test_an_unreadable_store_is_never_replaced_or_written(tmp_path: Path):
+    """Sol S2: a store that cannot be read is not reseeded, and the switch and the reservation refuse to write it."""
+    path = tmp_path / "profiles.json"
+    path.write_text("{not json", encoding="utf-8")
+    store = ProfileStore(path)
+    store.seed_from_config({})
+    assert path.read_text(encoding="utf-8") == "{not json"
+    writes = (
+        lambda: store.set_auto_tournament(True), lambda: store.reserve_tournament_entry(),
+        lambda: store.set_auto_continue(False), lambda: store.queue_next(None),  # Sol S2 (round 3): every write
+        lambda: store.upsert({"name": "New", "kind": "farm"}), lambda: store.record_tournament_entry(),
+    )
+    for write in writes:
+        with pytest.raises(OSError):
+            write()
+    assert path.read_text(encoding="utf-8") == "{not json"
+
+
+def test_an_unreadable_store_answers_profile_writes_with_a_json_error(tmp_path: Path):
+    """Audit: a zero-filled profiles.json is never reseeded; every dashboard write answers 503 with a JSON error."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    path = data_dir / "profiles.json"
+    path.write_bytes(b"\x00" * 512)
+    app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
+    client = app.test_client()
+    try:
+        responses = (
+            client.post("/api/profiles", json={"name": "New", "kind": "farm"}),
+            client.post("/api/profiles/farm-default/activate", json={"mode": "cancel"}),
+            client.post("/api/profiles/farm-default/reset"),
+            client.delete("/api/profiles/farm-default"),
+            client.post("/api/profile-slot", json={"auto_tournament": True}),
+        )
+        # reset and delete look the profile up in the (empty) store first: not found
+        assert [(r.status_code, r.is_json) for r in responses] == [(503, True)] * 2 + [(404, True)] * 2 + [(503, True)]
+        assert path.read_bytes() == b"\x00" * 512
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
+
+
 def test_profile_slot_endpoint_toggles_and_status_reports_next(tmp_path: Path):
     app = create_app(config_path=tmp_path / "config.yaml", frame_source=SpyFrames())
     client = app.test_client()
@@ -306,6 +378,14 @@ def test_slot_writes_never_land_mid_tick(tmp_path: Path, monkeypatch):
     try:
         monkeypatch.setattr(store, "queue_next", racing(store.queue_next))
         client.post("/api/profiles/farm-b/activate", json={"mode": "now"})
+        for t in threads:
+            t.join(timeout=5)
+        assert order == ["write", "tick"]
+
+        # A profile edit (switching a tournament off) waits for the tick too (Sol S3, round 4)
+        order.clear()
+        monkeypatch.setattr(store, "upsert", racing(store.upsert))
+        client.post("/api/profiles", json={**store.get("tournament"), "enabled": False})
         for t in threads:
             t.join(timeout=5)
         assert order == ["write", "tick"]

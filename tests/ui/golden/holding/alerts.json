@@ -11,11 +11,51 @@
         {
           "attrs": {},
           "children": [
-            "Battle wave appears frozen"
+            {
+              "attrs": {
+                "aria-hidden": "true",
+                "fill": "none",
+                "height": "14",
+                "stroke": "currentColor",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-width": "1.6",
+                "viewBox": "0 0 16 16",
+                "width": "14"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "d": "M8 2v12M2.8 5l10.4 6M13.2 5 2.8 11"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                }
+              ],
+              "classes": [
+                "alert-icon",
+                "ui-svg"
+              ],
+              "id": "",
+              "tag": "svg"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "Battle wave appears frozen"
+              ],
+              "classes": [],
+              "id": "",
+              "tag": "span"
+            }
           ],
-          "classes": [],
+          "classes": [
+            "alert-banner-main"
+          ],
           "id": "",
-          "tag": "span"
+          "tag": "div"
         }
       ],
       "classes": [
@@ -32,23 +72,99 @@
       "children": [
         {
           "attrs": {},
-          "children": [],
-          "classes": [],
-          "id": "stuckBannerText",
-          "tag": "span"
-        },
-        {
-          "attrs": {
-            "type": "button"
-          },
           "children": [
-            "Unstick now"
+            {
+              "attrs": {
+                "aria-hidden": "true",
+                "fill": "none",
+                "height": "14",
+                "stroke": "currentColor",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-width": "1.6",
+                "viewBox": "0 0 16 16",
+                "width": "14"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "d": "M8 2.4 14 13H2L8 2.4Z"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                },
+                {
+                  "attrs": {
+                    "d": "M8 6.3v3.2"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                },
+                {
+                  "attrs": {
+                    "cx": "8",
+                    "cy": "11.2",
+                    "fill": "currentColor",
+                    "r": "0.55",
+                    "stroke": "none"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "circle"
+                }
+              ],
+              "classes": [
+                "alert-icon",
+                "ui-svg"
+              ],
+              "id": "",
+              "tag": "svg"
+            },
+            {
+              "attrs": {},
+              "children": [],
+              "classes": [],
+              "id": "stuckBannerText",
+              "tag": "span"
+            }
           ],
           "classes": [
-            "mini-btn"
+            "alert-banner-main"
           ],
-          "id": "unstickBtn",
-          "tag": "button"
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "data-tip": "Release hold or force-cancel stuck task and re-read screen",
+                "type": "button"
+              },
+              "children": [
+                "Unstick now"
+              ],
+              "classes": [
+                "amber",
+                "has-tip",
+                "mini-btn",
+                "tip-right"
+              ],
+              "id": "unstickBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "alert-banner-actions"
+          ],
+          "id": "",
+          "tag": "div"
         }
       ],
       "classes": [
@@ -62,57 +178,247 @@
       "attrs": {},
       "children": [
         {
-          "attrs": {
-            "aria-pressed": "true",
-            "title": "Keep running after each run",
-            "type": "button"
-          },
+          "attrs": {},
           "children": [
-            "ON"
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "aria-label": "Keep running after each run",
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "keepRunningBtn",
+                  "tag": "button"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Keep running"
+                  ],
+                  "classes": [
+                    "verdict-switch-label"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Auto-restarts battles after each run. Click to turn off Auto Re-Battle & Direct Retry.",
+                    "data-tip": "Auto-restarts battles after each run. Click to turn off Auto Re-Battle & Direct Retry.",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    {
+                      "attrs": {
+                        "aria-hidden": "true",
+                        "fill": "none",
+                        "height": "12",
+                        "stroke": "currentColor",
+                        "stroke-linecap": "round",
+                        "stroke-linejoin": "round",
+                        "stroke-width": "1.6",
+                        "viewBox": "0 0 16 16",
+                        "width": "12"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "cx": "8",
+                            "cy": "8",
+                            "r": "5.7"
+                          },
+                          "children": [],
+                          "classes": [],
+                          "id": "",
+                          "tag": "circle"
+                        },
+                        {
+                          "attrs": {
+                            "d": "M8 7.3v3.2"
+                          },
+                          "children": [],
+                          "classes": [],
+                          "id": "",
+                          "tag": "path"
+                        },
+                        {
+                          "attrs": {
+                            "cx": "8",
+                            "cy": "5.1",
+                            "fill": "currentColor",
+                            "r": "0.6",
+                            "stroke": "none"
+                          },
+                          "children": [],
+                          "classes": [],
+                          "id": "",
+                          "tag": "circle"
+                        }
+                      ],
+                      "classes": [
+                        "alert-icon",
+                        "ui-svg"
+                      ],
+                      "id": "",
+                      "tag": "svg"
+                    }
+                  ],
+                  "classes": [
+                    "has-tip",
+                    "tip-left",
+                    "tip-trigger"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "verdict-switch"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {
+                "aria-hidden": "true"
+              },
+              "children": [],
+              "classes": [
+                "verdict-sep"
+              ],
+              "id": "",
+              "tag": "span"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "aria-hidden": "true",
+                    "fill": "none",
+                    "height": "14",
+                    "stroke": "currentColor",
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                    "stroke-width": "1.6",
+                    "viewBox": "0 0 16 16",
+                    "width": "14"
+                  },
+                  "children": [
+                    {
+                      "attrs": {
+                        "d": "M8 2.4 14 13H2L8 2.4Z"
+                      },
+                      "children": [],
+                      "classes": [],
+                      "id": "",
+                      "tag": "path"
+                    },
+                    {
+                      "attrs": {
+                        "d": "M8 6.3v3.2"
+                      },
+                      "children": [],
+                      "classes": [],
+                      "id": "",
+                      "tag": "path"
+                    },
+                    {
+                      "attrs": {
+                        "cx": "8",
+                        "cy": "11.2",
+                        "fill": "currentColor",
+                        "r": "0.55",
+                        "stroke": "none"
+                      },
+                      "children": [],
+                      "classes": [],
+                      "id": "",
+                      "tag": "circle"
+                    }
+                  ],
+                  "classes": [
+                    "alert-icon",
+                    "ui-svg"
+                  ],
+                  "id": "",
+                  "tag": "svg"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Holding: tier mismatch (T9, expected T10)"
+                  ],
+                  "classes": [
+                    "verdict-text"
+                  ],
+                  "id": "runVerdictText",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "verdict-status"
+              ],
+              "id": "",
+              "tag": "div"
+            }
           ],
           "classes": [
-            "flow",
-            "on",
-            "toggle-btn"
+            "verdict-main"
           ],
-          "id": "keepRunningBtn",
-          "tag": "button"
+          "id": "",
+          "tag": "div"
         },
         {
           "attrs": {},
           "children": [
-            "Holding: tier mismatch (T9, expected T10)"
-          ],
-          "classes": [],
-          "id": "runVerdictText",
-          "tag": "span"
-        },
-        {
-          "attrs": {
-            "type": "button"
-          },
-          "children": [
-            "Resume"
+            {
+              "attrs": {
+                "type": "button"
+              },
+              "children": [
+                "Resume"
+              ],
+              "classes": [
+                "amber",
+                "mini-btn"
+              ],
+              "id": "runVerdictFixBtn",
+              "tag": "button"
+            },
+            {
+              "attrs": {
+                "data-tip": "Clear the armed hold and keep starting new runs",
+                "type": "button"
+              },
+              "children": [
+                "Keep going"
+              ],
+              "classes": [
+                "cyan",
+                "has-tip",
+                "mini-btn",
+                "tip-right"
+              ],
+              "id": "stopAfterBtn",
+              "tag": "button"
+            }
           ],
           "classes": [
-            "amber",
-            "mini-btn"
+            "verdict-actions"
           ],
-          "id": "runVerdictFixBtn",
-          "tag": "button"
-        },
-        {
-          "attrs": {
-            "type": "button"
-          },
-          "children": [
-            "Keep going"
-          ],
-          "classes": [
-            "mini-btn"
-          ],
-          "id": "stopAfterBtn",
-          "tag": "button"
+          "id": "",
+          "tag": "div"
         }
       ],
       "classes": [
@@ -130,24 +436,77 @@
         {
           "attrs": {},
           "children": [
-            "Setup test running…"
-          ],
-          "classes": [],
-          "id": "setupTestBannerText",
-          "tag": "span"
-        },
-        {
-          "attrs": {
-            "type": "button"
-          },
-          "children": [
-            "Cancel"
+            {
+              "attrs": {
+                "aria-hidden": "true",
+                "fill": "none",
+                "height": "14",
+                "stroke": "currentColor",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-width": "1.6",
+                "viewBox": "0 0 16 16",
+                "width": "14"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "d": "M6.2 2.5h3.6M7 2.5v3.2L3.6 12a1.2 1.2 0 0 0 1 1.8h6.8a1.2 1.2 0 0 0 1-1.8L9 5.7V2.5"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                }
+              ],
+              "classes": [
+                "alert-icon",
+                "ui-svg"
+              ],
+              "id": "",
+              "tag": "svg"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "Setup test running…"
+              ],
+              "classes": [],
+              "id": "setupTestBannerText",
+              "tag": "span"
+            }
           ],
           "classes": [
-            "mini-btn"
+            "alert-banner-main"
           ],
-          "id": "cancelSetupTestBtn",
-          "tag": "button"
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "data-tip": "Abort the running Setup Test",
+                "type": "button"
+              },
+              "children": [
+                "Cancel"
+              ],
+              "classes": [
+                "has-tip",
+                "mini-btn",
+                "tip-right"
+              ],
+              "id": "cancelSetupTestBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "alert-banner-actions"
+          ],
+          "id": "",
+          "tag": "div"
         }
       ],
       "classes": [
@@ -165,24 +524,77 @@
         {
           "attrs": {},
           "children": [
-            "Running routine…"
-          ],
-          "classes": [],
-          "id": "battleMenuBannerText",
-          "tag": "span"
-        },
-        {
-          "attrs": {
-            "type": "button"
-          },
-          "children": [
-            "Cancel"
+            {
+              "attrs": {
+                "aria-hidden": "true",
+                "fill": "none",
+                "height": "14",
+                "stroke": "currentColor",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-width": "1.6",
+                "viewBox": "0 0 16 16",
+                "width": "14"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "d": "M2 8.5h2.5l1.6-4 2.4 7 1.7-3H14"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                }
+              ],
+              "classes": [
+                "alert-icon",
+                "ui-svg"
+              ],
+              "id": "",
+              "tag": "svg"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "Running routine…"
+              ],
+              "classes": [],
+              "id": "battleMenuBannerText",
+              "tag": "span"
+            }
           ],
           "classes": [
-            "mini-btn"
+            "alert-banner-main"
           ],
-          "id": "cancelBattleMenuBtn",
-          "tag": "button"
+          "id": "",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "data-tip": "Cancel the active Battle Menu routine",
+                "type": "button"
+              },
+              "children": [
+                "Cancel"
+              ],
+              "classes": [
+                "has-tip",
+                "mini-btn",
+                "tip-right"
+              ],
+              "id": "cancelBattleMenuBtn",
+              "tag": "button"
+            }
+          ],
+          "classes": [
+            "alert-banner-actions"
+          ],
+          "id": "",
+          "tag": "div"
         }
       ],
       "classes": [
@@ -190,6 +602,66 @@
         "cyan"
       ],
       "id": "battleMenuBanner",
+      "tag": "div"
+    },
+    {
+      "attrs": {
+        "hidden": ""
+      },
+      "children": [
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {
+                "aria-hidden": "true",
+                "fill": "none",
+                "height": "14",
+                "stroke": "currentColor",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-width": "1.6",
+                "viewBox": "0 0 16 16",
+                "width": "14"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "d": "M2 8.5h2.5l1.6-4 2.4 7 1.7-3H14"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                }
+              ],
+              "classes": [
+                "alert-icon",
+                "ui-svg"
+              ],
+              "id": "",
+              "tag": "svg"
+            },
+            {
+              "attrs": {},
+              "children": [],
+              "classes": [],
+              "id": "startupBannerText",
+              "tag": "span"
+            }
+          ],
+          "classes": [
+            "alert-banner-main"
+          ],
+          "id": "",
+          "tag": "div"
+        }
+      ],
+      "classes": [
+        "alert-banner",
+        "cyan"
+      ],
+      "id": "startupBanner",
       "tag": "div"
     }
   ],

@@ -183,13 +183,85 @@
                         },
                         {
                           "attrs": {
-                            "title": "Collected this session"
+                            "aria-label": "Taps the 5-gem ad button when visible",
+                            "data-tip": "Taps the 5-gem ad button when visible",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "12",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "12"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "8",
+                                    "r": "5.7"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M8 7.3v3.2"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "5.1",
+                                    "fill": "currentColor",
+                                    "r": "0.6",
+                                    "stroke": "none"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                }
+                              ],
+                              "classes": [
+                                "ui-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "tip-left",
+                            "tip-trigger"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Collected this session",
+                            "data-tip": "Collected this session",
+                            "tabindex": "0"
                           },
                           "children": [
                             "14"
                           ],
                           "classes": [
-                            "gem-count"
+                            "gem-count",
+                            "has-tip"
                           ],
                           "id": "adCount",
                           "tag": "span"
@@ -237,6 +309,7 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
                 "gem-top"
               ],
               "id": "",
@@ -306,7 +379,8 @@
             }
           ],
           "classes": [
-            "gem-row"
+            "gem-row",
+            "master-gem-row"
           ],
           "id": "",
           "tag": "div"
@@ -348,13 +422,85 @@
                         },
                         {
                           "attrs": {
-                            "title": "Collected this session"
+                            "aria-label": "Taps floating gems drifting around the tower",
+                            "data-tip": "Taps floating gems drifting around the tower",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "12",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "12"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "8",
+                                    "r": "5.7"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M8 7.3v3.2"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "5.1",
+                                    "fill": "currentColor",
+                                    "r": "0.6",
+                                    "stroke": "none"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                }
+                              ],
+                              "classes": [
+                                "ui-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "tip-left",
+                            "tip-trigger"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Collected this session",
+                            "data-tip": "Collected this session",
+                            "tabindex": "0"
                           },
                           "children": [
                             "37"
                           ],
                           "classes": [
-                            "gem-count"
+                            "gem-count",
+                            "has-tip"
                           ],
                           "id": "floatingCount",
                           "tag": "span"
@@ -402,6 +548,7 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
                 "gem-top"
               ],
               "id": "",
@@ -471,7 +618,8 @@
             }
           ],
           "classes": [
-            "gem-row"
+            "gem-row",
+            "master-gem-row"
           ],
           "id": "",
           "tag": "div"

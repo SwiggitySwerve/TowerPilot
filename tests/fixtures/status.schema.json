@@ -389,6 +389,10 @@
           "title": "Auto Continue",
           "type": "boolean"
         },
+        "auto_tournament": {
+          "title": "Auto Tournament",
+          "type": "boolean"
+        },
         "done": {
           "additionalProperties": true,
           "title": "Done",
@@ -509,6 +513,7 @@
         "queued_id",
         "queued_name",
         "auto_continue",
+        "auto_tournament",
         "next_id",
         "next_name",
         "next_source",
@@ -1070,6 +1075,54 @@
       "title": "SetupTest",
       "type": "object"
     },
+    "Startup": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Detail"
+        },
+        "done": {
+          "title": "Done",
+          "type": "boolean"
+        },
+        "elapsed_sec": {
+          "title": "Elapsed Sec",
+          "type": "number"
+        },
+        "stuck": {
+          "title": "Stuck",
+          "type": "boolean"
+        },
+        "waiting_for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Waiting For"
+        }
+      },
+      "required": [
+        "done",
+        "elapsed_sec",
+        "waiting_for",
+        "detail",
+        "stuck"
+      ],
+      "title": "Startup",
+      "type": "object"
+    },
     "Stream": {
       "additionalProperties": false,
       "properties": {
@@ -1213,6 +1266,17 @@
     },
     "setup_test": {
       "$ref": "#/$defs/SetupTest"
+    },
+    "startup": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Startup"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "stream": {
       "$ref": "#/$defs/Stream"

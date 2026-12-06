@@ -154,6 +154,16 @@ def _empty_counters() -> dict[str, Any]:
     }
 
 
+_RUN_LIFECYCLE_EVENTS = frozenset({
+    "home_battle_tapped",
+    "end_stats_retry_tapped",
+    "home_resume_tapped",
+    "run_ended",
+    "setup_test_surrendered",
+})
+_RUN_LIFECYCLE_TOKENS = tuple(f'"{ev}"' for ev in _RUN_LIFECYCLE_EVENTS)
+
+
 def recover_open_run(
     event_log_path: Path | None,
     *,
@@ -173,33 +183,14 @@ def recover_open_run(
         with open(event_log_path, "r", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
-                if not line:
-                    continue
-                if not any(
-                    tok in line
-                    for tok in (
-                        '"home_battle_tapped"',
-                        '"end_stats_retry_tapped"',
-                        '"home_resume_tapped"',
-                        '"run_ended"',
-                        '"setup_test_surrendered"',
-                    )
-                ):
+                if not line or not any(tok in line for tok in _RUN_LIFECYCLE_TOKENS):
                     continue
                 try:
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if isinstance(row, dict):
-                    ev = row.get("event")
-                    if ev in (
-                        "home_battle_tapped",
-                        "end_stats_retry_tapped",
-                        "home_resume_tapped",
-                        "run_ended",
-                        "setup_test_surrendered",
-                    ):
-                        latest = row
+                if isinstance(row, dict) and row.get("event") in _RUN_LIFECYCLE_EVENTS:
+                    latest = row
     except OSError:
         return None
 
@@ -215,11 +206,13 @@ def recover_open_run(
 
     exact = latest.get("event") in ("home_battle_tapped", "end_stats_retry_tapped")
     attrs = latest.get("attributes") if isinstance(latest.get("attributes"), dict) else {}
-    tier = latest.get("tier") if isinstance(latest.get("tier"), int) else attrs.get("tier")
+    tier = _int_val(latest.get("tier"))
+    if tier is None:
+        tier = _int_val(attrs.get("tier"))
     return {
         "started_at": float(ts),
         "exact": exact,
-        "tier": tier if isinstance(tier, int) and not isinstance(tier, bool) else None,
+        "tier": tier,
         "iteration_id": latest.get("iteration_id"),
     }
 
@@ -294,6 +287,8 @@ class MetricsStore:
         if not isinstance(record, dict):
             return
         event = str(record.get("event") or "info").strip()
+        if event == "run_ended":
+            record = run_rules.repair_run_coins(record)
         severity = derive_severity(event, record.get("severity_text"))
         raw_iter = record.get("iteration_id")
         iter_id = raw_iter if isinstance(raw_iter, str) else None
@@ -330,8 +325,8 @@ class MetricsStore:
             dur, dur_exact = _num(record.get("duration_sec")), bool(record.get("duration_exact", True))
             tc, coins_ok = _num(record.get("total_coins")), bool(record.get("coins_verified", True))
             cph = _num(record.get("coins_per_hour"))
-            if cph is None and dur_exact and coins_ok and tc is not None and tc > 0 and dur is not None and dur >= 30.0:
-                cph = tc / (dur / 3600.0)
+            if cph is None:
+                cph = run_rules.coins_per_hour(tc, dur, exact=dur_exact, verified=coins_ok)
             cph_fmt = record.get("coins_per_hour_fmt") or (run_rules.format_coins(cph) if cph is not None else None)
 
             if pkey:
@@ -522,10 +517,6 @@ class EventLogger:
             if profile_id is not None or profile_name is not None:
                 self.set_profile(profile_id, profile_name)
             return self._allocate_iteration()
-
-    def end_iteration(self) -> None:
-        with self._lock:
-            self._iteration_id, self._iter_has_battle = None, False
 
     def resume_iteration(self, iteration_id: str | None) -> None:
         """Re-attach an in-progress iteration_id recovered across a process restart."""

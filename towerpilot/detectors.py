@@ -91,6 +91,15 @@ def scale_point(pt: tuple[float, float], frame_shape: tuple[int, ...]) -> tuple[
     return pt[0] * (fw / REF_W), pt[1] * (fh / REF_H)
 
 
+def _text_reader(
+    ocr_fn: Callable[[list[np.ndarray]], list[str]] | None,
+    *,
+    scale: float = 2.0,
+    timeout: float = 2.0,
+) -> Callable[[list[np.ndarray]], list[str]]:
+    return ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=scale, timeout=timeout))
+
+
 # --- Battle HUD safety guard (side-menu toggle: 3 bars or close-X) -------
 
 def _three_bars(crop: np.ndarray) -> bool:
@@ -221,8 +230,7 @@ def detect_ad_gem(
 
     ordered = sorted(candidates, key=lambda r: (r[1], r[0]))
     crops = [rail[y : y + h, x : x + w] for x, y, w, h in ordered]
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.0, timeout=timeout))
-    texts = reader(crops)
+    texts = _text_reader(ocr_fn, scale=2.0, timeout=timeout)(crops)
 
     for (x, y, w, h), raw_text in zip(ordered, texts):
         upper = raw_text.upper()
@@ -476,6 +484,18 @@ def _stretch_dim(crop: np.ndarray) -> np.ndarray:
     return crop
 
 
+def _wave_panel_crops(frame: np.ndarray) -> list[np.ndarray]:
+    """The two wave-panel crops (upgrade panel open, then closed), raw."""
+    crops = []
+    for shift in (0, REF_ABILITY_ROW_CLOSED_SHIFT):
+        x, y, w, h = scale_rect(
+            (REF_WAVE_PANEL[0], REF_WAVE_PANEL[1] + shift, REF_WAVE_PANEL[2], REF_WAVE_PANEL[3]),
+            frame.shape,
+        )
+        crops.append(frame[y : y + h, x : x + w])
+    return crops
+
+
 def read_wave_reading(
     frame: np.ndarray,
     *,
@@ -486,20 +506,12 @@ def read_wave_reading(
     """`read_wave_ocr` plus whether the value came from an explicit `WAVE <n>` label (False: bare-number fallback)."""
     if frame is None or frame.ndim != 3:
         return None, False
-    crops = []
-    # Use the wider wave panel crop first (reads 'Tier 10 Wave 5758' cleanly); fallback to shifted panel
-    for shift in (0, REF_ABILITY_ROW_CLOSED_SHIFT):
-        x, y, w, h = scale_rect(
-            (REF_WAVE_PANEL[0], REF_WAVE_PANEL[1] + shift, REF_WAVE_PANEL[2], REF_WAVE_PANEL[3]),
-            frame.shape,
-        )
-        crops.append(frame[y : y + h, x : x + w])
+    crops = _wave_panel_crops(frame)
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
         return None, False
     crops = [_stretch_dim(c) for c in crops]
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
-        texts = reader(crops)
+        texts = _text_reader(ocr_fn, scale=2.5, timeout=timeout)(crops)
     except Exception:
         return None, False
     if strict:
@@ -548,21 +560,13 @@ def read_battle_hud_meta(
     }
     if frame is None or frame.ndim != 3:
         return out
-    rects = [
-        scale_rect(REF_WAVE_PANEL, frame.shape),
-        scale_rect(
-            (REF_WAVE_PANEL[0], REF_WAVE_PANEL[1] + REF_ABILITY_ROW_CLOSED_SHIFT, REF_WAVE_PANEL[2], REF_WAVE_PANEL[3]),
-            frame.shape,
-        ),
-        scale_rect(REF_HUD_COINS, frame.shape),
-    ]
-    crops = [frame[y : y + h, x : x + w] for x, y, w, h in rects]
+    cx, cy, cw, ch = scale_rect(REF_HUD_COINS, frame.shape)
+    crops = [*_wave_panel_crops(frame), frame[cy : cy + ch, cx : cx + cw]]
     if not any(int(c.max()) >= 40 for c in crops if c.size > 0):
         return out
     crops = [_stretch_dim(c) for c in crops[:2]] + crops[2:]  # the two wave-panel crops
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.5, timeout=timeout))
     try:
-        texts = reader(crops)
+        texts = _text_reader(ocr_fn, scale=2.5, timeout=timeout)(crops)
     except Exception:
         return out
     if len(texts) < 3:
@@ -801,8 +805,7 @@ def detect_end_stats_home(
     candidates.sort(key=lambda r: (r[0], r[1]))
 
     crops = [header_crop] + [frame[y : y + h, x : x + w] for x, y, w, h in candidates]
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.0, timeout=timeout))
-    texts = reader(crops)
+    texts = _text_reader(ocr_fn, scale=2.0, timeout=timeout)(crops)
     if len(texts) != len(crops):
         return None
 
@@ -948,8 +951,7 @@ def read_end_stats(
     if int(upper_crop.max()) < 40 and int(coins_crop.max()) < 40:
         return None
 
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.0, timeout=timeout))
-    texts = reader([upper_crop, coins_crop])
+    texts = _text_reader(ocr_fn, scale=2.0, timeout=timeout)([upper_crop, coins_crop])
     if len(texts) != 2:
         return None
 
@@ -964,26 +966,6 @@ def read_end_stats(
     ):
         return None
     return parsed
-
-
-def read_home_tier(
-    frame: np.ndarray,
-    *,
-    ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
-    timeout: float = 2.0,
-) -> int | None:
-    """Read the selected Tier number from the Home screen difficulty banner."""
-    if frame is None or frame.ndim != 3:
-        return None
-    x, y, w, h = scale_rect(REF_HOME_DIFFICULTY, frame.shape)
-    crop = frame[y : y + h, x : x + w]
-    if crop.size == 0:
-        return None
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.0, timeout=timeout))
-    texts = reader([crop])
-    if not texts:
-        return None
-    return parse_tier_from_text(texts[0])
 
 
 def detect_end_stats_retry(
@@ -1033,8 +1015,7 @@ def detect_home_battle(
     if any(c.size == 0 for c in crops):
         return None
 
-    reader = ocr_fn if ocr_fn is not None else (lambda items: ocr.read_texts(items, scale=2.0, timeout=timeout))
-    texts = reader(crops)
+    texts = _text_reader(ocr_fn, scale=2.0, timeout=timeout)(crops)
     if len(texts) != 3:
         return None
 

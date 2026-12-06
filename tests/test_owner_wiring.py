@@ -21,7 +21,7 @@ _OWNERS = {
     "setup_test": (lambda col: setattr(col._setup_tester, "active", True), "setup.step"),
     "routine": (lambda col: setattr(col._battle_menu, "active", True), "routine.step"),
     "scanner": (lambda col: setattr(col._scanner, "running", True), "scan.step"),
-    "navigator": (lambda col: setattr(col._nav, "pending_action", object()), "nav.step"),
+    "navigator": (lambda col: setattr(col._nav, "pending_action", ("end_stats_home", None, 0.0)), "nav.step"),
 }
 
 

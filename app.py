@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from towerpilot import __version__, code_identity, loadouts, ocr, wiki
+from towerpilot import __version__, code_identity, icon, loadouts, ocr, wiki
 from towerpilot.battle_menu import BattleHistoryStore
 from towerpilot.capture import FrameSource
 from towerpilot.collector import GemCollector
@@ -114,6 +114,15 @@ def _error_frame(message: str, width: int = 540, height: int = 960) -> bytes:
     return buf.tobytes() if ok else b""
 
 
+def _require_section_dict(value: Any, name: str, allowed_keys: frozenset[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a JSON object")
+    unknown = set(value) - allowed_keys
+    if unknown:
+        raise ValueError(f"Unknown {name} fields: {', '.join(sorted(unknown))}")
+    return dict(value)
+
+
 def _parse_harvest_patch(payload: Any) -> tuple[bool | None, dict[str, Any]]:
     """Validate a POST /api/harvest payload and split into (running, config_patch)."""
     if not isinstance(payload, dict):
@@ -136,34 +145,14 @@ def _parse_harvest_patch(payload: Any) -> tuple[bool | None, dict[str, Any]]:
             raise ValueError(f"mode must be one of {VALID_MODES}")
         cfg_patch["mode"] = mode
 
-    for section in ("ad_gems", "floating_gems"):
-        if section not in payload:
-            continue
-        sub = payload[section]
-        if not isinstance(sub, dict):
-            raise ValueError(f"{section} must be a JSON object")
-        bad_sub = set(sub) - _HARVEST_GEM_KEYS
-        if bad_sub:
-            raise ValueError(f"Unknown {section} fields: {', '.join(sorted(bad_sub))}")
-        cfg_patch[section] = dict(sub)
-
-    if "run_flow" in payload:
-        sub = payload["run_flow"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_flow must be a JSON object")
-        bad_flow = set(sub) - _HARVEST_FLOW_KEYS
-        if bad_flow:
-            raise ValueError(f"Unknown run_flow fields: {', '.join(sorted(bad_flow))}")
-        cfg_patch["run_flow"] = dict(sub)
-
-    if "run_rules" in payload:
-        sub = payload["run_rules"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_rules must be a JSON object")
-        bad_rules = set(sub) - _RUN_RULES_KEYS
-        if bad_rules:
-            raise ValueError(f"Unknown run_rules fields: {', '.join(sorted(bad_rules))}")
-        cfg_patch["run_rules"] = dict(sub)
+    for section, allowed in (
+        ("ad_gems", _HARVEST_GEM_KEYS),
+        ("floating_gems", _HARVEST_GEM_KEYS),
+        ("run_flow", _HARVEST_FLOW_KEYS),
+        ("run_rules", _RUN_RULES_KEYS),
+    ):
+        if section in payload:
+            cfg_patch[section] = _require_section_dict(payload[section], section, allowed)
 
     return running, cfg_patch
 
@@ -183,23 +172,11 @@ def _parse_run_rules_patch(payload: Any) -> tuple[str | None, dict[str, Any]]:
 
     cfg_patch: dict[str, Any] = {}
     if "run_flow" in payload:
-        sub = payload["run_flow"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_flow must be a JSON object")
-        bad_flow = set(sub) - _HARVEST_FLOW_KEYS
-        if bad_flow:
-            raise ValueError(f"Unknown run_flow fields: {', '.join(sorted(bad_flow))}")
-        cfg_patch["run_flow"] = dict(sub)
+        cfg_patch["run_flow"] = _require_section_dict(payload["run_flow"], "run_flow", _HARVEST_FLOW_KEYS)
 
     rules_patch: dict[str, Any] = {}
     if "run_rules" in payload:
-        sub = payload["run_rules"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_rules must be a JSON object")
-        bad_rules = set(sub) - _RUN_RULES_KEYS
-        if bad_rules:
-            raise ValueError(f"Unknown run_rules fields: {', '.join(sorted(bad_rules))}")
-        rules_patch.update(sub)
+        rules_patch.update(_require_section_dict(payload["run_rules"], "run_rules", _RUN_RULES_KEYS))
 
     for key in _RUN_RULES_KEYS:
         if key in payload:
@@ -253,22 +230,28 @@ def create_app(
         )
 
     def status_payload() -> dict[str, Any]:
-        return {"version": __version__, "code": code_identity.status(), **gem_collector.status()}
+        startup = app.extensions["towerpilot"].get("startup")  # set by the tray at launch
+        return {
+            "version": __version__, "code": code_identity.status(), **gem_collector.status(),
+            "startup": startup.snapshot() if startup is not None else None,
+        }
+
+    def apply_config_patch(cfg_patch: dict[str, Any], *, stop_first: bool = False) -> None:
+        with cfg_lock:
+            saved = save_config(deep_merge(state["cfg"], cfg_patch), config_path)
+            state["cfg"] = saved
+            if stop_first:
+                # Validated and saved; before anything that waits on the collector lock, so a blocked tick sends
+                # no further tap once it returns
+                gem_collector.request_stop()
+            gem_collector.reconfigure(saved)
 
     def update_harvest(payload: dict[str, Any]) -> dict[str, Any]:
         running, cfg_patch = _parse_harvest_patch(payload)
         if running is not None:
             cfg_patch["running"] = running
-        with cfg_lock:
-            if cfg_patch:
-                merged = deep_merge(state["cfg"], cfg_patch)
-                saved = save_config(merged, config_path)
-                state["cfg"] = saved
-                if running is False:
-                    # Validated and saved; before anything that waits on the collector lock, so a blocked tick sends
-                    # no further tap once it returns
-                    gem_collector.request_stop()
-                gem_collector.reconfigure(saved)
+        if cfg_patch:
+            apply_config_patch(cfg_patch, stop_first=(running is False))
         if running is True:
             gem_collector.start()
         elif running is False:
@@ -303,6 +286,8 @@ def create_app(
         "wiki_cache_path": wiki_cache_path,
         "shutdown": shutdown,
         "update_harvest": update_harvest,
+        # Read once at startup and shared with the tray: a new data/tray_icon.png shows everywhere after a restart
+        "icon_png": icon.icon_png(64),
     }
 
     @app.before_request
@@ -324,6 +309,12 @@ def create_app(
     @app.route("/")
     def index() -> Response:
         return send_from_directory(STATIC_DIR, "index.html")
+
+
+    @app.route("/icon.png")
+    def app_icon() -> Response:
+        """The tray icon for the header and the browser tab: data/tray_icon.png when present, else the drawn tower."""
+        return Response(app.extensions["towerpilot"]["icon_png"], mimetype="image/png")
 
     @app.route("/api/status")
     def api_status() -> Response:
@@ -360,10 +351,15 @@ def create_app(
             return jsonify(profile_store.snapshot())
         payload = request.get_json(silent=True)
         try:
-            prof = profile_store.upsert(payload)
+            # Serialized with collector ticks, like the Auto Tournament switch: switching a profile off can't land
+            # between a tick's final slot pick and its start tap.
+            with gem_collector.nav_lock:
+                prof = profile_store.upsert(payload)
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except (ValueError, TypeError) as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:  # the profile store could not be read: nothing was written
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profiles/<profile_id>/activate", methods=["POST"])
     def api_profile_activate(profile_id: str) -> tuple[Response, int] | Response:
@@ -404,6 +400,8 @@ def create_app(
             return jsonify({"error": str(exc)}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profiles/<profile_id>/reset", methods=["POST"])
     def api_profile_reset(profile_id: str) -> tuple[Response, int] | Response:
@@ -412,23 +410,37 @@ def create_app(
             return jsonify({"profile": prof, "store": profile_store.snapshot()})
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/profile-slot", methods=["POST"])
     def api_profile_slot() -> tuple[Response, int] | Response:
         payload = request.get_json(silent=True)
-        if not isinstance(payload, dict) or set(payload) != {"auto_continue"}:
-            return jsonify({"error": "JSON object with only 'auto_continue' expected"}), 400
+        if not isinstance(payload, dict) or set(payload) not in ({"auto_continue"}, {"auto_tournament"}):
+            return jsonify({"error": "JSON object with only 'auto_continue' or only 'auto_tournament' expected"}), 400
         try:
             # Serialized with collector ticks: a tick's final slot pick and its start tap see one value.
             with gem_collector.nav_lock:
-                store_snap = profile_store.set_auto_continue(payload["auto_continue"])
+                if "auto_tournament" in payload:
+                    store_snap = profile_store.set_auto_tournament(payload["auto_tournament"])
+                else:
+                    store_snap = profile_store.set_auto_continue(payload["auto_continue"])
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        telemetry.log(
-            f"Auto-Continue {'ON' if store_snap['auto_continue'] else 'OFF'}",
-            event="profile_slot_changed",
-            auto_continue=store_snap["auto_continue"],
-        )
+        except OSError as exc:  # the profile store could not be read: nothing was written
+            return jsonify({"error": str(exc)}), 503
+        if "auto_tournament" in payload:
+            telemetry.log(
+                f"Auto Tournament {'ON' if payload['auto_tournament'] else 'OFF'}",
+                event="profile_slot_changed",
+                auto_tournament=payload["auto_tournament"],
+            )
+        else:
+            telemetry.log(
+                f"Auto-Continue {'ON' if store_snap['auto_continue'] else 'OFF'}",
+                event="profile_slot_changed",
+                auto_continue=store_snap["auto_continue"],
+            )
         return jsonify({"store": store_snap, "status": status_payload()})
 
     @app.route("/api/profiles/<profile_id>", methods=["DELETE"])
@@ -447,6 +459,8 @@ def create_app(
             return jsonify({"error": str(exc)}), 404
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 503
 
     @app.route("/api/metrics")
     def api_metrics() -> Response:
@@ -466,11 +480,7 @@ def create_app(
         try:
             action, cfg_patch = _parse_run_rules_patch(payload)
             if cfg_patch:
-                with cfg_lock:
-                    merged = deep_merge(state["cfg"], cfg_patch)
-                    saved = save_config(merged, config_path)
-                    state["cfg"] = saved
-                    gem_collector.reconfigure(saved)
+                apply_config_patch(cfg_patch)
             if action == "reset_run_count":
                 gem_collector.reset_runs_restarted()
             return jsonify(status_payload())
@@ -590,18 +600,9 @@ def create_app(
             return jsonify({"error": f"Unknown action: {action}"}), 400
 
         # Otherwise update automatic routine toggles / intervals
-        sub = payload.get("routines") if "routines" in payload else payload
-        if not isinstance(sub, dict):
-            return jsonify({"error": "routines must be a JSON object"}), 400
-        bad = set(sub) - _ROUTINES_KEYS
-        if bad:
-            return jsonify({"error": f"Unknown routines fields: {', '.join(sorted(bad))}"}), 400
         try:
-            with cfg_lock:
-                merged = deep_merge(state["cfg"], {"routines": dict(sub)})
-                saved = save_config(merged, config_path)
-                state["cfg"] = saved
-                gem_collector.reconfigure(saved)
+            sub = _require_section_dict(payload.get("routines") if "routines" in payload else payload, "routines", _ROUTINES_KEYS)
+            apply_config_patch({"routines": sub})
             return jsonify(status_payload())
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -623,8 +624,13 @@ def create_app(
 
     @app.route("/api/stream.mjpg")
     def api_stream() -> Response:
+        def _mjpeg_part(jpg: bytes, backend: str) -> bytes:
+            header = (
+                f"Content-Type: image/jpeg\r\nContent-Length: {len(jpg)}\r\nX-Stream-Backend: {backend}\r\n\r\n"
+            ).encode("ascii")
+            return b"--frame\r\n" + header + jpg + b"\r\n"
+
         def generate():
-            boundary = b"--frame\r\n"
             while not shutdown_event.is_set():
                 started = time.monotonic()
                 with cfg_lock:
@@ -638,26 +644,14 @@ def create_app(
                     ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
                     if not ok:
                         continue
-                    jpg = buf.tobytes()
-                    header = (
-                        f"Content-Type: image/jpeg\r\n"
-                        f"Content-Length: {len(jpg)}\r\n"
-                        f"X-Stream-Backend: {backend}\r\n\r\n"
-                    ).encode("ascii")
-                    yield boundary + header + jpg + b"\r\n"
+                    yield _mjpeg_part(buf.tobytes(), backend)
                     sleep_for = (1.0 / fps) - (time.monotonic() - started)
                     if sleep_for > 0:
                         shutdown_event.wait(sleep_for)
                 except GeneratorExit:
                     return
                 except Exception as exc:
-                    jpg = _error_frame(str(exc))
-                    header = (
-                        f"Content-Type: image/jpeg\r\n"
-                        f"Content-Length: {len(jpg)}\r\n"
-                        f"X-Stream-Backend: offline\r\n\r\n"
-                    ).encode("ascii")
-                    yield boundary + header + jpg + b"\r\n"
+                    yield _mjpeg_part(_error_frame(str(exc)), "offline")
                     shutdown_event.wait(1.5)
 
         return Response(

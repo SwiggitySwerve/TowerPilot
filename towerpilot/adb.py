@@ -26,6 +26,7 @@ DEFAULT_MUMU_DIRS = (
 _OFFLINE_STALE_S = 30.0
 _offline_since: dict[tuple[tuple[str, int], str], float] = {}
 _START_LOCK = threading.Lock()
+_RECOVER_LOCK = threading.Lock()  # one recovery at a time: the capture path and the startup check both recover
 _START_BACKOFF_SEC = 30.0
 _start_failed_until = 0.0
 
@@ -125,7 +126,8 @@ def devices(timeout: float = 4.0) -> list[str]:
     return [line.split("\t")[0] for line in reply.splitlines() if line.endswith("\tdevice")]
 
 
-def get_state(serial: str, timeout: float = 2.0) -> str:
+def get_state(serial: str, timeout: float = 2.0, *, track: bool = True) -> str:
+    """The transport state. `track=False` reads it without touching the offline timer recover() relies on."""
     if not serial:
         return "unconfigured"
     try:
@@ -145,6 +147,8 @@ def get_state(serial: str, timeout: float = 2.0) -> str:
     except OSError:
         state = "no_server"
 
+    if not track:
+        return state
     key = (HOST, serial)
     if state == "offline":
         _offline_since.setdefault(key, time.monotonic())
@@ -169,10 +173,11 @@ def disconnect(serial: str) -> bool:
 
 
 def _server_refuses(timeout: float = 3.0) -> bool:
-    """True only when TCP connect to the ADB server is actively refused (nothing listening)."""
+    """True when nothing listens on the ADB server port: the connect is refused or, on loopback, times out (Windows
+    takes ~2 s to refuse a closed local port, longer than the probe; a live server accepts at once)."""
     try:
         socket.create_connection(HOST, timeout=timeout).close()
-    except ConnectionRefusedError:
+    except (ConnectionRefusedError, TimeoutError):
         return True
     except OSError:
         return False
@@ -252,8 +257,22 @@ def recover(
     mumu_install_dir: str = "",
     attempts: int = 2,
     settle: float = 1.5,
+    wait: bool = True,
 ) -> str:
-    """Reconnect a dropped TCP emulator serial without killing the ADB server."""
+    """Reconnect a dropped TCP emulator serial without killing the ADB server.
+
+    Serialized: a caller that waited reads the transport only after the previous recovery finished, so it never
+    disconnects a link another caller just restored. With `wait=False` a caller that finds a recovery in progress
+    returns "recovering" at once (the capture path: its tick fails promptly and the next tick retries)."""
+    if not _RECOVER_LOCK.acquire(blocking=wait):
+        return "recovering"
+    try:
+        return _recover_locked(serial, adb_exe, mumu_install_dir, attempts, settle)
+    finally:
+        _RECOVER_LOCK.release()
+
+
+def _recover_locked(serial: str, adb_exe: str, mumu_install_dir: str, attempts: int, settle: float) -> str:
     state = get_state(serial)
     if state == "no_server" and _server_refuses():
         if start_server(adb_exe, mumu_install_dir=mumu_install_dir):

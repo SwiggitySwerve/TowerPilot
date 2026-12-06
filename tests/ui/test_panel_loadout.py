@@ -1,9 +1,7 @@
-"""The Preact Loadout panel against the legacy page: DOM goldens, legacy-vs-current DOM and pixels,
-scan request bodies, store links. Pinned requests: test_legacy_interactions.py.
+"""The Preact Loadout panel: sub-tabs, ownership filters, presets, equipped slots bar, scan controls,
+compactness/alignment, and instant .has-tip tooltips.
 
-Goldens (``golden/<scenario>/loadout.json``) pin the default state (Cards sub-tab, filter All). The other states (both
-sub-tabs with each ownership filter, the Workshop / UWs sub-tabs, the preset pills and the equipped-module bar) are
-checked against the legacy page served from the pinned git ref, in a second browser context, by DOM tree and pixels.
+Per-scenario DOM goldens: test_legacy_dom.py. Pinned requests: test_legacy_interactions.py.
 """
 from __future__ import annotations
 
@@ -12,10 +10,8 @@ import json
 import pytest
 
 from . import scenarios
-from .domsnap import snapshot
 from .interactions import run_interactions
 from .panels import PANELS
-from .visual import pixel_pair
 
 pytestmark = pytest.mark.ui
 
@@ -25,31 +21,6 @@ EXPECTED_CONSOLE_ERRORS = {"offline": "Failed to load resource"}
 _TAB = "#sidebarTabs button[data-tab='loadout']"
 _FILTERS = ("owned", "missing", "all")
 _STORE = "import('/static/store.js')"
-
-
-def _first_difference(a, b, path: str = "") -> str | None:
-    """Where two snapshot trees first differ, as a readable path (a bare dict compare says nothing useful)."""
-    if isinstance(a, dict) and isinstance(b, dict):
-        for key in sorted(set(a) | set(b)):
-            if key not in a or key not in b:
-                return f"{path}/{key}: only in {'golden' if key in b else 'current'}"
-            found = _first_difference(a[key], b[key], f"{path}/{key}")
-            if found:
-                return found
-        return None
-    if isinstance(a, list) and isinstance(b, list):
-        for i in range(max(len(a), len(b))):
-            if i >= len(a) or i >= len(b):
-                return f"{path}[{i}]: length {len(a)} vs {len(b)}"
-            found = _first_difference(a[i], b[i], f"{path}[{i}]")
-            if found:
-                return found
-        return None
-    return None if a == b else f"{path}: {a!r} != {b!r}"
-
-
-def _assert_same_tree(current, expected, label: str) -> None:
-    assert _first_difference(current, expected) is None, f"{label}: {_first_difference(current, expected)}"
 
 
 def _stray_errors(dashboard, scenario: str) -> list[str]:
@@ -69,52 +40,41 @@ def _open_with_account_scan(dashboard, scenario: str) -> None:
     dashboard.wait_for_render()
 
 
-def _equalise_scans(pair) -> None:
-    """Same race guard as _open_with_account_scan, for a page pair that is already open (the account is refetched on
-    the tab click, so editing the scenario now is enough)."""
-    for side in (pair.current, pair.legacy):
-        side.scenario["account"]["scan"] = dict(side.scenario["status"]["scan"])
-
-
 @pytest.mark.parametrize("scenario", scenarios.names())
-def test_loadout_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
-    with pixel_pair(dashboard, scenario) as pair:
-        _equalise_scans(pair)
-        pair.each(lambda page: page.click(_TAB))
-        pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
-        pair.assert_same(SELECTOR, "loadout")
-        # the scan controls follow the sub-tab as well as the status, so Modules is checked in every scenario too
-        pair.each(lambda page: page.click("#loadoutSubTabs button[data-subtab='modules']"))
-        _same_tree(pair, "modules")
-        assert _stray_errors(dashboard, scenario) == []
-        assert dashboard.page_errors == []
+def test_loadout_renders_cleanly_across_scenarios(dashboard, scenario):
+    dashboard.open(scenario, wait=scenario != "offline")
+    page = dashboard.page
+    page.click(_TAB)
+    page.wait_for_selector("#tabLoadout .catalog-cell")
+    assert page.locator("#loadoutCards .catalog-cell").count() > 0
+    page.click("#loadoutSubTabs button[data-subtab='modules']")
+    assert page.locator("#subtabModules").is_visible()
+    assert page.locator("#loadoutModules .catalog-cell").count() > 0
+    assert _stray_errors(dashboard, scenario) == []
+    assert dashboard.page_errors == []
 
 
-def _same_tree(pair, label: str) -> None:
-    _assert_same_tree(snapshot(pair.current.page, SELECTOR), snapshot(pair.legacy.page, SELECTOR), f"{label} (vs legacy)")
-    pair.assert_same(SELECTOR, label)
+def test_ownership_filters_and_subtabs_update_catalog_cleanly(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    page.click(_TAB)
+    page.wait_for_selector("#tabLoadout .catalog-cell")
 
+    all_cards = page.locator("#loadoutCards .catalog-cell").count()
+    page.click("#loadoutOwnerFilter button[data-filter='owned']")
+    owned_cards = page.locator("#loadoutCards .catalog-cell").count()
+    page.click("#loadoutOwnerFilter button[data-filter='missing']")
+    missing_cards = page.locator("#loadoutCards .catalog-cell").count()
+    assert owned_cards > 0 and missing_cards > 0 and owned_cards + missing_cards == all_cards
+    page.click("#loadoutOwnerFilter button[data-filter='all']")
 
-def _walk(pair, subtabs: tuple[str, ...]) -> None:
-    for sub in subtabs:
-        pair.each(lambda page, sub=sub: page.click(f"#loadoutSubTabs button[data-subtab='{sub}']"))
-        for flt in _FILTERS:
-            pair.each(lambda page, flt=flt: page.click(f"#loadoutOwnerFilter button[data-filter='{flt}']"))
-            _same_tree(pair, f"{sub}/{flt}")
+    for sub, panel_id in (("modules", "#subtabModules"), ("workshop", "#subtabWorkshop"), ("uws", "#subtabUws")):
+        page.click(f"#loadoutSubTabs button[data-subtab='{sub}']")
+        assert page.locator(panel_id).is_visible()
+        assert page.locator(f"{panel_id} .catalog-cell").count() > 0
 
-
-# Base plus every scenario whose Loadout differs from base (its golden): the rest render the same tab
-@pytest.mark.parametrize(
-    "scenario", ("base", "claim_all_running", "routine_active", "scan_queued", "scan_running", "scan_error")
-)
-def test_cards_and_modules_with_every_ownership_filter_match_the_legacy_page(dashboard, scenario):
-    with pixel_pair(dashboard, scenario) as pair:
-        _equalise_scans(pair)
-        pair.each(lambda page: page.click(_TAB))
-        pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
-        _walk(pair, ("cards", "modules"))
-        assert dashboard.console_errors == []
-        assert dashboard.page_errors == []
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
 
 
 def test_loadout_interactions_replay_in_order_on_one_page(dashboard):
@@ -124,15 +84,7 @@ def test_loadout_interactions_replay_in_order_on_one_page(dashboard):
     assert dashboard.page_errors == []
 
 
-def test_workshop_and_uws_sub_tabs_match_the_legacy_page(dashboard):
-    with pixel_pair(dashboard, "base") as pair:
-        pair.each(lambda page: page.click(_TAB))
-        pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
-        _walk(pair, ("workshop", "uws"))
-        assert dashboard.page_errors == []
-
-
-def test_preset_pills_the_equipped_bar_and_the_slots_badge_match_the_legacy_page(dashboard):
+def test_preset_pills_equipped_bar_slots_badge_and_compact_toolbar(dashboard):
     patch = {
         "active_card_slots": 4,
         "presets": ["Preset 2", "Preset 10"],
@@ -146,30 +98,56 @@ def test_preset_pills_the_equipped_bar_and_the_slots_badge_match_the_legacy_page
             "Preset 2": {"generator": {"name": "Galaxy Compressor", "level": 7, "rarity": "Epic"}},
         },
     }
-    with pixel_pair(dashboard, "base") as pair:
-        for side in (pair.current, pair.legacy):
-            side.scenario["account"] = scenarios._merge(side.scenario["account"], patch)
-        # re-opening the tab refetches the account document on both pages
-        pair.each(lambda page: page.click("#sidebarTabs button[data-tab='telemetry']"))
-        pair.each(lambda page: page.click(_TAB))
-        pair.each(lambda page: page.wait_for_selector("#loadoutPresets .preset-summary-pill"))
-        _same_tree(pair, "presets listed")
-        assert pair.current.page.locator("#cardSlotsBadge").text_content() == "4 slots"
+    dashboard.install("base")
+    dashboard.scenario["account"] = scenarios._merge(dashboard.scenario["account"], patch)
+    dashboard.page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    page = dashboard.page
+    page.click(_TAB)
+    page.wait_for_selector("#loadoutPresets .preset-summary-pill")
 
-        pair.each(lambda page: page.click("#loadoutPresets .preset-summary-pill >> nth=1"))
-        _same_tree(pair, "preset 2 selected")
-        pair.each(lambda page: page.click("#loadoutPresets .preset-summary-pill >> nth=1"))
-        _same_tree(pair, "preset 2 unselected")
+    # Controls row stays single-row even when cardSlotsBadge is visible; slots badge lives in the meta row.
+    controls_box = page.locator("#tabLoadout .loadout-controls-row").bounding_box()
+    assert controls_box is not None and controls_box["height"] <= 36, f"controls row wrapped: {controls_box}"
+    assert page.locator("#cardSlotsBadge").text_content() == "4 slots"
+    assert page.locator("#cardSlotsBadge").is_visible()
 
-        pair.each(lambda page: page.click("#loadoutSubTabs button[data-subtab='modules']"))
-        _same_tree(pair, "modules, equipped bar")
-        pair.each(lambda page: page.click("#loadoutPresets .preset-summary-pill >> nth=1"))
-        _same_tree(pair, "modules, preset 2 bar")
-        assert pair.current.page.locator("#loadoutModules .equipped-slots-grid .catalog-cell").count() == 1
-        for flt in _FILTERS:
-            pair.each(lambda page, flt=flt: page.click(f"#loadoutOwnerFilter button[data-filter='{flt}']"))
-            _same_tree(pair, f"modules, preset 2, {flt}")
-        assert dashboard.page_errors == []
+    # Presets filter toggles highlight state and uses instant .has-tip tooltips (no native title).
+    pills = page.locator("#loadoutPresets .preset-summary-pill")
+    assert pills.count() == 3
+    for i in range(pills.count()):
+        assert pills.nth(i).get_attribute("data-tip")
+        assert pills.nth(i).get_attribute("title") is None
+
+    pills.nth(1).click()
+    assert pills.nth(1).get_attribute("aria-pressed") == "true"
+    assert page.locator("#loadoutCards .catalog-cell.is-equipped").count() == 1
+    assert page.locator("#loadoutCards .catalog-cell.not-in-preset").count() > 0
+    pills.nth(1).click()
+    assert pills.nth(1).get_attribute("aria-pressed") == "false"
+
+    # Catalog tiles are compact and carry .has-tip tooltips with wiki hint (no native title double-tooltip).
+    first_card = page.locator("#loadoutCards .catalog-cell").first
+    card_box = first_card.bounding_box()
+    assert card_box is not None and card_box["height"] <= 48, f"catalog tile too tall: {card_box}"
+    assert "Click to open Wiki" in (first_card.get_attribute("data-tip") or "")
+    assert first_card.get_attribute("title") is None
+
+    # Modules equipped bar updates per preset and carries tooltips on equipped slots.
+    page.click("#loadoutSubTabs button[data-subtab='modules']")
+    assert page.locator("#loadoutModules .equipped-slots-grid .catalog-cell").count() == 3
+    first_slot_tip = page.locator("#loadoutModules .equipped-slots-grid .catalog-cell").first.get_attribute("data-tip") or ""
+    assert "Astral Deliverance" in first_slot_tip and "Preset: Preset 1" in first_slot_tip
+    pills.nth(1).click()
+    assert page.locator("#loadoutModules .equipped-slots-grid .catalog-cell").count() == 1
+
+    # Workshop & UWs replace verbose helper prose with compact status + (i) .has-tip info trigger.
+    page.click("#loadoutSubTabs button[data-subtab='workshop']")
+    assert page.locator("#observeMeta").inner_text().strip() == "Base unlocks · Home"
+    info_tip = page.locator("#loadoutInfoTip").get_attribute("data-tip") or ""
+    assert "Base unlocks only" in info_tip and "Observe" in info_tip
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
 
 
 def test_scan_request_bodies(dashboard):
@@ -198,8 +176,6 @@ def test_scan_request_bodies(dashboard):
         ("scan_error", "Read Cards", False, "Scan error: Scan stopped: Home not reached", False),
     ],
 )
-
-
 def test_primary_button_and_banner_follow_the_scan_state(dashboard, scenario, label, disabled, banner, cancel_visible):
     _open_with_account_scan(dashboard, scenario)
     page = dashboard.page

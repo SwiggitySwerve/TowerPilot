@@ -29,12 +29,16 @@ _LEDGER_STEP = 6  # history.js LEDGER_STEP: runs shown before "Show more runs"
 _STATIC = "towerpilot/static"
 
 
-# Panels that are intentionally no longer legacy-identical: P7 (user decision, 2026-11-30) adds the "why nothing
-# happens" line and the keep-running controls to the alerts strip and renames the routine label to "Battle History"
-# in the routines card. Their DOM goldens and request table stay enforced; only the legacy-pixel check is skipped.
-# Their new height would move every panel below them, so pixel_pair removes both from layout on both pages and the
-# other ten panels are compared at identical positions.
-LEGACY_DIVERGED = frozenset({"alerts", "routines"})
+# Panels that are intentionally no longer legacy-identical:
+# - 'alerts' & 'routines': P7 (2026-11-30) adds run-state controls and compact one-line routine rows.
+# - 'profiles': user redesign (2026-12-06) compacts profile cards to 2 rows with icon tooltips & slim strip toggles.
+# - 'history': user redesign (2026-12-06) adds Median/Max Coins/hr and vertically aligned grid columns for by-tier & ledger.
+# - 'header': dashboard polish (2026-12-06) adds grouped status pills, 23px rhythm, and downward .has-tip tooltips.
+# - 'master' & 'flow': dashboard polish (2026-12-06) compacts controls to single-line rows with .has-tip info triggers.
+# - 'loadout' & 'telemetry': dashboard polish (2026-12-06) compacts KPI strip, aligns per-profile grid, and adds edge-aware tooltips.
+# Their DOM goldens and interaction tests stay enforced; only the legacy-pixel check is skipped. Their new height would
+# shift sibling panels, so pixel_pair removes them from layout on both pages and compares the remaining panels in place.
+LEGACY_DIVERGED = frozenset({"header", "alerts", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry"})
 
 
 @lru_cache(maxsize=1)
@@ -229,15 +233,18 @@ def assert_all_panels_same(pair: PixelPair, scenario: str) -> None:
     for name in ("header", "alerts", "stream", "master", "routines", "profiles", "flow", "history"):
         check(name)
 
-    pair.each(lambda page: page.click("#sidebarTabs button[data-tab='loadout']"))
-    pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
-    check("loadout")
+    if "loadout" not in LEGACY_DIVERGED:
+        pair.each(lambda page: page.click("#sidebarTabs button[data-tab='loadout']"))
+        pair.each(lambda page: page.wait_for_selector("#tabLoadout .catalog-cell"))
+        check("loadout")
 
-    pair.each(lambda page: page.click("#sidebarTabs button[data-tab='telemetry']"))
-    pair.each(lambda page: page.wait_for_selector("#tabTelemetry:not([hidden])"))
-    check("telemetry")
+    if "telemetry" not in LEGACY_DIVERGED:
+        pair.each(lambda page: page.click("#sidebarTabs button[data-tab='telemetry']"))
+        pair.each(lambda page: page.wait_for_selector("#tabTelemetry:not([hidden])"))
+        check("telemetry")
 
-    pair.each(lambda page: page.click("#openWikiBtn"))
+    # Header is hidden in pixel_pair (in LEGACY_DIVERGED), so trigger #openWikiBtn via DOM to open the drawer.
+    pair.each(lambda page: page.evaluate("() => document.getElementById('openWikiBtn').click()"))
     pair.each(lambda page: page.wait_for_selector("#wikiDrawer:not([hidden])"))
     pair.each(lambda page: page.fill("#wikiSearchInput", "Damage"))
     pair.each(lambda page: page.press("#wikiSearchInput", "Enter"))
@@ -248,7 +255,8 @@ def assert_all_panels_same(pair: PixelPair, scenario: str) -> None:
     pair.each(lambda page: page.click("#closeWikiBtn"))
     pair.each(lambda page: page.wait_for_selector("#wikiDrawer[hidden]", state="attached"))
 
-    pair.each(lambda page: page.click("#profilesList .profile-row button[title^='Edit ']"))
+    # Profiles is hidden in pixel_pair (in LEGACY_DIVERGED), so trigger its Edit button via DOM to open the drawer.
+    pair.each(lambda page: page.evaluate("() => document.querySelector('#profilesList .profile-row button[title^=\"Edit \"]').click()"))
     pair.each(lambda page: page.wait_for_selector("#profileDrawer:not([hidden])"))
     check("profile_drawer")
 

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from towerpilot import tray
+from towerpilot import icon, tray
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +127,7 @@ def _install_fake_pystray(monkeypatch) -> types.ModuleType:
 
 def test_icon_image_generates_in_memory_rgba(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", tmp_path / "missing.png")
     img = tray.icon_image()
     assert isinstance(img, Image.Image)
     assert img.mode == "RGBA"
@@ -139,6 +140,32 @@ def test_icon_image_generates_in_memory_rgba(tmp_path: Path, monkeypatch):
     small = tray.icon_image(size=32)
     assert small.mode == "RGBA"
     assert small.size == (32, 32)
+
+
+def test_the_drawn_icon_is_a_white_tower_on_an_orange_tile(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", tmp_path / "missing.png")
+    img = tray.icon_image(64)
+    tile = img.getpixel((6, 32))
+    assert tile[0] > 200 and 90 < tile[1] < 160 and tile[2] < 80 and tile[3] == 255  # orange edge
+    assert img.getpixel((32, 30)) == (255, 255, 255, 255)  # tower body
+    assert img.getpixel((20, 13)) == (255, 255, 255, 255)  # a merlon
+    assert img.getpixel((26, 13))[2] < 80  # the gap between merlons shows the tile
+
+
+def test_a_local_icon_file_replaces_the_drawn_icon(tmp_path: Path, monkeypatch):
+    custom = tmp_path / "tray_icon.png"
+    Image.new("RGB", (256, 256), (10, 200, 30)).save(custom)
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", custom)
+    img = tray.icon_image(32)
+    assert img.mode == "RGBA" and img.size == (32, 32)
+    assert img.getpixel((16, 16)) == (10, 200, 30, 255)
+
+
+def test_an_unreadable_icon_file_falls_back_to_the_drawn_icon(tmp_path: Path, monkeypatch):
+    bad = tmp_path / "tray_icon.png"
+    bad.write_bytes(b"not an image")
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", bad)
+    assert tray.icon_image(64).getpixel((32, 30)) == (255, 255, 255, 255)
 
 
 def test_redirect_output_noop_when_interactive(tmp_path: Path, monkeypatch):
@@ -212,7 +239,8 @@ def test_serving_probes_api_status(monkeypatch):
 
     monkeypatch.setattr(tray.urllib.request, "urlopen", fake_urlopen)
     assert tray.serving(8620) is True
-    assert seen_urls == ["http://127.0.0.1:8620/api/status"]
+    # The lock-free health endpoint: /api/status waits on a hung first tick, which would hide the tray from its watchdog
+    assert seen_urls == ["http://127.0.0.1:8620/api/health"]
 
     monkeypatch.setattr(
         tray.urllib.request,
@@ -514,3 +542,138 @@ def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
     assert len(notified) == 1
     assert "collector tick stuck for 75s" in notified[0][0]
     assert logged == ["collector_stuck"]
+
+
+def _stuck_tray(
+    monkeypatch, beats: list[dict[str, Any]], *, run_sec: float = 0.3, log: Any = None,
+) -> tuple[list[str], list[tuple[int, str]]]:
+    """run_tray with a heartbeat that plays `beats` (the last one repeats); returns logged events and relaunches."""
+    _install_fake_pystray(monkeypatch)
+    logged: list[str] = []
+    relaunched: list[tuple[int, str]] = []
+    app = FakeApp(with_shutdown=True)
+    app.collector.running = True
+    queue = list(beats)
+    app.collector.heartbeat = lambda: queue.pop(0) if len(queue) > 1 else queue[0]
+    app.collector.log = log or (lambda msg, **kw: logged.append(kw.get("event", "")))
+    monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
+    monkeypatch.setattr(tray, "SELF_RESTART_AFTER_SEC", 0.05)
+    monkeypatch.setattr(tray, "relaunch_self", lambda port, host=tray.DEFAULT_HOST: relaunched.append((port, host)))
+    orig_build = tray.build_icon
+
+    def fake_build(*args: Any, **kwargs: Any):
+        icon = orig_build(*args, **kwargs)
+        icon.notify = lambda msg, title="": None
+        done = threading.Event()
+        icon.run = lambda: done.wait(timeout=run_sec)
+        icon.stop = lambda: done.set()
+        return icon
+
+    monkeypatch.setattr(tray, "build_icon", fake_build)
+    assert tray.run_tray(app, port=8620, stopped=threading.Event()) == 0
+    return logged, relaunched
+
+
+def test_a_collector_hung_past_the_restart_delay_relaunches_the_tray_once(monkeypatch):
+    logged, relaunched = _stuck_tray(monkeypatch, [{"stuck": "collector tick stuck for 75s"}])
+    assert relaunched == [(8620, "127.0.0.1")]
+    assert logged == ["collector_stuck", "tray_self_restart"]
+
+
+def test_a_blocked_telemetry_log_never_holds_up_the_restart(monkeypatch):
+    blocked = threading.Event()
+    monkeypatch.setattr(tray, "WATCH_LOG_WAIT_SEC", 0.02)
+    logged, relaunched = _stuck_tray(
+        monkeypatch, [{"stuck": "collector tick stuck for 75s"}], log=lambda msg, **kw: blocked.wait(5),
+    )
+    blocked.set()
+    assert relaunched == [(8620, "127.0.0.1")]
+
+
+def test_a_collector_that_recovers_before_the_restart_delay_is_not_relaunched(monkeypatch):
+    logged, relaunched = _stuck_tray(monkeypatch, [{"stuck": "collector tick stuck for 75s"}, {"stuck": None}])
+    assert relaunched == []
+    assert logged == ["collector_stuck"]
+
+
+def test_relaunch_starts_a_tray_that_waits_for_the_lock_then_exits(monkeypatch):
+    started: list[list[str]] = []
+    exits: list[int] = []
+
+    class Exited(Exception):
+        pass
+
+    def fake_exit(code: int) -> None:
+        exits.append(code)
+        raise Exited
+
+    import subprocess
+
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: started.append(args))
+    monkeypatch.setattr(tray.os, "_exit", fake_exit)
+    with pytest.raises(Exited):
+        tray.relaunch_self(8620)
+    assert exits == [3]
+    args = started[0]
+    assert args[1:5] == ["-u", "-m", "towerpilot.tray", "--background"]
+    assert args[args.index("--port") + 1] == "8620"
+    assert float(args[args.index("--wait-lock") + 1]) == tray.RELAUNCH_LOCK_WAIT_SEC
+
+
+def test_the_replacement_tray_waits_for_the_old_one_to_release_the_lock():
+    old = tray.acquire_instance_lock(8656)
+    assert old is not None
+    assert tray.acquire_instance_lock(8656) is None
+    threading.Timer(0.3, old.close).start()
+    new = tray.wait_for_instance_lock(8656, 5.0, poll=0.05)
+    try:
+        assert new is not None
+    finally:
+        if new is not None:
+            new.close()
+
+
+def test_waiting_for_the_lock_gives_up_at_its_deadline():
+    old = tray.acquire_instance_lock(8657)
+    try:
+        assert tray.wait_for_instance_lock(8657, 0.2, poll=0.05) is None
+    finally:
+        old.close()
+
+
+def test_a_blocked_stale_code_log_never_holds_up_the_restart(monkeypatch):
+    from towerpilot import code_identity
+
+    blocked = threading.Event()
+    monkeypatch.setattr(tray, "WATCH_LOG_WAIT_SEC", 0.02)
+    monkeypatch.setattr(code_identity, "status", lambda: {"stale": True, "running": "aaaa", "checkout": "bbbb"})
+    logged, relaunched = _stuck_tray(
+        monkeypatch, [{"stuck": "collector tick stuck for 75s"}], log=lambda msg, **kw: blocked.wait(5),
+    )
+    blocked.set()
+    assert relaunched == [(8620, "127.0.0.1")]
+
+
+def test_the_dashboard_serves_the_same_icon_for_its_header_and_tab(tmp_path: Path, monkeypatch):
+    from io import BytesIO
+
+    from tests.support.fakes import FakeFrames, battle_frame, make_app
+
+    custom = tmp_path / "tray_icon.png"
+    Image.new("RGB", (256, 256), (10, 200, 30)).save(custom)
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", custom)
+    app = make_app(tmp_path, FakeFrames(battle_frame()))
+    try:
+        client = app.test_client()
+        res = client.get("/icon.png")
+        assert res.status_code == 200 and res.mimetype == "image/png"
+        assert Image.open(BytesIO(res.data)).convert("RGBA").getpixel((32, 32)) == (10, 200, 30, 255)
+        assert b'rel="icon" type="image/png" href="/icon.png"' in client.get("/").data
+        Image.new("RGB", (256, 256), (200, 10, 10)).save(custom)  # replaced while running
+        replaced = Image.open(BytesIO(client.get("/icon.png").data)).convert("RGBA")
+        assert replaced.getpixel((32, 32)) == (10, 200, 30, 255)  # the startup icon, same as the tray's
+        _install_fake_pystray(monkeypatch)
+        tray_icon = tray.build_icon(app, port=8620).icon
+        assert tray_icon.convert("RGBA").getpixel((32, 32)) == (10, 200, 30, 255)  # the tray shows the same snapshot
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()

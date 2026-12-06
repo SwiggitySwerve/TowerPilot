@@ -1,4 +1,4 @@
-"""The Preact History panel (#tabRuns): live refresh and paging.
+"""The Preact History panel (#tabRuns): live refresh, paging, and the pixel geometry of its two tables.
 
 Per-scenario DOM goldens and legacy pixels: test_legacy_dom.py and test_visual_seam.py. Requests:
 test_legacy_interactions.py.
@@ -56,3 +56,262 @@ def test_history_hides_with_its_tab(dashboard):
     page.wait_for_selector(f"{SELECTOR}[hidden]", state="attached")
     page.click("#sidebarTabs button[data-tab='runs']")
     page.wait_for_selector(f"{SELECTOR}:not([hidden])")
+
+
+def _tier(tier, profile, runs, med_wave, best_wave, avg_wave, mean, median, peak, tournament=False):
+    return {
+        "tier": tier, "tournament": tournament, "profile": profile, "runs": runs,
+        "avg_wave": avg_wave, "median_wave": med_wave, "best_wave": best_wave,
+        "coins_per_hour_fmt": mean, "median_coins_per_hour_fmt": median, "max_coins_per_hour_fmt": peak,
+    }
+
+
+def _run(ts, tier, wave, duration, coins, rate, killer=None, profile="", **extra):
+    return {
+        "ts": ts, "tier": tier, "wave": wave, "duration_sec": duration, "duration_exact": True,
+        "total_coins_raw": coins, "coins_per_hour_fmt": rate, "coins_verified": True,
+        "killed_by": killer, "profile_name": profile, **extra,
+    }
+
+
+# Every optional piece present in some row and missing in another: profile chip, killer, cells, gems, coins, rate,
+# duration, the tournament "+", short and long waves, a chip long enough to truncate.
+_MIXED_RUNS = {
+    "by_tier": [
+        _tier(16, "", 6, 35, 48, 31, "24.02B", "25.10B", "31.40B"),
+        _tier(10, "Farming", 22, 8112, 8236, 6777, "1.65T", "1.73T", "1.80T"),
+        _tier(8, "Tournament", 2, 1762, 1910, 1762, "297.5M", "297.5M", "340.0M", tournament=True),
+        _tier(12, "Tier Push Long Name", 104, 4210, 5120, 4050, "4.06T", "4.05T", "4.27T"),
+        _tier(1, "", 1, None, None, None, None, None, None),
+    ],
+    "runs": [
+        _run(1768474800.0, 10, 8085, 38340.0, "18.72T", "1.76T", "Ranged", "Farming", cells_raw="12.4K", ad_gems=40, floating_gems=24),
+        _run(1768464000.0, 10, 1597, 8220.0, "1.03T", "450.6B", None, "Farming"),
+        _run(1768453200.0, 8, 1762, 7200.0, "595.0M", "297.5M", "Fast", "Tournament", tournament=True, ad_gems=5),
+        _run(1768442400.0, 16, 34, 95.0, "", "", "Boss"),
+        _run(1768431600.0, 16, 48, 312.0, "6.20M", "71.5M", None, "", cells_raw="18", duration_exact=False),
+        _run(1768420800.0, 12, 4210, 5400.0, "6.4T", "4.27T", "Vampire", "Tier Push Long Name", cells_raw="1.02M",
+             floating_gems=130, coins_verified=False),
+    ],
+}
+
+# Each cell hugs its text, so a column is straight when its text edge is: the left edge of a left-aligned column,
+# the right edge of a right-aligned one.
+_TIER_SIDES = {
+    "tier-col-tier": "left", "tier-col-profile": "left",
+    "tier-col-wave": "right", "tier-col-runs": "right", "tier-col-med": "right", "tier-col-max": "right",
+}
+_LEDGER_LINE_1 = ("ledger-tier", "ledger-wave", "ledger-gems", "ledger-coins", "ledger-cph")
+_LEDGER_LINE_2 = ("ledger-dur", "ledger-cause", "ledger-profile", "ledger-when")
+_LEDGER_SIDES = {
+    "ledger-tier": "left", "ledger-wave": "left", "ledger-gems": "left", "ledger-coins": "right", "ledger-cph": "right",
+    "ledger-dur": "left", "ledger-cause": "left", "ledger-when": "right",
+}
+_LINE_PX = 16  # one text line in either table
+_EPS = 0.05  # px; layout positions are fractional, so "equal" is "within a twentieth of a pixel"
+
+_GEOMETRY_JS = r"""
+() => {
+  const rect = (el) => {
+    const b = el.getBoundingClientRect();
+    return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height, shown: el.getClientRects().length > 0 };
+  };
+  // Baseline of every text node: a zero-size inline-block sits on the baseline of the line it is put in. The text is
+  // wrapped for the measurement so the probe shares its line even where the parent is a flex container.
+  const baselines = (cell) => {
+    const texts = [];
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) if (walker.currentNode.textContent.trim()) texts.push(walker.currentNode);
+    return texts.map((text) => {
+      const parent = text.parentNode;
+      const wrap = document.createElement('span');
+      const probe = document.createElement('span');
+      probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline;';
+      parent.insertBefore(wrap, text);
+      wrap.append(probe, text);
+      const y = probe.getBoundingClientRect().bottom;
+      parent.insertBefore(text, wrap);
+      wrap.remove();
+      return y;
+    });
+  };
+  const row = (el) => {
+    const out = { ...rect(el), cells: {} };
+    for (const cell of el.children) {
+      const name = Array.from(cell.classList).find((c) => c.startsWith('tier-col-') || c.startsWith('ledger-'));
+      out.cells[name] = { ...rect(cell), baselines: cell.getClientRects().length > 0 ? baselines(cell) : [] };
+    }
+    return out;
+  };
+  const table = (box, head, rows) => ({ box: rect(box), head: row(head), rows: Array.from(rows).map(row) });
+  const tiers = document.getElementById('tierSummaryList');
+  const ledger = document.querySelector('#tabRuns .ledger-table');
+  return {
+    sidebar: rect(document.getElementById('runsSidebar')),
+    tier: table(tiers, tiers.querySelector('.tier-table-head'), tiers.querySelectorAll('.tier-row')),
+    ledger: table(ledger, ledger.querySelector('.ledger-head'), ledger.querySelectorAll('#runLedgerList > li')),
+  };
+}
+"""
+
+
+def _open_mixed(dashboard, viewport):
+    page = dashboard.page
+    page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
+    dashboard.install("base")
+    dashboard.scenario["runs"] = _MIXED_RUNS
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    page.wait_for_function("document.getElementById('ledgerCount').textContent.trim() === '6 of 6'")
+    page.wait_for_selector("#tierSummaryList .tier-row")
+    return page
+
+
+def _spread(values):
+    return max(values) - min(values)
+
+
+def _assert_columns_straight(table, sides, label):
+    """One x per column, shared by the header label and every row, to the pixel."""
+    for col, side in sides.items():
+        cells = [r["cells"][col] for r in (table["head"], *table["rows"])]
+        edges = [c[side] for c in cells if c["shown"]]
+        assert len(edges) == len(table["rows"]) + 1, f"{label} {col}: a cell is not rendered"
+        assert _spread(edges) <= _EPS, f"{label} column {col} is not straight on its {side} edge: {edges}"
+
+
+def _assert_one_line(row, cols, label):
+    """The cells sit on one line: same box height, same centre, and every piece of text on one baseline."""
+    cells = [row["cells"][c] for c in cols]
+    filled = [c for c in cells if c["height"]]  # an empty Gems or Profile cell has no box
+    assert {round(c["height"], 2) for c in filled} == {_LINE_PX}, f"{label}: cell heights differ"
+    centres = [(c["top"] + c["bottom"]) / 2 for c in cells]
+    assert _spread(centres) <= _EPS, f"{label}: cells are not centred on one line: {centres}"
+    # Text baselines too: a sans chip label beside monospace numbers can sit a pixel low inside equal boxes
+    lines = [y for c in cells for y in c["baselines"]]
+    assert _spread(lines) <= _EPS, f"{label}: text baselines differ: {lines}"
+    return centres[0]
+
+
+def _assert_rows_stacked(table, max_row_px, label):
+    """Rows are one height, touch each other and the header (no card gaps), and stay within the compact budget."""
+    rows = table["rows"]
+    heights = {round(r["height"], 2) for r in rows}
+    assert len(heights) == 1, f"{label}: row heights differ: {sorted(heights)}"
+    assert max(heights) <= max_row_px, f"{label}: rows are {max(heights)}px, over the {max_row_px}px compact budget"
+    assert abs(table["head"]["bottom"] - rows[0]["top"]) <= _EPS, f"{label}: gap between header and first row"
+    for upper, lower in zip(rows, rows[1:]):
+        assert abs(upper["bottom"] - lower["top"]) <= _EPS, f"{label}: gap between rows"
+    # Header and rows share the box's inner edges: nothing is inset by a border the other lacks
+    for r in (table["head"], *rows):
+        inset = max(abs(r["left"] - table["head"]["left"]), abs(r["right"] - table["head"]["right"]))
+        assert inset <= _EPS, f"{label}: a row is inset {inset}px from the header"
+
+
+@pytest.mark.parametrize(
+    ("viewport", "one_line"),
+    [((1600, 960), False), ((1440, 900), True)],
+    ids=["sidebar-1600x960", "stacked-1440x900"],
+)
+def test_history_tables_are_compact_and_aligned_to_the_pixel(dashboard, viewport, one_line):
+    page = _open_mixed(dashboard, viewport)
+
+    tier_rows = page.locator("#tierSummaryList .tier-row")
+    assert tier_rows.count() == 5
+    assert tier_rows.nth(1).locator(".tier-col-wave").inner_text() == "W8112"
+    assert tier_rows.nth(1).locator(".tier-col-med").inner_text() == "1.73T"
+    assert tier_rows.nth(1).locator(".tier-col-max").inner_text() == "1.80T"
+    assert tier_rows.nth(4).locator(".tier-col-med").inner_text() == "—"
+    assert page.locator("#runLedgerList > li").count() == 6
+
+    geo = page.evaluate(_GEOMETRY_JS)
+    # 420px sidebar beside the stream at 1600 wide; a full-width stacked card at 1440
+    assert (geo["sidebar"]["right"] - geo["sidebar"]["left"] > 640) is one_line
+
+    # Measured Coins / hr: single-line rows, 27-30px cards with 4px gaps before
+    tier = geo["tier"]
+    _assert_rows_stacked(tier, 24, "by_tier")
+    _assert_columns_straight(tier, _TIER_SIDES, "by_tier")
+    for i, row in enumerate((tier["head"], *tier["rows"])):
+        _assert_one_line(row, _TIER_SIDES, f"by_tier line {i}")
+
+    # Run Ledger: two lines on one grid in the sidebar, one line when stacked wide; 47-49px cards with 5px gaps before
+    ledger = geo["ledger"]
+    sides = {**_LEDGER_SIDES, "ledger-profile": "left" if one_line else "right"}
+    shown_labels = [col for col, cell in ledger["head"]["cells"].items() if cell["shown"]]
+    if one_line:
+        _assert_rows_stacked(ledger, 24, "ledger")
+        assert sorted(shown_labels) == sorted(_LEDGER_LINE_1 + _LEDGER_LINE_2)
+        _assert_columns_straight(ledger, sides, "ledger")
+        _assert_one_line(ledger["head"], _LEDGER_LINE_1 + _LEDGER_LINE_2, "ledger header")
+        for i, row in enumerate(ledger["rows"]):
+            _assert_one_line(row, _LEDGER_LINE_1 + _LEDGER_LINE_2, f"ledger row {i}")
+    else:
+        _assert_rows_stacked(ledger, 40, "ledger")
+        assert sorted(shown_labels) == sorted(_LEDGER_LINE_1)
+        _assert_columns_straight(ledger, {c: sides[c] for c in _LEDGER_LINE_1}, "ledger line 1")
+        _assert_one_line(ledger["head"], _LEDGER_LINE_1, "ledger header")
+        body = {"head": ledger["rows"][0], "rows": ledger["rows"][1:]}  # line 2 has no header labels
+        _assert_columns_straight(body, {c: sides[c] for c in _LEDGER_LINE_2}, "ledger line 2")
+        for i, row in enumerate(ledger["rows"]):
+            first = _assert_one_line(row, _LEDGER_LINE_1, f"ledger row {i} line 1")
+            second = _assert_one_line(row, _LEDGER_LINE_2, f"ledger row {i} line 2")
+            assert abs(second - first - _LINE_PX) <= _EPS, f"ledger row {i}: lines are not {_LINE_PX}px apart"
+            # Both lines share the grid: Tier over Time, Wave over Killed by, Coins over Profile, Rate over Ended
+            cells = row["cells"]
+            for upper, lower, side in (
+                ("ledger-tier", "ledger-dur", "left"),
+                ("ledger-wave", "ledger-cause", "left"),
+                ("ledger-coins", "ledger-profile", "right"),
+                ("ledger-cph", "ledger-when", "right"),
+            ):
+                assert abs(cells[upper][side] - cells[lower][side]) <= _EPS, f"ledger row {i}: {lower} is not under {upper}"
+
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
+
+
+def test_history_details_are_instant_tips_that_nothing_clips(dashboard):
+    page = _open_mixed(dashboard, (1600, 960))
+    assert page.locator("#tabRuns [title]").count() == 0  # no slow native tooltips left
+
+    tier_row = page.locator("#tierSummaryList .tier-row").nth(1)
+    wave = tier_row.locator(".tier-col-wave")
+    median = tier_row.locator(".tier-col-med")
+    assert wave.get_attribute("data-tip") == "Median W8112\nMax W8236\nAvg W6777"
+    assert median.get_attribute("data-tip") == "Median 1.73T/hr\nMean 1.65T/hr"
+    assert wave.get_attribute("tabindex") == "0" and median.get_attribute("tabindex") == "0"  # keyboard reachable
+
+    first = page.locator("#runLedgerList > li").first
+    assert first.locator(".ledger-gem-badge").get_attribute("data-tip") == "Ad: 40 + Floating: 24"
+    assert first.locator(".ledger-cause").get_attribute("data-tip") == "Killed by Ranged · 12.4K cells"
+    assert first.locator(".ledger-tier button").get_attribute("data-tip") == "Open wiki for T10"
+    approx = page.locator("#runLedgerList > li").nth(4).locator(".ledger-dur")
+    assert approx.get_attribute("data-tip").startswith("Approximate (clipped by restart)")
+    truncated = page.locator("#runLedgerList > li").nth(5).locator(".ledger-profile")
+    assert truncated.get_attribute("data-tip") == "Tier Push Long Name"
+
+    # A tip is drawn outside its cell: any clipping box between the cell and the sidebar card would cut it off
+    clipping = page.evaluate(
+        """() => {
+          const bad = [];
+          for (const tip of document.querySelectorAll('#tabRuns .has-tip')) {
+            for (let n = tip; n; n = n.parentElement) {
+              const cs = getComputedStyle(n);
+              if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') bad.push(`${tip.className} < ${n.id || n.className}`);
+              if (n.id === 'runsSidebar') break;
+            }
+          }
+          return bad;
+        }"""
+    )
+    assert clipping == []
+
+    for cell in (wave, first.locator(".ledger-cause")):
+        cell.hover()
+        cell.evaluate(
+            "el => new Promise((done) => { const tick = () => getComputedStyle(el, '::after').visibility === 'visible'"
+            " ? done() : requestAnimationFrame(tick); tick(); })"
+        )
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []

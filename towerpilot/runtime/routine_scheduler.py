@@ -38,6 +38,21 @@ _ROUTINE_REFUSALS: dict[str, str] = {
 }
 
 
+_SCAN_REFUSALS: dict[str, str] = {
+    "harvesting_off": "Turn Gem Harvesting ON before starting an inventory scan",
+    "setup_test_active": "Cannot start an inventory scan while a Setup Test is active",
+    "routine_active": "Cannot start an inventory scan while a Battle Menu routine is active",
+}
+
+_SETUP_TEST_REFUSALS: dict[str, str] = {
+    "harvesting_off": "Turn Gem Harvesting ON before running a setup test",
+    "setup_test_active": "A Setup Test is already active",
+    "routine_active": "Cannot start a setup test while a Battle Menu routine is active",
+    "scan_running": "Cannot start a setup test while an inventory scan is running",
+    "scan_queued": "Cannot start a setup test while an inventory scan is queued",
+}
+
+
 class RoutineSchedulerMixin:
     """Routine, scan and Setup Test admission, availability and the auto schedule."""
 
@@ -247,14 +262,8 @@ class RoutineSchedulerMixin:
             if not require_running:
                 snap = dataclasses.replace(snap, running=True)
             refusal = owners.screen_free(snap, "scan")
-            if refusal == "harvesting_off":
-                raise RuntimeError("Turn Gem Harvesting ON before starting an inventory scan")
-            if refusal == "setup_test_active":
-                raise RuntimeError("Cannot start an inventory scan while a Setup Test is active")
-            if refusal == "routine_active":
-                raise RuntimeError("Cannot start an inventory scan while a Battle Menu routine is active")
             if refusal is not None:
-                raise RuntimeError(f"Cannot start an inventory scan now ({refusal})")
+                raise RuntimeError(_SCAN_REFUSALS.get(refusal, f"Cannot start an inventory scan now ({refusal})"))
             validate_scan_scope(scope)
             frame = self._fresh_frame()
             if frame is not None and detectors.menu_toggle_visible(frame):
@@ -299,16 +308,8 @@ class RoutineSchedulerMixin:
             if not require_running:
                 snap = dataclasses.replace(snap, running=True)
             refusal = owners.screen_free(snap, "setup_test")
-            if refusal == "harvesting_off":
-                raise RuntimeError("Turn Gem Harvesting ON before running a setup test")
-            if refusal == "setup_test_active":
-                raise RuntimeError("A Setup Test is already active")
-            if refusal == "routine_active":
-                raise RuntimeError("Cannot start a setup test while a Battle Menu routine is active")
-            if refusal == "scan_running":
-                raise RuntimeError("Cannot start a setup test while an inventory scan is running")
-            if refusal == "scan_queued":
-                raise RuntimeError("Cannot start a setup test while an inventory scan is queued")
+            if refusal in _SETUP_TEST_REFUSALS:
+                raise RuntimeError(_SETUP_TEST_REFUSALS[refusal])
             battle_live = self._effective_battle_live()
             # Decide again on the effective battle state the Setup Test itself will use
             refusal = owners.screen_free(dataclasses.replace(snap, battle_live=battle_live), "setup_test")

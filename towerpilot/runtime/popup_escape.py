@@ -36,7 +36,10 @@ _POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this is not a stray po
 _POPUP_MAX_TAPS = 3
 _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
-_KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {"game_stats", "tournament_stats", "tournament_board", "tournament_prize"}  # screens nav recognises: not a popup over the battle
+_KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {
+    "game_stats", "tournament_stats", "tournament_board", "tournament_ticket", "tournament_join", "tournament_heat",
+    "tournament_prize",
+}  # screens nav recognises: not a popup over the battle
 _UNIDENTIFIED_HOLD_SEC = 60.0  # an unrecognised screen this long with harvesting on is reported once
 
 
@@ -58,6 +61,17 @@ class PopupEscapeMixin:
     """Collector step that closes a known info popup or a left-open overlay over the battle or Home; see the module
     docstring."""
 
+    def _reset_popup_episode(self, *, watch_from: float | None = None, clear_overlay: bool = False) -> None:
+        self._popup_watch_from = watch_from
+        self._popup_taps = 0
+        self._popup_notified = False
+        self._popup_seen = False
+        if watch_from is not None:
+            self._popup_next_check_at = watch_from + _POPUP_SETTLE_SEC
+            self._popup_verify_only = False
+        if clear_overlay:
+            self._battle_menu.left_overlay = None
+
     def _left_from_home(self) -> bool:
         """A routine opened the overlay it left open from Home: the way back ends on Home, not the battle HUD."""
         return self._battle_menu.left_overlay is not None and self._battle_menu.entry == RoutineEntry.HOME
@@ -71,11 +85,7 @@ class PopupEscapeMixin:
                     event="info_popup_closed",
                     attempts=self._popup_taps,
                 )
-            self._popup_watch_from = None
-            self._popup_taps = 0
-            self._popup_notified = False
-            self._popup_seen = False
-            self._battle_menu.left_overlay = None  # whatever a routine left open is gone: the battle HUD is back
+            self._reset_popup_episode(clear_overlay=True)  # whatever a routine left open is gone: the battle HUD is back
         elif self._popup_watch_from is None and self._popup_last_hud:
             self._popup_watch_from = now
             self._popup_next_check_at = now + _POPUP_SETTLE_SEC
@@ -89,9 +99,7 @@ class PopupEscapeMixin:
         where = "Home" if from_home else "the battle"
         if left is not None and self._popup_watch_from is None:
             # A routine just aborted over its overlay: the bounded episode starts from that handoff
-            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = now, 0, False, False
-            self._popup_next_check_at = now + _POPUP_SETTLE_SEC
-            self._popup_verify_only = False
+            self._reset_popup_episode(watch_from=now)
             if from_home:
                 # Nav's last read (Home, before the routine took the screen) predates the overlay: only a read after
                 # this handoff may end the episode
@@ -105,8 +113,7 @@ class PopupEscapeMixin:
                     self._popup_verify_only, self._popup_next_check_at = True, now
             else:
                 # The run ended or the game is on a menu: not a popup over the battle; the episode is over
-                self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
-                self._battle_menu.left_overlay = None
+                self._reset_popup_episode(clear_overlay=True)
                 return False
         verify_only = from_home and self._popup_verify_only
         if not self.running or start is None or now < self._popup_next_check_at:
@@ -123,8 +130,7 @@ class PopupEscapeMixin:
             return False  # the HUD is back; the next tick ends the episode
         if detectors.game_stats_layout(fresh) is not None:
             # The run ended over the overlay: GAME STATS is nav's (HOME), never a return-bar tap under it
-            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
-            self._battle_menu.left_overlay = None
+            self._reset_popup_episode(clear_overlay=True)
             return False
         if from_home:
             try:
@@ -140,8 +146,7 @@ class PopupEscapeMixin:
                         attempts=self._popup_taps,
                         where="home",
                     )
-                self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
-                self._battle_menu.left_overlay = None
+                self._reset_popup_episode(clear_overlay=True)
                 return False
         try:
             lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]

@@ -95,6 +95,7 @@ def test_only_known_modules_spawn_processes():
         "towerpilot/adb.py",
         "towerpilot/capture.py",
         "towerpilot/ocr.py",
+        "towerpilot/tray.py",  # relaunch_self: a fresh tray (sys.executable -m towerpilot.tray) for a hung collector
     }
 
 
@@ -158,7 +159,7 @@ def test_tapper_calls_only_inside_dispatchers():
 
 EXPECTED_TAP_INVENTORY = {
     # battle_menu / routines
-    ("_safe_tap", "_tap"): 2,
+    ("_safe_tap", "_tap"): 1,
     # was _step_work 2 + _step_modules_work 1 + _advance_mod_inv_page 1 + _step_event_work 2: the
     # branches now live in routines/{history,cards,modules,event}.step_work, the page advance stays named
     # history's step_work also scrolls the list to its top before reading (+1)
@@ -188,7 +189,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 15, "_swipe": 9, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 14, "_swipe": 9, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
@@ -252,6 +253,7 @@ EXPECTED_GATED_INVENTORY = {
     ("_tap_verified_return_to_game", "_safe_tap"): 1,
     ("_tap_reward_skip", "_safe_tap"): 1,
     ("_step_work", "_step_reward_screen"): 1,
+    ("_step_phase", "_step_reward_screen"): 1,  # RETURN_TO_GAME: a claim's reveal that opened late is SKIPped first
     ("_step_phase", "_safe_tap"): 3,
     ("_step_phase", "_tap_verified_return_to_game"): 1,
     ("_step_open_home_target", "_tap_point"): 1,
@@ -274,7 +276,7 @@ def test_gated_tap_call_inventory():
         {"_safe_tap", "_tap_verified_return_to_game", "_step_reward_screen", "_tap_point"}
     )
     assert inventory == EXPECTED_GATED_INVENTORY
-    assert sum(inventory.values()) == 30
+    assert sum(inventory.values()) == 31
 
 
 # A new routine adds its module's entry here.
@@ -327,7 +329,7 @@ def test_routine_code_taps_only_through_safe_tap():
                 if fn != "_safe_tap":
                     offenders.append(f"{_rel(path)}:{node.lineno} in {fn}")
     assert offenders == []
-    assert seen == 2
+    assert seen == 1
 
 
 # ----------------------------------------------------------- (5) forbidden rects

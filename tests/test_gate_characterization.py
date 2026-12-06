@@ -57,7 +57,6 @@ def test_plan_path_from_battle_has_no_path():
     # battle -> battle is the trivial empty path (src == dst); anything else is unreachable
     for dst in ("home", "cards", "modules", "game_stats", "tournament_board", "unknown"):
         assert screens.plan_path("battle", dst) is None
-        assert screens.plan_path("battle", dst, allowed_policies=frozenset({screens.TOURNAMENT_ENTRY_POLICY})) is None
 
 
 @pytest.mark.parametrize(
@@ -300,6 +299,33 @@ def test_dispatch_menu_tap_refusal_returns_none_unless_raise_if_sent_and_the_com
     assert collector._dispatch_menu_tap(SAFE_PT, battle_frame(), reason="m") is None
     with pytest.raises(TapRefused):
         collector._dispatch_menu_tap(SAFE_PT, battle_frame(), reason="m", raise_if_sent=True)
+
+
+def test_routine_tap_returns_none_but_records_a_refusal_that_may_have_reached_the_game():
+    # A routine tap whose ADB reply was lost may still have landed: _safe_tap returns None to every routine as before,
+    # and records that the tap may have been sent (the Guild chest claim then waits for its reveal)
+    routine = _collector_with(_CfgSpy(TapRefused("ADB input error: x", sent=True)))._battle_menu
+    assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is None
+    assert routine._tap_maybe_sent is True
+
+    routine = _collector_with(_CfgSpy(TapRefused("allow_taps is disabled")))._battle_menu
+    assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is None
+    assert routine._tap_maybe_sent is False
+
+    # Sol round 1 S2: a transport error before the command was written (re-raised, it has a cause) was never sent
+    try:
+        try:
+            raise ConnectionRefusedError("adb server down")
+        except OSError as cause:
+            raise TapRefused("ADB tap failed: adb server down", sent=False) from cause
+    except TapRefused as unsent_exc:
+        routine = _collector_with(_CfgSpy(unsent_exc))._battle_menu
+    assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is None
+    assert routine._tap_maybe_sent is False
+
+    routine = _collector_with(_CfgSpy())._battle_menu
+    assert routine._safe_tap(SAFE_PT, battle_frame(), reason="m", input_display=None) is not None
+    assert routine._tap_maybe_sent is True
 
 
 def test_dispatch_menu_swipe_forwards_with_default_duration_and_no_point_checks():

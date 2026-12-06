@@ -234,6 +234,7 @@ def test_collector_status_matches_minimal_contract():
         "queued_id",
         "queued_name",
         "auto_continue",
+        "auto_tournament",
         "next_id",
         "next_name",
         "next_source",
@@ -344,21 +345,22 @@ def test_collector_auto_home_and_auto_battle_flow(tmp_path, monkeypatch):
     cfg["run_flow"]["auto_home"] = True
     cfg["run_flow"]["auto_battle"] = True
 
+    from towerpilot import screens
+
     obscured = np.zeros((2560, 1080, 3), dtype=np.uint8)
     frames = FakeFrames(obscured)
-    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
-    battle_hit = detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="BATTLE", screen="home")
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    home_scr = screens.Screen(
+        "home", {"tier": None}, {"battle": screens.Target("battle", (300, 1970, 510, 160), "BATTLE", ("battle",))}
+    )
 
     state = {"screen": "stats"}
     monkeypatch.setattr(
-        detectors,
-        "detect_end_stats_home",
-        lambda frame: home_hit if state["screen"] == "stats" else None,
-    )
-    monkeypatch.setattr(
-        detectors,
-        "detect_home_battle",
-        lambda frame: battle_hit if state["screen"] == "home" else None,
+        screens,
+        "identify",
+        lambda frame: stats_scr if state["screen"] == "stats" else (home_scr if state["screen"] == "home" else screens.Screen("unknown", {}, {})),
     )
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
@@ -389,6 +391,233 @@ def test_collector_auto_home_and_auto_battle_flow(tmp_path, monkeypatch):
     assert "end_stats_home_tapped" in events
     assert "home_battle_detected" in events
     assert "home_battle_tapped" in events
+
+
+def _home_start_harness(tmp_path, monkeypatch):
+    """Home with BATTLE showing and Auto Re-Battle on, under the live 30 s Home start wait."""
+    from towerpilot import screens
+
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"]["auto_home"] = True
+    cfg["run_flow"]["auto_battle"] = True
+    frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    home_scr = screens.Screen(
+        "home", {"tier": None}, {"battle": screens.Target("battle", (300, 1970, 510, 160), "BATTLE", ("battle",))}
+    )
+    state = {"screen": "home"}
+    monkeypatch.setattr(
+        screens,
+        "identify",
+        lambda frame: stats_scr if state["screen"] == "stats" else (home_scr if state["screen"] == "home" else screens.Screen("unknown", {}, {})),
+    )
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    tapped: list[str] = []
+    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
+    collector = GemCollector(
+        frames, cfg, flow_delay_sec=(2.0, 4.0), home_start_delay_sec=30.0, max_taps_per_sec=100.0,
+        event_log_path=tmp_path / "events.jsonl",
+    )
+    return collector, cfg, state, tapped
+
+
+def _rescan(collector) -> None:
+    collector.flow_cooldown_until = 0.0
+    collector.flow_last_scan = 0.0
+
+
+def test_a_battle_start_waits_30_seconds_on_home_then_taps(tmp_path, monkeypatch):
+    """The owner, 2026-12-06: start the next battle about 30 s after Home is seen."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    key, _target, due = collector._nav.pending_action
+    assert key == "home_battle" and tapped == []
+    assert 25.0 <= due - time.monotonic() <= 30.0
+    _rescan(collector)
+    collector.step_once()  # Home still up, the wait still running: no tap yet
+    assert tapped == [] and collector._nav.nav_state.startswith("tapping BATTLE in")
+    collector._nav.pending_action = (key, _target, time.monotonic() - 0.1)  # the 30 s are up
+    collector.step_once()
+    assert len(tapped) == 1 and collector.runs_restarted == 1
+
+
+def test_leaving_home_during_the_wait_cancels_the_battle_start(tmp_path, monkeypatch):
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    key, target, _due = collector._nav.pending_action
+    state["screen"] = "stats"  # another screen took over while the start waited
+    _rescan(collector)
+    collector.step_once()
+    assert collector._nav.pending_action is None
+    events = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    assert "home_start_cancelled" in events
+    assert not any("2050" in cmd for cmd in tapped)  # never the BATTLE point
+
+
+def test_an_overlay_read_as_unknown_cancels_and_home_starts_the_wait_over(tmp_path, monkeypatch):
+    """Sol S1 (#117 round 1): Daily Missions opened from Home reads as `unknown` on the preview. It cancels the start,
+    and back on Home the 30 s start over instead of tapping BATTLE at the old deadline."""
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0  # nearly 30 s on Home
+    state["screen"] = "overlay"  # nothing identified: an overlay over Home
+    _rescan(collector)
+    collector.step_once()
+    assert collector._nav.pending_action is None
+    state["screen"] = "home"
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_the_wait_counts_from_nav_s_own_tap_onto_home(tmp_path, monkeypatch):
+    """Sol S2 (#117 round 1): after a run, nav taps HOME and waits out its 15 s cooldown before it reads Home. The
+    30 s count from the HOME tap, so BATTLE comes about 30 s after Home, not 45 s."""
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    state["screen"] = "stats"
+    collector.step_once()
+    key, target, _due = collector._nav.pending_action
+    assert key == "end_stats_home"
+    collector._nav.pending_action = (key, target, time.monotonic() - 0.1)  # its usual 2-4 s went by
+    collector.step_once()
+    assert len(tapped) == 1  # End Stats -> HOME
+    collector._nav._home_reached_at -= 15.0  # the post-tap cooldown went by
+    state["screen"] = "home"
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 10.0 <= due - time.monotonic() <= 15.0
+
+
+def test_a_gap_in_watching_drops_the_wait_and_starts_it_over(tmp_path, monkeypatch):
+    """Sol S3 (#117 round 1): a scan or routine owned the screen and nav was not stepped. Its old deadline goes, and
+    the next Home read starts a fresh 30 s."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0
+    collector._nav._last_step_at -= 20.0  # nav not stepped for 20 s
+    key, target, _due = collector._nav.pending_action
+    collector._nav.pending_action = (key, target, time.monotonic() - 0.1)  # and the old deadline has passed
+    _rescan(collector)
+    collector.step_once()
+    assert tapped == []
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0
+
+
+def test_an_overlay_read_after_nav_s_home_tap_restarts_the_wait(tmp_path, monkeypatch):
+    """Sol S1 (#117 round 2): an overlay over Home read between nav's HOME tap and the countdown (outside the wait)
+    also resets the clock, so BATTLE still comes a full 30 s after Home is back."""
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    state["screen"] = "stats"
+    collector.step_once()
+    key, target, _due = collector._nav.pending_action
+    collector._nav.pending_action = (key, target, time.monotonic() - 0.1)
+    collector.step_once()
+    assert len(tapped) == 1  # End Stats -> HOME
+    collector._nav._home_reached_at -= 15.0
+    state["screen"] = "overlay"
+    _rescan(collector)
+    collector.step_once()
+    state["screen"] = "home"
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0
+
+
+def test_harvesting_off_and_on_restarts_the_wait(tmp_path, monkeypatch):
+    """Sol S3 (#117 round 2): a short Harvesting stop is not watched either: the wait starts over."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0
+    collector.running, collector._thread = True, None  # a loop that already exited: stop() finishes it here
+    collector.stop()
+    assert collector._nav.pending_action is None and collector._nav._home_reached_at is None
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_a_routine_taking_the_screen_drops_the_wait(tmp_path, monkeypatch):
+    """Sol S3 (#117 round 2): a routine owned the screen for a tick, however short: the wait starts over."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0
+    monkeypatch.setattr(collector, "_tick_routine", lambda frame, now: True)
+    collector.step_once()
+    assert collector._nav.pending_action is None and collector._nav._home_reached_at is None
+    monkeypatch.setattr(collector, "_tick_routine", lambda frame, now: False)
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_a_profile_switch_on_home_keeps_the_home_clock(tmp_path, monkeypatch):
+    """Sol S2 (#117 round 3): nav picking the next (queued) profile on Home resets its verification, not the time Home
+    has been up: BATTLE still comes 30 s after Home, not 45 s."""
+    collector, _cfg, _state, _tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 15.0
+    collector._nav.reset_verification(clear_presets=True, clear_tier=True)  # what a new next profile does
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 10.0 <= due - time.monotonic() <= 15.0
+
+
+def _set_flow(collector, **flow) -> None:
+    """A dashboard Run Flow change: a new config, as the app passes it (never the collector's own dict mutated)."""
+    new = copy.deepcopy(collector._cfg)
+    new["run_flow"].update(flow)
+    collector.reconfigure(new)
+
+
+def test_switching_auto_battle_on_while_on_home_starts_the_30_seconds_then(tmp_path, monkeypatch):
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    _set_flow(collector, auto_battle=False)
+    collector.step_once()  # Auto Re-Battle off: Home is watched, nothing scheduled
+    assert collector._nav.pending_action is None
+    collector._nav._home_reached_at -= 300.0  # five minutes on Home
+    _set_flow(collector, auto_battle=True)
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_another_run_flow_switch_keeps_the_wait(tmp_path, monkeypatch):
+    """Sol S5 (#117 round 4): only Auto Re-Battle restarts the wait; Direct Retry switched on meanwhile does not."""
+    collector, _cfg, _state, _tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 25.0
+    _set_flow(collector, auto_retry=True)  # drops the pending start (Run Flow changed); Home has been up 25 s
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 2.0 <= due - time.monotonic() <= 5.0  # the usual flow delay is the floor
+
+
+def test_the_live_home_start_delay_is_30_seconds(monkeypatch):
+    """Sol S4 (#117 round 1): the tests above pass their own delay; this pins the production default."""
+    monkeypatch.undo()  # conftest zeroes it for tests that are not about the wait
+    collector = GemCollector(FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8)), copy.deepcopy(DEFAULT_CONFIG))
+    assert collector._nav._ctx.home_start_delay_sec == 30.0
+
+
+def test_turning_auto_battle_off_during_the_wait_cancels_the_battle_start(tmp_path, monkeypatch):
+    collector, cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    assert collector._nav.pending_action is not None
+    cfg["run_flow"]["auto_battle"] = False
+    collector._nav.pending_action = (*collector._nav.pending_action[:2], time.monotonic() - 0.1)  # even once due
+    collector.step_once()
+    assert collector._nav.pending_action is None and tapped == []
 
 
 def test_floating_gem_burst_rechecks_each_tap_and_aborts_when_covered(monkeypatch):
@@ -461,9 +690,13 @@ def test_run_flow_still_runs_when_battle_only_is_false_and_does_not_fall_through
     cfg["floating_gems"]["enabled"] = False
     cfg["run_flow"]["auto_home"] = True
 
+    from towerpilot import screens
+
     frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
-    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
-    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda frame: home_hit)
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    monkeypatch.setattr(screens, "identify", lambda frame: stats_scr)
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
     monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")

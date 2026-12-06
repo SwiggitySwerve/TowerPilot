@@ -11,6 +11,7 @@ import pytest
 from towerpilot import profiles
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import (
+    tournament_entry_holds,
     ProfileStore,
     next_goal,
     pick_active,
@@ -636,6 +637,166 @@ def test_pick_active_auto_continue_off_holds_without_queue():
     chosen, reason = pick_active(noon, {**state, "queued_id": "farm"})
     assert chosen["id"] == "farm" and reason is None
     assert preview_next(noon, {**state, "queued_id": "farm"})["source"] == "queued"
+
+
+def test_an_enabled_open_tournament_comes_first_whatever_the_priorities():
+    """Sol S5: Auto Tournament beats a farming profile at the same (or higher) priority at a run boundary."""
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=30)
+    tourney = _make_profile("tourney", kind="tournament", enabled=True, priority=30)
+    state = {"active_id": "farm", "queued_id": None, "profiles": [farm, tourney]}
+    assert pick_active(noon, state, tournament_open=True)[0]["id"] == "tourney"
+    assert pick_active(noon, {**state, "profiles": [{**farm, "priority": 90}, tourney]}, tournament_open=True)[0]["id"] == "tourney"
+    assert pick_active(noon, state, tournament_open=False)[0]["id"] == "farm"
+
+
+def test_an_edit_without_enabled_keeps_the_stored_value(tmp_path):
+    """Sol S23 (round 13): a drawer edit that leaves `enabled` out never turns Auto Tournament back on."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(False)
+    prof = {k: v for k, v in store.get("tournament").items() if k not in ("enabled", "runtime")}
+    assert store.upsert({**prof, "name": "Tourney"})["enabled"] is False
+    assert not profiles.auto_tournament_on(store.snapshot())
+
+
+def test_an_edit_of_a_deleted_profile_is_refused(tmp_path):
+    """Sol S26 (round 14): a drawer edit (no `enabled`) saved after the profile was deleted elsewhere is refused, not
+    recreated as an enabled tournament profile."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    prof = {k: v for k, v in store.get("tournament").items() if k not in ("enabled", "runtime")}
+    store.delete("tournament")
+    with pytest.raises(ValueError):
+        store.upsert({**prof, "name": "Tourney"})
+    assert store.get("tournament") is None
+
+
+def test_a_queued_profile_made_a_disabled_tournament_is_unqueued(tmp_path):
+    """Sol S27 (round 14): a queued profile turned into a tournament profile while off is not left queued."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(False)
+    farm = next(p for p in store.snapshot()["profiles"] if p["kind"] == "farm" and p["id"] != store.snapshot()["active_id"]) \
+        if any(p["kind"] == "farm" and p["id"] != store.snapshot()["active_id"] for p in store.snapshot()["profiles"]) \
+        else store.get(store.upsert({"name": "Fallback", "kind": "farm", "enabled": False})["id"])
+    store.queue_next(farm["id"])
+    assert store.snapshot()["queued_id"] == farm["id"]
+    store.upsert({**{k: v for k, v in farm.items() if k != "runtime"}, "kind": "tournament", "enabled": False})
+    assert store.snapshot()["queued_id"] is None
+
+
+def test_turning_auto_tournament_on_holds_the_open_tournament(tmp_path):
+    """Spend audit (upgrade): a tournament open when the switch goes ON may already be entered (by hand, or by a build
+    that kept no record): an entry is stored, so no join BATTLE until a verified closed Home releases it."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    assert store.snapshot()["tournament_entry"] is None
+    store.set_auto_tournament(True)
+    assert store.snapshot()["tournament_entry"] is not None
+    assert store.reserve_tournament_entry() is None
+
+
+def test_a_tournament_entry_holds_until_released(tmp_path):
+    """No Tournament ID or deadline releases an entry: only release_tournament_entry (a verified closed Home)."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    entry = store.reserve_tournament_entry()
+    assert entry is not None and store.snapshot()["tournament_entry"] == entry
+    assert store.reserve_tournament_entry() is None  # one ticket per tournament
+    assert tournament_entry_holds(store.snapshot()["tournament_entry"])
+    store.release_tournament_entry()
+    assert store.snapshot()["tournament_entry"] is None and not tournament_entry_holds(None)
+    assert store.reserve_tournament_entry() is not None  # the next tournament
+
+
+def test_an_older_record_shape_still_holds(tmp_path):
+    """A record an earlier build saved ({"id", "until"}, even past its deadline) still blocks the next ticket."""
+    path = tmp_path / "profiles.json"
+    store = ProfileStore(path)
+    store.seed_from_config({})
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["tournament_entry"] = {"id": "FEEHFIEUCHVTSFDR", "until": 1.0}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert tournament_entry_holds(store.snapshot()["tournament_entry"])
+    assert store.reserve_tournament_entry() is None
+
+
+def test_unreserve_removes_only_its_own_reservation(tmp_path):
+    """An unsent join BATTLE removes the reservation it made, never a record saved since (a person entry)."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    mine = store.reserve_tournament_entry()
+    assert store.unreserve_tournament_entry(mine) is None and store.snapshot()["tournament_entry"] is None
+    mine = store.reserve_tournament_entry()
+    store.release_tournament_entry()  # a closed Home, then the person enters: a record saved since
+    path = tmp_path / "profiles.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["tournament_entry"] = {"at": mine["at"] + 5.0}
+    path.write_text(json.dumps(data), encoding="utf-8")
+    other = store.snapshot()["tournament_entry"]
+    assert store.unreserve_tournament_entry(mine) == other  # not its own: kept
+    assert store.snapshot()["tournament_entry"] == other
+
+
+def test_recording_an_entry_keeps_an_existing_one(tmp_path):
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    mine = store.reserve_tournament_entry()
+    store.record_tournament_entry()
+    assert store.snapshot()["tournament_entry"] == mine
+
+
+def test_auto_tournament_off_stops_an_active_or_queued_tournament(tmp_path):
+    """Sol S3: switched off, a tournament profile neither loops as the active one nor waits in the queue."""
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10)
+    tourney = _make_profile("tourney", kind="tournament", enabled=False, priority=30)
+    state = {"active_id": "tourney", "queued_id": None, "profiles": [farm, tourney]}
+    assert pick_active(noon, state, tournament_open=True)[0]["id"] == "farm"
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(True)
+    store.queue_next("tournament")
+    assert store.set_auto_tournament(False)["queued_id"] is None
+
+
+def test_an_unreadable_store_refuses_a_tournament_reservation(tmp_path):
+    """Sol S2: a store that reads empty never reads as "not entered"."""
+    store = ProfileStore(tmp_path / "missing" / "profiles.json")
+    with pytest.raises(OSError):
+        store.reserve_tournament_entry()
+    with pytest.raises(OSError):
+        store.record_tournament_entry()
+
+
+def test_a_tournament_switched_off_in_the_editor_leaves_the_queue(tmp_path):
+    """Sol S3 (round 3): a finished run queued its "then" Tournament; switching that profile off unqueues it."""
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    store.set_auto_tournament(True)
+    store.queue_next("tournament")
+    store.upsert({**store.get("tournament"), "enabled": False})
+    assert store.snapshot()["queued_id"] is None
+    store.queue_next("tournament")  # Run next on the switched-off profile still queues it
+    assert store.snapshot()["queued_id"] == "tournament"
+
+
+def test_auto_tournament_off_is_never_queued_or_chained_automatically(tmp_path):
+    """Sol S3: a finished profile's "then" Tournament, switched off, is neither queued nor picked by the chain."""
+    noon = datetime(2026, 11, 27, 12, 0)
+    farm = _make_profile("farm", priority=10, max_runs=1, then="tourney")
+    farm["runtime"]["runs_completed"] = 1
+    tourney = _make_profile("tourney", kind="tournament", enabled=False, priority=30)
+    other = _make_profile("other", priority=5)
+    state = {"active_id": "farm", "queued_id": None, "profiles": [farm, tourney, other]}
+    assert pick_active(noon, state, tournament_open=True)[0]["id"] == "other"
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config({})
+    prof = store.get("farm-default")
+    store.upsert({**prof, "max_runs": 1, "then": "tournament"})
+    assert store.record_run_ended("farm-default", {"wave": 10})["transition_to"] is None
+    assert store.snapshot()["queued_id"] is None
 
 
 def test_blocked_queue_does_not_stall_active_loop():

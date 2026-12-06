@@ -20,6 +20,9 @@ class ScreenName(StrEnum):
     GAME_STATS = "game_stats"
     TOURNAMENT_STATS = "tournament_stats"  # the end-of-tournament dialog; its OK goes Home
     TOURNAMENT_BOARD = "tournament_board"  # the leaderboard opened from Home or the end-of-run OK
+    TOURNAMENT_TICKET = "tournament_ticket"  # the free ticket reveal the Home trophy may open
+    TOURNAMENT_JOIN = "tournament_join"  # the pre-join screen (BATTLE opens the Heat dialog)
+    TOURNAMENT_HEAT = "tournament_heat"  # the TOURNAMENT HEAT dialog (its BATTLE spends the ticket)
     TOURNAMENT_PRIZE = "tournament_prize"  # that leaderboard once the tournament is over: its free prize CLAIM
     CARDS = "cards"
     MODULES = "modules"

@@ -174,25 +174,18 @@ class HarvestMixin:
         radius = _FG_ORBIT_RADIUS * (fresh.shape[1] / detectors.REF_W)
 
         points: list[tuple[int, int]]
-        if detected is not None:
-            fresh_hit = detectors.detect_floating_gem(fresh)
-            if fresh_hit is not None:
-                points = [fresh_hit.center]
-            else:
-                measured_r = math.hypot(detected.center[0] - center[0], detected.center[1] - center[1])
-                points = detectors.orbit_tap_points(
-                    center,
-                    measured_r if measured_r >= 30 else radius,
-                    _FG_ORBIT_ANGLE_DEG,
-                    self._fg_taps_per_burst,
-                    _FG_ORBIT_SPREAD_DEG,
-                    _FG_ORBIT_JITTER,
-                    rng=self._rng,
-                )
+        fresh_hit = detectors.detect_floating_gem(fresh) if detected is not None else None
+        if fresh_hit is not None:
+            points = [fresh_hit.center]
         else:
+            orbit_r = radius
+            if detected is not None:
+                measured_r = math.hypot(detected.center[0] - center[0], detected.center[1] - center[1])
+                if measured_r >= 30:
+                    orbit_r = measured_r
             points = detectors.orbit_tap_points(
                 center,
-                radius,
+                orbit_r,
                 _FG_ORBIT_ANGLE_DEG,
                 self._fg_taps_per_burst,
                 _FG_ORBIT_SPREAD_DEG,

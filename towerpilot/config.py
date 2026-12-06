@@ -7,65 +7,14 @@ from typing import Any
 
 import yaml
 
-from towerpilot.routines import registry
-from towerpilot.schema.config import validate_config_pydantic
+from towerpilot.schema.config import CONFIG_MODEL, VALID_BACKENDS, VALID_MODES, validate_config_pydantic  # noqa: F401  (re-exported)
 from towerpilot.storage import atomic_write_text
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config.yaml"
 LEGACY_CONFIG_PATH = ROOT / "backend" / "config.yaml"
 
-VALID_MODES = ("ocr", "timer")
-VALID_BACKENDS = ("auto", "mumu", "adb")
-
-DEFAULT_CONFIG: dict[str, Any] = {
-    "running": False,
-    "mode": "ocr",
-    "ad_gems": {
-        "enabled": True,
-        "timer_interval_sec": 900.0,
-    },
-    "floating_gems": {
-        "enabled": True,
-        "timer_interval_sec": 300.0,
-    },
-    "run_flow": {
-        "auto_home": False,
-        "auto_battle": False,
-        "auto_retry": False,
-        "auto_resume": False,
-    },
-    "run_rules": {
-        "profile_name": "",
-        "finish_and_stop": False,
-        "max_runs": 0,
-        "expected_tier": 0,
-        "no_start_enabled": False,
-        "no_start_from": "23:00",
-        "no_start_until": "07:00",
-        "freeze_timeout_min": 10,
-        "notify_on_death": True,
-    },
-    "routines": registry.config_defaults(),
-    "safety": {
-        "battle_only": True,
-    },
-    "adb": {
-        "serial": "127.0.0.1:16384",
-        "exe": "",
-    },
-    "stream": {
-        "backend": "auto",
-        "fps": 10.0,
-        "quality": 80,
-        "mumu_install_dir": "",
-        "mumu_index": -1,
-    },
-    "screen": {
-        "width": 1080,
-        "height": 2560,
-    },
-}
+DEFAULT_CONFIG: dict[str, Any] = CONFIG_MODEL().model_dump()
 
 
 def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:

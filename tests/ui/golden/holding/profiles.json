@@ -99,64 +99,6 @@
               "attrs": {},
               "children": [
                 {
-                  "attrs": {},
-                  "children": [
-                    "Auto-Continue"
-                  ],
-                  "classes": [
-                    "rule-name"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    "Loop the selected profile after each run"
-                  ],
-                  "classes": [
-                    "gem-status"
-                  ],
-                  "id": "autoContinueHint",
-                  "tag": "div"
-                }
-              ],
-              "classes": [
-                "rule-info"
-              ],
-              "id": "",
-              "tag": "div"
-            },
-            {
-              "attrs": {
-                "aria-pressed": "true",
-                "type": "button"
-              },
-              "children": [
-                "ON"
-              ],
-              "classes": [
-                "flow",
-                "on",
-                "toggle-btn"
-              ],
-              "id": "autoContinueBtn",
-              "tag": "button"
-            }
-          ],
-          "classes": [
-            "rule-row"
-          ],
-          "id": "",
-          "tag": "div"
-        },
-        {
-          "attrs": {},
-          "children": [
-            {
-              "attrs": {},
-              "children": [
-                {
                   "attrs": {
                     "title": "After this run: hold (finish and stop)"
                   },
@@ -195,6 +137,249 @@
             "queued-chip-row"
           ],
           "id": "queuedChipRow",
+          "tag": "div"
+        },
+        {
+          "attrs": {},
+          "children": [
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Auto-Continue"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Loop the selected profile after each run",
+                        "data-tip": "Loop the selected profile after each run",
+                        "tabindex": "0"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "profile-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "profile-tip-trigger",
+                        "tip-left"
+                      ],
+                      "id": "autoContinueHint",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "profile-toggle-label"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "true",
+                    "type": "button"
+                  },
+                  "children": [
+                    "ON"
+                  ],
+                  "classes": [
+                    "flow",
+                    "on",
+                    "toggle-btn"
+                  ],
+                  "id": "autoContinueBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "profile-toggle-row",
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Auto Tournament"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Tournaments are skipped",
+                        "data-tip": "Tournaments are skipped",
+                        "tabindex": "0"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "profile-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "profile-tip-trigger",
+                        "tip-left"
+                      ],
+                      "id": "autoTournamentHint",
+                      "tag": "span"
+                    }
+                  ],
+                  "classes": [
+                    "profile-toggle-label"
+                  ],
+                  "id": "",
+                  "tag": "div"
+                },
+                {
+                  "attrs": {
+                    "aria-pressed": "false",
+                    "type": "button"
+                  },
+                  "children": [
+                    "OFF"
+                  ],
+                  "classes": [
+                    "flow",
+                    "toggle-btn"
+                  ],
+                  "id": "autoTournamentBtn",
+                  "tag": "button"
+                }
+              ],
+              "classes": [
+                "profile-toggle-row",
+                "rule-row"
+              ],
+              "id": "",
+              "tag": "div"
+            }
+          ],
+          "classes": [
+            "profile-toggles"
+          ],
+          "id": "",
           "tag": "div"
         }
       ],
@@ -246,14 +431,25 @@
                         },
                         {
                           "attrs": {
-                            "title": "ACTIVE"
+                            "aria-label": "Currently active profile",
+                            "data-tip": "Currently active profile",
+                            "tabindex": "0"
                           },
                           "children": [
-                            "ACTIVE"
+                            {
+                              "attrs": {},
+                              "children": [
+                                "ACTIVE"
+                              ],
+                              "classes": [],
+                              "id": "",
+                              "tag": "span"
+                            }
                           ],
                           "classes": [
                             "green",
-                            "pill"
+                            "has-tip",
+                            "profile-badge"
                           ],
                           "id": "",
                           "tag": "span"
@@ -297,40 +493,243 @@
                   "tag": "div"
                 },
                 {
-                  "attrs": {
-                    "title": "Current tier · Cards unchanged · Modules unchanged"
-                  },
+                  "attrs": {},
                   "children": [
-                    "Runs Current tier · Cards unchanged · Modules unchanged"
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-label": "Last: T9 W4210 · 1h 30m · 5.8T · killed by Fast",
+                            "data-tip": "Last: T9 W4210 · 1h 30m · 5.8T · killed by Fast",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {},
+                              "children": [
+                                "T9 W4210"
+                              ],
+                              "classes": [
+                                "profile-stat-strong"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "·"
+                              ],
+                              "classes": [
+                                "profile-stat-sep"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "5.8T"
+                              ],
+                              "classes": [
+                                "profile-stat-coins"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "·"
+                              ],
+                              "classes": [
+                                "profile-stat-sep"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "1h 30m"
+                              ],
+                              "classes": [
+                                "profile-stat-dim"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-last-run",
+                            "tip-left"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-meta-main"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-label": "Stops: never (loops)",
+                            "data-tip": "Stops: never (loops)",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "d": "M12.5 5.5A5 5 0 0 0 3.7 4.5"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M3.5 2.5v2.5H6"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M3.5 10.5a5 5 0 0 0 8.8 1"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M12.5 13.5V11H10"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Runs: Current tier · Cards unchanged · Modules unchanged\nStops: never (loops)\nLast: T9 W4210 · 1h 30m · 5.8T · killed by Fast",
+                            "data-tip": "Runs: Current tier · Cards unchanged · Modules unchanged\nStops: never (loops)\nLast: T9 W4210 · 1h 30m · 5.8T · killed by Fast",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "8",
+                                    "r": "5.7"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M8 7.3v3.2"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "5.1",
+                                    "fill": "currentColor",
+                                    "r": "0.6",
+                                    "stroke": "none"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-meta-icons"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
                   ],
                   "classes": [
-                    "profile-row-summary"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "title": "never (loops)"
-                  },
-                  "children": [
-                    "Stops never (loops)"
-                  ],
-                  "classes": [
-                    "profile-row-summary"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "title": "T9 W4210 · 1h 30m · 5.8T · killed by Fast"
-                  },
-                  "children": [
-                    "Last T9 W4210 · 1h 30m · 5.8T · killed by Fast"
-                  ],
-                  "classes": [
-                    "profile-row-summary"
+                    "profile-row-meta"
                   ],
                   "id": "",
                   "tag": "div"
@@ -379,14 +778,25 @@
                         },
                         {
                           "attrs": {
-                            "title": "UP NEXT"
+                            "aria-label": "Queued to run next",
+                            "data-tip": "Queued to run next",
+                            "tabindex": "0"
                           },
                           "children": [
-                            "UP NEXT"
+                            {
+                              "attrs": {},
+                              "children": [
+                                "UP NEXT"
+                              ],
+                              "classes": [],
+                              "id": "",
+                              "tag": "span"
+                            }
                           ],
                           "classes": [
                             "amber",
-                            "pill"
+                            "has-tip",
+                            "profile-badge"
                           ],
                           "id": "",
                           "tag": "span"
@@ -445,40 +855,243 @@
                   "tag": "div"
                 },
                 {
-                  "attrs": {
-                    "title": "Highest unlocked · Cards unchanged · Modules unchanged"
-                  },
+                  "attrs": {},
                   "children": [
-                    "Runs Highest unlocked · Cards unchanged · Modules unchanged"
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            {
+                              "attrs": {},
+                              "children": [
+                                "Highest tier"
+                              ],
+                              "classes": [
+                                "profile-target-tier"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "→ Farming"
+                              ],
+                              "classes": [
+                                "profile-target-then"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
+                          ],
+                          "classes": [
+                            "profile-target-line"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-meta-main"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-label": "Stops: on new PB or after 1 run (0/1) → then Farming",
+                            "data-tip": "Stops: on new PB or after 1 run (0/1) → then Farming",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "d": "M3.5 13.5v-11"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M3.5 3h7.8l-1.5 2.8 1.5 2.7H3.5"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "0/1"
+                              ],
+                              "classes": [
+                                "profile-icon-label"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Quiet window: 22:00–06:30",
+                            "data-tip": "Quiet window: 22:00–06:30",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "d": "M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2a5.5 5.5 0 1 0 6.9 6.9Z"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "amber",
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Runs: Highest unlocked · Cards unchanged · Modules unchanged\nStops: on new PB or after 1 run (0/1) → then Farming · quiet 22:00–06:30\nLast: No runs yet",
+                            "data-tip": "Runs: Highest unlocked · Cards unchanged · Modules unchanged\nStops: on new PB or after 1 run (0/1) → then Farming · quiet 22:00–06:30\nLast: No runs yet",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "8",
+                                    "r": "5.7"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M8 7.3v3.2"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "5.1",
+                                    "fill": "currentColor",
+                                    "r": "0.6",
+                                    "stroke": "none"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-meta-icons"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
                   ],
                   "classes": [
-                    "profile-row-summary"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "title": "on new PB or after 1 run (0/1) → then Farming · quiet 22:00–06:30"
-                  },
-                  "children": [
-                    "Stops on new PB or after 1 run (0/1) → then Farming · quiet 22:00–06:30"
-                  ],
-                  "classes": [
-                    "profile-row-summary"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "title": "No runs yet"
-                  },
-                  "children": [
-                    "Last No runs yet"
-                  ],
-                  "classes": [
-                    "profile-row-summary"
+                    "profile-row-meta"
                   ],
                   "id": "",
                   "tag": "div"
@@ -580,40 +1193,254 @@
                   "tag": "div"
                 },
                 {
-                  "attrs": {
-                    "title": "Tournament bracket · Cards unchanged · Modules unchanged"
-                  },
+                  "attrs": {},
                   "children": [
-                    "Runs Tournament bracket · Cards unchanged · Modules unchanged"
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            {
+                              "attrs": {},
+                              "children": [
+                                "Tournament bracket"
+                              ],
+                              "classes": [
+                                "profile-target-tier"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "→ Farming"
+                              ],
+                              "classes": [
+                                "profile-target-then"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
+                          ],
+                          "classes": [
+                            "profile-target-line"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-meta-main"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-label": "Stops: once per tournament or after 1 run (0/1) → then Farming",
+                            "data-tip": "Stops: once per tournament or after 1 run (0/1) → then Farming",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "d": "M3.5 13.5v-11"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M3.5 3h7.8l-1.5 2.8 1.5 2.7H3.5"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            },
+                            {
+                              "attrs": {},
+                              "children": [
+                                "0/1"
+                              ],
+                              "classes": [
+                                "profile-icon-label"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Run window: 18:00–20:00",
+                            "data-tip": "Run window: 18:00–20:00",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "8",
+                                    "r": "5.7"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M8 4.8V8l2.2 1.4"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "cyan",
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        },
+                        {
+                          "attrs": {
+                            "aria-label": "Runs: Tournament bracket · Cards unchanged · Modules unchanged\nStops: once per tournament or after 1 run (0/1) → then Farming · window 18:00–20:00\nLast: No runs yet",
+                            "data-tip": "Runs: Tournament bracket · Cards unchanged · Modules unchanged\nStops: once per tournament or after 1 run (0/1) → then Farming · window 18:00–20:00\nLast: No runs yet",
+                            "tabindex": "0"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "aria-hidden": "true",
+                                "fill": "none",
+                                "height": "11",
+                                "stroke": "currentColor",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "stroke-width": "1.6",
+                                "viewBox": "0 0 16 16",
+                                "width": "11"
+                              },
+                              "children": [
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "8",
+                                    "r": "5.7"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                },
+                                {
+                                  "attrs": {
+                                    "d": "M8 7.3v3.2"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "path"
+                                },
+                                {
+                                  "attrs": {
+                                    "cx": "8",
+                                    "cy": "5.1",
+                                    "fill": "currentColor",
+                                    "r": "0.6",
+                                    "stroke": "none"
+                                  },
+                                  "children": [],
+                                  "classes": [],
+                                  "id": "",
+                                  "tag": "circle"
+                                }
+                              ],
+                              "classes": [
+                                "profile-svg"
+                              ],
+                              "id": "",
+                              "tag": "svg"
+                            }
+                          ],
+                          "classes": [
+                            "has-tip",
+                            "profile-icon-chip",
+                            "tip-right"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "profile-meta-icons"
+                      ],
+                      "id": "",
+                      "tag": "div"
+                    }
                   ],
                   "classes": [
-                    "profile-row-summary"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "title": "once per tournament or after 1 run (0/1) → then Farming · window 18:00–20:00"
-                  },
-                  "children": [
-                    "Stops once per tournament or after 1 run (0/1) → then Farming · window 18:00–20:00"
-                  ],
-                  "classes": [
-                    "profile-row-summary"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "title": "No runs yet"
-                  },
-                  "children": [
-                    "Last No runs yet"
-                  ],
-                  "classes": [
-                    "profile-row-summary"
+                    "profile-row-meta"
                   ],
                   "id": "",
                   "tag": "div"

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import statistics
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -55,7 +56,7 @@ _COIN_TOKEN_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([kKmMbBtTqQsSoOnNdD])?(?=\
 
 
 def valid_hhmm(value: str) -> bool:
-    return isinstance(value, str) and bool(_HHMM_RE.match(value.strip()))
+    return parse_hhmm_minutes(value) is not None
 
 
 def parse_hhmm_minutes(value: str) -> int | None:
@@ -156,28 +157,60 @@ def _coin_tokens(coins_text: str, *, repair: bool) -> tuple[str | None, str | No
     if repair:
         segment = re.sub(_LEADING_ONE_RE, "1", segment)
         segment = re.sub(r"(\d\.)\s+(\d)", r"\1\2", segment)
+    def _fmt(match: re.Match[str]) -> str:
+        return f"{match.group(1).replace(',', '')}{match.group(2) or ''}"
+
     # Split on + and = when present for clearest positional mapping
     if "+" in segment and "=" in segment:
         left, rest = segment.split("+", 1)
         mid, right = rest.split("=", 1)
-        parts = [left, mid, right]
-        found: list[str | None] = []
-        for part in parts:
-            m = _COIN_TOKEN_RE.search(part)
-            if m:
-                num = m.group(1).replace(",", "")
-                suf = m.group(2) or ""
-                found.append(f"{num}{suf}")
-            else:
-                found.append(None)
+        found = [_fmt(m) if (m := _COIN_TOKEN_RE.search(part)) else None for part in (left, mid, right)]
         return found[0], found[1], found[2]
 
-    tokens = [f"{m.group(1).replace(',', '')}{m.group(2) or ''}" for m in _COIN_TOKEN_RE.finditer(segment)]
+    tokens = [_fmt(m) for m in _COIN_TOKEN_RE.finditer(segment)]
     if len(tokens) >= 3:
         return tokens[0], tokens[1], tokens[2]
     if len(tokens) == 1:
         return None, None, tokens[0]
     return None, None, None
+
+
+def coins_per_hour(total: float | None, duration_sec: float | None, *, exact: bool, verified: bool) -> float | None:
+    """A run's Coins/hr: only from a verified total over an exact duration of at least 30 s."""
+    if (
+        exact
+        and verified
+        and isinstance(total, (int, float))
+        and total > 0
+        and isinstance(duration_sec, (int, float))
+        and duration_sec >= 30.0
+    ):
+        return total / (duration_sec / 3600.0)
+    return None
+
+
+def repair_run_coins(record: dict[str, Any]) -> dict[str, Any]:
+    """A `run_ended` record stored before the leading-1 repair, its total read without its 1 ("03T" for 1.03T): its line
+    as read ("<base> + <ad> = 1. 03T") is re-read by `_extract_coin_equation` and a copy comes back with the repaired
+    total and Coins/hr only when that total adds up. Any other record comes back as it is, so a second pass is a no-op."""
+    base, ad, total = record.get("coins_raw"), record.get("ad_coins_raw"), record.get("total_coins_raw")
+    if not (isinstance(base, str) and isinstance(ad, str) and isinstance(total, str)) or "." in total:
+        return record
+    coins_raw, ad_raw, total_raw = _extract_coin_equation(f"{base} + {ad} = 1. {total}")
+    base_val, ad_val, new_total = parse_coins(base), parse_coins(ad), parse_coins(total_raw)
+    if (coins_raw, ad_raw) != (base, ad) or base_val is None or ad_val is None or total_raw == total:
+        return record
+    if new_total is None or not _coins_sum_consistent(base_val, ad_val, new_total):
+        return record
+    cph = coins_per_hour(new_total, record.get("duration_sec"), exact=bool(record.get("duration_exact", True)), verified=True)
+    return {
+        **record,
+        "total_coins_raw": total_raw,
+        "total_coins": new_total,
+        "coins_verified": True,
+        "coins_per_hour": cph,
+        "coins_per_hour_fmt": format_coins(cph) if cph else None,
+    }
 
 
 def _coins_sum_consistent(base: float | None, ad: float | None, total: float | None) -> bool:
@@ -478,7 +511,7 @@ def summarize_by_tier(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     summary: list[dict[str, Any]] = []
     for (tier, tournament, profile), items in sorted(buckets.items(), key=lambda kv: (-kv[0][0], kv[0][1], kv[0][2])):
-        waves = [r["wave"] for r in items if isinstance(r.get("wave"), int)]
+        waves = [r["wave"] for r in items if isinstance(r.get("wave"), int) and not isinstance(r.get("wave"), bool)]
         durs = [
             float(r["duration_sec"])
             for r in items
@@ -486,9 +519,10 @@ def summarize_by_tier(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             and isinstance(r.get("duration_sec"), (int, float))
             and r["duration_sec"] > 0
         ]
-        # Sum total coins and duration across runs that have both verified coins & exact duration
+        # Sum total coins and duration, plus per-run rates, across runs with verified coins & exact duration
         cph_coins = 0.0
         cph_sec = 0.0
+        run_cphs: list[float] = []
         for r in items:
             tc = r.get("total_coins")
             dur = r.get("duration_sec")
@@ -502,8 +536,11 @@ def summarize_by_tier(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ):
                 cph_coins += float(tc)
                 cph_sec += float(dur)
+                run_cphs.append(float(tc) / (float(dur) / 3600.0))
 
         cph = (cph_coins / (cph_sec / 3600.0)) if cph_sec > 0 else None
+        median_cph = float(statistics.median(run_cphs)) if run_cphs else None
+        max_cph = max(run_cphs) if run_cphs else None
         summary.append(
             {
                 "tier": tier,
@@ -511,10 +548,15 @@ def summarize_by_tier(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "profile": profile,
                 "runs": len(items),
                 "avg_wave": int(round(sum(waves) / len(waves))) if waves else None,
+                "median_wave": int(round(statistics.median(waves))) if waves else None,
                 "best_wave": max(waves) if waves else None,
                 "avg_duration_sec": round(sum(durs) / len(durs), 1) if durs else None,
                 "coins_per_hour": cph,
                 "coins_per_hour_fmt": format_coins(cph) if cph is not None else None,
+                "median_coins_per_hour": median_cph,
+                "median_coins_per_hour_fmt": format_coins(median_cph) if median_cph is not None else None,
+                "max_coins_per_hour": max_cph,
+                "max_coins_per_hour_fmt": format_coins(max_cph) if max_cph is not None else None,
             }
         )
     return summary

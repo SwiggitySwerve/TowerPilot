@@ -10,10 +10,17 @@ from typing import Any
 from towerpilot import detectors
 from towerpilot.battle_menu import HOME_ENTRY_TASKS
 from towerpilot.nav import run_outlook
-from towerpilot.profiles import done_reason, presets_match, preview_next, should_direct_retry, tier_matches
+from towerpilot.profiles import auto_tournament_on, done_reason, presets_match, preview_next, should_direct_retry, tier_matches
 from towerpilot.routines import registry as routine_registry
 
 _OFF_BATTLE_SCREENS = frozenset({"home", "cards", "modules"})  # nav screens that are known to be outside a run
+
+
+def _nav_prop(attr: str) -> property:
+    return property(
+        lambda self: getattr(self._nav, attr),
+        lambda self, value: setattr(self._nav, attr, value),
+    )
 
 
 class StatusMixin:
@@ -47,62 +54,27 @@ class StatusMixin:
         with self._lock:
             return self._scanner.status()
 
+    def _preview_battle_state(self) -> tuple[bool, str] | None:
+        preview = getattr(self._frames, "last_frame", None)
+        if preview is None:
+            return None
+        menu_state = detectors.side_menu_state(preview)
+        battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
+        return battle_live, menu_state
+
     def _effective_battle_live(self) -> bool:
-        battle_live = self.battle_live
         if not self.running or self._last_battle_state is None:
-            preview = getattr(self._frames, "last_frame", None)
-            if preview is not None:
-                menu_state = detectors.side_menu_state(preview)
-                battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
-        return bool(battle_live)
+            preview_state = self._preview_battle_state()
+            if preview_state is not None:
+                return preview_state[0]
+        return bool(self.battle_live)
 
-    @property
-    def flow_status(self) -> str:
-        return self._nav.nav_state
-
-    @flow_status.setter
-    def flow_status(self, value: str) -> None:
-        self._nav.nav_state = value
-
-    @property
-    def flow_hold_reason(self) -> str | None:
-        return self._nav.hold_reason
-
-    @flow_hold_reason.setter
-    def flow_hold_reason(self, value: str | None) -> None:
-        self._nav.hold_reason = value
-
-    @property
-    def flow_pending_action(self) -> tuple[str, Any, float] | None:
-        return self._nav.pending_action
-
-    @flow_pending_action.setter
-    def flow_pending_action(self, value: tuple[str, Any, float] | None) -> None:
-        self._nav.pending_action = value
-
-    @property
-    def flow_last_scan(self) -> float:
-        return self._nav.last_scan
-
-    @flow_last_scan.setter
-    def flow_last_scan(self, value: float) -> None:
-        self._nav.last_scan = value
-
-    @property
-    def flow_cooldown_until(self) -> float:
-        return self._nav.cooldown_until
-
-    @flow_cooldown_until.setter
-    def flow_cooldown_until(self, value: float) -> None:
-        self._nav.cooldown_until = value
-
-    @property
-    def runs_restarted(self) -> int:
-        return self._nav.runs_restarted
-
-    @runs_restarted.setter
-    def runs_restarted(self, value: int) -> None:
-        self._nav.runs_restarted = value
+    flow_status = _nav_prop("nav_state")
+    flow_hold_reason = _nav_prop("hold_reason")
+    flow_pending_action = _nav_prop("pending_action")
+    flow_last_scan = _nav_prop("last_scan")
+    flow_cooldown_until = _nav_prop("cooldown_until")
+    runs_restarted = _nav_prop("runs_restarted")
 
     @property
     def runs_logged(self) -> int:
@@ -127,10 +99,9 @@ class StatusMixin:
             menu_state = self.menu_state
             blocker = self.foreground_blocker
             if not self.running:
-                preview = getattr(self._frames, "last_frame", None)
-                if preview is not None:
-                    menu_state = detectors.side_menu_state(preview)
-                    battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
+                preview_state = self._preview_battle_state()
+                if preview_state is not None:
+                    battle_live, menu_state = preview_state
                     if battle_live:
                         self.foreground_blocker = None
                         blocker = None
@@ -153,7 +124,7 @@ class StatusMixin:
             queued_prof = by_id.get(queued_id)
             nxt = preview_next(
                 self._now_local_fn(), store_snap,
-                tournament_open=self._nav.last_tournament_open,
+                tournament_open=self._nav.tournament_enterable,
                 global_finish_and_stop=bool(rules_cfg.get("finish_and_stop", False)),
             )
             next_prof = by_id.get(nxt["id"])
@@ -177,7 +148,8 @@ class StatusMixin:
                 tier_verified=next_prof is not None and tier_matches(
                     next_prof, self.current_tier, ceiling_reached=self._nav.ceiling_tier_reached,
                 ),
-                queue_pending=bool(queued_id) and (next_prof is None or queued_id != next_prof["id"]),
+                queue_pending=(bool(queued_id) and (next_prof is None or queued_id != next_prof["id"]))
+                or self._nav.tournament_check_due(store_snap),
             )
 
             metrics_snap = self._telemetry.snapshot()
@@ -188,6 +160,8 @@ class StatusMixin:
                 else self._nav.current_screen
             )
 
+            rcfg = self._routines_cfg()
+            auto_specs = routine_registry.auto_specs()
             return {
                 "running": self.running,
                 "mode": mode,
@@ -238,6 +212,7 @@ class StatusMixin:
                     "queued_id": queued_id,
                     "queued_name": queued_prof["name"] if queued_prof else None,
                     "auto_continue": bool(store_snap.get("auto_continue", True)),
+                    "auto_tournament": auto_tournament_on(store_snap),
                     "next_id": nxt["id"],
                     "next_name": next_prof["name"] if next_prof else None,
                     "next_source": nxt["source"],
@@ -276,10 +251,13 @@ class StatusMixin:
                 "scan": self._scanner.status(),
                 "setup_test": self._setup_tester.status(),
                 "routines": {
-                    **{spec.auto.flag_key: bool(self._routines_cfg().get(spec.auto.flag_key, False)) for spec in routine_registry.auto_specs()},
+                    **{spec.auto.flag_key: bool(rcfg.get(spec.auto.flag_key, False)) for spec in auto_specs},
                     **{
-                        spec.auto.interval_key: int(self._routines_cfg().get(spec.auto.interval_key, spec.auto.default_interval_min) or spec.auto.default_interval_min)
-                        for spec in routine_registry.auto_specs()
+                        spec.auto.interval_key: int(
+                            rcfg.get(spec.auto.interval_key, spec.auto.default_interval_min)
+                            or spec.auto.default_interval_min
+                        )
+                        for spec in auto_specs
                     },
                     "availability": availability,
                     "claim_queue": list(self._claim_queue),

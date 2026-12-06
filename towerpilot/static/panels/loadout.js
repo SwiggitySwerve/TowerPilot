@@ -1,9 +1,9 @@
-// Loadout tab: inventory scan controls, the Cards / Modules / Workshop / UWs sub-tabs and the master catalog.
-// Ported function by function from the legacy app.js Loadout block; same element tree, ids, classes and text.
+// Loadout tab: compact sticky toolbar with instant .has-tip tooltips, Cards / Modules / Workshop / UWs sub-tabs,
+// presets highlight bar, and aligned color-coded catalog grid.
 import { render } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { effect, signal } from "@preact/signals";
-import { html, fmtTime, sectionCatalog, accountLabels } from "../ui.js";
+import { html, fmtTime, sectionCatalog, accountLabels, Icon } from "../ui.js";
 import * as store from "../store.js";
 
 // ---- catalog helpers (verbatim from app.js) --------------------------------------------------------------------
@@ -294,7 +294,7 @@ function CatalogCell({ item, category, membershipMaps, activePresets, presetFilt
     }
   }
 
-  const classes = ["catalog-cell", owned ? "owned" : "unowned"];
+  const classes = ["catalog-cell", "has-tip", owned ? "owned" : "unowned"];
   if (owned) {
     const rarityCls = getRarityChipClass(item, category);
     if (rarityCls) classes.push(rarityCls);
@@ -311,11 +311,13 @@ function CatalogCell({ item, category, membershipMaps, activePresets, presetFilt
     statusText = owned ? (isEquipped ? "Equipped" : "Owned") : "Missing";
   }
   const detRarityCls = detailText ? getDetailRarityClass(item, category, detailText) : "";
+  const tip = buildItemTooltip(item, category, detailText, equippedIn);
 
   return html`<button
     type="button"
     class=${classes.join(" ")}
-    title=${buildItemTooltip(item, category, detailText, equippedIn)}
+    data-tip=${tip}
+    aria-label=${tip}
     onClick=${() => store.openWiki(item.slug || item.name)}
   >
     <div class="cell-top">
@@ -343,17 +345,20 @@ function EquippedModuleSlotsBar({ snap, presetFilter }) {
 
   return html`<div class="catalog-group">
     <div class="catalog-group-head">
-      <span>${`Equipped (${presetName})`}</span>
+      <span class="catalog-group-label">${`Equipped (${presetName})`}</span>
       <span class="catalog-group-count">${`${entries.length}/4`}</span>
     </div>
     <div class="equipped-slots-grid">
       ${entries.map(({ group, info }) => {
         const rarCls = getRarityChipClass({ rarity: info.rarity || "" }, "module");
         const detCls = info.rarity ? getDetailRarityClass({ rarity: info.rarity }, "module", info.rarity) : "";
-        return html`<div class=${`catalog-cell owned is-equipped ${rarCls || "mod-owned"}`}>
+        const slotLabel = SLOT_LABELS[group.key] || group.label;
+        const meta = [slotLabel, info.level ? `Lv.${info.level}` : "", info.rarity || ""].filter(Boolean).join(" · ");
+        const tip = [info.name || group.label, meta, `Preset: ${presetName}`].filter(Boolean).join("\n");
+        return html`<div class=${`catalog-cell has-tip owned is-equipped ${rarCls || "mod-owned"}`} data-tip=${tip} aria-label=${tip} tabindex="0">
           <div class="cell-top">
             <span class="cell-name">${info.name || group.label}</span>
-            <span class=${`slot-tag slot-${group.key}`}>${SLOT_LABELS[group.key] || group.label}</span>
+            <span class=${`slot-tag slot-${group.key}`}>${slotLabel}</span>
           </div>
           <div class="cell-sub">
             <span class="cell-status">${info.level ? `Lv.${info.level}` : "Equipped"}</span>
@@ -437,13 +442,14 @@ function catalogSection(items, category, membershipMaps, activePresets, snap, ow
 
 // ---- header text -----------------------------------------------------------------------------------------------
 
-const OBSERVE_DEFAULT = "Base unlocks only — Workshop & UWs read from Home between runs.";
+const OBSERVE_HELP_HOME = "Base unlocks only — open Home Workshop or UWs between runs and click Observe (never pulls battle perks).\nClick any tile to open Wiki.";
+const OBSERVE_HELP_SCAN = "Cards & Modules read via Battle Menu in battle, or scanned from Home between runs.\nClick any tile to open Wiki.";
 
-function observeMetaText(snap, sub) {
+function observeMetaInfo(snap, sub) {
   if (sub === "workshop" || sub === "uws") {
-    return "Base unlocks only — open Home Workshop / UWs between runs and click Observe.";
+    return { text: "Base unlocks · Home", tip: OBSERVE_HELP_HOME };
   }
-  if (!snap) return OBSERVE_DEFAULT; // the markup's own text until the first account arrives
+  if (!snap) return { text: "Not scanned yet", tip: OBSERVE_HELP_SCAN };
   const counts = snap.counts || {};
   const totalOwned = (counts.cards_owned || 0)
     + (counts.modules_owned || 0)
@@ -455,14 +461,15 @@ function observeMetaText(snap, sub) {
     metaParts.push(`Scanned ${fmtTime(snap.scan.last_scan_at)}`);
   } else if (snap.updated_at) {
     const screen = snap.last_screen || "screen";
-    metaParts.push(`Observed ${screen} at ${fmtTime(snap.updated_at)}`);
+    metaParts.push(`Observed ${screen} · ${fmtTime(snap.updated_at)}`);
   }
   if (totalOwned > 0) {
     metaParts.push(`${totalOwned} owned`);
   }
-  return metaParts.length > 0
-    ? metaParts.join(" · ")
-    : "Base unlocks only — scan or observe between runs.";
+  return {
+    text: metaParts.length > 0 ? metaParts.join(" · ") : "Not scanned yet",
+    tip: OBSERVE_HELP_SCAN,
+  };
 }
 
 // ---- scan controls ---------------------------------------------------------------------------------------------
@@ -643,13 +650,15 @@ function Loadout() {
     const countParts = [];
     if (cardCount > 0) countParts.push(`${cardCount}C`);
     if (modCount > 0) countParts.push(`${modCount}M`);
+    const presetTip = isActive
+      ? `Showing ${presetName} — click to show all presets`
+      : `Highlight items equipped in ${presetName}`;
     return html`<button
       type="button"
-      class=${"preset-summary-pill" + (isActive ? " active" : "")}
+      class=${"preset-summary-pill has-tip tip-down tip-left" + (isActive ? " active" : "")}
       aria-pressed=${String(isActive)}
-      title=${isActive
-        ? `Showing ${presetName} — click to show all presets`
-        : `Highlight items equipped in ${presetName}`}
+      data-tip=${presetTip}
+      aria-label=${presetTip}
       onClick=${() => {
         setPresetFilter(presetFilter === presetName ? "" : presetName);
       }}
@@ -664,6 +673,7 @@ function Loadout() {
     }
   };
 
+  const meta = observeMetaInfo(snap, sub);
   const loading = (text) => html`<span class="ledger-empty">${text}</span>`;
 
   return html`
@@ -691,21 +701,33 @@ function Loadout() {
               }}
             >${f.label}</button>`)}
           </div>
-          <span id="cardSlotsBadge" class="slots-badge" hidden=${!showSlots}>${showSlots ? `${snap.active_card_slots} slots` : ""}</span>
         </div>
         <div class="loadout-controls-right">
+          <span class="loadout-btn-tip has-tip tip-down tip-right" data-tip=${primary.title || undefined}>
+            <button
+              id="loadoutPrimaryBtn"
+              class=${primary.cls}
+              type="button"
+              disabled=${primary.disabled}
+              aria-label=${primary.title ? `${primary.text}: ${primary.title}` : primary.text}
+              onClick=${onPrimary}
+            >${primary.text}</button>
+          </span>
           <button
-            id="loadoutPrimaryBtn"
-            class=${primary.cls}
+            id="resetAccountBtn"
+            class="mini-btn has-tip tip-down tip-right"
             type="button"
-            disabled=${primary.disabled}
-            title=${primary.title}
-            onClick=${onPrimary}
-          >${primary.text}</button>
-          <button id="resetAccountBtn" class="mini-btn" type="button" title="Clear observed loadout" onClick=${resetAccount}>Clear</button>
+            data-tip="Clear observed loadout"
+            aria-label="Clear observed loadout"
+            onClick=${resetAccount}
+          >Clear</button>
         </div>
       </div>
       <div id="loadoutPresetsRow" class="loadout-presets-row" hidden=${!showPresets}>
+        <span class="loadout-presets-label" aria-hidden="true">
+          <${Icon} name="layers" size=${11} />
+          <span>Presets</span>
+        </span>
         <div id="loadoutPresets" class="chip-grid">${showPresets ? presetNames.map(presetPill) : null}</div>
       </div>
       <div id="scanBanner" class=${banner.cls} hidden=${banner.hidden}>
@@ -719,7 +741,15 @@ function Loadout() {
           onClick=${() => cancelInventoryScan(setCancelling)}
         >Cancel</button>
       </div>
-      <div id="observeMeta" class="gem-status">${observeMetaText(snap, sub)}</div>
+      <div class="loadout-meta-row">
+        <div id="observeMeta" class="loadout-meta-text">${meta.text}</div>
+        <div class="loadout-meta-right">
+          <span id="cardSlotsBadge" class="slots-badge" hidden=${!showSlots}>${showSlots ? `${snap.active_card_slots} slots` : ""}</span>
+          <span id="loadoutInfoTip" class="tip-trigger has-tip tip-down tip-right" data-tip=${meta.tip} aria-label=${meta.tip} tabindex="0">
+            <${Icon} name="info" size=${12} />
+          </span>
+        </div>
+      </div>
     </div>
 
     <div id="subtabCards" class="subtab-panel" role="tabpanel" hidden=${sub !== "cards"}>

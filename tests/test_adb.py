@@ -171,6 +171,47 @@ def test_adb_recover_starts_server_when_refused(monkeypatch):
     assert started == [("C:/adb.exe", "D:/MuMu")]
 
 
+def test_concurrent_recoveries_never_interleave(monkeypatch):
+    """Two callers (the startup check and the capture path) both recovering: a caller that waits reads the transport
+    only after the first finished, so it sees the restored link and never reconnects or disconnects it; a caller that
+    will not wait gets "recovering" at once."""
+    import threading
+
+    link = {"state": "missing"}
+    order: list[str] = []
+    second_waiting = threading.Event()
+    real_lock = threading.Lock()
+
+    class SpyLock:
+        def acquire(self, blocking=True, timeout=-1):
+            if blocking and real_lock.locked():  # only a caller that will wait for the held lock
+                second_waiting.set()
+            return real_lock.acquire(blocking, timeout)
+
+        def release(self):
+            real_lock.release()
+
+    def reconnect(serial):
+        order.append("reconnect")
+        # Busy caller: refused at once without touching the transport
+        assert adb.recover("127.0.0.1:16384", attempts=1, wait=False) == "recovering"
+        waiter.start()
+        assert second_waiting.wait(2.0)  # the waiting caller is blocked on the lock while this one is mid-reconnect
+        link["state"] = "device"
+        return True
+
+    monkeypatch.setattr(adb, "_RECOVER_LOCK", SpyLock())
+    monkeypatch.setattr(adb, "get_state", lambda serial, timeout=2.0: link["state"])
+    monkeypatch.setattr(adb, "reconnect", reconnect)
+    monkeypatch.setattr(adb, "disconnect", lambda serial: order.append("disconnect") or True)
+    results: list[str] = []
+    waiter = threading.Thread(target=lambda: results.append(adb.recover("127.0.0.1:16384", attempts=1)))
+    results.append(adb.recover("127.0.0.1:16384", attempts=1))
+    waiter.join(2.0)
+    assert order == ["reconnect"]
+    assert results == ["device", "device"]
+
+
 def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, monkeypatch):
     adb_path = tmp_path / "nx_main" / "adb.exe"
     adb_path.parent.mkdir(parents=True)
@@ -192,6 +233,39 @@ def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, mon
     assert calls == [[str(adb_path), "start-server"]]
 
 
+def test_server_refuses_a_closed_port_that_answers_slower_than_the_probe(monkeypatch):
+    """Live 2026-12-06: after a reboot no ADB server ran. Windows takes ~2 s to refuse a closed loopback port, so the
+    1 s probe in start_server timed out, read that as a live server, and never ran `adb start-server`."""
+    import socket
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed_port = probe.getsockname()[1]
+    probe.close()  # nothing listens here now
+    monkeypatch.setattr(adb, "HOST", ("127.0.0.1", closed_port))
+    assert adb._server_refuses(timeout=0.2) is True
+
+
+def test_start_server_runs_when_the_probe_times_out(tmp_path: Path, monkeypatch):
+    adb_path = tmp_path / "nx_main" / "adb.exe"
+    adb_path.parent.mkdir(parents=True)
+    adb_path.write_text("", encoding="utf-8")
+    monkeypatch.setattr(adb, "_start_failed_until", 0.0)
+
+    def connect_times_out(*_a, **_kw):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(adb.socket, "create_connection", connect_times_out)
+    calls = []
+
+    class FakeProc:
+        returncode = 0
+
+    monkeypatch.setattr(adb.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or FakeProc())
+    assert adb.start_server(str(adb_path)) is True
+    assert calls == [[str(adb_path), "start-server"]]
+
+
 def test_frame_source_refuses_display_lookup_failure_closed(monkeypatch):
     cfg = config.validate_config({"adb": {"serial": "127.0.0.1:16384"}})
     monkeypatch.setattr(
@@ -199,10 +273,13 @@ def test_frame_source_refuses_display_lookup_failure_closed(monkeypatch):
         "resolve_game_display",
         lambda serial: (_ for _ in ()).throw(adb.AdbError("display lookup failed")),
     )
-    monkeypatch.setattr(adb, "recover", lambda *a, **kw: "missing")
+    recovers: list[tuple] = []
+    monkeypatch.setattr(adb, "recover", lambda *a, **kw: recovers.append((a, kw)) or "missing")
     fs = capture.FrameSource(cfg)
     with pytest.raises(capture.CaptureError, match="Display lookup failed"):
         fs.grab_adb_with_display()
+    # The capture never waits behind another recovery (the startup check's): its tick fails promptly and retries
+    assert [kw["wait"] for _, kw in recovers] == [False]
 
 
 def test_tapper_cancels_during_rate_limit_wait(monkeypatch):
@@ -248,3 +325,30 @@ def test_tapper_refuses_on_android_input_error_output(monkeypatch):
     monkeypatch.setattr(adb, "shell", lambda *a, **kw: b"Error: Invalid display id: 99\n")
     with pytest.raises(TapRefused, match="Invalid display id"):
         Tapper().tap("127.0.0.1:16384", 100, 200, cfg=cfg, input_display=99)
+
+
+def test_probe_display_validates_a_fresh_pair_without_writing_the_cache(monkeypatch):
+    cfg = config.validate_config({"adb": {"serial": "127.0.0.1:16384"}})
+    fresh = {"pair": ("20", None)}
+    monkeypatch.setattr(adb, "resolve_game_display", lambda serial: fresh["pair"])
+    fs = capture.FrameSource(cfg)
+    with pytest.raises(capture.CaptureError, match="logical input display"):  # unpaired, with nothing cached
+        fs.probe_display()
+
+    fresh["pair"] = (None, None)  # the secondary display has not appeared yet
+    assert fs.probe_display() is None
+    assert fs._display_serial is None  # nothing cached: the first tap still resolves the display itself
+    fresh["pair"] = ("20", 2)
+    assert fs.probe_display() == 2 and fs.input_display == 2  # the tap path resolves the same display
+
+
+def test_probe_display_refuses_a_display_that_moved_since_taps_cached_it(monkeypatch):
+    cfg = config.validate_config({"adb": {"serial": "127.0.0.1:16384"}})
+    fresh = {"pair": ("20", 1)}
+    monkeypatch.setattr(adb, "resolve_game_display", lambda serial: fresh["pair"])
+    fs = capture.FrameSource(cfg)
+    assert fs.input_display == 1  # cached by the tap path
+    fresh["pair"] = ("20", 2)
+    with pytest.raises(capture.CaptureError, match=r"game display moved \(taps use 20/1, now 20/2\)"):
+        fs.probe_display()
+    assert fs.input_display == 1  # the probe never touched the cache

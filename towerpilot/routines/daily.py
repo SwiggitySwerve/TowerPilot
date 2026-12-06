@@ -11,7 +11,7 @@ import numpy as np
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
-from towerpilot.routines.event import detect_event_claim_button
+from towerpilot.routines.event import resolve_claim_button_rect
 from towerpilot.routines.vision import (
     _estimate_token_center_x,
     _find_green_claim_buttons,
@@ -209,8 +209,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         if found["mission_claims"] and rt.entry != "home":
             rect = found["mission_claims"][0]
             pt = detectors.sample_interior_point(rect, inset_px=10)
-            res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp)
-            if res is not None:
+            rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp)
+            if rt._tap_maybe_sent:  # sent, or its reply lost: either may have claimed, verified alike
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_quest", "prev_count": len(found["mission_claims"])}
                 rt._waiting_dismiss = True
@@ -225,14 +225,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             pt = rt._tap_point(rect, 14)
             if pt is None:
                 return rt._abort_via_return(f"Weekly chest ({ms}) too small for an inset tap")
-            res = rt._safe_tap(
+            rt._safe_tap(
                 pt,
                 fresh,
                 reason=f"battle_menu:claim_weekly_{ms}",
                 input_display=disp,
                 target=screens.Target("daily_chest", rect, str(ms), ("daily",)),
             )
-            if res is not None:
+            if rt._tap_maybe_sent:  # sent, or its reply lost: either may have opened the chest
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
                 rt.cursor.chest_seen.add(ms)  # found: no swipe goes looking for it again this run
@@ -310,21 +310,16 @@ def _tap_home_daily_claim(
     ly, lx, text = labels[0]
     label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
     lane = (int(round(120 * sx)), ly - int(round(40 * sy)), int(round(740 * sx)), int(round(130 * sy)))
-    button = detect_event_claim_button(fresh, label_box, lane)
-    if button is None:
-        return rt._abort_via_return("Daily CLAIM button not found unambiguously; not tapping")
-    outer, _fill = button
-    if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, labels[0], outer, fresh.shape):
-        return rt._abort_via_return("other text on the Daily CLAIM button; not tapping")
-    tap_rect = screens.event_claim_tap_rect(outer, lane)
-    if tap_rect is None or not screens.box_inside(label_box, tap_rect):
-        return rt._abort_via_return("Daily CLAIM label is off the claim lane; not tapping")
+    tap_rect, reason = resolve_claim_button_rect(fresh, lines, labels[0], label_box, lane, "Daily")
+    if reason is not None:
+        return rt._abort_via_return(reason)
+    assert tap_rect is not None
     pt = rt._tap_point(tap_rect, 16)
     if pt is None:
         return rt._abort_via_return("Daily CLAIM button too small for an inset tap")
     target = screens.Target("daily_claim", tap_rect, text, ("daily",), label_box=label_box)
-    res = rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp, target=target)
-    if res is not None:
+    rt._safe_tap(pt, fresh, reason="battle_menu:claim_daily_quest", input_display=disp, target=target)
+    if rt._tap_maybe_sent:  # sent, or its reply lost: either may have claimed, verified alike
         rt._claim_attempts += 1
         rt._pending_claim = {"kind": "daily_quest", "prev_count": len(labels)}
         rt._waiting_dismiss = True

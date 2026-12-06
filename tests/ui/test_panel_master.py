@@ -53,3 +53,32 @@ def test_a_focused_timer_input_is_not_overwritten_by_a_poll(dashboard):
     assert [p["body"] for p in dashboard.posts] == [{"ad_gems": {"timer_interval_sec": 777}}]
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
+
+
+def test_gem_rows_have_info_tooltips_and_session_count_tips(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    tips = page.locator("section[data-panel='master'] .master-gem-row .tip-trigger.has-tip")
+    assert tips.count() == 2
+    for i in range(2):
+        assert tips.nth(i).get_attribute("data-tip")
+    for count_id in ("#adCount", "#floatingCount"):
+        el = page.locator(count_id)
+        assert el.get_attribute("data-tip") == "Collected this session"
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
+
+
+def test_collection_mode_strip_stays_single_row_in_timer_mode(dashboard):
+    dashboard.install("base")
+    dashboard.scenario = scenarios._merge(dashboard.scenario, {"status": {"mode": "timer"}})
+    dashboard.page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    page = dashboard.page
+    assert page.locator("#modeHint").inner_text().strip() == "Periodic taps on fixed timer intervals"
+    title_box = page.locator("section[data-panel='master'] .mode-title").bounding_box()
+    seg_box = page.locator("#modeSeg").bounding_box()
+    assert title_box is not None and seg_box is not None
+    # Same horizontal row: segment sits to the right of the title without wrapping beneath it.
+    assert seg_box["x"] >= title_box["x"] + title_box["width"] - 1
+    assert abs((title_box["y"] + title_box["height"] / 2) - (seg_box["y"] + seg_box["height"] / 2)) < 12
