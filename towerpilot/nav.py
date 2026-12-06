@@ -463,11 +463,10 @@ class MenuNavigator:
             if screen.name in ("cards", "modules") and self._home_since_battle is not True
             else screen.name
         )
-        if screen.name == "home":
-            if self._home_reached_at is None:
-                self._home_reached_at = now or time.monotonic()
-        elif screen.name != "unknown":
-            self._home_reached_at = None
+        if screen.name != "home":
+            self._home_reached_at = None  # an overlay that reads as unknown interrupts Home too
+        elif self._home_reached_at is None:
+            self._home_reached_at = now or time.monotonic()
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
             self._tourney_release_pending = True
@@ -538,6 +537,7 @@ class MenuNavigator:
             self._tourney_ticket_held = False
         self.step_failures = 0
         self.pending_action = None
+        self._home_reached_at = None  # a dropped battle start from Home waits its full delay again
         self._expected_next = self._expected_from = self._expected_target = None
         self._expected_tier_step = None
         self._expected_preset = None
@@ -830,6 +830,15 @@ class MenuNavigator:
             rect=list(target.rect), delay_sec=round(delay, 2), **detect_meta,
         )
         return execute_fn() if delay <= 0.05 else False
+
+    def screen_taken(self) -> None:
+        """Another owner had the screen (a routine, scan, Setup Test or popup escape) or nav was not stepped: how long
+        Home has been up is unknown, so a waiting battle start from Home is dropped and its delay starts over."""
+        self._home_reached_at = None
+        if self.pending_action is not None and self.pending_action[0] in _HOME_START_KEYS:
+            if self.pending_action[0] == "tournament_open":
+                self._end_entry_episode()
+            self.pending_action = None
 
     def _home_start_wait(self, now: float) -> float:
         """What is left of the Home start delay, counted from when Home was reached."""
@@ -1550,11 +1559,7 @@ class MenuNavigator:
         self._run_end_home_route = auto_home and auto_battle
         self._sync_tourney_store(profile_store)
         if self._last_step_at is not None and now - self._last_step_at > _WATCH_GAP_SEC:
-            self._home_reached_at = None  # not watched meanwhile: how long Home has been up is unknown
-            if self.pending_action is not None and self.pending_action[0] in _HOME_START_KEYS:
-                if self.pending_action[0] == "tournament_open":
-                    self._end_entry_episode()
-                self.pending_action = None
+            self.screen_taken()  # a backstop for any owner that does not say so
         self._last_step_at = now
 
         if self.tournament_ticket_pending:

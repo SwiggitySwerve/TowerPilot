@@ -537,9 +537,11 @@ class GemCollector(
 
         if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
+            self._nav.screen_taken()
             return
         if self._tick_routine(frame, now):
             self._unidentified_since = None
+            self._nav.screen_taken()
             # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
             # abort handoff starts a fresh one
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
@@ -565,9 +567,8 @@ class GemCollector(
             self.frozen = False
             self._freeze_notified = False
             self._saw_non_battle = True
-            if self._tick_scanner(frame, now):
-                return
-            if self._tick_info_popup(frame, now):
+            if self._tick_scanner(frame, now) or self._tick_info_popup(frame, now):
+                self._nav.screen_taken()
                 return
             nav_acted = self._tick_navigator(frame, now)
             self._track_unidentified_screen(False, now, frame)  # after this tick's recognisers and nav had their turn

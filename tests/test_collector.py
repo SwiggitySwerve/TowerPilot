@@ -498,6 +498,56 @@ def test_a_gap_in_watching_drops_the_wait_and_starts_it_over(tmp_path, monkeypat
     assert 25.0 <= due - time.monotonic() <= 30.0
 
 
+def test_an_overlay_read_after_nav_s_home_tap_restarts_the_wait(tmp_path, monkeypatch):
+    """Sol S1 (#117 round 2): an overlay over Home read between nav's HOME tap and the countdown (outside the wait)
+    also resets the clock, so BATTLE still comes a full 30 s after Home is back."""
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    state["screen"] = "stats"
+    collector.step_once()
+    key, target, _due = collector._nav.pending_action
+    collector._nav.pending_action = (key, target, time.monotonic() - 0.1)
+    collector.step_once()
+    assert len(tapped) == 1  # End Stats -> HOME
+    collector._nav._home_reached_at -= 15.0
+    state["screen"] = "overlay"
+    _rescan(collector)
+    collector.step_once()
+    state["screen"] = "home"
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0
+
+
+def test_harvesting_off_and_on_restarts_the_wait(tmp_path, monkeypatch):
+    """Sol S3 (#117 round 2): a short Harvesting stop is not watched either: the wait starts over."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0
+    collector.running, collector._thread = True, None  # a loop that already exited: stop() finishes it here
+    collector.stop()
+    assert collector._nav.pending_action is None and collector._nav._home_reached_at is None
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_a_routine_taking_the_screen_drops_the_wait(tmp_path, monkeypatch):
+    """Sol S3 (#117 round 2): a routine owned the screen for a tick, however short: the wait starts over."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0
+    monkeypatch.setattr(collector, "_tick_routine", lambda frame, now: True)
+    collector.step_once()
+    assert collector._nav.pending_action is None and collector._nav._home_reached_at is None
+    monkeypatch.setattr(collector, "_tick_routine", lambda frame, now: False)
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
 def test_the_live_home_start_delay_is_30_seconds(monkeypatch):
     """Sol S4 (#117 round 1): the tests above pass their own delay; this pins the production default."""
     monkeypatch.undo()  # conftest zeroes it for tests that are not about the wait
