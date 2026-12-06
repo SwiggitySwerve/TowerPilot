@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -548,6 +549,21 @@ def tournament_entry(tmp_path, monkeypatch):
     )
     collector.running = True
     return collector, tapper, store, sim, frames, captures, toasts
+
+
+def test_the_trophy_tap_waits_the_home_start_delay_and_a_left_home_cancels_it(tournament_entry):
+    """The owner, 2026-12-06: the next battle starts about 30 s after Home is seen; the open tournament's trophy is
+    that start. Another screen identified meanwhile cancels it, and no trophy tap is sent."""
+    collector, tapper, _store, sim, _frames, _captures, _toasts = tournament_entry
+    collector._nav._ctx.home_start_delay_sec = 30.0
+    _tick_now(collector)
+    key, target, due = collector._nav.pending_action
+    assert key == "tournament_open" and 25.0 <= due - time.monotonic() <= 30.0
+    assert not [c for c in tapper.calls if c["reason"] == "run_flow:tournament_open"]
+    sim["screen"] = "tournament_join"  # the person opened the Tournament screen during the wait
+    _tick_now(collector)
+    assert collector._nav.pending_action is None
+    assert not [c for c in tapper.calls if c["reason"] == "run_flow:tournament_open"]
 
 
 @pytest.mark.parametrize("free_ticket", [False, True])

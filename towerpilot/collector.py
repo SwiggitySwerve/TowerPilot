@@ -46,6 +46,7 @@ _FG_TAPS_PER_BURST = 3
 _FLOW_SCAN_INTERVAL_SEC = 3.0
 _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
+_HOME_START_DELAY_SEC = 30.0  # the owner, 2026-12-06: start the next battle about 30 s after Home is seen
 _WAVE_SCAN_INTERVAL_SEC = 5.0
 # One tick normally takes well under 10 s (OCR reads time out at 2.5 s); a minute in one tick means it is blocked
 TICK_HUNG_SEC = 60.0
@@ -69,6 +70,7 @@ class GemCollector(
         fg_taps_per_burst: int = _FG_TAPS_PER_BURST,
         max_taps_per_sec: float = _TAP_MAX_PER_SEC,
         flow_delay_sec: tuple[float, float] = _FLOW_DELAY_SEC,
+        home_start_delay_sec: float | None = None,
         wave_scan_interval_sec: float = _WAVE_SCAN_INTERVAL_SEC,
         event_log_path: Path | None = None,
         now_local_fn: Callable[[], datetime] | None = None,
@@ -189,6 +191,7 @@ class GemCollector(
             rng=self._rng,
             now_local_fn=self._now_local_fn,
             delay_sec=flow_delay_sec,
+            home_start_delay_sec=_HOME_START_DELAY_SEC if home_start_delay_sec is None else home_start_delay_sec,
             scan_interval_sec=_FLOW_SCAN_INTERVAL_SEC,
             cooldown_sec=_FLOW_COOLDOWN_SEC,
             failure_backoff_sec=_FAILURE_BACKOFF_SEC,
@@ -362,6 +365,8 @@ class GemCollector(
             is_safety_hold = self._nav.hold_reason is not None and not is_legacy_hold
             if flow_or_rules_changed and not is_safety_hold:
                 self._nav.reset_verification(clear_presets=False, clear_tier=False)
+            if bool(flow_cfg.get("auto_battle")) != bool(old_flow.get("auto_battle")):
+                self._nav.restart_home_wait()  # Auto Re-Battle switched on while on Home: the 30 s start from now
 
             if not self._flow_any_enabled(flow_cfg):
                 if is_legacy_hold:
@@ -534,9 +539,11 @@ class GemCollector(
 
         if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
+            self._nav.restart_home_wait()
             return
         if self._tick_routine(frame, now):
             self._unidentified_since = None
+            self._nav.restart_home_wait()
             # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
             # abort handoff starts a fresh one
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
@@ -562,9 +569,8 @@ class GemCollector(
             self.frozen = False
             self._freeze_notified = False
             self._saw_non_battle = True
-            if self._tick_scanner(frame, now):
-                return
-            if self._tick_info_popup(frame, now):
+            if self._tick_scanner(frame, now) or self._tick_info_popup(frame, now):
+                self._nav.restart_home_wait()
                 return
             nav_acted = self._tick_navigator(frame, now)
             self._track_unidentified_screen(False, now, frame)  # after this tick's recognisers and nav had their turn

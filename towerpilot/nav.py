@@ -41,6 +41,9 @@ _TOURNEY_CLOSED_CHECK_SEC = 60.0  # with Run Flow off: how often a fresh read lo
 # over; CLAUDE.md rule 3). RETRY, and every other screen, still need their text read.
 _PIXEL_STATS_AFTER_SEC = 60.0
 _OCR_ERROR_LOG_EVERY_SEC = 300.0  # the same identify error is logged again at most this often (with a count)
+_HOME_START_KEYS = ("home_battle", "tournament_open")  # the taps that start the next battle from Home
+# nav not stepped this long (a scan or routine owned the screen, Harvesting was off): Home was not watched meanwhile
+_WATCH_GAP_SEC = 15.0
 
 
 class ScreenUnread(Exception):
@@ -60,6 +63,9 @@ class VerifiedTapContext:
     rng: random.Random
     now_local_fn: Callable[[], datetime]
     delay_sec: tuple[float, float] = (2.0, 4.0)
+    # A battle start from Home (BATTLE, or the open tournament's trophy) waits at least this long after Home is seen,
+    # and is cancelled if the screen leaves Home or Auto Re-Battle goes off meanwhile
+    home_start_delay_sec: float = 0.0
     scan_interval_sec: float = 3.0
     cooldown_sec: float = 15.0
     menu_cooldown_sec: float = 1.5
@@ -235,6 +241,10 @@ class MenuNavigator:
         self.last_scan: float = 0.0
         self.cooldown_until: float = 0.0
         self.pending_action: tuple[str, Any, float] | None = None
+        # When Home was reached (nav's own tap onto it, or the first Home read since another screen): the Home start
+        # delay counts from here, so nav's post-tap cooldown is part of it
+        self._home_reached_at: float | None = None
+        self._last_step_at: float | None = None
         self.runs_restarted: int = 0
         self.current_tier: int | None = None
         self._save_fail_notified: bool = False
@@ -453,6 +463,10 @@ class MenuNavigator:
             if screen.name in ("cards", "modules") and self._home_since_battle is not True
             else screen.name
         )
+        if screen.name != "home":
+            self._home_reached_at = None  # an overlay that reads as unknown interrupts Home too
+        elif self._home_reached_at is None:
+            self._home_reached_at = now or time.monotonic()
         if verified and screen.name == "home" and screen.facts.get("tournament_closed"):
             self._tourney_ticket_tried = False  # that tournament is over; the next one may be entered
             self._tourney_release_pending = True
@@ -506,6 +520,7 @@ class MenuNavigator:
     ) -> None:
         """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
         if clear_home:
+            self._home_reached_at = None  # Harvesting stopped or started: nothing was watched meanwhile
             self._home_since_battle = None
             self._tourney_ok_tapped = False  # nothing was watched meanwhile: a board seen next is of unknown origin
             self.current_screen = "unknown"
@@ -537,6 +552,7 @@ class MenuNavigator:
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
+        self._home_reached_at = None
         self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified, self._tourney_prize_notified = (
             False, False, False, False
         )
@@ -793,6 +809,8 @@ class MenuNavigator:
         self.cooldown_until = time.monotonic() + (self._ctx.cooldown_sec if cooldown_sec is None else cooldown_sec)
         self._expected_next, self._expected_from, self._expected_target = target.expects, screen.name, target.name
         dst = dst_screen or (target.expects[0] if target.expects else screen.name)
+        if dst == "home" and self._home_reached_at is None:
+            self._home_reached_at = time.monotonic()
         self._ctx.log(
             f"Nav {screen.name} --[{target.name}]--> {dst} at {res['x']},{res['y']}",
             event="nav_step", src=screen.name, dst=dst, target=target.name,
@@ -802,9 +820,10 @@ class MenuNavigator:
 
     def _schedule_or_execute(
         self, *, action_key: str, target: screens.Target, now: float, status_prefix: str,
-        detect_event: str, detect_msg: str, execute_fn: Callable[[], bool], **detect_meta: Any,
+        detect_event: str, detect_msg: str, execute_fn: Callable[[], bool], min_delay: float = 0.0,
+        **detect_meta: Any,
     ) -> bool:
-        delay = self._ctx.rng.uniform(float(self._ctx.delay_sec[0]), float(self._ctx.delay_sec[1]))
+        delay = max(min_delay, self._ctx.rng.uniform(float(self._ctx.delay_sec[0]), float(self._ctx.delay_sec[1])))
         self.pending_action = (action_key, target, now + delay)
         self.nav_state = f"{status_prefix} in {delay:.1f}s"
         self._ctx.log(
@@ -812,6 +831,38 @@ class MenuNavigator:
             rect=list(target.rect), delay_sec=round(delay, 2), **detect_meta,
         )
         return execute_fn() if delay <= 0.05 else False
+
+    def restart_home_wait(self) -> None:
+        """Another owner had the screen (a routine, scan, Setup Test or popup escape), nav was not stepped, or Run Flow
+        changed: a waiting battle start from Home is dropped and its delay starts over from the next Home read."""
+        self._home_reached_at = None
+        if self.pending_action is not None and self.pending_action[0] in _HOME_START_KEYS:
+            if self.pending_action[0] == "tournament_open":
+                self._end_entry_episode()
+            self.pending_action = None
+
+    def _home_start_wait(self, now: float) -> float:
+        """What is left of the Home start delay, counted from when Home was reached."""
+        if self._home_reached_at is None:
+            self._home_reached_at = now
+        return max(0.0, self._ctx.home_start_delay_sec - (now - self._home_reached_at))
+
+    def _home_start_interrupted(self, frame: np.ndarray, now: float) -> bool:
+        """While a battle start from Home waits, read the preview each scan interval: anything but Home (a menu or
+        overlay opened, a battle started by hand) cancels it, and the delay starts over when Home is back. A failed
+        read does not cancel; the tap re-verifies Home on a fresh frame."""
+        if now - self.last_scan < self._ctx.scan_interval_sec:
+            return False
+        self.last_scan = now
+        try:
+            seen = self._identify_screen(frame).name
+        except Exception:
+            return False
+        if seen == "home":
+            return False
+        self._home_reached_at = None
+        self._ctx.log(f"Battle start cancelled: the screen left Home ({seen})", event="home_start_cancelled", screen=seen)
+        return True
 
     def _sync_active_profile(self, profile_store: ProfileStore, next_profile: dict[str, Any] | None) -> None:
         """Track the profile being set up for the next run. The store's `active_id` changes only when
@@ -1185,6 +1236,7 @@ class MenuNavigator:
             action_key="tournament_open", target=target, now=now, status_prefix="tapping tournament trophy",
             detect_event="tournament_trophy_detected", detect_msg="Tournament is open -> trophy",
             execute_fn=lambda: self._open_tournament_trophy(rules=rules, profile_store=profile_store),
+            min_delay=self._home_start_wait(now),
         )
 
     def _dispatch_boundary(
@@ -1507,6 +1559,9 @@ class MenuNavigator:
         must_go_home = bool(force_home or scan_queued)
         self._run_end_home_route = auto_home and auto_battle
         self._sync_tourney_store(profile_store)
+        if self._last_step_at is not None and now - self._last_step_at > _WATCH_GAP_SEC:
+            self.restart_home_wait()  # a backstop for any owner that does not say so
+        self._last_step_at = now
 
         if self.tournament_ticket_pending:
             self._settle_tournament_ticket(now, rules, profile_store, on_battle_started_fn)
@@ -1576,6 +1631,12 @@ class MenuNavigator:
                     self.pending_action = None
                     return False
             if now < due:
+                if key in _HOME_START_KEYS and self._home_start_interrupted(frame, now):
+                    self.pending_action = None
+                    if key == "tournament_open":
+                        self._end_entry_episode()
+                    self.nav_state = "watching"
+                    return False
                 self.nav_state = f"tapping {tgt.label} in {due - now:.1f}s"
                 return False
             return self._dispatch_boundary(key, rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn)
@@ -1880,6 +1941,7 @@ class MenuNavigator:
                 action_key="home_battle", target=screen.targets["battle"], now=now,
                 status_prefix="tapping BATTLE", detect_event="home_battle_detected",
                 detect_msg="Home screen detected -> BATTLE", tier=screen.facts.get("tier"),
+                min_delay=self._home_start_wait(now),
                 execute_fn=lambda: self._dispatch_boundary("home_battle", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
             )
 

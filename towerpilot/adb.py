@@ -169,10 +169,11 @@ def disconnect(serial: str) -> bool:
 
 
 def _server_refuses(timeout: float = 3.0) -> bool:
-    """True only when TCP connect to the ADB server is actively refused (nothing listening)."""
+    """True when nothing listens on the ADB server port: the connect is refused or, on loopback, times out (Windows
+    takes ~2 s to refuse a closed local port, longer than the probe; a live server accepts at once)."""
     try:
         socket.create_connection(HOST, timeout=timeout).close()
-    except ConnectionRefusedError:
+    except (ConnectionRefusedError, TimeoutError):
         return True
     except OSError:
         return False
