@@ -3,27 +3,8 @@
 import { render } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { effect, signal } from "@preact/signals";
-import { html, fmtTime, sectionCatalog, accountLabels } from "../ui.js";
+import { html, fmtTime, sectionCatalog, accountLabels, Icon } from "../ui.js";
 import * as store from "../store.js";
-
-function Icon({ name, size = 12 }) {
-  const common = {
-    class: "ui-svg",
-    width: size,
-    height: size,
-    viewBox: "0 0 16 16",
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": "1.6",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-    "aria-hidden": "true",
-  };
-  if (name === "layers") {
-    return html`<svg ...${common}><path d="M8 2.2 13.5 5.3 8 8.4 2.5 5.3 8 2.2Z" /><path d="M2.5 8.4 8 11.5l5.5-3.1" /><path d="M2.5 11.2 8 14.3l5.5-3.1" /></svg>`;
-  }
-  return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
-}
 
 // ---- catalog helpers (verbatim from app.js) --------------------------------------------------------------------
 

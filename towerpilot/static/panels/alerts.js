@@ -5,40 +5,10 @@ import { render } from "preact";
 import { status, profiles, post, mutate } from "../store.js";
 import { postJson } from "../api.js";
 import { presentRunState } from "../run_state.js";
-import { html, ToggleBtn, MiniBtn } from "../ui.js";
+import { html, ToggleBtn, MiniBtn, Icon } from "../ui.js";
 
 function AlertIcon({ name, size = 14, tone }) {
-  const common = {
-    class: "ui-svg alert-icon" + (tone ? ` ${tone}` : ""),
-    width: size,
-    height: size,
-    viewBox: "0 0 16 16",
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": "1.6",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-    "aria-hidden": "true",
-  };
-  if (name === "freeze") {
-    return html`<svg ...${common}><path d="M8 2v12M2.8 5l10.4 6M13.2 5 2.8 11" /></svg>`;
-  }
-  if (name === "warn") {
-    return html`<svg ...${common}><path d="M8 2.4 14 13H2L8 2.4Z" /><path d="M8 6.3v3.2" /><circle cx="8" cy="11.2" r="0.55" fill="currentColor" stroke="none" /></svg>`;
-  }
-  if (name === "ok") {
-    return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M5.6 8.2 7.3 9.9 10.6 6.4" /></svg>`;
-  }
-  if (name === "pause") {
-    return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M6.6 5.8v4.4M9.4 5.8v4.4" /></svg>`;
-  }
-  if (name === "flask") {
-    return html`<svg ...${common}><path d="M6.2 2.5h3.6M7 2.5v3.2L3.6 12a1.2 1.2 0 0 0 1 1.8h6.8a1.2 1.2 0 0 0 1-1.8L9 5.7V2.5" /></svg>`;
-  }
-  if (name === "activity") {
-    return html`<svg ...${common}><path d="M2 8.5h2.5l1.6-4 2.4 7 1.7-3H14" /></svg>`;
-  }
-  return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
+  return html`<${Icon} name=${name} size=${size} className=${"ui-svg alert-icon" + (tone ? ` ${tone}` : "")} />`;
 }
 
 function verdictIconFor(kind) {

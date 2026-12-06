@@ -4,7 +4,7 @@ import { render } from "preact";
 import { useRef } from "preact/hooks";
 import { status, online, openWiki } from "../store.js";
 import { presentRunState } from "../run_state.js";
-import { html, Pill } from "../ui.js";
+import { html, Pill, Icon } from "../ui.js";
 
 function backendPillFor(stream) {
   const backend = String(stream.backend || "none").toLowerCase();
@@ -35,15 +35,6 @@ function stateTipFor(state, hasData) {
   if (t === "Paused") return "Gem Harvesting paused (Run Flow armed)";
   if (t === "Passive") return "Passive mode — Run Flow toggles are off";
   return "Waiting for server status";
-}
-
-function WikiIcon() {
-  return html`
-    <svg class="ui-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M2.5 3.5h4.2a1.8 1.8 0 0 1 1.3.6v9.1a1.5 1.5 0 0 0-1.3-.7H2.5V3.5Z" />
-      <path d="M13.5 3.5H9.3a1.8 1.8 0 0 0-1.3.6v9.1a1.5 1.5 0 0 1 1.3-.7h4.2V3.5Z" />
-    </svg>
-  `;
 }
 
 function Header() {
@@ -96,7 +87,7 @@ function Header() {
       </div>
       <span class="header-sep" aria-hidden="true"></span>
       <button id="openWikiBtn" class="mini-btn sidebar-wiki-btn has-tip tip-right" type="button" data-tip="Open Game Wiki" aria-label="Open Wiki Drawer" onClick=${() => openWiki("")}>
-        <${WikiIcon} />
+        <${Icon} name="book" size=${12} />
         <span>Wiki</span>
       </button>
     </div>

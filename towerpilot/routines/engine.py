@@ -1098,7 +1098,7 @@ class BattleMenuRoutine:
         if task in ("cards", "modules"):
             count = len(self._seen_items)
             return self._finish({f"{task}_seen": count}, f"{_TASK_LABELS[task]} scanned in battle ({count} {task})")
-        if task in _HOME_RAIL_ENTRY:
+        if task in registry.reward_ids():
             return self._finish({"claimed": self._claims_done}, f"{_TASK_LABELS[task]} checked ({self._claims_done} claimed)")
         return self._finish({}, "Routine finished")
 

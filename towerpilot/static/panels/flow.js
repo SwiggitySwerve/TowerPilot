@@ -5,15 +5,11 @@
 import { render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { status, post } from "../store.js";
-import { html, ToggleBtn, MiniBtn, CommitInput } from "../ui.js";
+import { html, ToggleBtn, MiniBtn, CommitInput, Icon } from "../ui.js";
 
 export const enabled = true;
 
 const OPEN_KEY = "tp_advanced_flow_open";
-
-function InfoIcon() {
-  return html`<svg class="ui-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
-}
 
 function updateRunRules(payload, success) {
   return post("/api/run-rules", payload, { success });
@@ -38,7 +34,7 @@ function FlowToggleRow({ id, name, hint, flowKey, on, children }) {
         <span class="gem-dot flow" aria-hidden="true"></span>
         <span class="rule-name">${name}</span>
         <span class="tip-trigger has-tip tip-left" data-tip=${hint} aria-label=${hint} tabindex="0">
-          <${InfoIcon} />
+          <${Icon} name="info" size=${12} />
         </span>
         ${children}
       </div>
@@ -57,7 +53,7 @@ function GuardToggleRow({ id, name, hint, variant, ruleKey, on, successFor, pris
       <div class="compact-toggle-label">
         <span class="rule-name">${name}</span>
         <span class="tip-trigger has-tip tip-left" data-tip=${hint} aria-label=${hint} tabindex="0">
-          <${InfoIcon} />
+          <${Icon} name="info" size=${12} />
         </span>
       </div>
       ${toggle}

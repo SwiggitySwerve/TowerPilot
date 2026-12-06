@@ -160,6 +160,8 @@ class StatusMixin:
                 else self._nav.current_screen
             )
 
+            rcfg = self._routines_cfg()
+            auto_specs = routine_registry.auto_specs()
             return {
                 "running": self.running,
                 "mode": mode,
@@ -249,17 +251,13 @@ class StatusMixin:
                 "scan": self._scanner.status(),
                 "setup_test": self._setup_tester.status(),
                 "routines": {
+                    **{spec.auto.flag_key: bool(rcfg.get(spec.auto.flag_key, False)) for spec in auto_specs},
                     **{
-                        k: v
-                        for rcfg in (self._routines_cfg(),)
-                        for spec in routine_registry.auto_specs()
-                        for k, v in (
-                            (spec.auto.flag_key, bool(rcfg.get(spec.auto.flag_key, False))),
-                            (
-                                spec.auto.interval_key,
-                                int(rcfg.get(spec.auto.interval_key, spec.auto.default_interval_min) or spec.auto.default_interval_min),
-                            ),
+                        spec.auto.interval_key: int(
+                            rcfg.get(spec.auto.interval_key, spec.auto.default_interval_min)
+                            or spec.auto.default_interval_min
                         )
+                        for spec in auto_specs
                     },
                     "availability": availability,
                     "claim_queue": list(self._claim_queue),

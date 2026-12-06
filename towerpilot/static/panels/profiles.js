@@ -2,7 +2,7 @@
 // compact scannable profile cards with icon indicators + structured tooltips. Edit / New open the drawer through the
 // store's profileDrawer signal.
 import { render } from "preact";
-import { html, fmtDuration, MiniBtn, ToggleBtn } from "../ui.js";
+import { html, fmtDuration, MiniBtn, ToggleBtn, Icon } from "../ui.js";
 import { status, profiles, profilesFailed, mutate, openProfileDrawer } from "../store.js";
 import { postJson } from "../api.js";
 
@@ -29,38 +29,6 @@ function reasonWords(reason) {
   if (reason === "auto_continue_off") return "auto-continue off";
   if (reason === "no_start_window") return "quiet hours";
   return String(reason || "").replace(/_/g, " ");
-}
-
-// Crisp 16x16 stroke icons shared by profile badges, meta chips and toggle hints.
-function Icon({ name, size = 12 }) {
-  const common = {
-    class: "profile-svg",
-    width: size,
-    height: size,
-    viewBox: "0 0 16 16",
-    fill: "none",
-    stroke: "currentColor",
-    "stroke-width": "1.6",
-    "stroke-linecap": "round",
-    "stroke-linejoin": "round",
-    "aria-hidden": "true",
-  };
-  if (name === "loop") {
-    return html`<svg ...${common}><path d="M12.5 5.5A5 5 0 0 0 3.7 4.5" /><path d="M3.5 2.5v2.5H6" /><path d="M3.5 10.5a5 5 0 0 0 8.8 1" /><path d="M12.5 13.5V11H10" /></svg>`;
-  }
-  if (name === "flag") {
-    return html`<svg ...${common}><path d="M3.5 13.5v-11" /><path d="M3.5 3h7.8l-1.5 2.8 1.5 2.7H3.5" /></svg>`;
-  }
-  if (name === "layers") {
-    return html`<svg ...${common}><path d="M8 2.2 13.5 5.3 8 8.4 2.5 5.3 8 2.2Z" /><path d="M2.5 8.4 8 11.5l5.5-3.1" /><path d="M2.5 11.2 8 14.3l5.5-3.1" /></svg>`;
-  }
-  if (name === "moon") {
-    return html`<svg ...${common}><path d="M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2a5.5 5.5 0 1 0 6.9 6.9Z" /></svg>`;
-  }
-  if (name === "clock") {
-    return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M8 4.8V8l2.2 1.4" /></svg>`;
-  }
-  return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
 }
 
 // Structured profile details for compact card display and full hover tooltips.
@@ -238,7 +206,7 @@ function Badge({ text, tone, icon, tip }) {
   const cls = "profile-badge" + (tone ? ` ${tone}` : "") + (tip ? " has-tip" : "");
   return html`
     <span class=${cls} data-tip=${tip || undefined} aria-label=${tip || text} tabindex=${tip ? "0" : undefined}>
-      ${icon && html`<${Icon} name=${icon} size=${10} />`}
+      ${icon && html`<${Icon} name=${icon} size=${10} className="profile-svg" />`}
       <span>${text}</span>
     </span>
   `;
@@ -248,7 +216,7 @@ function IconChip({ icon, label, tone, tip }) {
   const cls = "profile-icon-chip has-tip tip-right" + (tone ? ` ${tone}` : "");
   return html`
     <span class=${cls} data-tip=${tip} aria-label=${tip} tabindex="0">
-      <${Icon} name=${icon} size=${11} />
+      <${Icon} name=${icon} size=${11} className="profile-svg" />
       ${label ? html`<span class="profile-icon-label">${label}</span>` : null}
     </span>
   `;
@@ -300,7 +268,7 @@ function Strip() {
           <div class="profile-toggle-label">
             <span class="rule-name">Auto-Continue</span>
             <span id="autoContinueHint" class="profile-tip-trigger has-tip tip-left" data-tip=${autoContinueTip} aria-label=${autoContinueTip} tabindex="0">
-              <${Icon} name="info" size=${12} />
+              <${Icon} name="info" size=${12} className="profile-svg" />
             </span>
           </div>
           <${ToggleBtn} id="autoContinueBtn" on=${autoContinue} variant="flow" onClick=${onAutoContinue} />
@@ -309,7 +277,7 @@ function Strip() {
           <div class="profile-toggle-label">
             <span class="rule-name">Auto Tournament</span>
             <span id="autoTournamentHint" class="profile-tip-trigger has-tip tip-left" data-tip=${autoTournamentTip} aria-label=${autoTournamentTip} tabindex="0">
-              <${Icon} name="info" size=${12} />
+              <${Icon} name="info" size=${12} className="profile-svg" />
             </span>
           </div>
           <${ToggleBtn} id="autoTournamentBtn" on=${autoTournament} variant="flow" onClick=${onAutoTournament} />

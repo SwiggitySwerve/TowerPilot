@@ -4,13 +4,9 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { status, post } from "../store.js";
-import { html, ToggleBtn, CommitInput, fmtDuration } from "../ui.js";
+import { html, ToggleBtn, CommitInput, fmtDuration, Icon } from "../ui.js";
 
 export const enabled = true;
-
-function InfoIcon() {
-  return html`<svg class="ui-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
-}
 
 function updateHarvest(payload, success) {
   return post("/api/harvest", payload, { success });
@@ -64,7 +60,7 @@ function GemRow({ gem, mode, name, prefix, field, tip }) {
             <span class=${"gem-dot " + prefix} aria-hidden="true"></span>
             <span class="gem-name">${name}</span>
             <span class="tip-trigger has-tip tip-left" data-tip=${tip} aria-label=${tip} tabindex="0">
-              <${InfoIcon} />
+              <${Icon} name="info" size=${12} />
             </span>
             <span id=${prefix + "Count"} class="gem-count has-tip" data-tip="Collected this session" aria-label="Collected this session" tabindex="0">${String(gem.count ?? 0)}</span>
           </div>
