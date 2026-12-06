@@ -446,6 +446,65 @@ def test_leaving_home_during_the_wait_cancels_the_battle_start(tmp_path, monkeyp
     assert not any("2050" in cmd for cmd in tapped)  # never the BATTLE point
 
 
+def test_an_overlay_read_as_unknown_cancels_and_home_starts_the_wait_over(tmp_path, monkeypatch):
+    """Sol S1 (#117 round 1): Daily Missions opened from Home reads as `unknown` on the preview. It cancels the start,
+    and back on Home the 30 s start over instead of tapping BATTLE at the old deadline."""
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0  # nearly 30 s on Home
+    state["screen"] = "overlay"  # nothing identified: an overlay over Home
+    _rescan(collector)
+    collector.step_once()
+    assert collector._nav.pending_action is None
+    state["screen"] = "home"
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_the_wait_counts_from_nav_s_own_tap_onto_home(tmp_path, monkeypatch):
+    """Sol S2 (#117 round 1): after a run, nav taps HOME and waits out its 15 s cooldown before it reads Home. The
+    30 s count from the HOME tap, so BATTLE comes about 30 s after Home, not 45 s."""
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    state["screen"] = "stats"
+    collector.step_once()
+    key, target, _due = collector._nav.pending_action
+    assert key == "end_stats_home"
+    collector._nav.pending_action = (key, target, time.monotonic() - 0.1)  # its usual 2-4 s went by
+    collector.step_once()
+    assert len(tapped) == 1  # End Stats -> HOME
+    collector._nav._home_reached_at -= 15.0  # the post-tap cooldown went by
+    state["screen"] = "home"
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 10.0 <= due - time.monotonic() <= 15.0
+
+
+def test_a_gap_in_watching_drops_the_wait_and_starts_it_over(tmp_path, monkeypatch):
+    """Sol S3 (#117 round 1): a scan or routine owned the screen and nav was not stepped. Its old deadline goes, and
+    the next Home read starts a fresh 30 s."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 29.0
+    collector._nav._last_step_at -= 20.0  # nav not stepped for 20 s
+    key, target, _due = collector._nav.pending_action
+    collector._nav.pending_action = (key, target, time.monotonic() - 0.1)  # and the old deadline has passed
+    _rescan(collector)
+    collector.step_once()
+    assert tapped == []
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0
+
+
+def test_the_live_home_start_delay_is_30_seconds(monkeypatch):
+    """Sol S4 (#117 round 1): the tests above pass their own delay; this pins the production default."""
+    monkeypatch.undo()  # conftest zeroes it for tests that are not about the wait
+    collector = GemCollector(FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8)), copy.deepcopy(DEFAULT_CONFIG))
+    assert collector._nav._ctx.home_start_delay_sec == 30.0
+
+
 def test_turning_auto_battle_off_during_the_wait_cancels_the_battle_start(tmp_path, monkeypatch):
     collector, cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
     collector.step_once()
