@@ -184,7 +184,7 @@ def test_concurrent_recoveries_never_interleave(monkeypatch):
 
     class SpyLock:
         def acquire(self, blocking=True, timeout=-1):
-            if real_lock.locked():
+            if blocking and real_lock.locked():  # only a caller that will wait for the held lock
                 second_waiting.set()
             return real_lock.acquire(blocking, timeout)
 

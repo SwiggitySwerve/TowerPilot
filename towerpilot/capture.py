@@ -358,13 +358,16 @@ class FrameSource:
             self._display_serial = serial
         return self._physical_display, self._input_display
 
+    def _adb_target_locked(self) -> tuple[str, str, str]:
+        """The ADB link to recover: (serial, adb exe, MuMu folder), read together."""
+        return self._cfg["adb"]["serial"], self._cfg["adb"].get("exe", ""), self._cfg["stream"].get("mumu_install_dir", "")
+
     def recover_adb(self, target: tuple[str, str, str] | None = None, *, wait: bool = True) -> str:
         """Bring a dropped ADB link back (`adb.recover`, serialized there); the state after. `target` is a caller's
-        (serial, adb exe, MuMu folder) snapshot, so a capture's retries stay on the serial it started with."""
+        `_adb_target_locked()` snapshot, so a capture's retries stay on the serial it started with."""
         if target is None:
             with self._lock:
-                target = (self._cfg["adb"]["serial"], self._cfg["adb"].get("exe", ""),
-                          self._cfg["stream"].get("mumu_install_dir", ""))
+                target = self._adb_target_locked()
         serial, adb_exe, mumu_dir = target
         return adb.recover(serial, adb_exe=adb_exe, mumu_install_dir=mumu_dir, wait=wait)
 
@@ -392,11 +395,10 @@ class FrameSource:
     def grab_adb_with_display(self) -> tuple[np.ndarray, int | None]:
         """Capture a fresh ADB frame paired atomically with its verified logical input display."""
         with self._lock:
-            serial = self._cfg["adb"]["serial"]
-            adb_exe = self._cfg["adb"].get("exe", "")
-            mumu_dir = self._cfg["stream"].get("mumu_install_dir", "")
+            target = self._adb_target_locked()
             exp_w = self._cfg["screen"]["width"]
             exp_h = self._cfg["screen"]["height"]
+        serial = target[0]
         if not serial:
             raise CaptureError("No ADB serial configured")
 
@@ -404,7 +406,7 @@ class FrameSource:
             with self._lock:
                 display, input_disp = self._resolve_display_pair_locked()
         except CaptureError:
-            self.recover_adb((serial, adb_exe, mumu_dir), wait=False)
+            self.recover_adb(target, wait=False)
             with self._lock:
                 display, input_disp = self._resolve_display_pair_locked(force=True)
 
@@ -418,7 +420,7 @@ class FrameSource:
             except (OSError, adb.AdbError) as exc:
                 if attempt == 2:
                     raise CaptureError(f"ADB screencap failed: {exc}") from exc
-                self.recover_adb((serial, adb_exe, mumu_dir), wait=False)
+                self.recover_adb(target, wait=False)
                 with self._lock:
                     display, input_disp = self._resolve_display_pair_locked(force=True)
                 cmd = "screencap" + (f" -d {display}" if display else "")
