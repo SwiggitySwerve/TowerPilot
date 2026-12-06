@@ -9,6 +9,36 @@ import { runs, metrics, sidebarTab, openWiki } from "../store.js";
 export const enabled = true;
 
 const LEDGER_STEP = 6;
+const CELL_SUFFIXES = ["", "K", "M", "B", "T", "q", "Q", "s", "S", "O", "N", "D"];
+
+// Compact raw cell counts to at most 3 significant digits ("207.16K" -> "207K", "6.86K" -> "6.86K", "0" -> "0").
+// Returns null when the input cannot be parsed as a known Tower amount so callers avoid appending a stray "c".
+function fmtCompactCells(raw) {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const m = text.match(/^([\d,]+(?:\.\d+)?)\s*([a-zA-Z]*)$/);
+  if (!m) return null;
+  let num = Number(m[1].replace(/,/g, ""));
+  if (!Number.isFinite(num) || num < 0) return null;
+  let sfx = m[2] || "";
+  if (sfx === "k" || sfx === "m" || sfx === "b" || sfx === "t" || sfx === "o" || sfx === "n" || sfx === "d") {
+    sfx = sfx.toUpperCase();
+  }
+  let idx = CELL_SUFFIXES.indexOf(sfx);
+  if (idx === -1) return null;
+  if (num === 0) return "0";
+  while (num >= 1000 && idx < CELL_SUFFIXES.length - 1) {
+    num /= 1000;
+    idx += 1;
+  }
+  let rounded = Number(num.toPrecision(3));
+  if (rounded >= 1000 && idx < CELL_SUFFIXES.length - 1) {
+    rounded = Number((rounded / 1000).toPrecision(3));
+    idx += 1;
+  }
+  return `${rounded}${CELL_SUFFIXES[idx]}`;
+}
 
 // Instant .has-tip tooltip; tip=false where a parent cell already carries the tooltip (a tip inside a clipped cell is cut off)
 function WikiLink({ label, query, className = "inline-link", tip = true }) {
@@ -105,7 +135,8 @@ function TierRow({ row }) {
   </div>`;
 }
 
-// One flat grid row: the stylesheet places the nine cells on two lines (narrow sidebar) or one (wide), on shared columns
+// One flat grid row: compact sidebar hides Killed by (shown on Wave hover) and puts compact Cells under Wave;
+// wide stacked layout shows all ten columns on one line.
 function LedgerItem({ run, iterations, itemKey }) {
   const gemInfo = findIterationGems(run, iterations);
   const totalStr = run.total_coins_raw || "";
@@ -116,8 +147,12 @@ function LedgerItem({ run, iterations, itemKey }) {
   const unverified = run.coins_verified === false ? " is-unverified" : "";
   const valueClass = (base, text) => base + (text ? unverified : " tier-cell-empty");
 
-  const causeTip = [run.killed_by ? `Killed by ${run.killed_by}` : "", run.cells_raw ? `${run.cells_raw} cells` : ""]
-    .filter(Boolean).join(" · ");
+  const waveText = run.wave !== null && run.wave !== undefined ? `W${run.wave}` : "W?";
+  const killerTip = run.killed_by ? `Killed by ${run.killed_by}` : undefined;
+  const cellsRaw = run.cells_raw === null || run.cells_raw === undefined ? "" : String(run.cells_raw).trim();
+  const cellsCompact = fmtCompactCells(cellsRaw);
+  const cellsDisplay = cellsCompact !== null ? `${cellsCompact}c` : cellsRaw;
+  const cellsTip = cellsDisplay ? `${cellsRaw} cells` : undefined;
 
   return html`<li class="ledger-item" data-run-key=${itemKey}>
     <span class="ledger-tier">
@@ -125,7 +160,9 @@ function LedgerItem({ run, iterations, itemKey }) {
         ? html`<${WikiLink} label=${`T${run.tier}${run.tournament ? "+" : ""}`} query=${`tier:${run.tier}`} />`
         : "T?"}
     </span>
-    <span class="ledger-wave">${run.wave !== null && run.wave !== undefined ? `W${run.wave}` : "W?"}</span>
+    ${killerTip
+      ? html`<span class="ledger-wave has-tip tip-left" data-tip=${killerTip} aria-label=${`${waveText}, ${killerTip}`} tabindex="0">${waveText}</span>`
+      : html`<span class="ledger-wave">${waveText}</span>`}
     <span class="ledger-gems">
       ${gemInfo ? html`<span class="ledger-gem-badge has-tip tip-left" data-tip=${`Ad: ${gemInfo.ad} + Floating: ${gemInfo.fg}`}>${`+${gemInfo.total}g`}</span>` : null}
     </span>
@@ -134,13 +171,12 @@ function LedgerItem({ run, iterations, itemKey }) {
     ${run.duration_sec
       ? html`<span class=${"ledger-dur" + (approx ? " is-approx has-tip tip-left" : "")} data-tip=${approx ? "Approximate (clipped by restart) — sync Battle History for exact timing" : undefined}>${(exact ? "" : "~") + fmtDuration(run.duration_sec)}</span>`
       : html`<span class="ledger-dur tier-cell-empty">—</span>`}
-    ${causeTip
-      ? html`<span class="ledger-cause has-tip tip-left" data-tip=${causeTip}>
-          <span class="ledger-cause-text">
-            ${run.killed_by ? html`<${WikiLink} label=${run.killed_by} query=${run.killed_by} tip=${false} />` : null}
-            ${run.killed_by && run.cells_raw ? " · " : null}
-            ${run.cells_raw ? `${run.cells_raw}c` : null}
-          </span>
+    ${cellsDisplay
+      ? html`<span class="ledger-cells has-tip tip-left" data-tip=${cellsTip} aria-label=${cellsTip} tabindex="0">${cellsDisplay}</span>`
+      : html`<span class="ledger-cells tier-cell-empty" aria-hidden="true">—</span>`}
+    ${run.killed_by
+      ? html`<span class="ledger-cause has-tip tip-left" data-tip=${killerTip}>
+          <span class="ledger-cause-text"><${WikiLink} label=${run.killed_by} query=${run.killed_by} tip=${false} /></span>
         </span>`
       : html`<span class="ledger-cause tier-cell-empty" aria-hidden="true">—</span>`}
     <span class=${"ledger-profile" + (profileLabel ? " has-tip tip-right" : "")} data-tip=${profileLabel || undefined}>
@@ -225,6 +261,7 @@ function History() {
             <span class="ledger-coins">Coins</span>
             <span class="ledger-cph">Rate</span>
             <span class="ledger-dur">Time</span>
+            <span class="ledger-cells">Cells</span>
             <span class="ledger-cause">Killed by</span>
             <span class="ledger-profile">Profile</span>
             <span class="ledger-when">Ended</span>

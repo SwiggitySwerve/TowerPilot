@@ -115,7 +115,7 @@
             {
               "attrs": {},
               "children": [
-                "Elapsed"
+                "Time"
               ],
               "classes": [
                 "stat-label"
@@ -147,7 +147,7 @@
             {
               "attrs": {},
               "children": [
-                "Live Coins/hr"
+                "Rate"
               ],
               "classes": [
                 "stat-label"
@@ -157,13 +157,17 @@
             },
             {
               "attrs": {
-                "title": "Balance: 6.4T (sampling live Coins/hr…)"
+                "aria-label": "6.4T, Balance: 6.4T (sampling live Coins/hr…)",
+                "data-tip": "Balance: 6.4T (sampling live Coins/hr…)",
+                "tabindex": "0"
               },
               "children": [
                 "6.4T"
               ],
               "classes": [
-                "stat-value"
+                "has-tip",
+                "stat-value",
+                "tip-right"
               ],
               "id": "liveCoinsPerHour",
               "tag": "span"

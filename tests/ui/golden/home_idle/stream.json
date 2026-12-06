@@ -115,7 +115,7 @@
             {
               "attrs": {},
               "children": [
-                "Elapsed"
+                "Time"
               ],
               "classes": [
                 "stat-label"
@@ -147,7 +147,7 @@
             {
               "attrs": {},
               "children": [
-                "Live Coins/hr"
+                "Rate"
               ],
               "classes": [
                 "stat-label"
@@ -157,13 +157,17 @@
             },
             {
               "attrs": {
-                "title": "Samples live HUD coin rate during battle"
+                "aria-label": "—, Samples live HUD coin rate during battle",
+                "data-tip": "Samples live HUD coin rate during battle",
+                "tabindex": "0"
               },
               "children": [
                 "—"
               ],
               "classes": [
-                "stat-value"
+                "has-tip",
+                "stat-value",
+                "tip-right"
               ],
               "id": "liveCoinsPerHour",
               "tag": "span"

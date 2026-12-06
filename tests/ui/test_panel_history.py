@@ -85,10 +85,10 @@ _MIXED_RUNS = {
         _tier(1, "", 1, None, None, None, None, None, None),
     ],
     "runs": [
-        _run(1768474800.0, 10, 8085, 38340.0, "18.72T", "1.76T", "Ranged", "Farming", cells_raw="12.4K", ad_gems=40, floating_gems=24),
+        _run(1768474800.0, 10, 8085, 38340.0, "18.72T", "1.76T", "Ranged", "Farming", cells_raw="207.16K", ad_gems=40, floating_gems=24),
         _run(1768464000.0, 10, 1597, 8220.0, "1.03T", "450.6B", None, "Farming"),
-        _run(1768453200.0, 8, 1762, 7200.0, "595.0M", "297.5M", "Fast", "Tournament", tournament=True, ad_gems=5),
-        _run(1768442400.0, 16, 34, 95.0, "", "", "Boss"),
+        _run(1768453200.0, 8, 1762, 7200.0, "595.0M", "297.5M", "Fast", "Tournament", tournament=True, cells_raw="6.86K", ad_gems=5),
+        _run(1768442400.0, 16, 34, 95.0, "", "", "Boss", cells_raw="0"),
         _run(1768431600.0, 16, 48, 312.0, "6.20M", "71.5M", None, "", cells_raw="18", duration_exact=False),
         _run(1768420800.0, 12, 4210, 5400.0, "6.4T", "4.27T", "Vampire", "Tier Push Long Name", cells_raw="1.02M",
              floating_gems=130, coins_verified=False),
@@ -102,10 +102,11 @@ _TIER_SIDES = {
     "tier-col-wave": "right", "tier-col-runs": "right", "tier-col-med": "right", "tier-col-max": "right",
 }
 _LEDGER_LINE_1 = ("ledger-tier", "ledger-wave", "ledger-gems", "ledger-coins", "ledger-cph")
-_LEDGER_LINE_2 = ("ledger-dur", "ledger-cause", "ledger-profile", "ledger-when")
+_LEDGER_LINE_2 = ("ledger-dur", "ledger-cells", "ledger-profile", "ledger-when")
+_LEDGER_WIDE_COLS = _LEDGER_LINE_1 + ("ledger-dur", "ledger-cells", "ledger-cause", "ledger-profile", "ledger-when")
 _LEDGER_SIDES = {
     "ledger-tier": "left", "ledger-wave": "left", "ledger-gems": "left", "ledger-coins": "right", "ledger-cph": "right",
-    "ledger-dur": "left", "ledger-cause": "left", "ledger-when": "right",
+    "ledger-dur": "left", "ledger-cells": "left", "ledger-cause": "left", "ledger-when": "right",
 }
 _LINE_PX = 16  # one text line in either table
 _EPS = 0.05  # px; layout positions are fractional, so "equal" is "within a twentieth of a pixel"
@@ -241,11 +242,11 @@ def test_history_tables_are_compact_and_aligned_to_the_pixel(dashboard, viewport
     shown_labels = [col for col, cell in ledger["head"]["cells"].items() if cell["shown"]]
     if one_line:
         _assert_rows_stacked(ledger, 24, "ledger")
-        assert sorted(shown_labels) == sorted(_LEDGER_LINE_1 + _LEDGER_LINE_2)
+        assert sorted(shown_labels) == sorted(_LEDGER_WIDE_COLS)
         _assert_columns_straight(ledger, sides, "ledger")
-        _assert_one_line(ledger["head"], _LEDGER_LINE_1 + _LEDGER_LINE_2, "ledger header")
+        _assert_one_line(ledger["head"], _LEDGER_WIDE_COLS, "ledger header")
         for i, row in enumerate(ledger["rows"]):
-            _assert_one_line(row, _LEDGER_LINE_1 + _LEDGER_LINE_2, f"ledger row {i}")
+            _assert_one_line(row, _LEDGER_WIDE_COLS, f"ledger row {i}")
     else:
         _assert_rows_stacked(ledger, 40, "ledger")
         assert sorted(shown_labels) == sorted(_LEDGER_LINE_1)
@@ -254,14 +255,15 @@ def test_history_tables_are_compact_and_aligned_to_the_pixel(dashboard, viewport
         body = {"head": ledger["rows"][0], "rows": ledger["rows"][1:]}  # line 2 has no header labels
         _assert_columns_straight(body, {c: sides[c] for c in _LEDGER_LINE_2}, "ledger line 2")
         for i, row in enumerate(ledger["rows"]):
+            assert not row["cells"]["ledger-cause"]["shown"], f"ledger row {i}: killed_by should be hidden in compact view"
             first = _assert_one_line(row, _LEDGER_LINE_1, f"ledger row {i} line 1")
             second = _assert_one_line(row, _LEDGER_LINE_2, f"ledger row {i} line 2")
             assert abs(second - first - _LINE_PX) <= _EPS, f"ledger row {i}: lines are not {_LINE_PX}px apart"
-            # Both lines share the grid: Tier over Time, Wave over Killed by, Coins over Profile, Rate over Ended
+            # Both lines share the grid: Tier over Time, Wave over Cells, Coins over Profile, Rate over Ended
             cells = row["cells"]
             for upper, lower, side in (
                 ("ledger-tier", "ledger-dur", "left"),
-                ("ledger-wave", "ledger-cause", "left"),
+                ("ledger-wave", "ledger-cells", "left"),
                 ("ledger-coins", "ledger-profile", "right"),
                 ("ledger-cph", "ledger-when", "right"),
             ):
@@ -284,7 +286,11 @@ def test_history_details_are_instant_tips_that_nothing_clips(dashboard):
 
     first = page.locator("#runLedgerList > li").first
     assert first.locator(".ledger-gem-badge").get_attribute("data-tip") == "Ad: 40 + Floating: 24"
-    assert first.locator(".ledger-cause").get_attribute("data-tip") == "Killed by Ranged · 12.4K cells"
+    assert first.locator(".ledger-wave").get_attribute("data-tip") == "Killed by Ranged"
+    assert first.locator(".ledger-cells").inner_text() == "207Kc"
+    assert first.locator(".ledger-cells").get_attribute("data-tip") == "207.16K cells"
+    assert page.locator("#runLedgerList > li").nth(3).locator(".ledger-cells").inner_text() == "0c"
+    assert first.locator(".ledger-cause").is_hidden()
     assert first.locator(".ledger-tier button").get_attribute("data-tip") == "Open wiki for T10"
     approx = page.locator("#runLedgerList > li").nth(4).locator(".ledger-dur")
     assert approx.get_attribute("data-tip").startswith("Approximate (clipped by restart)")
@@ -296,6 +302,7 @@ def test_history_details_are_instant_tips_that_nothing_clips(dashboard):
         """() => {
           const bad = [];
           for (const tip of document.querySelectorAll('#tabRuns .has-tip')) {
+            if (tip.getClientRects().length === 0) continue;
             for (let n = tip; n; n = n.parentElement) {
               const cs = getComputedStyle(n);
               if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') bad.push(`${tip.className} < ${n.id || n.className}`);
@@ -307,11 +314,42 @@ def test_history_details_are_instant_tips_that_nothing_clips(dashboard):
     )
     assert clipping == []
 
-    for cell in (wave, first.locator(".ledger-cause")):
+    for cell in (wave, first.locator(".ledger-wave"), first.locator(".ledger-cells")):
         cell.hover()
         cell.evaluate(
             "el => new Promise((done) => { const tick = () => getComputedStyle(el, '::after').visibility === 'visible'"
             " ? done() : requestAnimationFrame(tick); tick(); })"
         )
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []
+
+
+def test_ledger_compacts_cells_to_three_sig_figs(dashboard):
+    page = dashboard.page
+    page.set_viewport_size({"width": 1600, "height": 960})
+    dashboard.install("base")
+    samples = [
+        ("207.16K", "207Kc"),
+        ("210.20K", "210Kc"),
+        ("42.56K", "42.6Kc"),
+        ("6.86K", "6.86Kc"),
+        ("999.6K", "1Mc"),
+        ("1.5KK", "1.5KK"),
+    ]
+    dashboard.scenario["runs"] = {
+        "by_tier": [],
+        "runs": [
+            _run(1768474800.0 - i * 3600, 10, 8000 - i, 36000.0, "18.0T", "1.80T", "Fast", "Farming", cells_raw=raw)
+            for i, (raw, _) in enumerate(samples)
+        ],
+    }
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    page.wait_for_function("document.getElementById('ledgerCount').textContent.trim() === '6 of 6'")
+    rows = page.locator("#runLedgerList > li")
+    for i, (raw, expected) in enumerate(samples):
+        cell = rows.nth(i).locator(".ledger-cells")
+        assert cell.inner_text() == expected
+        assert cell.get_attribute("data-tip") == f"{raw} cells"
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
