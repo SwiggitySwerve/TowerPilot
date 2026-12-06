@@ -48,12 +48,21 @@ def test_stream_img_reloads_with_a_cache_buster_after_an_offline_recovery(dashbo
     assert page.evaluate("([a, b]) => a === b", [handle, page.locator("#streamImg").element_handle()])
 
 
-@pytest.mark.parametrize("viewport", [(1600, 960), (1440, 900), (1366, 768)], ids=["1600x960", "1440x900", "1366x768"])
-def test_stream_live_stats_fit_inside_viewport_inline(dashboard, viewport):
+@pytest.mark.parametrize(
+    ("scenario", "viewport"),
+    [
+        ("base", (1600, 960)),
+        ("base", (1440, 900)),
+        ("base", (1366, 768)),
+        ("routine_active", (1366, 768)),
+    ],
+    ids=["base-1600x960", "base-1440x900", "base-1366x768", "two-banners-1366x768"],
+)
+def test_stream_live_stats_fit_inside_viewport_inline(dashboard, scenario, viewport):
     page = dashboard.page
     page.set_viewport_size({"width": viewport[0], "height": viewport[1]})
-    dashboard.open("base")
-    _wait_for_data(page, "base")
+    dashboard.open(scenario)
+    _wait_for_data(page, scenario)
 
     geo = page.evaluate(
         """() => {
@@ -83,7 +92,9 @@ def test_stream_live_stats_fit_inside_viewport_inline(dashboard, viewport):
             dockBottom: dock.bottom,
             dockHeight: dock.height,
             cells,
+            rateText: rate.textContent.trim(),
             rateTip: rate.getAttribute('data-tip'),
+            rateAria: rate.getAttribute('aria-label'),
             clipped,
           };
         }"""
@@ -97,6 +108,7 @@ def test_stream_live_stats_fit_inside_viewport_inline(dashboard, viewport):
         assert c["sameLine"], f"stat cell {c['label']} wrapped onto two lines"
         assert c["overflow"] <= 1, f"stat cell {c['label']} truncated value {c['value']!r} by {c['overflow']}px"
     assert geo["rateTip"] and "Live Coins/hr" in geo["rateTip"]
+    assert geo["rateAria"] == f"{geo['rateText']}, {geo['rateTip']}"
     assert geo["clipped"] == [], f"live stats tooltip clipped by {geo['clipped']}"
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []

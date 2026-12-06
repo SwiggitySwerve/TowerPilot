@@ -157,7 +157,7 @@
             },
             {
               "attrs": {
-                "aria-label": "Balance: 6.4T (sampling live Coins/hr…)",
+                "aria-label": "6.4T, Balance: 6.4T (sampling live Coins/hr…)",
                 "data-tip": "Balance: 6.4T (sampling live Coins/hr…)",
                 "tabindex": "0"
               },

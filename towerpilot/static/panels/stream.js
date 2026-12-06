@@ -69,7 +69,7 @@ function Stream() {
       </div>
       <div class="stat-cell">
         <span class="stat-label">Rate</span>
-        <span id="liveCoinsPerHour" class=${"stat-value" + (hasRate ? " is-rate" : "") + (rateTip ? " has-tip tip-right" : "")} data-tip=${rateTip} aria-label=${rateTip} tabindex=${rateTip ? "0" : undefined}>${rate}</span>
+        <span id="liveCoinsPerHour" class=${"stat-value" + (hasRate ? " is-rate" : "") + (rateTip ? " has-tip tip-right" : "")} data-tip=${rateTip} aria-label=${rateTip ? `${rate}, ${rateTip}` : undefined} tabindex=${rateTip ? "0" : undefined}>${rate}</span>
       </div>
     </div>
   `;

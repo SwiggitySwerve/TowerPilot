@@ -230,12 +230,12 @@
       align-items: start;
     }
 
-    .viewport-col {
+    .card.viewport-col {
       position: sticky;
       top: 12px;
       display: flex;
       flex-direction: column;
-      max-height: calc(100vh - 134px);
+      max-height: calc(100vh - var(--grid-top, 130px) - 12px);
     }
 
     .viewport-col .stream-stage {
@@ -353,7 +353,7 @@
       .cockpit-layout {
         grid-template-columns: 1fr;
       }
-      .viewport-col {
+      .card.viewport-col {
         position: static;
         grid-row: auto;
         max-height: none;

@@ -12,20 +12,21 @@ const LEDGER_STEP = 6;
 const CELL_SUFFIXES = ["", "K", "M", "B", "T", "q", "Q", "s", "S", "O", "N", "D"];
 
 // Compact raw cell counts to at most 3 significant digits ("207.16K" -> "207K", "6.86K" -> "6.86K", "0" -> "0").
+// Returns null when the input cannot be parsed as a known Tower amount so callers avoid appending a stray "c".
 function fmtCompactCells(raw) {
-  if (raw === null || raw === undefined) return "";
+  if (raw === null || raw === undefined) return null;
   const text = String(raw).trim();
-  if (!text) return "";
+  if (!text) return null;
   const m = text.match(/^([\d,]+(?:\.\d+)?)\s*([a-zA-Z]*)$/);
-  if (!m) return text;
+  if (!m) return null;
   let num = Number(m[1].replace(/,/g, ""));
-  if (!Number.isFinite(num) || num < 0) return text;
+  if (!Number.isFinite(num) || num < 0) return null;
   let sfx = m[2] || "";
   if (sfx === "k" || sfx === "m" || sfx === "b" || sfx === "t" || sfx === "o" || sfx === "n" || sfx === "d") {
     sfx = sfx.toUpperCase();
   }
   let idx = CELL_SUFFIXES.indexOf(sfx);
-  if (idx === -1) return text;
+  if (idx === -1) return null;
   if (num === 0) return "0";
   while (num >= 1000 && idx < CELL_SUFFIXES.length - 1) {
     num /= 1000;
@@ -148,8 +149,10 @@ function LedgerItem({ run, iterations, itemKey }) {
 
   const waveText = run.wave !== null && run.wave !== undefined ? `W${run.wave}` : "W?";
   const killerTip = run.killed_by ? `Killed by ${run.killed_by}` : undefined;
-  const cellsCompact = fmtCompactCells(run.cells_raw);
-  const cellsTip = cellsCompact ? `${run.cells_raw} cells` : undefined;
+  const cellsRaw = run.cells_raw === null || run.cells_raw === undefined ? "" : String(run.cells_raw).trim();
+  const cellsCompact = fmtCompactCells(cellsRaw);
+  const cellsDisplay = cellsCompact !== null ? `${cellsCompact}c` : cellsRaw;
+  const cellsTip = cellsDisplay ? `${cellsRaw} cells` : undefined;
 
   return html`<li class="ledger-item" data-run-key=${itemKey}>
     <span class="ledger-tier">
@@ -168,8 +171,8 @@ function LedgerItem({ run, iterations, itemKey }) {
     ${run.duration_sec
       ? html`<span class=${"ledger-dur" + (approx ? " is-approx has-tip tip-left" : "")} data-tip=${approx ? "Approximate (clipped by restart) — sync Battle History for exact timing" : undefined}>${(exact ? "" : "~") + fmtDuration(run.duration_sec)}</span>`
       : html`<span class="ledger-dur tier-cell-empty">—</span>`}
-    ${cellsCompact
-      ? html`<span class="ledger-cells has-tip tip-left" data-tip=${cellsTip} aria-label=${cellsTip} tabindex="0">${`${cellsCompact}c`}</span>`
+    ${cellsDisplay
+      ? html`<span class="ledger-cells has-tip tip-left" data-tip=${cellsTip} aria-label=${cellsTip} tabindex="0">${cellsDisplay}</span>`
       : html`<span class="ledger-cells tier-cell-empty" aria-hidden="true">—</span>`}
     ${run.killed_by
       ? html`<span class="ledger-cause has-tip tip-left" data-tip=${killerTip}>

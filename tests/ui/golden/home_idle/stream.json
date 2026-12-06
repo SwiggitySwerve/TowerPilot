@@ -157,7 +157,7 @@
             },
             {
               "attrs": {
-                "aria-label": "Samples live HUD coin rate during battle",
+                "aria-label": "—, Samples live HUD coin rate during battle",
                 "data-tip": "Samples live HUD coin rate during battle",
                 "tabindex": "0"
               },

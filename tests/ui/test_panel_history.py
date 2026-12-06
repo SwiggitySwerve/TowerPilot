@@ -289,6 +289,7 @@ def test_history_details_are_instant_tips_that_nothing_clips(dashboard):
     assert first.locator(".ledger-wave").get_attribute("data-tip") == "Killed by Ranged"
     assert first.locator(".ledger-cells").inner_text() == "207Kc"
     assert first.locator(".ledger-cells").get_attribute("data-tip") == "207.16K cells"
+    assert page.locator("#runLedgerList > li").nth(3).locator(".ledger-cells").inner_text() == "0c"
     assert first.locator(".ledger-cause").is_hidden()
     assert first.locator(".ledger-tier button").get_attribute("data-tip") == "Open wiki for T10"
     approx = page.locator("#runLedgerList > li").nth(4).locator(".ledger-dur")
@@ -333,7 +334,7 @@ def test_ledger_compacts_cells_to_three_sig_figs(dashboard):
         ("42.56K", "42.6Kc"),
         ("6.86K", "6.86Kc"),
         ("999.6K", "1Mc"),
-        ("0", "0c"),
+        ("1.5KK", "1.5KK"),
     ]
     dashboard.scenario["runs"] = {
         "by_tier": [],
