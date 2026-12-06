@@ -18,7 +18,7 @@ class Clock:
 class FakeCollector:
     def __init__(self) -> None:
         self.running = False
-        self.beat: dict[str, Any] = {"stuck": None, "last_tick_sec_ago": None}
+        self.beat: dict[str, Any] = {"running": False, "thread_alive": False, "stuck": None, "last_tick_sec_ago": None}
         self.logs: list[tuple[str, str, dict[str, Any]]] = []
 
     def heartbeat(self) -> dict[str, Any]:
@@ -32,7 +32,7 @@ class FakeCollector:
 
     def ticking(self) -> None:
         self.running = True
-        self.beat = {"stuck": None, "last_tick_sec_ago": 0.2}
+        self.beat = {"running": True, "thread_alive": True, "stuck": None, "last_tick_sec_ago": 0.2}
 
 
 class FakeFrames:
@@ -116,10 +116,14 @@ def test_with_harvesting_saved_off_only_the_connection_is_expected():
 def test_harvesting_counts_once_its_loop_has_ticked():
     clock, col = Clock(), FakeCollector()
     health = _health(col, clock, harvest=True, adb={"ok": True}, game={"ok": True})
-    col.running = True  # started, no tick yet
+    col.beat = {"running": False, "thread_alive": False, "stuck": None, "last_tick_sec_ago": 4.0}
+    col.running = True  # restarted after the snapshot was taken: the snapshot alone decides
+    assert health.poll() is False
+    assert health.snapshot()["detail"] == "Harvesting is not running"
+    col.beat = {"running": True, "thread_alive": True, "stuck": None, "last_tick_sec_ago": None}  # no tick yet
     assert health.poll() is False
     assert health.snapshot()["detail"] == "no collector tick yet"
-    col.beat = {"stuck": "collector tick stuck for 61s", "last_tick_sec_ago": 3.0}
+    col.beat = {"running": True, "thread_alive": True, "stuck": "collector tick stuck for 61s", "last_tick_sec_ago": 3.0}
     assert health.poll() is False
     assert health.snapshot()["detail"] == "collector tick stuck for 61s"
     col.ticking()
@@ -152,25 +156,39 @@ def test_a_link_missing_after_five_minutes_is_reported_once_with_its_reason():
     assert col.events()[-1] == "startup_ready"
 
 
-def test_the_adb_check_reads_state_and_display_fresh_without_side_effects(monkeypatch):
+def test_the_adb_check_needs_the_fresh_display_to_match_the_tap_gates(monkeypatch):
     calls: list[tuple] = []
+
+    class Frames(FakeFrames):
+        gate: Any = 1
+
+        @property
+        def input_display(self) -> int:
+            if isinstance(self.gate, Exception):
+                raise self.gate
+            return self.gate
 
     def get_state(serial: str, *, track: bool = True) -> str:
         calls.append(("state", track))
         return state["value"]
 
-    state = {"value": "offline"}
-    displays = iter([("2", 1), ("3", 2), ("4", None)])
+    state, fresh = {"value": "offline"}, {"value": ("2", 1)}
     monkeypatch.setattr(startup_health.adb, "get_state", get_state)
-    monkeypatch.setattr(startup_health.adb, "resolve_game_display", lambda serial: next(displays))
+    monkeypatch.setattr(startup_health.adb, "resolve_game_display", lambda serial: fresh["value"])
     monkeypatch.setattr(startup_health.adb, "recover", lambda *a, **k: calls.append(("recover",)))
-    assert startup_health.check_adb(FakeFrames()) == (False, "offline", None)
+    frames = Frames()
+    assert startup_health.check_adb(frames) == (False, "offline", None)
     state["value"] = "device"
-    assert startup_health.check_adb(FakeFrames()) == (True, None, 1)
-    assert startup_health.check_adb(FakeFrames()) == (True, None, 2)  # the game moved display: read fresh
-    assert startup_health.check_adb(FakeFrames()) == (False, "display 4 has no input display", None)
+    assert startup_health.check_adb(frames) == (True, None, 1)
+    fresh["value"] = ("2", 2)  # Android remapped the display; the capture still holds 1
+    assert startup_health.check_adb(frames) == (False, "game display moved (taps use 1, now 2)", None)
+    frames.gate = 2
+    assert startup_health.check_adb(frames) == (True, None, 2)
+    frames.gate = RuntimeError("Secondary display 2 has no matching logical input display")
+    ok, detail, _ = startup_health.check_adb(frames)
+    assert ok is False and detail.startswith("display lookup failed (Secondary display 2")
     assert ("recover",) not in calls
-    assert all(track is False for kind, *rest in calls if kind == "state" for track in rest)
+    assert all(c == ("state", False) for c in calls)
 
 
 def test_an_untracked_state_read_leaves_the_offline_timer_alone(monkeypatch):

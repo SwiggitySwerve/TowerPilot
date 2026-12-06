@@ -24,18 +24,22 @@ LINKS = (
 
 
 def check_adb(frames: Any) -> tuple[bool, str | None, int | None]:
-    """The emulator answers over ADB and its game display resolves, read fresh each check: no cached display, and
-    neither the capture's display cache nor recover()'s offline timer is touched."""
+    """The emulator answers over ADB, and the game display read fresh now is the one the tap gate uses.
+
+    The gate's display comes from the capture (`frames.input_display`, which also validates the pair); a fresh read
+    that disagrees means taps would go to a stale display, so startup keeps waiting. Neither recover() nor its offline
+    timer is touched."""
     state = adb.get_state(frames.serial, track=False)
     if state != "device":
         return False, state, None
     try:
-        physical, display = adb.resolve_game_display(frames.serial)
+        gate = frames.input_display
+        _physical, fresh = adb.resolve_game_display(frames.serial)
     except Exception as exc:  # noqa: BLE001 - any failure means not ready yet
         return False, f"display lookup failed ({exc})"[:160], None
-    if physical is not None and display is None:
-        return False, f"display {physical} has no input display", None
-    return True, None, display
+    if fresh != gate:
+        return False, f"game display moved (taps use {gate}, now {fresh})", None
+    return True, None, gate
 
 
 def check_game(serial: str, display: int | None) -> tuple[bool, str | None]:
@@ -75,8 +79,10 @@ class StartupHealth:
         self.notify: Callable[[str], None] | None = None
 
     def _harvesting(self) -> tuple[bool, str | None]:
-        beat = self._collector.heartbeat()  # lock-free: a blocked tick never stalls this check
-        if not self._collector.running:
+        # One lock-free snapshot: running, the live loop and its last finished tick read together (a loop start clears
+        # the tick record before its thread exists, so an earlier loop's tick never pairs with a live new loop)
+        beat = self._collector.heartbeat()
+        if not (beat.get("running") and beat.get("thread_alive")):
             return False, "Harvesting is not running"
         if beat.get("stuck"):
             return False, str(beat["stuck"])
