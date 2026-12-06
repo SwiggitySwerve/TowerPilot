@@ -348,10 +348,12 @@ class FrameSource:
                 self._physical_display, self._input_display = None, None
                 self._display_serial = None
                 raise CaptureError(f"Display lookup failed: {exc}") from exc
-            if physical is not None and logical is None:
+            try:
+                _check_display_pair(physical, logical)
+            except CaptureError:
                 self._physical_display, self._input_display = physical, None
                 self._display_serial = None
-                _check_display_pair(physical, logical)
+                raise
             self._physical_display, self._input_display = physical, logical
             self._display_serial = serial
         return self._physical_display, self._input_display
@@ -372,7 +374,9 @@ class FrameSource:
         with self._lock:
             cached = (self._physical_display, self._input_display) if self._display_serial == serial else None
         if cached is not None and cached != (physical, logical):
-            raise CaptureError(f"game display moved (taps use {cached[1]}, now {logical})")
+            raise CaptureError(
+                f"game display moved (taps use {cached[0]}/{cached[1]}, now {physical}/{logical})"
+            )
         return logical
 
     def grab_adb_with_display(self) -> tuple[np.ndarray, int | None]:

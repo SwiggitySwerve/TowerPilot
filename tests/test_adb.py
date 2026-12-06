@@ -305,6 +305,6 @@ def test_probe_display_refuses_a_display_that_moved_since_taps_cached_it(monkeyp
     fs = capture.FrameSource(cfg)
     assert fs.input_display == 1  # cached by the tap path
     fresh["pair"] = ("20", 2)
-    with pytest.raises(capture.CaptureError, match=r"game display moved \(taps use 1, now 2\)"):
+    with pytest.raises(capture.CaptureError, match=r"game display moved \(taps use 20/1, now 20/2\)"):
         fs.probe_display()
     assert fs.input_display == 1  # the probe never touched the cache
