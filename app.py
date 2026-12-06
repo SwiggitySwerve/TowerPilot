@@ -303,6 +303,8 @@ def create_app(
         "wiki_cache_path": wiki_cache_path,
         "shutdown": shutdown,
         "update_harvest": update_harvest,
+        # Read once at startup and shared with the tray: a new data/tray_icon.png shows everywhere after a restart
+        "icon_png": icon.icon_png(64),
     }
 
     @app.before_request
@@ -325,12 +327,11 @@ def create_app(
     def index() -> Response:
         return send_from_directory(STATIC_DIR, "index.html")
 
-    icon_png = icon.icon_png(64)  # read once at startup, like the tray's: a new data/tray_icon.png shows after a restart
 
     @app.route("/icon.png")
     def app_icon() -> Response:
         """The tray icon for the header and the browser tab: data/tray_icon.png when present, else the drawn tower."""
-        return Response(icon_png, mimetype="image/png")
+        return Response(app.extensions["towerpilot"]["icon_png"], mimetype="image/png")
 
     @app.route("/api/status")
     def api_status() -> Response:

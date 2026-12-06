@@ -215,7 +215,16 @@ def build_icon(
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit", _quit),
     )
-    return pystray.Icon("tower_pilot", icon_image(), f"{TITLE} - {url}", menu)
+    png = app.extensions["towerpilot"].get("icon_png")  # the dashboard's startup snapshot, so both show the same icon
+    if png:
+        from io import BytesIO
+
+        from PIL import Image
+
+        image = Image.open(BytesIO(png)).convert("RGBA")
+    else:
+        image = icon_image()
+    return pystray.Icon("tower_pilot", image, f"{TITLE} - {url}", menu)
 
 
 def run_tray(
