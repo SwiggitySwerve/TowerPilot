@@ -46,6 +46,7 @@ function Header() {
 
   return html`
     <div class="brand">
+      <img class="brand-icon" src="/icon.png" alt="" width="22" height="22" />
       <h1>Tower Pilot</h1>
       <span id="versionTag" class="version">${lastVersion.current}</span>
       <${Pill} id="sidebarStatePill" text=${state.text} tone=${state.tone} title=${data ? state.title : undefined} />

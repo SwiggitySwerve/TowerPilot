@@ -20,6 +20,8 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
+from towerpilot.icon import icon_image
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8620
@@ -183,32 +185,6 @@ def report_startup_failure(message: str, log_path: Path | None = None) -> None:
             traceback.print_exc()
 
 
-def icon_image(size: int = 64):
-    """Draw the Tower Pilot tray icon in memory (three ascending cyan bars)."""
-    from PIL import Image, ImageDraw
-
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    pad = max(1, size // 16)
-    draw.rounded_rectangle(
-        (pad, pad, size - pad, size - pad),
-        radius=max(2, size // 6),
-        fill=(18, 22, 42, 255),
-    )
-    bar = max(2, size // 8)
-    base = int(size * 0.78)
-    top = int(size * 0.22)
-    for idx in range(3):
-        x = int(size * 0.24) + idx * (bar + max(1, bar // 2))
-        y_top = top + (2 - idx) * (base - top) // 3
-        draw.rounded_rectangle(
-            (x, y_top, x + bar, base),
-            radius=max(1, bar // 3),
-            fill=(64, 224, 208, 255),
-        )
-    return image
-
-
 def shutdown_app(app: Any) -> None:
     """Cleanly stop the collector, close frame capture, and shut down OCR."""
     ext = getattr(app, "extensions", {}).get("towerpilot", {})
@@ -291,7 +267,16 @@ def build_icon(
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit", _quit),
     )
-    return pystray.Icon("tower_pilot", icon_image(), f"{TITLE} - {url}", menu)
+    png = app.extensions["towerpilot"].get("icon_png")  # the dashboard's startup snapshot, so both show the same icon
+    if png:
+        from io import BytesIO
+
+        from PIL import Image
+
+        image = Image.open(BytesIO(png)).convert("RGBA")
+    else:
+        image = icon_image()
+    return pystray.Icon("tower_pilot", image, f"{TITLE} - {url}", menu)
 
 
 def run_tray(

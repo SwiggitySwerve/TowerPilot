@@ -5,6 +5,20 @@
       "attrs": {},
       "children": [
         {
+          "attrs": {
+            "alt": "",
+            "height": "22",
+            "src": "/icon.png",
+            "width": "22"
+          },
+          "children": [],
+          "classes": [
+            "brand-icon"
+          ],
+          "id": "",
+          "tag": "img"
+        },
+        {
           "attrs": {},
           "children": [
             "Tower Pilot"
