@@ -95,6 +95,7 @@ def test_only_known_modules_spawn_processes():
         "towerpilot/adb.py",
         "towerpilot/capture.py",
         "towerpilot/ocr.py",
+        "towerpilot/tray.py",  # relaunch_self: a fresh tray (sys.executable -m towerpilot.tray) for a hung collector
     }
 
 

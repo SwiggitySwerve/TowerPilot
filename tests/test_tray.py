@@ -514,3 +514,88 @@ def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
     assert len(notified) == 1
     assert "collector tick stuck for 75s" in notified[0][0]
     assert logged == ["collector_stuck"]
+
+
+def _stuck_tray(monkeypatch, beats: list[dict[str, Any]], *, run_sec: float = 0.3) -> tuple[list[str], list[tuple[int, str]]]:
+    """run_tray with a heartbeat that plays `beats` (the last one repeats); returns logged events and relaunches."""
+    _install_fake_pystray(monkeypatch)
+    logged: list[str] = []
+    relaunched: list[tuple[int, str]] = []
+    app = FakeApp(with_shutdown=True)
+    app.collector.running = True
+    queue = list(beats)
+    app.collector.heartbeat = lambda: queue.pop(0) if len(queue) > 1 else queue[0]
+    app.collector.log = lambda msg, **kw: logged.append(kw.get("event", ""))
+    monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
+    monkeypatch.setattr(tray, "SELF_RESTART_AFTER_SEC", 0.05)
+    monkeypatch.setattr(tray, "relaunch_self", lambda port, host=tray.DEFAULT_HOST: relaunched.append((port, host)))
+    orig_build = tray.build_icon
+
+    def fake_build(*args: Any, **kwargs: Any):
+        icon = orig_build(*args, **kwargs)
+        icon.notify = lambda msg, title="": None
+        done = threading.Event()
+        icon.run = lambda: done.wait(timeout=run_sec)
+        icon.stop = lambda: done.set()
+        return icon
+
+    monkeypatch.setattr(tray, "build_icon", fake_build)
+    assert tray.run_tray(app, port=8620, stopped=threading.Event()) == 0
+    return logged, relaunched
+
+
+def test_a_collector_hung_past_the_restart_delay_relaunches_the_tray_once(monkeypatch):
+    logged, relaunched = _stuck_tray(monkeypatch, [{"stuck": "collector tick stuck for 75s"}])
+    assert relaunched == [(8620, "127.0.0.1")]
+    assert logged == ["collector_stuck", "tray_self_restart"]
+
+
+def test_a_collector_that_recovers_before_the_restart_delay_is_not_relaunched(monkeypatch):
+    logged, relaunched = _stuck_tray(monkeypatch, [{"stuck": "collector tick stuck for 75s"}, {"stuck": None}])
+    assert relaunched == []
+    assert logged == ["collector_stuck"]
+
+
+def test_relaunch_starts_a_tray_that_waits_for_the_lock_then_exits(monkeypatch):
+    started: list[list[str]] = []
+    exits: list[int] = []
+
+    class Exited(Exception):
+        pass
+
+    def fake_exit(code: int) -> None:
+        exits.append(code)
+        raise Exited
+
+    import subprocess
+
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: started.append(args))
+    monkeypatch.setattr(tray.os, "_exit", fake_exit)
+    with pytest.raises(Exited):
+        tray.relaunch_self(8620)
+    assert exits == [3]
+    args = started[0]
+    assert args[1:5] == ["-u", "-m", "towerpilot.tray", "--background"]
+    assert args[args.index("--port") + 1] == "8620"
+    assert float(args[args.index("--wait-lock") + 1]) == tray.RELAUNCH_LOCK_WAIT_SEC
+
+
+def test_the_replacement_tray_waits_for_the_old_one_to_release_the_lock():
+    old = tray.acquire_instance_lock(8656)
+    assert old is not None
+    assert tray.acquire_instance_lock(8656) is None
+    threading.Timer(0.3, old.close).start()
+    new = tray.wait_for_instance_lock(8656, 5.0, poll=0.05)
+    try:
+        assert new is not None
+    finally:
+        if new is not None:
+            new.close()
+
+
+def test_waiting_for_the_lock_gives_up_at_its_deadline():
+    old = tray.acquire_instance_lock(8657)
+    try:
+        assert tray.wait_for_instance_lock(8657, 0.2, poll=0.05) is None
+    finally:
+        old.close()

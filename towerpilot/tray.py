@@ -27,6 +27,10 @@ LOG_PATH = ROOT / "logs" / "launcher.log"
 LOCK_DIR = ROOT / "logs"
 TITLE = "Tower Pilot"
 STALL_CHECK_SEC = 15.0
+# A collector tick hung this long after the stuck notice gets a fresh process: nothing moves while it blocks, and
+# no tap can come from a process that is exiting
+SELF_RESTART_AFTER_SEC = 120.0
+RELAUNCH_LOCK_WAIT_SEC = 60.0
 
 
 def dashboard_url(port: int, host: str = DEFAULT_HOST) -> str:
@@ -78,6 +82,38 @@ def acquire_instance_lock(port: int) -> TextIO | None:
             return None
         raise
     return handle
+
+
+def wait_for_instance_lock(port: int, wait_sec: float, *, poll: float = 0.5) -> TextIO | None:
+    """The instance lock, waiting up to `wait_sec` for the tray this one replaces to exit."""
+    deadline = time.monotonic() + wait_sec
+    while True:
+        lock = acquire_instance_lock(port)
+        if lock is not None or time.monotonic() >= deadline:
+            return lock
+        time.sleep(poll)
+
+
+def relaunch_self(port: int, host: str = DEFAULT_HOST) -> None:
+    """Start a fresh background tray that waits for this one's lock, then end this process at once.
+
+    os._exit skips cleanup on purpose: a hung tick holds the collector lock and the capture, so a clean shutdown would
+    wait on it forever. The scheduled task's 5-minute relaunch is the backstop if the new process fails to start."""
+    import subprocess
+
+    args = [
+        sys.executable, "-u", "-m", "towerpilot.tray", "--background", "--host", host, "--port", str(port),
+        "--wait-lock", str(int(RELAUNCH_LOCK_WAIT_SEC)),
+    ]
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    try:
+        subprocess.Popen(args, cwd=str(ROOT), creationflags=flags, close_fds=True)
+    except Exception:
+        traceback.print_exc()
+    print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} restarting: collector hung", flush=True)
+    os._exit(3)
 
 
 def serving(port: int, host: str = DEFAULT_HOST, timeout: float = 1.0) -> bool:
@@ -295,6 +331,15 @@ def run_tray(
                 pass
 
         collector.set_notifier(_tray_notify)
+    startup = app.extensions.get("towerpilot", {}).get("startup")
+    if startup is not None:
+        def _startup_notify(message: str) -> None:
+            try:
+                icon.notify(message, TITLE)
+            except Exception:
+                pass
+
+        startup.notify = _startup_notify
 
     def _watch_server() -> None:
         from towerpilot import code_identity  # imported with app at startup: its running commit is the startup one
@@ -302,6 +347,7 @@ def run_tray(
         # A state with no progress (off battle, or an owner stuck in a phase) is the collector's stuck watch; this
         # thread watches the collector itself, which a blocked tick would stop from reporting anything
         stuck_notified = False
+        stuck_since: float | None = None
         stale_notified: set[str] = set()  # checkout commits this process already reported
         while not watch_stop.wait(STALL_CHECK_SEC) and not cleaned.is_set():
             code = code_identity.status()
@@ -325,13 +371,27 @@ def run_tray(
             stuck = beat.get("stuck")
             if stuck and not stuck_notified:
                 stuck_notified = True
+                stuck_since = time.monotonic()
                 try:
                     collector.log(f"Collector stuck: {stuck}", event="collector_stuck", reason=stuck)
-                    icon.notify(f"Tower Pilot is stuck ({stuck}). Restart the tray if it does not recover.", TITLE)
+                    icon.notify(
+                        f"Tower Pilot is stuck ({stuck}). It restarts itself in {int(SELF_RESTART_AFTER_SEC)}s if it "
+                        "does not recover.", TITLE,
+                    )
                 except Exception:
                     pass
+            elif stuck and stuck_since is not None and time.monotonic() - stuck_since >= SELF_RESTART_AFTER_SEC:
+                try:
+                    collector.log(
+                        f"Restarting Tower Pilot: {stuck}", event="tray_self_restart", severity="WARN", reason=stuck,
+                    )
+                except Exception:
+                    pass
+                relaunch_self(port, host)
+                return  # only reached when relaunch_self is replaced in tests
             elif not stuck:
                 stuck_notified = False
+                stuck_since = None
         if watch_stop.is_set() and not cleaned.is_set():
             print("Dashboard server stopped; closing tray icon.", flush=True)
             icon.stop()
@@ -375,6 +435,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Start gem harvesting immediately on launch",
     )
+    parser.add_argument(
+        "--wait-lock",
+        type=float,
+        default=0.0,
+        help="Seconds to wait for a tray this one replaces to exit (used by the hung-collector restart)",
+    )
     return parser.parse_args(argv)
 
 
@@ -390,7 +456,7 @@ def main(
         logging.getLogger("werkzeug").setLevel(logging.WARNING)
 
     global _INSTANCE_LOCK
-    lock = acquire_instance_lock(args.port)
+    lock = wait_for_instance_lock(args.port, args.wait_lock) if args.wait_lock > 0 else acquire_instance_lock(args.port)
     if lock is None:
         print(f"Another Tower Pilot tray holds port {args.port}; not starting a second one.", flush=True)
         if not args.background and wait_until_ready(args.port, host=args.host):
@@ -418,6 +484,13 @@ def main(
 
         telemetry = ext.get("telemetry")
         maintenance.start_capture_cleanup(ROOT / "logs" / "captures", stopped, log=getattr(telemetry, "log", None))
+        from towerpilot.runtime.startup_health import StartupHealth
+
+        cfg_state = ext["state"]
+        ext["startup"] = StartupHealth(
+            ext["collector"], ext["frames"], harvest_wanted=lambda: bool(cfg_state["cfg"].get("running", False)),
+        )
+        ext["startup"].start(stopped)
 
     def _serve() -> None:
         try:

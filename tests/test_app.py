@@ -53,6 +53,7 @@ def test_minimal_api_contract_and_harvest_updates(tmp_path: Path):
         assert set(status.keys()) == {
             "version",
             "code",
+            "startup",
             "running",
             "mode",
             "ad_gems",

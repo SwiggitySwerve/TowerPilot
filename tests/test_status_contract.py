@@ -140,3 +140,26 @@ def test_routines_catalog_lists_registry_in_order():
         assert entry.label == spec.label
         assert entry.auto_key == (spec.auto.flag_key if spec.auto else None)
         assert entry.interval_key == (spec.auto.interval_key if spec.auto else None)
+
+
+def test_startup_health_in_the_status_payload_validates(tmp_path):
+    from types import SimpleNamespace
+
+    from towerpilot.runtime.startup_health import StartupHealth
+
+    app = make_app(tmp_path, FakeFrames(battle_frame()))
+    ext = app.extensions["towerpilot"]
+    try:
+        assert app.test_client().get("/api/status").get_json()["startup"] is None  # no tray, no check
+        ext["startup"] = StartupHealth(
+            ext["collector"], SimpleNamespace(serial="127.0.0.1:16384"), harvest_wanted=lambda: True,
+            adb_check=lambda frames: (True, None, None), game_check=lambda serial, display: (False, "game_not_on_screen"),
+        )
+        ext["startup"].poll()
+        body = app.test_client().get("/api/status").get_json()
+        st = StatusModel.model_validate(body)
+        assert st.startup is not None and st.startup.waiting_for == "game in front"
+        assert st.startup.detail == "game_not_on_screen" and st.startup.done is False
+        assert ext["collector"].heartbeat()["screen"] == "unknown"  # the real collector's lock-free screen read
+    finally:
+        ext["shutdown"]()

@@ -1075,6 +1075,121 @@
       "title": "SetupTest",
       "type": "object"
     },
+    "Startup": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Detail"
+        },
+        "done": {
+          "title": "Done",
+          "type": "boolean"
+        },
+        "elapsed_sec": {
+          "title": "Elapsed Sec",
+          "type": "number"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/StartupLink"
+          },
+          "title": "Links",
+          "type": "array"
+        },
+        "stuck": {
+          "title": "Stuck",
+          "type": "boolean"
+        },
+        "total_sec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Total Sec"
+        },
+        "waiting_for": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Waiting For"
+        }
+      },
+      "required": [
+        "done",
+        "total_sec",
+        "elapsed_sec",
+        "waiting_for",
+        "detail",
+        "stuck",
+        "links"
+      ],
+      "title": "Startup",
+      "type": "object"
+    },
+    "StartupLink": {
+      "additionalProperties": false,
+      "properties": {
+        "after_sec": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "After Sec"
+        },
+        "key": {
+          "enum": [
+            "adb",
+            "game",
+            "harvesting",
+            "screen"
+          ],
+          "title": "Key",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "waiting",
+            "off"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "state",
+        "after_sec"
+      ],
+      "title": "StartupLink",
+      "type": "object"
+    },
     "Stream": {
       "additionalProperties": false,
       "properties": {
@@ -1218,6 +1333,17 @@
     },
     "setup_test": {
       "$ref": "#/$defs/SetupTest"
+    },
+    "startup": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Startup"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "stream": {
       "$ref": "#/$defs/Stream"

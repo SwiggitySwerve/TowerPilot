@@ -198,9 +198,27 @@ class Code(_Closed):  # towerpilot.code_identity.status (added by app.py status_
     started_at: float
 
 
+class StartupLink(_Closed):  # runtime.startup_health.StartupHealth.snapshot "links"
+    key: Literal["adb", "game", "harvesting", "screen"]
+    label: str
+    state: Literal["ready", "waiting", "off"]
+    after_sec: float | None
+
+
+class Startup(_Closed):  # runtime.startup_health.StartupHealth.snapshot (added by app.py status_payload)
+    done: bool
+    total_sec: float | None
+    elapsed_sec: float
+    waiting_for: str | None
+    detail: str | None
+    stuck: bool
+    links: list[StartupLink]
+
+
 class StatusModel(_Closed):
     version: str  # added by app.py status_payload
     code: Code | None = None  # added by app.py status_payload; absent from the collector's own status()
+    startup: Startup | None = None  # added by app.py status_payload; None until the tray starts the check
     running: bool
     mode: str
     ad_gems: AdGems
