@@ -8,15 +8,19 @@ import { status, streamReload, openWiki } from "../store.js";
 export const enabled = true;
 
 function liveRate(battle) {
-  // [text, title] of the Live Coins/hr cell; no title until the first status has arrived (legacy markup has none)
-  if (!battle) return ["—", undefined];
+  // [text, tip, hasRate] of the Live Coins/hr cell
+  if (!battle) return ["—", undefined, false];
   if (battle.live_coins_per_hour_fmt) {
-    return [`${battle.live_coins_per_hour_fmt}/hr`, battle.coins_raw ? `Balance: ${battle.coins_raw}` : "Live in-run rate"];
+    return [
+      `${battle.live_coins_per_hour_fmt}/hr`,
+      battle.coins_raw ? `Live Coins/hr · Balance: ${battle.coins_raw}` : "Live Coins/hr",
+      true,
+    ];
   }
   if (battle.coins_raw) {
-    return [`${battle.coins_raw}`, `Balance: ${battle.coins_raw} (sampling live Coins/hr…)`];
+    return [`${battle.coins_raw}`, `Balance: ${battle.coins_raw} (sampling live Coins/hr…)`, false];
   }
-  return ["—", "Samples live HUD coin rate during battle"];
+  return ["—", "Samples live HUD coin rate during battle", false];
 }
 
 function Stream() {
@@ -40,7 +44,7 @@ function Stream() {
   const elapsed = battle && battle.elapsed_sec !== null && battle.elapsed_sec !== undefined
     ? fmtDuration(battle.elapsed_sec)
     : "—";
-  const [rate, rateTitle] = liveRate(battle);
+  const [rate, rateTip, hasRate] = liveRate(battle);
   const src = stamp > 0 ? "/api/stream.mjpg?t=" + stamp : "/api/stream.mjpg";
 
   return html`
@@ -60,12 +64,12 @@ function Stream() {
         <span id="liveWave" class="stat-value">${wave}</span>
       </div>
       <div class="stat-cell">
-        <span class="stat-label">Elapsed</span>
+        <span class="stat-label">Time</span>
         <span id="liveElapsed" class="stat-value">${elapsed}</span>
       </div>
       <div class="stat-cell">
-        <span class="stat-label">Live Coins/hr</span>
-        <span id="liveCoinsPerHour" class="stat-value" title=${rateTitle}>${rate}</span>
+        <span class="stat-label">Rate</span>
+        <span id="liveCoinsPerHour" class=${"stat-value" + (hasRate ? " is-rate" : "") + (rateTip ? " has-tip tip-right" : "")} data-tip=${rateTip} aria-label=${rateTip ? `${rate}, ${rateTip}` : undefined} tabindex=${rateTip ? "0" : undefined}>${rate}</span>
       </div>
     </div>
   `;

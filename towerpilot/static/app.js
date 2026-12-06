@@ -56,6 +56,24 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// Track where #layoutGrid starts so sticky viewport-fit cards (stream + live stats) never clip below the fold
+// regardless of how many alert banners appear above the grid.
+const layoutGrid = $("layoutGrid");
+const syncGridTop = () => {
+  if (!layoutGrid) return;
+  document.documentElement.style.setProperty("--grid-top", `${Math.ceil(layoutGrid.offsetTop)}px`);
+};
+if (layoutGrid) {
+  if (typeof ResizeObserver === "function") {
+    const ro = new ResizeObserver(syncGridTop);
+    const header = document.querySelector(".app-header");
+    const alerts = $("alertStrip");
+    if (header) ro.observe(header);
+    if (alerts) ro.observe(alerts);
+  }
+  window.addEventListener("resize", syncGridTop);
+}
+
 // --- Boot -------------------------------------------------------------------------------------------------------
 
 // A panel that throws while mounting is logged once and its root is emptied, so nothing in it looks live; the other
@@ -72,4 +90,5 @@ for (const { name, module } of panels) {
   }
 }
 
+syncGridTop();
 store.startPolling();

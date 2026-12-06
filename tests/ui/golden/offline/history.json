@@ -463,6 +463,17 @@
                 {
                   "attrs": {},
                   "children": [
+                    "Cells"
+                  ],
+                  "classes": [
+                    "ledger-cells"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
                     "Killed by"
                   ],
                   "classes": [
@@ -536,12 +547,18 @@
                       "tag": "span"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "aria-label": "W5120, Killed by Fast",
+                        "data-tip": "Killed by Fast",
+                        "tabindex": "0"
+                      },
                       "children": [
                         "W5120"
                       ],
                       "classes": [
-                        "ledger-wave"
+                        "has-tip",
+                        "ledger-wave",
+                        "tip-left"
                       ],
                       "id": "",
                       "tag": "span"
@@ -600,6 +617,20 @@
                       ],
                       "classes": [
                         "ledger-dur"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cells",
+                        "tier-cell-empty"
                       ],
                       "id": "",
                       "tag": "span"
@@ -718,12 +749,18 @@
                       "tag": "span"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "aria-label": "W3890, Killed by Fast",
+                        "data-tip": "Killed by Fast",
+                        "tabindex": "0"
+                      },
                       "children": [
                         "W3890"
                       ],
                       "classes": [
-                        "ledger-wave"
+                        "has-tip",
+                        "ledger-wave",
+                        "tip-left"
                       ],
                       "id": "",
                       "tag": "span"
@@ -782,6 +819,20 @@
                       ],
                       "classes": [
                         "ledger-dur"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cells",
+                        "tier-cell-empty"
                       ],
                       "id": "",
                       "tag": "span"
@@ -900,12 +951,18 @@
                       "tag": "span"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "aria-label": "W4210, Killed by Fast",
+                        "data-tip": "Killed by Fast",
+                        "tabindex": "0"
+                      },
                       "children": [
                         "W4210"
                       ],
                       "classes": [
-                        "ledger-wave"
+                        "has-tip",
+                        "ledger-wave",
+                        "tip-left"
                       ],
                       "id": "",
                       "tag": "span"
@@ -964,6 +1021,20 @@
                       ],
                       "classes": [
                         "ledger-dur"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cells",
+                        "tier-cell-empty"
                       ],
                       "id": "",
                       "tag": "span"

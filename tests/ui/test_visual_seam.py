@@ -11,7 +11,7 @@ import pytest
 
 from . import scenarios
 from .panels import PANELS
-from .visual import LEGACY_DIVERGED, assert_all_panels_same, assert_same_pixels, pixel_pair
+from .visual import LEGACY_DIVERGED, assert_all_panels_same, pixel_pair
 
 pytestmark = pytest.mark.ui
 # The offline scenario aborts /api/status on purpose; the browser logs each aborted fetch as a console error.
@@ -28,26 +28,33 @@ def test_every_panel_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
 
 
 def test_assert_same_pixels_single_selector(dashboard):
-    assert_same_pixels(dashboard, "base", "section[aria-label='Emulator Stream']")
+    with pixel_pair(dashboard, "base") as pair:
+        pair.each(lambda page: page.evaluate("() => document.querySelector('#profilesList .profile-row button[title^=\"Edit \"]').click()"))
+        pair.each(lambda page: page.wait_for_selector("#profileDrawer:not([hidden])"))
+        pair.assert_same("#profileDrawer")
 
 
 def test_the_helper_reports_a_real_difference(dashboard):
     with pixel_pair(dashboard, "base") as pair:
-        pair.current.page.evaluate("document.querySelector(\"section[aria-label='Emulator Stream']\").style.opacity = '0.5'")
+        pair.each(lambda page: page.evaluate("() => document.querySelector('#profilesList .profile-row button[title^=\"Edit \"]').click()"))
+        pair.each(lambda page: page.wait_for_selector("#profileDrawer:not([hidden])"))
+        pair.current.page.evaluate("document.querySelector('#profileDrawer').style.opacity = '0.5'")
         with pytest.raises(AssertionError, match="pixels differ"):
-            pair.assert_same("section[aria-label='Emulator Stream']")
+            pair.assert_same("#profileDrawer")
 
 
 def test_the_diverged_panels_are_out_of_layout_on_both_pages(dashboard):
     boxes = "(sel) => { const el = document.querySelector(sel); return el ? el.getClientRects().length : -1; }"
     with pixel_pair(dashboard, "base") as pair:
+        pair.each(lambda page: page.evaluate("() => document.querySelector('#profilesList .profile-row button[title^=\"Edit \"]').click()"))
+        pair.each(lambda page: page.wait_for_selector("#profileDrawer:not([hidden])"))
         for page in (pair.current.page, pair.legacy.page):
             for name in LEGACY_DIVERGED:
                 assert page.evaluate(boxes, PANELS[name]) == 0
-            assert page.evaluate(boxes, PANELS["stream"]) > 0
+            assert page.evaluate(boxes, PANELS["profile_drawer"]) > 0
 
 
 def test_only_expected_panels_are_exempt_from_the_legacy_pixels():
-    assert LEGACY_DIVERGED == {"header", "alerts", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry"}
+    assert LEGACY_DIVERGED == {"header", "alerts", "stream", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry"}
     assert LEGACY_DIVERGED <= set(PANELS)
-    assert not {"stream", "wiki", "profile_drawer"} & LEGACY_DIVERGED
+    assert not {"wiki", "profile_drawer"} & LEGACY_DIVERGED
