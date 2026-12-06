@@ -520,6 +520,7 @@ class MenuNavigator:
     ) -> None:
         """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
         if clear_home:
+            self._home_reached_at = None  # Harvesting stopped or started: nothing was watched meanwhile
             self._home_since_battle = None
             self._tourney_ok_tapped = False  # nothing was watched meanwhile: a board seen next is of unknown origin
             self.current_screen = "unknown"
@@ -537,7 +538,6 @@ class MenuNavigator:
             self._tourney_ticket_held = False
         self.step_failures = 0
         self.pending_action = None
-        self._home_reached_at = None  # a dropped battle start from Home waits its full delay again
         self._expected_next = self._expected_from = self._expected_target = None
         self._expected_tier_step = None
         self._expected_preset = None
@@ -552,6 +552,7 @@ class MenuNavigator:
     def on_enter_battle(self, *, flow_enabled: bool) -> None:
         """Reset transient off-battle & tier-ceiling state while preserving verified loadout presets."""
         self.current_screen = "battle"
+        self._home_reached_at = None
         self._home_since_battle, self._tourney_ok_tapped, self._tourney_offer_notified, self._tourney_prize_notified = (
             False, False, False, False
         )
@@ -831,9 +832,9 @@ class MenuNavigator:
         )
         return execute_fn() if delay <= 0.05 else False
 
-    def screen_taken(self) -> None:
-        """Another owner had the screen (a routine, scan, Setup Test or popup escape) or nav was not stepped: how long
-        Home has been up is unknown, so a waiting battle start from Home is dropped and its delay starts over."""
+    def restart_home_wait(self) -> None:
+        """Another owner had the screen (a routine, scan, Setup Test or popup escape), nav was not stepped, or Run Flow
+        changed: a waiting battle start from Home is dropped and its delay starts over from the next Home read."""
         self._home_reached_at = None
         if self.pending_action is not None and self.pending_action[0] in _HOME_START_KEYS:
             if self.pending_action[0] == "tournament_open":
@@ -1559,7 +1560,7 @@ class MenuNavigator:
         self._run_end_home_route = auto_home and auto_battle
         self._sync_tourney_store(profile_store)
         if self._last_step_at is not None and now - self._last_step_at > _WATCH_GAP_SEC:
-            self.screen_taken()  # a backstop for any owner that does not say so
+            self.restart_home_wait()  # a backstop for any owner that does not say so
         self._last_step_at = now
 
         if self.tournament_ticket_pending:

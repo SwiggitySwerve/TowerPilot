@@ -365,6 +365,8 @@ class GemCollector(
             is_safety_hold = self._nav.hold_reason is not None and not is_legacy_hold
             if flow_or_rules_changed and not is_safety_hold:
                 self._nav.reset_verification(clear_presets=False, clear_tier=False)
+            if flow_cfg != old_flow:
+                self._nav.restart_home_wait()  # Auto Re-Battle switched on while on Home: the 30 s start from now
 
             if not self._flow_any_enabled(flow_cfg):
                 if is_legacy_hold:
@@ -537,11 +539,11 @@ class GemCollector(
 
         if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
-            self._nav.screen_taken()
+            self._nav.restart_home_wait()
             return
         if self._tick_routine(frame, now):
             self._unidentified_since = None
-            self._nav.screen_taken()
+            self._nav.restart_home_wait()
             # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
             # abort handoff starts a fresh one
             self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
@@ -568,7 +570,7 @@ class GemCollector(
             self._freeze_notified = False
             self._saw_non_battle = True
             if self._tick_scanner(frame, now) or self._tick_info_popup(frame, now):
-                self._nav.screen_taken()
+                self._nav.restart_home_wait()
                 return
             nav_acted = self._tick_navigator(frame, now)
             self._track_unidentified_screen(False, now, frame)  # after this tick's recognisers and nav had their turn

@@ -548,6 +548,34 @@ def test_a_routine_taking_the_screen_drops_the_wait(tmp_path, monkeypatch):
     assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
 
 
+def test_a_profile_switch_on_home_keeps_the_home_clock(tmp_path, monkeypatch):
+    """Sol S2 (#117 round 3): nav picking the next (queued) profile on Home resets its verification, not the time Home
+    has been up: BATTLE still comes 30 s after Home, not 45 s."""
+    collector, _cfg, _state, _tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 15.0
+    collector._nav.reset_verification(clear_presets=True, clear_tier=True)  # what a new next profile does
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 10.0 <= due - time.monotonic() <= 15.0
+
+
+def test_switching_auto_battle_on_while_on_home_starts_the_30_seconds_then(tmp_path, monkeypatch):
+    collector, cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    cfg["run_flow"]["auto_battle"] = False
+    collector.reconfigure(copy.deepcopy(cfg))
+    collector.step_once()  # Auto Re-Battle off: Home is watched, nothing scheduled
+    assert collector._nav.pending_action is None
+    collector._nav._home_reached_at -= 300.0  # five minutes on Home
+    cfg["run_flow"]["auto_battle"] = True
+    collector.reconfigure(copy.deepcopy(cfg))
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
 def test_the_live_home_start_delay_is_30_seconds(monkeypatch):
     """Sol S4 (#117 round 1): the tests above pass their own delay; this pins the production default."""
     monkeypatch.undo()  # conftest zeroes it for tests that are not about the wait
