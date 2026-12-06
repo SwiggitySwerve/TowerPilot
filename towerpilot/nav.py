@@ -361,7 +361,8 @@ class MenuNavigator:
             return True
         self._clear_expectation()
         self.step_failures = 0
-        saved = fresh is not None and self._capture_tournament_reference(fresh, now, first=True)
+        frame = self._last_verified_frame  # never a frame whose foreground check failed
+        saved = frame is not None and self._capture_tournament_reference(frame, now, first=True)
         actual = after.name if after is not None else "unread"
         self._ctx.log(f"Tournament prize CLAIM sent but not verified (got {actual}): holding, no tap",
                       event="tournament_prize_unverified", actual=actual, reference_saved=saved)
@@ -1010,10 +1011,9 @@ class MenuNavigator:
             return True
         if step == "trophy" and read is not None and name == "tournament_prize":
             # The trophy opened a finished tournament's prize, not an entry: no ticket here. The episode ends; step
-            # claims the prize next, and the leaderboard nav's own tap opened is left by its Return bar.
+            # claims the prize next, and the leaderboard nav's own tap opened is left by its Return bar (the trophy's
+            # post-condition already verified it above).
             self._end_entry_episode()
-            self._clear_expectation()
-            self.step_failures = 0
             self._tourney_ok_tapped = True
             return False
         if step == "trophy" and read is not None and name == "tournament_ticket" and "claim" in read.targets:
@@ -1283,6 +1283,7 @@ class MenuNavigator:
                 self._clear_expectation()
             if (ok or (res or {}).get("outcome_unknown")) and scr is not None:
                 self._tourney_prize_claimed_id = scr.facts["tournament_id"]
+                self.step_failures = 0  # the CLAIM's own result gets every retry
                 self._tourney_offer_notified = False  # an offer read while verifying is this attempt's one notice
                 # A send whose outcome is unknown is verified the same way as a confirmed one
                 self._expected_next, self._expected_from, self._expected_target = (

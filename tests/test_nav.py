@@ -77,7 +77,8 @@ def _make_home_screen(
     }
     if tournament_open:
         targets["tournament"] = screens.Target(
-            "tournament", screens.REF_HOME_DEFAULT_TROPHY, "TOURNAMENT", ("tournament_board",)
+            "tournament", screens.REF_HOME_DEFAULT_TROPHY, "TOURNAMENT",
+            ("tournament_ticket", "tournament_join", "tournament_board", "tournament_prize"),
         )
     return screens.Screen(
         "home",

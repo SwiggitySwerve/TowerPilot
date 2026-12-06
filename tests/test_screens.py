@@ -139,8 +139,10 @@ def test_home_tournament_open_emits_tournament_target():
     assert scr.name == "home"
     assert scr.facts["tournament_open"] is True
     assert "tournament" in scr.targets
-    # the free ticket reveal, the pre-join screen, or (already entered) the leaderboard
-    assert scr.targets["tournament"].expects == ("tournament_ticket", "tournament_join", "tournament_board")
+    # the free ticket reveal, the pre-join screen, (already entered) the leaderboard, or a finished one's prize
+    assert scr.targets["tournament"].expects == (
+        "tournament_ticket", "tournament_join", "tournament_board", "tournament_prize",
+    )
 
 
 @pytest.mark.parametrize(

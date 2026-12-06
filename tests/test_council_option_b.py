@@ -1242,13 +1242,21 @@ def test_tournament_trophy_opening_a_prize_screen_ends_the_entry_with_no_ticket_
     )
     navigator._tourney_entry_profile = "tournament"
     navigator._tourney_step = "trophy"
-    navigator._tourney_tap_at = time.monotonic()  # nav's trophy tap just went out
+    navigator._tourney_tap_at = time.monotonic()  # nav's trophy tap just went out, expecting the trophy's results
+    home = screens._build_home_screen(
+        _SHAPE, btn_label="BATTLE", btn_rect=(290, 1980, 500, 150), tier=1, highest_wave=None,
+        tournament_open=True, tournament_timer="OPEN", trophy_rect=screens.REF_HOME_DEFAULT_TROPHY,
+    )
+    navigator._expected_next = home.targets["tournament"].expects  # what the real trophy tap expects
+    navigator._expected_from, navigator._expected_target = "home", "tournament"
+    navigator.step_failures = 2  # two earlier unrelated misses: a false verify failure here would hard-hold
     cfg = {"run_flow": {"auto_battle": True, "auto_home": True, "auto_retry": False, "auto_resume": False}, "run_rules": {}}
     acted = navigator.step(_blank(), now=100.0, cfg=cfg, profile_store=store_p, on_run_ended_fn=lambda f: None,
                            on_battle_started_fn=lambda **k: None)
     assert acted is False
     assert taps == [] and notifies == []
     assert navigator.tournament_ticket_pending is False and navigator.hold_reason is None
+    assert not any(e.get("event") == "nav_verify_failed" for e in logs)
     assert navigator._tourney_entry_profile is None and navigator._tourney_step is None
     assert navigator._expected_next is None
     assert navigator.step_failures == 0 and navigator._tourney_ok_tapped is True

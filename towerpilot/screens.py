@@ -779,9 +779,10 @@ def _build_home_screen(
         "nav_modules": Target("nav_modules", sr(REF_NAV_MODULES, frame_shape), "MODULES", ("modules",)),
     }
     if tournament_open and trophy_rect is not None:
-        # the free ticket reveal, the pre-join screen, or (already entered) the leaderboard
+        # the free ticket reveal, the pre-join screen, (already entered) the leaderboard, or a finished one's prize
         raw["tournament"] = Target(
-            "tournament", trophy_rect, "TOURNAMENT", ("tournament_ticket", "tournament_join", "tournament_board")
+            "tournament", trophy_rect, "TOURNAMENT",
+            ("tournament_ticket", "tournament_join", "tournament_board", "tournament_prize"),
         )
     facts = {
         "tier": tier,
