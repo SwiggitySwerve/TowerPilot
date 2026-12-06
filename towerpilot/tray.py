@@ -370,12 +370,13 @@ def run_tray(
             if code["stale"] and code["checkout"] not in stale_notified:
                 stale_notified.add(code["checkout"])
                 running, checkout = (code["running"] or "?")[:8], (code["checkout"] or "?")[:8]
+                if collector is not None:
+                    _log_off_thread(
+                        collector,
+                        f"Code on disk changed: running {running}, checkout {checkout}; restart Tower Pilot to run it",
+                        event="code_stale", running=code["running"], checkout=code["checkout"],
+                    )
                 try:
-                    if collector is not None:
-                        collector.log(
-                            f"Code on disk changed: running {running}, checkout {checkout}; restart Tower Pilot to run it",
-                            event="code_stale", running=code["running"], checkout=code["checkout"],
-                        )
                     icon.notify(
                         f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot when no "
                         "routine, scan or Setup Test is running to run it.", TITLE,

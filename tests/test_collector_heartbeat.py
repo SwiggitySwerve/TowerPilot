@@ -367,3 +367,22 @@ def test_a_harvest_on_waiting_out_the_shutdown_starts_nothing(tmp_path, fast_wat
     starter.join(3.0)
     assert results == [False]
     assert col.running is False and col._thread is None
+
+
+def test_a_restarted_loop_reports_no_tick_until_its_own_first_tick_returns(tmp_path, fast_watch):
+    """Harvesting off and on: the old loop's last tick must not read as the new loop ticking (the startup check uses it)."""
+    frames = BlockingFrames()
+    frames.gate.set()
+    col = _collector(tmp_path, frames)
+    try:
+        col.start()
+        assert _until(lambda: col.heartbeat()["last_tick_sec_ago"] is not None)
+        assert col.stop() is True
+        assert _until(lambda: not col.running)
+        frames.block_next_tick()
+        col.start()
+        assert frames.entered.wait(2.0)  # the new loop's first tick is blocked
+        assert col.heartbeat()["last_tick_sec_ago"] is None
+    finally:
+        frames.gate.set()
+        col.stop()

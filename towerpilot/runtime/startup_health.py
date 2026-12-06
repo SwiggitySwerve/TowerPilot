@@ -24,14 +24,17 @@ LINKS = (
 
 
 def check_adb(frames: Any) -> tuple[bool, str | None, int | None]:
-    """The emulator answers over ADB and its game display resolves (the display every tap uses)."""
-    state = adb.get_state(frames.serial)
+    """The emulator answers over ADB and its game display resolves, read fresh each check: no cached display, and
+    neither the capture's display cache nor recover()'s offline timer is touched."""
+    state = adb.get_state(frames.serial, track=False)
     if state != "device":
         return False, state, None
     try:
-        display = frames.input_display
+        physical, display = adb.resolve_game_display(frames.serial)
     except Exception as exc:  # noqa: BLE001 - any failure means not ready yet
         return False, f"display lookup failed ({exc})"[:160], None
+    if physical is not None and display is None:
+        return False, f"display {physical} has no input display", None
     return True, None, display
 
 

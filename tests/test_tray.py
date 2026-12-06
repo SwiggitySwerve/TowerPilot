@@ -612,3 +612,16 @@ def test_waiting_for_the_lock_gives_up_at_its_deadline():
         assert tray.wait_for_instance_lock(8657, 0.2, poll=0.05) is None
     finally:
         old.close()
+
+
+def test_a_blocked_stale_code_log_never_holds_up_the_restart(monkeypatch):
+    from towerpilot import code_identity
+
+    blocked = threading.Event()
+    monkeypatch.setattr(tray, "WATCH_LOG_WAIT_SEC", 0.02)
+    monkeypatch.setattr(code_identity, "status", lambda: {"stale": True, "running": "aaaa", "checkout": "bbbb"})
+    logged, relaunched = _stuck_tray(
+        monkeypatch, [{"stuck": "collector tick stuck for 75s"}], log=lambda msg, **kw: blocked.wait(5),
+    )
+    blocked.set()
+    assert relaunched == [(8620, "127.0.0.1")]

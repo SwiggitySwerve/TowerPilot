@@ -125,7 +125,8 @@ def devices(timeout: float = 4.0) -> list[str]:
     return [line.split("\t")[0] for line in reply.splitlines() if line.endswith("\tdevice")]
 
 
-def get_state(serial: str, timeout: float = 2.0) -> str:
+def get_state(serial: str, timeout: float = 2.0, *, track: bool = True) -> str:
+    """The transport state. `track=False` reads it without touching the offline timer recover() relies on."""
     if not serial:
         return "unconfigured"
     try:
@@ -145,6 +146,8 @@ def get_state(serial: str, timeout: float = 2.0) -> str:
     except OSError:
         state = "no_server"
 
+    if not track:
+        return state
     key = (HOST, serial)
     if state == "offline":
         _offline_since.setdefault(key, time.monotonic())

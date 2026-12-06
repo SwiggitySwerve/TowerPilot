@@ -152,17 +152,40 @@ def test_a_link_missing_after_five_minutes_is_reported_once_with_its_reason():
     assert col.events()[-1] == "startup_ready"
 
 
-def test_the_adb_check_reads_state_and_display_without_recovering(monkeypatch):
-    calls: list[str] = []
-    monkeypatch.setattr(startup_health.adb, "get_state", lambda serial: calls.append(serial) or "offline")
-    monkeypatch.setattr(startup_health.adb, "recover", lambda *a, **k: calls.append("recover"), raising=False)
+def test_the_adb_check_reads_state_and_display_fresh_without_side_effects(monkeypatch):
+    calls: list[tuple] = []
+
+    def get_state(serial: str, *, track: bool = True) -> str:
+        calls.append(("state", track))
+        return state["value"]
+
+    state = {"value": "offline"}
+    displays = iter([("2", 1), ("3", 2), ("4", None)])
+    monkeypatch.setattr(startup_health.adb, "get_state", get_state)
+    monkeypatch.setattr(startup_health.adb, "resolve_game_display", lambda serial: next(displays))
+    monkeypatch.setattr(startup_health.adb, "recover", lambda *a, **k: calls.append(("recover",)))
     assert startup_health.check_adb(FakeFrames()) == (False, "offline", None)
+    state["value"] = "device"
+    assert startup_health.check_adb(FakeFrames()) == (True, None, 1)
+    assert startup_health.check_adb(FakeFrames()) == (True, None, 2)  # the game moved display: read fresh
+    assert startup_health.check_adb(FakeFrames()) == (False, "display 4 has no input display", None)
+    assert ("recover",) not in calls
+    assert all(track is False for kind, *rest in calls if kind == "state" for track in rest)
 
-    class Frames(FakeFrames):
-        @property
-        def input_display(self) -> int:
-            return 2
 
-    monkeypatch.setattr(startup_health.adb, "get_state", lambda serial: "device")
-    assert startup_health.check_adb(Frames()) == (True, None, 2)
-    assert "recover" not in calls
+def test_an_untracked_state_read_leaves_the_offline_timer_alone(monkeypatch):
+    from towerpilot import adb
+
+    class Offline(Exception):
+        pass
+
+    def refuse(*a, **k):
+        raise adb.AdbError("device offline")
+
+    monkeypatch.setattr(adb.socket, "create_connection", refuse)
+    adb._offline_since.clear()
+    assert adb.get_state("127.0.0.1:16384", track=False) == "offline"
+    assert adb._offline_since == {}
+    assert adb.get_state("127.0.0.1:16384") == "offline"
+    assert (adb.HOST, "127.0.0.1:16384") in adb._offline_since
+    adb._offline_since.clear()
