@@ -18,11 +18,11 @@ class Clock:
 class FakeCollector:
     def __init__(self) -> None:
         self.running = False
-        self.screen = "unknown"
+        self.beat: dict[str, Any] = {"stuck": None, "last_tick_sec_ago": None}
         self.logs: list[tuple[str, str, dict[str, Any]]] = []
 
     def heartbeat(self) -> dict[str, Any]:
-        return {"screen": self.screen}
+        return dict(self.beat)
 
     def log(self, msg: str, *, event: str = "info", **data: Any) -> None:
         self.logs.append((event, msg, data))
@@ -30,17 +30,24 @@ class FakeCollector:
     def events(self) -> list[str]:
         return [e for e, _, _ in self.logs]
 
+    def ticking(self) -> None:
+        self.running = True
+        self.beat = {"stuck": None, "last_tick_sec_ago": 0.2}
+
 
 class FakeFrames:
     serial = "127.0.0.1:16384"
 
 
 def _health(collector: FakeCollector, clock: Clock, *, harvest: bool, adb: dict, game: dict) -> StartupHealth:
-    return StartupHealth(
-        collector, FakeFrames(), harvest_wanted=lambda: harvest, clock=clock,
-        adb_check=lambda frames: (adb["ok"], adb.get("detail"), 1),
-        game_check=lambda serial, display: (game["ok"], game.get("detail")),
-    )
+    def adb_check(frames: Any) -> tuple[bool, str | None, int | None]:
+        return adb["ok"], adb.get("detail"), adb.get("display", 1)
+
+    def game_check(serial: str, display: int | None) -> tuple[bool, str | None]:
+        game.setdefault("seen", []).append(display)
+        return game["ok"], game.get("detail")
+
+    return StartupHealth(collector, FakeFrames(), harvest_on=harvest, clock=clock, adb_check=adb_check, game_check=game_check)
 
 
 def test_each_link_logs_once_then_one_summary_line():
@@ -49,42 +56,53 @@ def test_each_link_logs_once_then_one_summary_line():
     health = _health(col, clock, harvest=True, adb=adb, game=game)
 
     assert health.poll() is False
-    snap = health.snapshot()
-    assert snap["waiting_for"] == "ADB" and snap["detail"] == "no_server" and not snap["stuck"]
+    assert health.snapshot() == {
+        "done": False, "elapsed_sec": 0.0, "waiting_for": "ADB", "detail": "no_server", "stuck": False,
+    }
 
     clock.t += 7
     adb["ok"] = True
-    col.running = True
+    col.ticking()
     assert health.poll() is False
     assert health.snapshot()["waiting_for"] == "game in front"
     assert health.snapshot()["detail"] == "game_not_on_screen"
 
     clock.t += 3
     game["ok"] = True
-    col.screen = "home"
     assert health.poll() is True
-    assert col.events() == ["startup_link_ready"] * 4 + ["startup_ready"]
-    summary = col.logs[-1][1]
-    assert summary == "Startup ready in 10s: ADB 7s, game in front 10s, Harvesting 7s, screen read 10s"
-    assert health.snapshot()["done"] is True
+    assert col.events() == ["startup_link_ready"] * 3 + ["startup_ready"]
+    assert col.logs[-1][1] == "Startup ready in 10s: ADB 7s, game in front 10s, Harvesting 7s"
+    assert health.snapshot()["done"] is True and health.snapshot()["waiting_for"] is None
 
     clock.t += 5
     assert health.poll() is True
-    assert len(col.logs) == 5  # nothing logged again
+    assert len(col.logs) == 4  # nothing logged again
 
 
-def test_the_game_check_waits_for_adb():
+def test_every_link_must_hold_in_the_same_check():
+    """A link that was ready once and failed again is not counted: startup finishes on one consistent check."""
     clock, col = Clock(), FakeCollector()
-    seen: list[str] = []
-    health = StartupHealth(
-        col, FakeFrames(), harvest_wanted=lambda: False, clock=clock,
-        adb_check=lambda frames: (False, "device offline", None),
-        game_check=lambda serial, display: seen.append(serial) or (True, None),
-    )
+    adb, game = {"ok": True}, {"ok": False, "detail": "game_not_on_screen"}
+    health = _health(col, clock, harvest=False, adb=adb, game=game)
+    health.poll()  # ADB ready, game not
+    adb.update(ok=False, detail="offline")
+    game["ok"] = True
+    assert health.poll() is False
+    assert health.snapshot()["waiting_for"] == "ADB" and health.snapshot()["detail"] == "offline"
+    assert col.events() == ["startup_link_ready"]  # ADB's first success, logged once
+
+
+def test_the_game_check_uses_this_checks_display_and_waits_for_adb():
+    clock, col = Clock(), FakeCollector()
+    adb, game = {"ok": True, "display": 1}, {"ok": False}
+    health = _health(col, clock, harvest=False, adb=adb, game=game)
     health.poll()
-    assert seen == []
-    links = {link["key"]: link for link in health.snapshot()["links"]}
-    assert links["game"]["state"] == "waiting"
+    adb["display"] = 2  # MuMu exposes the game display later
+    health.poll()
+    adb["ok"] = False
+    health.poll()
+    assert game["seen"] == [1, 2]  # no game check without ADB in the same check
+    assert health.snapshot()["waiting_for"] == "ADB"
 
 
 def test_with_harvesting_saved_off_only_the_connection_is_expected():
@@ -93,8 +111,19 @@ def test_with_harvesting_saved_off_only_the_connection_is_expected():
     clock.t += 4
     assert health.poll() is True
     assert col.logs[-1][1] == "Startup ready in 4s: ADB 4s, game in front 4s (Harvesting off)"
-    states = {link["key"]: link["state"] for link in health.snapshot()["links"]}
-    assert states == {"adb": "ready", "game": "ready", "harvesting": "off", "screen": "off"}
+
+
+def test_harvesting_counts_once_its_loop_has_ticked():
+    clock, col = Clock(), FakeCollector()
+    health = _health(col, clock, harvest=True, adb={"ok": True}, game={"ok": True})
+    col.running = True  # started, no tick yet
+    assert health.poll() is False
+    assert health.snapshot()["detail"] == "no collector tick yet"
+    col.beat = {"stuck": "collector tick stuck for 61s", "last_tick_sec_ago": 3.0}
+    assert health.poll() is False
+    assert health.snapshot()["detail"] == "collector tick stuck for 61s"
+    col.ticking()
+    assert health.poll() is True
 
 
 def test_a_link_missing_after_five_minutes_is_reported_once_with_its_reason():
@@ -123,9 +152,17 @@ def test_a_link_missing_after_five_minutes_is_reported_once_with_its_reason():
     assert col.events()[-1] == "startup_ready"
 
 
-def test_a_screen_is_read_only_while_harvesting_runs():
-    clock, col = Clock(), FakeCollector()
-    col.screen = "home"  # left over, but Harvesting is not running
-    health = _health(col, clock, harvest=True, adb={"ok": True}, game={"ok": True})
-    assert health.poll() is False
-    assert health.snapshot()["waiting_for"] == "Harvesting"
+def test_the_adb_check_reads_state_and_display_without_recovering(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(startup_health.adb, "get_state", lambda serial: calls.append(serial) or "offline")
+    monkeypatch.setattr(startup_health.adb, "recover", lambda *a, **k: calls.append("recover"), raising=False)
+    assert startup_health.check_adb(FakeFrames()) == (False, "offline", None)
+
+    class Frames(FakeFrames):
+        @property
+        def input_display(self) -> int:
+            return 2
+
+    monkeypatch.setattr(startup_health.adb, "get_state", lambda serial: "device")
+    assert startup_health.check_adb(Frames()) == (True, None, 2)
+    assert "recover" not in calls

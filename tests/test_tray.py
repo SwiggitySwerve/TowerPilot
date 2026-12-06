@@ -212,7 +212,8 @@ def test_serving_probes_api_status(monkeypatch):
 
     monkeypatch.setattr(tray.urllib.request, "urlopen", fake_urlopen)
     assert tray.serving(8620) is True
-    assert seen_urls == ["http://127.0.0.1:8620/api/status"]
+    # The lock-free health endpoint: /api/status waits on a hung first tick, which would hide the tray from its watchdog
+    assert seen_urls == ["http://127.0.0.1:8620/api/health"]
 
     monkeypatch.setattr(
         tray.urllib.request,
@@ -516,7 +517,9 @@ def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
     assert logged == ["collector_stuck"]
 
 
-def _stuck_tray(monkeypatch, beats: list[dict[str, Any]], *, run_sec: float = 0.3) -> tuple[list[str], list[tuple[int, str]]]:
+def _stuck_tray(
+    monkeypatch, beats: list[dict[str, Any]], *, run_sec: float = 0.3, log: Any = None,
+) -> tuple[list[str], list[tuple[int, str]]]:
     """run_tray with a heartbeat that plays `beats` (the last one repeats); returns logged events and relaunches."""
     _install_fake_pystray(monkeypatch)
     logged: list[str] = []
@@ -525,7 +528,7 @@ def _stuck_tray(monkeypatch, beats: list[dict[str, Any]], *, run_sec: float = 0.
     app.collector.running = True
     queue = list(beats)
     app.collector.heartbeat = lambda: queue.pop(0) if len(queue) > 1 else queue[0]
-    app.collector.log = lambda msg, **kw: logged.append(kw.get("event", ""))
+    app.collector.log = log or (lambda msg, **kw: logged.append(kw.get("event", "")))
     monkeypatch.setattr(tray, "STALL_CHECK_SEC", 0.01)
     monkeypatch.setattr(tray, "SELF_RESTART_AFTER_SEC", 0.05)
     monkeypatch.setattr(tray, "relaunch_self", lambda port, host=tray.DEFAULT_HOST: relaunched.append((port, host)))
@@ -548,6 +551,16 @@ def test_a_collector_hung_past_the_restart_delay_relaunches_the_tray_once(monkey
     logged, relaunched = _stuck_tray(monkeypatch, [{"stuck": "collector tick stuck for 75s"}])
     assert relaunched == [(8620, "127.0.0.1")]
     assert logged == ["collector_stuck", "tray_self_restart"]
+
+
+def test_a_blocked_telemetry_log_never_holds_up_the_restart(monkeypatch):
+    blocked = threading.Event()
+    monkeypatch.setattr(tray, "WATCH_LOG_WAIT_SEC", 0.02)
+    logged, relaunched = _stuck_tray(
+        monkeypatch, [{"stuck": "collector tick stuck for 75s"}], log=lambda msg, **kw: blocked.wait(5),
+    )
+    blocked.set()
+    assert relaunched == [(8620, "127.0.0.1")]
 
 
 def test_a_collector_that_recovers_before_the_restart_delay_is_not_relaunched(monkeypatch):

@@ -100,8 +100,7 @@ def test_the_stuck_banner_offers_unstick_while_stuck_or_cancelling(dashboard, pa
 
 
 def _startup(done: bool, stuck: bool, waiting: str | None, detail: str | None, elapsed: float) -> dict:
-    return {"done": done, "total_sec": 41.0 if done else None, "elapsed_sec": elapsed, "waiting_for": waiting,
-            "detail": detail, "stuck": stuck, "links": []}
+    return {"done": done, "elapsed_sec": elapsed, "waiting_for": waiting, "detail": detail, "stuck": stuck}
 
 
 @pytest.mark.parametrize(

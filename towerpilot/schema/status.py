@@ -198,21 +198,12 @@ class Code(_Closed):  # towerpilot.code_identity.status (added by app.py status_
     started_at: float
 
 
-class StartupLink(_Closed):  # runtime.startup_health.StartupHealth.snapshot "links"
-    key: Literal["adb", "game", "harvesting", "screen"]
-    label: str
-    state: Literal["ready", "waiting", "off"]
-    after_sec: float | None
-
-
 class Startup(_Closed):  # runtime.startup_health.StartupHealth.snapshot (added by app.py status_payload)
     done: bool
-    total_sec: float | None
     elapsed_sec: float
     waiting_for: str | None
     detail: str | None
     stuck: bool
-    links: list[StartupLink]
 
 
 class StatusModel(_Closed):

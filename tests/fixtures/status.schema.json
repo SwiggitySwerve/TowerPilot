@@ -1097,27 +1097,9 @@
           "title": "Elapsed Sec",
           "type": "number"
         },
-        "links": {
-          "items": {
-            "$ref": "#/$defs/StartupLink"
-          },
-          "title": "Links",
-          "type": "array"
-        },
         "stuck": {
           "title": "Stuck",
           "type": "boolean"
-        },
-        "total_sec": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "Total Sec"
         },
         "waiting_for": {
           "anyOf": [
@@ -1133,61 +1115,12 @@
       },
       "required": [
         "done",
-        "total_sec",
         "elapsed_sec",
         "waiting_for",
         "detail",
-        "stuck",
-        "links"
+        "stuck"
       ],
       "title": "Startup",
-      "type": "object"
-    },
-    "StartupLink": {
-      "additionalProperties": false,
-      "properties": {
-        "after_sec": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "title": "After Sec"
-        },
-        "key": {
-          "enum": [
-            "adb",
-            "game",
-            "harvesting",
-            "screen"
-          ],
-          "title": "Key",
-          "type": "string"
-        },
-        "label": {
-          "title": "Label",
-          "type": "string"
-        },
-        "state": {
-          "enum": [
-            "ready",
-            "waiting",
-            "off"
-          ],
-          "title": "State",
-          "type": "string"
-        }
-      },
-      "required": [
-        "key",
-        "label",
-        "state",
-        "after_sec"
-      ],
-      "title": "StartupLink",
       "type": "object"
     },
     "Stream": {

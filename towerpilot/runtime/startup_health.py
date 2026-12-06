@@ -1,7 +1,8 @@
-"""Startup health: after the tray starts, check each link a run needs until all are ready.
+"""Startup health: after the tray starts, check each link a run needs until all are ready in the same check.
 
-Logs each link once with its time since startup, then one summary line, and says once which link is still missing after
-STUCK_AFTER_SEC. Read-only: an ADB screencap and the window list, never a tap.
+Logs each link the first time it is ready, with its time since startup, then one summary line, and says once which
+link is still missing after STUCK_AFTER_SEC. Read-only: the ADB device state and the window list, never a tap and never
+an ADB recovery (the collector's own capture path owns that).
 """
 from __future__ import annotations
 
@@ -18,18 +19,19 @@ POLL_SEC = 5.0
 LINKS = (
     ("adb", "ADB"),
     ("game", "game in front"),
-    ("harvesting", "Harvesting"),
-    ("screen", "screen read"),
+    ("harvesting", "Harvesting"),  # only expected while Harvesting is saved ON
 )
-_HARVEST_LINKS = ("harvesting", "screen")  # only expected while Harvesting is saved ON
 
 
 def check_adb(frames: Any) -> tuple[bool, str | None, int | None]:
-    """A fresh ADB screencap, as every tap takes it (this also restarts a missing ADB server)."""
+    """The emulator answers over ADB and its game display resolves (the display every tap uses)."""
+    state = adb.get_state(frames.serial)
+    if state != "device":
+        return False, state, None
     try:
-        _frame, display = frames.grab_adb_with_display()
+        display = frames.input_display
     except Exception as exc:  # noqa: BLE001 - any failure means not ready yet
-        return False, str(exc)[:160] or type(exc).__name__, None
+        return False, f"display lookup failed ({exc})"[:160], None
     return True, None, display
 
 
@@ -49,84 +51,74 @@ class StartupHealth:
         collector: Any,
         frames: Any,
         *,
-        harvest_wanted: Callable[[], bool],
+        harvest_on: bool,
         clock: Callable[[], float] = time.monotonic,
         adb_check: Callable[[Any], tuple[bool, str | None, int | None]] = check_adb,
         game_check: Callable[[str, int | None], tuple[bool, str | None]] = check_game,
     ) -> None:
         self._collector = collector
         self._frames = frames
-        self._harvest_wanted = harvest_wanted
+        self._wanted = tuple(key for key, _ in LINKS if harvest_on or key != "harvesting")
         self._clock = clock
         self._adb_check = adb_check
         self._game_check = game_check
         self._lock = threading.Lock()
         self._started = clock()
-        self._ready: dict[str, float] = {}  # link -> seconds after startup
-        self._detail: dict[str, str] = {}
-        self._display: int | None = None
-        self._done_sec: float | None = None
+        self._first_ok: dict[str, float] = {}  # link -> seconds after startup, for the log
+        self._waiting: str | None = self._wanted[0]
+        self._detail: str | None = None
+        self._done = False
         self._stuck_reported = False
         self.notify: Callable[[str], None] | None = None
 
-    def _wanted(self) -> tuple[str, ...]:
-        harvest = bool(self._harvest_wanted())
-        return tuple(key for key, _ in LINKS if harvest or key not in _HARVEST_LINKS)
-
-    def _check(self, key: str) -> tuple[bool, str | None]:
-        if key == "adb":
-            ok, detail, display = self._adb_check(self._frames)
-            if ok:
-                self._display = display
-            return ok, detail
-        if key == "game":
-            if "adb" not in self._ready:
-                return False, "waiting for ADB"
-            return self._game_check(self._frames.serial, self._display)
-        if key == "harvesting":
-            return bool(self._collector.running), None if self._collector.running else "Harvesting is not running"
+    def _harvesting(self) -> tuple[bool, str | None]:
         beat = self._collector.heartbeat()  # lock-free: a blocked tick never stalls this check
-        screen = beat.get("screen")
-        ok = bool(self._collector.running) and screen not in (None, "unknown")
-        return ok, None if ok else "no screen identified yet"
+        if not self._collector.running:
+            return False, "Harvesting is not running"
+        if beat.get("stuck"):
+            return False, str(beat["stuck"])
+        if beat.get("last_tick_sec_ago") is None:
+            return False, "no collector tick yet"
+        return True, None
 
     def poll(self) -> bool:
-        """Check every link not ready yet; True once all wanted links are ready."""
-        if self._done_sec is not None:
+        """Check every link afresh; True once all are ready in this one check (then never again)."""
+        if self._done:
             return True
-        for key in self._wanted():
-            if key in self._ready:
-                continue
-            ok, detail = self._check(key)
-            after = round(self._clock() - self._started, 1)
-            with self._lock:
-                if ok:
-                    self._ready[key] = after
-                    self._detail.pop(key, None)
-                else:
-                    self._detail[key] = detail or "not ready"
-            if ok:
+        results: dict[str, tuple[bool, str | None]] = {}
+        display: int | None = None
+        for key in self._wanted:
+            if key == "adb":
+                ok, detail, display = self._adb_check(self._frames)
+            elif key == "game":
+                ok, detail = self._game_check(self._frames.serial, display) if results["adb"][0] else (False, "waiting for ADB")
+            else:
+                ok, detail = self._harvesting()
+            results[key] = (ok, detail)
+            if ok and key not in self._first_ok:
+                after = round(self._clock() - self._started, 1)
+                self._first_ok[key] = after
                 self._collector.log(
                     f"Startup: {dict(LINKS)[key]} ready after {after:g}s", event="startup_link_ready", link=key, after_sec=after,
                 )
-        wanted = self._wanted()
         elapsed = self._clock() - self._started
-        if all(key in self._ready for key in wanted):
-            with self._lock:
-                self._done_sec = round(elapsed, 1)
-            parts = ", ".join(f"{label} {self._ready[key]:g}s" for key, label in LINKS if key in wanted)
-            off = "" if "harvesting" in wanted else " (Harvesting off)"
+        waiting = next((key for key in self._wanted if not results[key][0]), None)
+        with self._lock:
+            self._waiting = waiting
+            self._detail = (results[waiting][1] or "not ready") if waiting else None
+            self._done = waiting is None
+        if waiting is None:
+            parts = ", ".join(f"{label} {self._first_ok[key]:g}s" for key, label in LINKS if key in self._wanted)
+            off = "" if "harvesting" in self._wanted else " (Harvesting off)"
             self._collector.log(
-                f"Startup ready in {self._done_sec:g}s: {parts}{off}", event="startup_ready",
-                total_sec=self._done_sec, links={key: self._ready[key] for key in wanted},
+                f"Startup ready in {round(elapsed, 1):g}s: {parts}{off}", event="startup_ready",
+                total_sec=round(elapsed, 1), links=dict(self._first_ok),
             )
             return True
         if elapsed >= STUCK_AFTER_SEC and not self._stuck_reported:
             self._stuck_reported = True
-            key = next(k for k in wanted if k not in self._ready)
-            label, detail = dict(LINKS)[key], self._detail.get(key, "not ready")
-            message = f"Startup stuck: {label} not ready after {int(elapsed // 60)} min ({detail})"
-            self._collector.log(message, event="startup_stuck", severity="WARN", link=key, detail=detail)
+            message = f"Startup stuck: {dict(LINKS)[waiting]} not ready after {int(elapsed // 60)} min ({self._detail})"
+            self._collector.log(message, event="startup_stuck", severity="WARN", link=waiting, detail=self._detail)
             if self.notify is not None:
                 try:
                     self.notify(message)
@@ -149,24 +141,14 @@ class StartupHealth:
         return thread
 
     def snapshot(self) -> dict[str, Any]:
-        wanted = self._wanted()
+        """Only what the dashboard banner reads; link timings are in the startup log lines."""
         with self._lock:
             elapsed = round(self._clock() - self._started, 1)
-            waiting = next((k for k in wanted if k not in self._ready), None)
+            waiting = None if self._done else self._waiting
             return {
-                "done": self._done_sec is not None,
-                "total_sec": self._done_sec,
+                "done": self._done,
                 "elapsed_sec": elapsed,
                 "waiting_for": dict(LINKS)[waiting] if waiting else None,
-                "detail": self._detail.get(waiting) if waiting else None,
+                "detail": self._detail if waiting else None,
                 "stuck": waiting is not None and elapsed >= STUCK_AFTER_SEC,
-                "links": [
-                    {
-                        "key": key,
-                        "label": label,
-                        "state": "ready" if key in self._ready else ("waiting" if key in wanted else "off"),
-                        "after_sec": self._ready.get(key),
-                    }
-                    for key, label in LINKS
-                ],
             }

@@ -706,7 +706,6 @@ class GemCollector(
             "last_tick_sec_ago": round(now - done, 1) if done is not None else None,
             "stuck": stuck,
             "no_progress": self.stuck_reason,  # the stuck watch's report: a state that stopped moving
-            "screen": "battle" if self.battle_live else self._nav.current_screen,  # for the startup health check
         }
 
     def _run_loop(self) -> None:

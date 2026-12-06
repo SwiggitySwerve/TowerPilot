@@ -31,6 +31,7 @@ STALL_CHECK_SEC = 15.0
 # no tap can come from a process that is exiting
 SELF_RESTART_AFTER_SEC = 120.0
 RELAUNCH_LOCK_WAIT_SEC = 60.0
+WATCH_LOG_WAIT_SEC = 2.0  # the watchdog waits at most this long for a log line before going on
 
 
 def dashboard_url(port: int, host: str = DEFAULT_HOST) -> str:
@@ -38,7 +39,9 @@ def dashboard_url(port: int, host: str = DEFAULT_HOST) -> str:
 
 
 def status_url(port: int, host: str = DEFAULT_HOST) -> str:
-    return f"http://{host}:{port}/api/status"
+    # The lock-free health endpoint: /api/status waits on the collector lock, so a first tick that hangs would make a
+    # starting tray look dead and never reach the watchdog that restarts it
+    return f"http://{host}:{port}/api/health"
 
 
 def redirect_output(force: bool = False, log_path: Path | None = None) -> TextIO | None:
@@ -114,6 +117,19 @@ def relaunch_self(port: int, host: str = DEFAULT_HOST) -> None:
         traceback.print_exc()
     print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} restarting: collector hung", flush=True)
     os._exit(3)
+
+
+def _log_off_thread(collector: Any, msg: str, **data: Any) -> None:
+    """Log from a helper thread: a hung tick may hold the telemetry lock, and the watchdog must never wait on it."""
+    def _log() -> None:
+        try:
+            collector.log(msg, **data)
+        except Exception:
+            pass
+
+    thread = threading.Thread(target=_log, name="towerpilot-watch-log", daemon=True)
+    thread.start()
+    thread.join(WATCH_LOG_WAIT_SEC)
 
 
 def serving(port: int, host: str = DEFAULT_HOST, timeout: float = 1.0) -> bool:
@@ -372,8 +388,8 @@ def run_tray(
             if stuck and not stuck_notified:
                 stuck_notified = True
                 stuck_since = time.monotonic()
+                _log_off_thread(collector, f"Collector stuck: {stuck}", event="collector_stuck", reason=stuck)
                 try:
-                    collector.log(f"Collector stuck: {stuck}", event="collector_stuck", reason=stuck)
                     icon.notify(
                         f"Tower Pilot is stuck ({stuck}). It restarts itself in {int(SELF_RESTART_AFTER_SEC)}s if it "
                         "does not recover.", TITLE,
@@ -381,12 +397,9 @@ def run_tray(
                 except Exception:
                     pass
             elif stuck and stuck_since is not None and time.monotonic() - stuck_since >= SELF_RESTART_AFTER_SEC:
-                try:
-                    collector.log(
-                        f"Restarting Tower Pilot: {stuck}", event="tray_self_restart", severity="WARN", reason=stuck,
-                    )
-                except Exception:
-                    pass
+                _log_off_thread(
+                    collector, f"Restarting Tower Pilot: {stuck}", event="tray_self_restart", severity="WARN", reason=stuck,
+                )
                 relaunch_self(port, host)
                 return  # only reached when relaunch_self is replaced in tests
             elif not stuck:
@@ -486,10 +499,7 @@ def main(
         maintenance.start_capture_cleanup(ROOT / "logs" / "captures", stopped, log=getattr(telemetry, "log", None))
         from towerpilot.runtime.startup_health import StartupHealth
 
-        cfg_state = ext["state"]
-        ext["startup"] = StartupHealth(
-            ext["collector"], ext["frames"], harvest_wanted=lambda: bool(cfg_state["cfg"].get("running", False)),
-        )
+        ext["startup"] = StartupHealth(ext["collector"], ext["frames"], harvest_on=args.autostart or persisted_running)
         ext["startup"].start(stopped)
 
     def _serve() -> None:

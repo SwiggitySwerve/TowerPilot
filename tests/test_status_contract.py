@@ -152,7 +152,7 @@ def test_startup_health_in_the_status_payload_validates(tmp_path):
     try:
         assert app.test_client().get("/api/status").get_json()["startup"] is None  # no tray, no check
         ext["startup"] = StartupHealth(
-            ext["collector"], SimpleNamespace(serial="127.0.0.1:16384"), harvest_wanted=lambda: True,
+            ext["collector"], SimpleNamespace(serial="127.0.0.1:16384"), harvest_on=True,
             adb_check=lambda frames: (True, None, None), game_check=lambda serial, display: (False, "game_not_on_screen"),
         )
         ext["startup"].poll()
@@ -160,6 +160,5 @@ def test_startup_health_in_the_status_payload_validates(tmp_path):
         st = StatusModel.model_validate(body)
         assert st.startup is not None and st.startup.waiting_for == "game in front"
         assert st.startup.detail == "game_not_on_screen" and st.startup.done is False
-        assert ext["collector"].heartbeat()["screen"] == "unknown"  # the real collector's lock-free screen read
     finally:
         ext["shutdown"]()
