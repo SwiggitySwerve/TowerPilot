@@ -281,3 +281,30 @@ def test_tapper_refuses_on_android_input_error_output(monkeypatch):
     monkeypatch.setattr(adb, "shell", lambda *a, **kw: b"Error: Invalid display id: 99\n")
     with pytest.raises(TapRefused, match="Invalid display id"):
         Tapper().tap("127.0.0.1:16384", 100, 200, cfg=cfg, input_display=99)
+
+
+def test_probe_display_validates_a_fresh_pair_without_writing_the_cache(monkeypatch):
+    cfg = config.validate_config({"adb": {"serial": "127.0.0.1:16384"}})
+    fresh = {"pair": ("20", None)}
+    monkeypatch.setattr(adb, "resolve_game_display", lambda serial: fresh["pair"])
+    fs = capture.FrameSource(cfg)
+    with pytest.raises(capture.CaptureError, match="logical input display"):  # unpaired, with nothing cached
+        fs.probe_display()
+
+    fresh["pair"] = (None, None)  # the secondary display has not appeared yet
+    assert fs.probe_display() is None
+    assert fs._display_serial is None  # nothing cached: the first tap still resolves the display itself
+    fresh["pair"] = ("20", 2)
+    assert fs.probe_display() == 2 and fs.input_display == 2  # the tap path resolves the same display
+
+
+def test_probe_display_refuses_a_display_that_moved_since_taps_cached_it(monkeypatch):
+    cfg = config.validate_config({"adb": {"serial": "127.0.0.1:16384"}})
+    fresh = {"pair": ("20", 1)}
+    monkeypatch.setattr(adb, "resolve_game_display", lambda serial: fresh["pair"])
+    fs = capture.FrameSource(cfg)
+    assert fs.input_display == 1  # cached by the tap path
+    fresh["pair"] = ("20", 2)
+    with pytest.raises(capture.CaptureError, match=r"game display moved \(taps use 20/1, now 20/2\)"):
+        fs.probe_display()
+    assert fs.input_display == 1  # the probe never touched the cache

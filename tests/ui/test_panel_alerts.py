@@ -66,7 +66,7 @@ def test_the_verdict_line_is_the_only_run_banner(dashboard):
     dashboard.open("holding")
     _wait_for_data(dashboard.page, "holding")
     ids = dashboard.page.evaluate("() => [...document.querySelectorAll('#alertStrip > .alert-banner')].map((e) => e.id)")
-    assert ids == ["freezeBanner", "stuckBanner", "runVerdict", "setupTestBanner", "battleMenuBanner"]
+    assert ids == ["freezeBanner", "stuckBanner", "runVerdict", "setupTestBanner", "battleMenuBanner", "startupBanner"]
 
 
 _STUCK = "no progress for 600s: last screen nav identified home, hold ticket_dialog"
@@ -97,3 +97,36 @@ def test_the_stuck_banner_offers_unstick_while_stuck_or_cancelling(dashboard, pa
         assert got["hidden"] is True
     else:
         assert got == {"hidden": False, "text": text, "button": "Unstick now"}
+
+
+def _startup(done: bool, stuck: bool, waiting: str | None, detail: str | None, elapsed: float) -> dict:
+    return {"done": done, "elapsed_sec": elapsed, "waiting_for": waiting, "detail": detail, "stuck": stuck}
+
+
+@pytest.mark.parametrize(
+    "startup,text,tone",
+    [
+        (None, None, None),
+        (_startup(True, False, None, None, 41.0), None, None),
+        (_startup(False, False, "ADB", "no_server", 12.4), "Starting up: waiting for ADB (no_server) · 12s", "cyan"),
+        (_startup(False, True, "game in front", "game_not_on_screen", 301.0),
+         "Startup stuck: waiting for game in front (game_not_on_screen) · 301s", "amber"),
+    ],
+    ids=["no_check", "done", "waiting", "stuck"],
+)
+def test_the_startup_banner_shows_until_every_link_is_ready(dashboard, startup, text, tone):
+    dashboard.install("base")
+    dashboard.scenario["status"]["startup"] = startup
+    dashboard.page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    _wait_for_data(dashboard.page, "base")
+    got = dashboard.page.evaluate(
+        "() => { const b = document.getElementById('startupBanner');"
+        " return {hidden: b.hidden, text: document.getElementById('startupBannerText').textContent.trim(),"
+        " tone: [...b.classList].filter((c) => c !== 'alert-banner')}; }"
+    )
+    if text is None:
+        assert got["hidden"] is True
+    else:
+        assert got == {"hidden": False, "text": text, "tone": [tone]}
+    assert dashboard.page_errors == []

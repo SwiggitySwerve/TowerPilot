@@ -438,6 +438,8 @@ class GemCollector(
             self.fg_status = "starting" if self._cfg["floating_gems"]["enabled"] else "off"
             flow_cfg = self._cfg.get("run_flow", {})
             self._nav.nav_state = "watching" if self._flow_any_enabled(flow_cfg) else "off"
+            # A fresh loop: no tick of an earlier loop counts as this one's (the startup check reads these)
+            self._tick_started_at, self._tick_done_at = None, None
             self._thread = threading.Thread(target=self._run_loop, name="gem-collector", daemon=True)
             self._thread.start()
             self.log(

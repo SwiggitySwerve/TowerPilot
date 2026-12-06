@@ -48,6 +48,10 @@ function Alerts() {
     : data.stuck_cancelling ? `Cancelling ${data.stuck_cancelling}; Unstick now forces it` : "";
   const stText = st.active ? (st.detail ? String(st.detail) : `Setup test: ${st.phase || "running"}`) : "Setup test running…";
   const bmText = !bm.active ? "Running routine…" : bm.detail ? String(bm.detail) : "Running Battle Menu routine…";
+  // Startup health: shown until every link a run needs is ready (the tray logs the summary line once it is)
+  const boot = data.startup && !data.startup.done ? data.startup : null;
+  const bootText = !boot ? "" : (boot.stuck ? "Startup stuck: " : "Starting up: ") + `waiting for ${boot.waiting_for}`
+    + (boot.detail ? ` (${boot.detail})` : "") + ` · ${Math.round(boot.elapsed_sec || 0)}s`;
   return html`
     <div id="freezeBanner" class="alert-banner red" hidden=${!battle.frozen}>
       <span>Battle wave appears frozen</span>
@@ -69,6 +73,9 @@ function Alerts() {
     <div id="battleMenuBanner" class="alert-banner cyan" hidden=${!bm.active}>
       <span id="battleMenuBannerText">${bmText}</span>
       <button id="cancelBattleMenuBtn" class="mini-btn" type="button" onClick=${cancelRoutine}>Cancel</button>
+    </div>
+    <div id="startupBanner" class=${"alert-banner " + (boot && boot.stuck ? "amber" : "cyan")} hidden=${!boot}>
+      <span id="startupBannerText">${bootText}</span>
     </div>
   `;
 }

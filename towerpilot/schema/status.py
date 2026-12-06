@@ -198,9 +198,18 @@ class Code(_Closed):  # towerpilot.code_identity.status (added by app.py status_
     started_at: float
 
 
+class Startup(_Closed):  # runtime.startup_health.StartupHealth.snapshot (added by app.py status_payload)
+    done: bool
+    elapsed_sec: float
+    waiting_for: str | None
+    detail: str | None
+    stuck: bool
+
+
 class StatusModel(_Closed):
     version: str  # added by app.py status_payload
     code: Code | None = None  # added by app.py status_payload; absent from the collector's own status()
+    startup: Startup | None = None  # added by app.py status_payload; None until the tray starts the check
     running: bool
     mode: str
     ad_gems: AdGems

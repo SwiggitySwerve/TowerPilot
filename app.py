@@ -253,7 +253,11 @@ def create_app(
         )
 
     def status_payload() -> dict[str, Any]:
-        return {"version": __version__, "code": code_identity.status(), **gem_collector.status()}
+        startup = app.extensions["towerpilot"].get("startup")  # set by the tray at launch
+        return {
+            "version": __version__, "code": code_identity.status(), **gem_collector.status(),
+            "startup": startup.snapshot() if startup is not None else None,
+        }
 
     def update_harvest(payload: dict[str, Any]) -> dict[str, Any]:
         running, cfg_patch = _parse_harvest_patch(payload)
