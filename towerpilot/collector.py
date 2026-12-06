@@ -365,7 +365,7 @@ class GemCollector(
             is_safety_hold = self._nav.hold_reason is not None and not is_legacy_hold
             if flow_or_rules_changed and not is_safety_hold:
                 self._nav.reset_verification(clear_presets=False, clear_tier=False)
-            if flow_cfg != old_flow:
+            if bool(flow_cfg.get("auto_battle")) != bool(old_flow.get("auto_battle")):
                 self._nav.restart_home_wait()  # Auto Re-Battle switched on while on Home: the 30 s start from now
 
             if not self._flow_any_enabled(flow_cfg):

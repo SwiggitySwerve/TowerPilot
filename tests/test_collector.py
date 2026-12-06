@@ -561,19 +561,36 @@ def test_a_profile_switch_on_home_keeps_the_home_clock(tmp_path, monkeypatch):
     assert 10.0 <= due - time.monotonic() <= 15.0
 
 
+def _set_flow(collector, **flow) -> None:
+    """A dashboard Run Flow change: a new config, as the app passes it (never the collector's own dict mutated)."""
+    new = copy.deepcopy(collector._cfg)
+    new["run_flow"].update(flow)
+    collector.reconfigure(new)
+
+
 def test_switching_auto_battle_on_while_on_home_starts_the_30_seconds_then(tmp_path, monkeypatch):
-    collector, cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
-    cfg["run_flow"]["auto_battle"] = False
-    collector.reconfigure(copy.deepcopy(cfg))
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    _set_flow(collector, auto_battle=False)
     collector.step_once()  # Auto Re-Battle off: Home is watched, nothing scheduled
     assert collector._nav.pending_action is None
     collector._nav._home_reached_at -= 300.0  # five minutes on Home
-    cfg["run_flow"]["auto_battle"] = True
-    collector.reconfigure(copy.deepcopy(cfg))
+    _set_flow(collector, auto_battle=True)
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
     assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+
+
+def test_another_run_flow_switch_keeps_the_wait(tmp_path, monkeypatch):
+    """Sol S5 (#117 round 4): only Auto Re-Battle restarts the wait; Direct Retry switched on meanwhile does not."""
+    collector, _cfg, _state, _tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    collector._nav._home_reached_at -= 25.0
+    _set_flow(collector, auto_retry=True)  # drops the pending start (Run Flow changed); Home has been up 25 s
+    _rescan(collector)
+    collector.step_once()
+    _key, _target, due = collector._nav.pending_action
+    assert 2.0 <= due - time.monotonic() <= 5.0  # the usual flow delay is the floor
 
 
 def test_the_live_home_start_delay_is_30_seconds(monkeypatch):
