@@ -558,5 +558,8 @@ def test_the_dashboard_serves_the_same_icon_for_its_header_and_tab(tmp_path: Pat
         assert res.status_code == 200 and res.mimetype == "image/png"
         assert Image.open(BytesIO(res.data)).convert("RGBA").getpixel((32, 32)) == (10, 200, 30, 255)
         assert b'rel="icon" type="image/png" href="/icon.png"' in client.get("/").data
+        Image.new("RGB", (256, 256), (200, 10, 10)).save(custom)  # replaced while running
+        replaced = Image.open(BytesIO(client.get("/icon.png").data)).convert("RGBA")
+        assert replaced.getpixel((32, 32)) == (10, 200, 30, 255)  # the startup icon, same as the tray's
     finally:
         app.extensions["towerpilot"]["shutdown"]()
