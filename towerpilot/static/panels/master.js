@@ -1,12 +1,16 @@
 // Automation Controls card: the Gem Harvesting master switch, the Collection Mode segment, and the Ad Gems and
-// Floating Gems rows. Same element tree, ids, classes and text as the legacy app.js render block; every write goes
-// through store.post (POST /api/harvest) and nothing is shown before the server has said so.
+// Floating Gems rows. Every write goes through store.post (POST /api/harvest) and nothing is shown before the server
+// has said so.
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { status, post } from "../store.js";
 import { html, ToggleBtn, CommitInput, fmtDuration } from "../ui.js";
 
 export const enabled = true;
+
+function InfoIcon() {
+  return html`<svg class="ui-svg" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
+}
 
 function updateHarvest(payload, success) {
   return post("/api/harvest", payload, { success });
@@ -24,7 +28,7 @@ function gemStatus(gem, mode) {
 const finitePositive = (val) => Number.isFinite(val) && val > 0;
 
 // One gem row. `field` is the /api/harvest key (ad_gems | floating_gems), `prefix` the id prefix (ad | floating).
-function GemRow({ gem, mode, name, prefix, field }) {
+function GemRow({ gem, mode, name, prefix, field, tip }) {
   // The human text follows the field while it is being typed (legacy "input" listener), else the server's interval.
   const [typed, setTyped] = useState(null);
   const interval = gem.timer_interval_sec;
@@ -53,13 +57,16 @@ function GemRow({ gem, mode, name, prefix, field }) {
     updateHarvest({ [field]: { enabled: next } });
   };
   return html`
-    <div class="gem-row">
-      <div class="gem-top">
+    <div class="gem-row master-gem-row">
+      <div class="gem-top compact-toggle-row">
         <div class="gem-info">
           <div class="gem-name-line">
             <span class=${"gem-dot " + prefix} aria-hidden="true"></span>
             <span class="gem-name">${name}</span>
-            <span id=${prefix + "Count"} class="gem-count" title="Collected this session">${String(gem.count ?? 0)}</span>
+            <span class="tip-trigger has-tip tip-left" data-tip=${tip} aria-label=${tip} tabindex="0">
+              <${InfoIcon} />
+            </span>
+            <span id=${prefix + "Count"} class="gem-count has-tip" data-tip="Collected this session" aria-label="Collected this session" tabindex="0">${String(gem.count ?? 0)}</span>
           </div>
           <div id=${prefix + "Status"} class="gem-status">${gemStatus(gem, mode)}</div>
         </div>
@@ -124,8 +131,8 @@ function Master() {
       </div>
     </div>
     <div class="gem-list automation-list" aria-label="Automation Routines">
-      <${GemRow} gem=${data.ad_gems || {}} mode=${mode} name="Ad Gems" prefix="ad" field="ad_gems" />
-      <${GemRow} gem=${data.floating_gems || {}} mode=${mode} name="Floating Gems" prefix="floating" field="floating_gems" />
+      <${GemRow} gem=${data.ad_gems || {}} mode=${mode} name="Ad Gems" prefix="ad" field="ad_gems" tip="Taps the 5-gem ad button when visible" />
+      <${GemRow} gem=${data.floating_gems || {}} mode=${mode} name="Floating Gems" prefix="floating" field="floating_gems" tip="Taps floating gems drifting around the tower" />
     </div>
   `;
 }

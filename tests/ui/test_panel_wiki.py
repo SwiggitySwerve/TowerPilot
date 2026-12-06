@@ -20,15 +20,23 @@ _STORE = "import('/static/store.js')"
 _WIKI_JS_ENABLED = "import('/static/panels/wiki.js').then((m) => m.enabled)"
 
 
-def _open_search_list(page) -> None:
-    page.click("#openWikiBtn")
+def _trigger_wiki_btn(page, *, via_dom: bool = False) -> None:
+    if via_dom:
+        # Header is hidden in pixel_pair (LEGACY_DIVERGED), so trigger #openWikiBtn via DOM.
+        page.evaluate("() => document.getElementById('openWikiBtn').click()")
+    else:
+        page.click("#openWikiBtn")
+
+
+def _open_search_list(page, *, via_dom: bool = False) -> None:
+    _trigger_wiki_btn(page, via_dom=via_dom)
     page.wait_for_selector("#wikiDrawer:not([hidden])")
     page.fill("#wikiSearchInput", "dam")
     page.wait_for_selector("#wikiResults > *")
 
 
-def _open_entry(page) -> None:
-    page.click("#openWikiBtn")
+def _open_entry(page, *, via_dom: bool = False) -> None:
+    _trigger_wiki_btn(page, via_dom=via_dom)
     page.wait_for_selector("#wikiDrawer:not([hidden])")
     page.fill("#wikiSearchInput", "Damage")
     page.press("#wikiSearchInput", "Enter")
@@ -66,13 +74,13 @@ def test_closed_drawer_is_hidden_and_close_button_hides_it(dashboard):
 
 def test_entry_pixels_match_the_legacy_drawer(dashboard):
     with pixel_pair(dashboard, "base") as pair:
-        pair.each(_open_entry)
+        pair.each(lambda page: _open_entry(page, via_dom=True))
         pair.assert_same(PANELS["wiki"], "wiki entry")
 
 
 def test_search_list_pixels_match_the_legacy_drawer(dashboard):
     with pixel_pair(dashboard, "base") as pair:
-        pair.each(_open_search_list)
+        pair.each(lambda page: _open_search_list(page, via_dom=True))
         pair.assert_same(PANELS["wiki"], "wiki search list")
 
 

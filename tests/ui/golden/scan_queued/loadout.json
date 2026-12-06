@@ -180,17 +180,6 @@
                   ],
                   "id": "loadoutOwnerFilter",
                   "tag": "div"
-                },
-                {
-                  "attrs": {
-                    "hidden": ""
-                  },
-                  "children": [],
-                  "classes": [
-                    "slots-badge"
-                  ],
-                  "id": "cardSlotsBadge",
-                  "tag": "span"
                 }
               ],
               "classes": [
@@ -204,31 +193,50 @@
               "children": [
                 {
                   "attrs": {
-                    "disabled": "",
-                    "title": "Scan queued for next run boundary",
-                    "type": "button"
+                    "data-tip": "Scan queued for next run boundary"
                   },
                   "children": [
-                    "Scan Queued"
+                    {
+                      "attrs": {
+                        "aria-label": "Scan Queued: Scan queued for next run boundary",
+                        "disabled": "",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Scan Queued"
+                      ],
+                      "classes": [
+                        "amber",
+                        "loadout-primary-btn",
+                        "mini-btn"
+                      ],
+                      "id": "loadoutPrimaryBtn",
+                      "tag": "button"
+                    }
                   ],
                   "classes": [
-                    "amber",
-                    "loadout-primary-btn",
-                    "mini-btn"
+                    "has-tip",
+                    "loadout-btn-tip",
+                    "tip-down",
+                    "tip-right"
                   ],
-                  "id": "loadoutPrimaryBtn",
-                  "tag": "button"
+                  "id": "",
+                  "tag": "span"
                 },
                 {
                   "attrs": {
-                    "title": "Clear observed loadout",
+                    "aria-label": "Clear observed loadout",
+                    "data-tip": "Clear observed loadout",
                     "type": "button"
                   },
                   "children": [
                     "Clear"
                   ],
                   "classes": [
-                    "mini-btn"
+                    "has-tip",
+                    "mini-btn",
+                    "tip-down",
+                    "tip-right"
                   ],
                   "id": "resetAccountBtn",
                   "tag": "button"
@@ -252,6 +260,74 @@
             "hidden": ""
           },
           "children": [
+            {
+              "attrs": {
+                "aria-hidden": "true"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "aria-hidden": "true",
+                    "fill": "none",
+                    "height": "11",
+                    "stroke": "currentColor",
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                    "stroke-width": "1.6",
+                    "viewBox": "0 0 16 16",
+                    "width": "11"
+                  },
+                  "children": [
+                    {
+                      "attrs": {
+                        "d": "M8 2.2 13.5 5.3 8 8.4 2.5 5.3 8 2.2Z"
+                      },
+                      "children": [],
+                      "classes": [],
+                      "id": "",
+                      "tag": "path"
+                    },
+                    {
+                      "attrs": {
+                        "d": "M2.5 8.4 8 11.5l5.5-3.1"
+                      },
+                      "children": [],
+                      "classes": [],
+                      "id": "",
+                      "tag": "path"
+                    },
+                    {
+                      "attrs": {
+                        "d": "M2.5 11.2 8 14.3l5.5-3.1"
+                      },
+                      "children": [],
+                      "classes": [],
+                      "id": "",
+                      "tag": "path"
+                    }
+                  ],
+                  "classes": [
+                    "ui-svg"
+                  ],
+                  "id": "",
+                  "tag": "svg"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Presets"
+                  ],
+                  "classes": [],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "loadout-presets-label"
+              ],
+              "id": "",
+              "tag": "span"
+            },
             {
               "attrs": {},
               "children": [],
@@ -310,12 +386,113 @@
         {
           "attrs": {},
           "children": [
-            "Scanned 10:00:00 · 23 owned"
+            {
+              "attrs": {},
+              "children": [
+                "Scanned 10:00:00 · 23 owned"
+              ],
+              "classes": [
+                "loadout-meta-text"
+              ],
+              "id": "observeMeta",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "hidden": ""
+                  },
+                  "children": [],
+                  "classes": [
+                    "slots-badge"
+                  ],
+                  "id": "cardSlotsBadge",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Cards & Modules read via Battle Menu in battle, or scanned from Home between runs.\nClick any tile to open Wiki.",
+                    "data-tip": "Cards & Modules read via Battle Menu in battle, or scanned from Home between runs.\nClick any tile to open Wiki.",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    {
+                      "attrs": {
+                        "aria-hidden": "true",
+                        "fill": "none",
+                        "height": "12",
+                        "stroke": "currentColor",
+                        "stroke-linecap": "round",
+                        "stroke-linejoin": "round",
+                        "stroke-width": "1.6",
+                        "viewBox": "0 0 16 16",
+                        "width": "12"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "cx": "8",
+                            "cy": "8",
+                            "r": "5.7"
+                          },
+                          "children": [],
+                          "classes": [],
+                          "id": "",
+                          "tag": "circle"
+                        },
+                        {
+                          "attrs": {
+                            "d": "M8 7.3v3.2"
+                          },
+                          "children": [],
+                          "classes": [],
+                          "id": "",
+                          "tag": "path"
+                        },
+                        {
+                          "attrs": {
+                            "cx": "8",
+                            "cy": "5.1",
+                            "fill": "currentColor",
+                            "r": "0.6",
+                            "stroke": "none"
+                          },
+                          "children": [],
+                          "classes": [],
+                          "id": "",
+                          "tag": "circle"
+                        }
+                      ],
+                      "classes": [
+                        "ui-svg"
+                      ],
+                      "id": "",
+                      "tag": "svg"
+                    }
+                  ],
+                  "classes": [
+                    "has-tip",
+                    "tip-down",
+                    "tip-right",
+                    "tip-trigger"
+                  ],
+                  "id": "loadoutInfoTip",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "loadout-meta-right"
+              ],
+              "id": "",
+              "tag": "div"
+            }
           ],
           "classes": [
-            "gem-status"
+            "loadout-meta-row"
           ],
-          "id": "observeMeta",
+          "id": "",
           "tag": "div"
         }
       ],
@@ -377,7 +554,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Damage\ncommon · Lv.5 · Owned\nClick to open Wiki",
+                            "aria-label": "Damage\ncommon · Lv.5 · Owned\nClick to open Wiki",
+                            "data-tip": "Damage\ncommon · Lv.5 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -438,6 +616,7 @@
                           "classes": [
                             "card-common",
                             "catalog-cell",
+                            "has-tip",
                             "owned"
                           ],
                           "id": "",
@@ -445,7 +624,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Attack Speed\ncommon · Lv.6 · Owned\nClick to open Wiki",
+                            "aria-label": "Attack Speed\ncommon · Lv.6 · Owned\nClick to open Wiki",
+                            "data-tip": "Attack Speed\ncommon · Lv.6 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -506,6 +686,7 @@
                           "classes": [
                             "card-common",
                             "catalog-cell",
+                            "has-tip",
                             "owned"
                           ],
                           "id": "",
@@ -513,7 +694,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Health\ncommon · Lv.7 · Owned\nClick to open Wiki",
+                            "aria-label": "Health\ncommon · Lv.7 · Owned\nClick to open Wiki",
+                            "data-tip": "Health\ncommon · Lv.7 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -574,6 +756,7 @@
                           "classes": [
                             "card-common",
                             "catalog-cell",
+                            "has-tip",
                             "owned"
                           ],
                           "id": "",
@@ -581,7 +764,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Health Regen\ncommon · Lv.8 · Owned\nClick to open Wiki",
+                            "aria-label": "Health Regen\ncommon · Lv.8 · Owned\nClick to open Wiki",
+                            "data-tip": "Health Regen\ncommon · Lv.8 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -642,6 +826,7 @@
                           "classes": [
                             "card-common",
                             "catalog-cell",
+                            "has-tip",
                             "owned"
                           ],
                           "id": "",
@@ -649,7 +834,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Range\ncommon · Lv.9 · Owned\nClick to open Wiki",
+                            "aria-label": "Range\ncommon · Lv.9 · Owned\nClick to open Wiki",
+                            "data-tip": "Range\ncommon · Lv.9 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -710,6 +896,7 @@
                           "classes": [
                             "card-common",
                             "catalog-cell",
+                            "has-tip",
                             "owned"
                           ],
                           "id": "",
@@ -717,7 +904,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Cash\ncommon · Lv.10 · Owned\nClick to open Wiki",
+                            "aria-label": "Cash\ncommon · Lv.10 · Owned\nClick to open Wiki",
+                            "data-tip": "Cash\ncommon · Lv.10 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -778,6 +966,7 @@
                           "classes": [
                             "card-common",
                             "catalog-cell",
+                            "has-tip",
                             "owned"
                           ],
                           "id": "",
@@ -785,7 +974,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Coins\ncommon · Not owned\nClick to open Wiki",
+                            "aria-label": "Coins\ncommon · Not owned\nClick to open Wiki",
+                            "data-tip": "Coins\ncommon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -834,6 +1024,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -841,7 +1032,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Slow Aura\ncommon · Not owned\nClick to open Wiki",
+                            "aria-label": "Slow Aura\ncommon · Not owned\nClick to open Wiki",
+                            "data-tip": "Slow Aura\ncommon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -890,6 +1082,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -897,7 +1090,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Critical Chance\ncommon · Not owned\nClick to open Wiki",
+                            "aria-label": "Critical Chance\ncommon · Not owned\nClick to open Wiki",
+                            "data-tip": "Critical Chance\ncommon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -946,6 +1140,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -953,7 +1148,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Enemy Balance\ncommon · Not owned\nClick to open Wiki",
+                            "aria-label": "Enemy Balance\ncommon · Not owned\nClick to open Wiki",
+                            "data-tip": "Enemy Balance\ncommon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1002,6 +1198,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1009,7 +1206,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Extra Defense\ncommon · Not owned\nClick to open Wiki",
+                            "aria-label": "Extra Defense\ncommon · Not owned\nClick to open Wiki",
+                            "data-tip": "Extra Defense\ncommon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1058,6 +1256,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1065,7 +1264,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Fortress\ncommon · Not owned\nClick to open Wiki",
+                            "aria-label": "Fortress\ncommon · Not owned\nClick to open Wiki",
+                            "data-tip": "Fortress\ncommon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1114,6 +1314,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1174,7 +1375,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Free Upgrades\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Free Upgrades\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Free Upgrades\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1223,6 +1425,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1230,7 +1433,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Extra Orb\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Extra Orb\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Extra Orb\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1279,6 +1483,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1286,7 +1491,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Plasma Cannon\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Plasma Cannon\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Plasma Cannon\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1335,6 +1541,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1342,7 +1549,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Critical Coin\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Critical Coin\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Critical Coin\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1391,6 +1599,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1398,7 +1607,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Wave Skip\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Wave Skip\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Wave Skip\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1447,6 +1657,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1454,7 +1665,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Intro Sprint\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Intro Sprint\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Intro Sprint\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1503,6 +1715,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1510,7 +1723,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Land Mine Stun\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Land Mine Stun\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Land Mine Stun\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1559,6 +1773,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1566,7 +1781,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Recovery Package Chance\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Recovery Package Chance\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Recovery Package Chance\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1615,6 +1831,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1622,7 +1839,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Cells\nrare · Not owned\nClick to open Wiki",
+                            "aria-label": "Cells\nrare · Not owned\nClick to open Wiki",
+                            "data-tip": "Cells\nrare · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1671,6 +1889,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1731,7 +1950,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Death Ray\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Death Ray\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Death Ray\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1780,6 +2000,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1787,7 +2008,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Energy Net\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Energy Net\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Energy Net\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1836,6 +2058,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1843,7 +2066,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Super Tower\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Super Tower\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Super Tower\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1892,6 +2116,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1899,7 +2124,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Second Wind\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Second Wind\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Second Wind\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -1948,6 +2174,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -1955,7 +2182,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Demon Mode\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Demon Mode\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Demon Mode\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2004,6 +2232,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2011,7 +2240,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Energy Shield\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Energy Shield\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Energy Shield\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2060,6 +2290,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2067,7 +2298,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Wave Accelerator\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Wave Accelerator\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Wave Accelerator\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2116,6 +2348,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2123,7 +2356,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Berserker\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Berserker\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Berserker\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2172,6 +2406,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2179,7 +2414,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Ultimate Crit\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Ultimate Crit\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Ultimate Crit\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2228,6 +2464,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2235,7 +2472,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Nuke\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Nuke\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Nuke\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2284,6 +2522,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2291,7 +2530,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Area of Effect\nepic · Not owned\nClick to open Wiki",
+                            "aria-label": "Area of Effect\nepic · Not owned\nClick to open Wiki",
+                            "data-tip": "Area of Effect\nepic · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2340,6 +2580,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2433,7 +2674,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Amplifying Strike\nCannon · Owned\nClick to open Wiki",
+                            "aria-label": "Amplifying Strike\nCannon · Owned\nClick to open Wiki",
+                            "data-tip": "Amplifying Strike\nCannon · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2482,6 +2724,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "mod-owned",
                             "owned"
                           ],
@@ -2490,7 +2733,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Astral Deliverance\nCannon · Owned\nClick to open Wiki",
+                            "aria-label": "Astral Deliverance\nCannon · Owned\nClick to open Wiki",
+                            "data-tip": "Astral Deliverance\nCannon · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2539,6 +2783,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "mod-owned",
                             "owned"
                           ],
@@ -2547,7 +2792,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Being Annihilator\nCannon · Owned\nClick to open Wiki",
+                            "aria-label": "Being Annihilator\nCannon · Owned\nClick to open Wiki",
+                            "data-tip": "Being Annihilator\nCannon · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2596,6 +2842,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "mod-owned",
                             "owned"
                           ],
@@ -2604,7 +2851,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Death Penalty\nCannon · Owned\nClick to open Wiki",
+                            "aria-label": "Death Penalty\nCannon · Owned\nClick to open Wiki",
+                            "data-tip": "Death Penalty\nCannon · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2653,6 +2901,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "mod-owned",
                             "owned"
                           ],
@@ -2661,7 +2910,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Gilded Sniper\nCannon · Not owned\nClick to open Wiki",
+                            "aria-label": "Gilded Sniper\nCannon · Not owned\nClick to open Wiki",
+                            "data-tip": "Gilded Sniper\nCannon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2710,6 +2960,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2717,7 +2968,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Havoc Bringer\nCannon · Not owned\nClick to open Wiki",
+                            "aria-label": "Havoc Bringer\nCannon · Not owned\nClick to open Wiki",
+                            "data-tip": "Havoc Bringer\nCannon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2766,6 +3018,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2773,7 +3026,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Shrink Ray\nCannon · Not owned\nClick to open Wiki",
+                            "aria-label": "Shrink Ray\nCannon · Not owned\nClick to open Wiki",
+                            "data-tip": "Shrink Ray\nCannon · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2822,6 +3076,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2882,7 +3137,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Anti-Cube Portal\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Anti-Cube Portal\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Anti-Cube Portal\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2931,6 +3187,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2938,7 +3195,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Negative Mass Projector\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Negative Mass Projector\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Negative Mass Projector\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -2987,6 +3245,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -2994,7 +3253,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Orbital Augment\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Orbital Augment\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Orbital Augment\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3043,6 +3303,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3050,7 +3311,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Sentry Protocol\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Sentry Protocol\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Sentry Protocol\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3099,6 +3361,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3106,7 +3369,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Sharp Fortitude\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Sharp Fortitude\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Sharp Fortitude\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3155,6 +3419,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3162,7 +3427,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Space Displacer\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Space Displacer\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Space Displacer\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3211,6 +3477,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3218,7 +3485,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Wormhole Redirector\nArmor · Not owned\nClick to open Wiki",
+                            "aria-label": "Wormhole Redirector\nArmor · Not owned\nClick to open Wiki",
+                            "data-tip": "Wormhole Redirector\nArmor · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3267,6 +3535,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3327,7 +3596,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Black Hole Digestor\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Black Hole Digestor\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Black Hole Digestor\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3376,6 +3646,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3383,7 +3654,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Galaxy Compressor\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Galaxy Compressor\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Galaxy Compressor\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3432,6 +3704,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3439,7 +3712,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Infinity Threshold\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Infinity Threshold\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Infinity Threshold\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3488,6 +3762,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3495,7 +3770,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Project Funding\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Project Funding\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Project Funding\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3544,6 +3820,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3551,7 +3828,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Pulsar Harvester\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Pulsar Harvester\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Pulsar Harvester\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3600,6 +3878,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3607,7 +3886,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Restorative Bonus\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Restorative Bonus\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Restorative Bonus\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3656,6 +3936,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3663,7 +3944,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Singularity Harness\nGen · Not owned\nClick to open Wiki",
+                            "aria-label": "Singularity Harness\nGen · Not owned\nClick to open Wiki",
+                            "data-tip": "Singularity Harness\nGen · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3712,6 +3994,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3772,7 +4055,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Dimension Core\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Dimension Core\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Dimension Core\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3821,6 +4105,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3828,7 +4113,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Harmony Conductor\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Harmony Conductor\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Harmony Conductor\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3877,6 +4163,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3884,7 +4171,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Magnetic Hook\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Magnetic Hook\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Magnetic Hook\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3933,6 +4221,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3940,7 +4229,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Multiverse Nexus\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Multiverse Nexus\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Multiverse Nexus\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -3989,6 +4279,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -3996,7 +4287,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Om Chip\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Om Chip\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Om Chip\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4045,6 +4337,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -4052,7 +4345,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Primordial Collapse\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Primordial Collapse\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Primordial Collapse\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4101,6 +4395,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -4108,7 +4403,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Tactical Barrage\nCore · Not owned\nClick to open Wiki",
+                            "aria-label": "Tactical Barrage\nCore · Not owned\nClick to open Wiki",
+                            "data-tip": "Tactical Barrage\nCore · Not owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4157,6 +4453,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -4250,7 +4547,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Damage\nLv.5 · Owned\nClick to open Wiki",
+                            "aria-label": "Damage\nLv.5 · Owned\nClick to open Wiki",
+                            "data-tip": "Damage\nLv.5 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4310,6 +4608,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4318,7 +4617,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Attack Speed\nLv.6 · Owned\nClick to open Wiki",
+                            "aria-label": "Attack Speed\nLv.6 · Owned\nClick to open Wiki",
+                            "data-tip": "Attack Speed\nLv.6 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4378,6 +4678,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4386,7 +4687,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Critical Chance\nLv.7 · Owned\nClick to open Wiki",
+                            "aria-label": "Critical Chance\nLv.7 · Owned\nClick to open Wiki",
+                            "data-tip": "Critical Chance\nLv.7 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4446,6 +4748,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4454,7 +4757,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Critical Factor\nLv.8 · Owned\nClick to open Wiki",
+                            "aria-label": "Critical Factor\nLv.8 · Owned\nClick to open Wiki",
+                            "data-tip": "Critical Factor\nLv.8 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4514,6 +4818,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4522,7 +4827,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Range\nLv.9 · Owned\nClick to open Wiki",
+                            "aria-label": "Range\nLv.9 · Owned\nClick to open Wiki",
+                            "data-tip": "Range\nLv.9 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4582,6 +4888,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4590,7 +4897,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Damage / Meter\nLv.10 · Owned\nClick to open Wiki",
+                            "aria-label": "Damage / Meter\nLv.10 · Owned\nClick to open Wiki",
+                            "data-tip": "Damage / Meter\nLv.10 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4650,6 +4958,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4658,7 +4967,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Multishot Chance\nLv.11 · Owned\nClick to open Wiki",
+                            "aria-label": "Multishot Chance\nLv.11 · Owned\nClick to open Wiki",
+                            "data-tip": "Multishot Chance\nLv.11 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4718,6 +5028,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4726,7 +5037,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Multishot Targets\nLv.12 · Owned\nClick to open Wiki",
+                            "aria-label": "Multishot Targets\nLv.12 · Owned\nClick to open Wiki",
+                            "data-tip": "Multishot Targets\nLv.12 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4786,6 +5098,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4794,7 +5107,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Rapid Fire Chance\nLv.13 · Owned\nClick to open Wiki",
+                            "aria-label": "Rapid Fire Chance\nLv.13 · Owned\nClick to open Wiki",
+                            "data-tip": "Rapid Fire Chance\nLv.13 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4854,6 +5168,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4862,7 +5177,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Rapid Fire Duration\nLv.14 · Owned\nClick to open Wiki",
+                            "aria-label": "Rapid Fire Duration\nLv.14 · Owned\nClick to open Wiki",
+                            "data-tip": "Rapid Fire Duration\nLv.14 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4922,6 +5238,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "ws-attack"
                           ],
@@ -4930,7 +5247,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Bounce Shot Chance\nNot owned\nClick to open Wiki",
+                            "aria-label": "Bounce Shot Chance\nNot owned\nClick to open Wiki",
+                            "data-tip": "Bounce Shot Chance\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -4979,6 +5297,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -4986,7 +5305,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Bounce Shot Targets\nNot owned\nClick to open Wiki",
+                            "aria-label": "Bounce Shot Targets\nNot owned\nClick to open Wiki",
+                            "data-tip": "Bounce Shot Targets\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5035,6 +5355,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5042,7 +5363,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Bounce Shot Range\nNot owned\nClick to open Wiki",
+                            "aria-label": "Bounce Shot Range\nNot owned\nClick to open Wiki",
+                            "data-tip": "Bounce Shot Range\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5091,6 +5413,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5098,7 +5421,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Super Crit Chance\nNot owned\nClick to open Wiki",
+                            "aria-label": "Super Crit Chance\nNot owned\nClick to open Wiki",
+                            "data-tip": "Super Crit Chance\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5147,6 +5471,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5154,7 +5479,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Super Crit Mult\nNot owned\nClick to open Wiki",
+                            "aria-label": "Super Crit Mult\nNot owned\nClick to open Wiki",
+                            "data-tip": "Super Crit Mult\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5203,6 +5529,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5210,7 +5537,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Rend Armor Chance\nNot owned\nClick to open Wiki",
+                            "aria-label": "Rend Armor Chance\nNot owned\nClick to open Wiki",
+                            "data-tip": "Rend Armor Chance\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5259,6 +5587,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5266,7 +5595,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Rend Armor Mult\nNot owned\nClick to open Wiki",
+                            "aria-label": "Rend Armor Mult\nNot owned\nClick to open Wiki",
+                            "data-tip": "Rend Armor Mult\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5315,6 +5645,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5375,7 +5706,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Health\nNot owned\nClick to open Wiki",
+                            "aria-label": "Health\nNot owned\nClick to open Wiki",
+                            "data-tip": "Health\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5424,6 +5756,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5431,7 +5764,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Health Regen\nNot owned\nClick to open Wiki",
+                            "aria-label": "Health Regen\nNot owned\nClick to open Wiki",
+                            "data-tip": "Health Regen\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5480,6 +5814,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5487,7 +5822,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Defense %\nNot owned\nClick to open Wiki",
+                            "aria-label": "Defense %\nNot owned\nClick to open Wiki",
+                            "data-tip": "Defense %\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5536,6 +5872,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5543,7 +5880,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Defense Absolute\nNot owned\nClick to open Wiki",
+                            "aria-label": "Defense Absolute\nNot owned\nClick to open Wiki",
+                            "data-tip": "Defense Absolute\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5592,6 +5930,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5599,7 +5938,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Thorns Damage\nNot owned\nClick to open Wiki",
+                            "aria-label": "Thorns Damage\nNot owned\nClick to open Wiki",
+                            "data-tip": "Thorns Damage\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5648,6 +5988,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5655,7 +5996,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Lifesteal\nNot owned\nClick to open Wiki",
+                            "aria-label": "Lifesteal\nNot owned\nClick to open Wiki",
+                            "data-tip": "Lifesteal\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5704,6 +6046,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5711,7 +6054,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Knockback Chance\nNot owned\nClick to open Wiki",
+                            "aria-label": "Knockback Chance\nNot owned\nClick to open Wiki",
+                            "data-tip": "Knockback Chance\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5760,6 +6104,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5767,7 +6112,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Knockback Force\nNot owned\nClick to open Wiki",
+                            "aria-label": "Knockback Force\nNot owned\nClick to open Wiki",
+                            "data-tip": "Knockback Force\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5816,6 +6162,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5823,7 +6170,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Orb Speed\nNot owned\nClick to open Wiki",
+                            "aria-label": "Orb Speed\nNot owned\nClick to open Wiki",
+                            "data-tip": "Orb Speed\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5872,6 +6220,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5879,7 +6228,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Orbs\nNot owned\nClick to open Wiki",
+                            "aria-label": "Orbs\nNot owned\nClick to open Wiki",
+                            "data-tip": "Orbs\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5928,6 +6278,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5935,7 +6286,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Shockwave Size\nNot owned\nClick to open Wiki",
+                            "aria-label": "Shockwave Size\nNot owned\nClick to open Wiki",
+                            "data-tip": "Shockwave Size\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -5984,6 +6336,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -5991,7 +6344,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Shockwave Frequency\nNot owned\nClick to open Wiki",
+                            "aria-label": "Shockwave Frequency\nNot owned\nClick to open Wiki",
+                            "data-tip": "Shockwave Frequency\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6040,6 +6394,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6047,7 +6402,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Land Mine Chance\nNot owned\nClick to open Wiki",
+                            "aria-label": "Land Mine Chance\nNot owned\nClick to open Wiki",
+                            "data-tip": "Land Mine Chance\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6096,6 +6452,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6103,7 +6460,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Land Mine Damage\nNot owned\nClick to open Wiki",
+                            "aria-label": "Land Mine Damage\nNot owned\nClick to open Wiki",
+                            "data-tip": "Land Mine Damage\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6152,6 +6510,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6159,7 +6518,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Land Mine Radius\nNot owned\nClick to open Wiki",
+                            "aria-label": "Land Mine Radius\nNot owned\nClick to open Wiki",
+                            "data-tip": "Land Mine Radius\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6208,6 +6568,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6215,7 +6576,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Death Defy\nNot owned\nClick to open Wiki",
+                            "aria-label": "Death Defy\nNot owned\nClick to open Wiki",
+                            "data-tip": "Death Defy\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6264,6 +6626,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6271,7 +6634,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Wall Health\nNot owned\nClick to open Wiki",
+                            "aria-label": "Wall Health\nNot owned\nClick to open Wiki",
+                            "data-tip": "Wall Health\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6320,6 +6684,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6327,7 +6692,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Wall Rebuild\nNot owned\nClick to open Wiki",
+                            "aria-label": "Wall Rebuild\nNot owned\nClick to open Wiki",
+                            "data-tip": "Wall Rebuild\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6376,6 +6742,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6436,7 +6803,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Cash Bonus\nNot owned\nClick to open Wiki",
+                            "aria-label": "Cash Bonus\nNot owned\nClick to open Wiki",
+                            "data-tip": "Cash Bonus\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6485,6 +6853,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6492,7 +6861,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Cash / Wave\nNot owned\nClick to open Wiki",
+                            "aria-label": "Cash / Wave\nNot owned\nClick to open Wiki",
+                            "data-tip": "Cash / Wave\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6541,6 +6911,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6548,7 +6919,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Coins / Kill Bonus\nNot owned\nClick to open Wiki",
+                            "aria-label": "Coins / Kill Bonus\nNot owned\nClick to open Wiki",
+                            "data-tip": "Coins / Kill Bonus\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6597,6 +6969,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6604,7 +6977,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Coins / Wave\nNot owned\nClick to open Wiki",
+                            "aria-label": "Coins / Wave\nNot owned\nClick to open Wiki",
+                            "data-tip": "Coins / Wave\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6653,6 +7027,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6660,7 +7035,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Free Attack Upgrade\nNot owned\nClick to open Wiki",
+                            "aria-label": "Free Attack Upgrade\nNot owned\nClick to open Wiki",
+                            "data-tip": "Free Attack Upgrade\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6709,6 +7085,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6716,7 +7093,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Free Defense Upgrade\nNot owned\nClick to open Wiki",
+                            "aria-label": "Free Defense Upgrade\nNot owned\nClick to open Wiki",
+                            "data-tip": "Free Defense Upgrade\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6765,6 +7143,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6772,7 +7151,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Free Utility Upgrade\nNot owned\nClick to open Wiki",
+                            "aria-label": "Free Utility Upgrade\nNot owned\nClick to open Wiki",
+                            "data-tip": "Free Utility Upgrade\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6821,6 +7201,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6828,7 +7209,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Interest / Wave\nNot owned\nClick to open Wiki",
+                            "aria-label": "Interest / Wave\nNot owned\nClick to open Wiki",
+                            "data-tip": "Interest / Wave\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6877,6 +7259,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6884,7 +7267,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Recovery Amount\nNot owned\nClick to open Wiki",
+                            "aria-label": "Recovery Amount\nNot owned\nClick to open Wiki",
+                            "data-tip": "Recovery Amount\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6933,6 +7317,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6940,7 +7325,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Max Recovery\nNot owned\nClick to open Wiki",
+                            "aria-label": "Max Recovery\nNot owned\nClick to open Wiki",
+                            "data-tip": "Max Recovery\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -6989,6 +7375,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -6996,7 +7383,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Package Chance\nNot owned\nClick to open Wiki",
+                            "aria-label": "Package Chance\nNot owned\nClick to open Wiki",
+                            "data-tip": "Package Chance\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7045,6 +7433,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7052,7 +7441,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Enemy Attack Level Skip\nNot owned\nClick to open Wiki",
+                            "aria-label": "Enemy Attack Level Skip\nNot owned\nClick to open Wiki",
+                            "data-tip": "Enemy Attack Level Skip\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7101,6 +7491,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7108,7 +7499,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Enemy Health Level Skip\nNot owned\nClick to open Wiki",
+                            "aria-label": "Enemy Health Level Skip\nNot owned\nClick to open Wiki",
+                            "data-tip": "Enemy Health Level Skip\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7157,6 +7549,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7218,7 +7611,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Black Hole\nLv.5 · Owned\nClick to open Wiki",
+                            "aria-label": "Black Hole\nLv.5 · Owned\nClick to open Wiki",
+                            "data-tip": "Black Hole\nLv.5 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7278,6 +7672,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "uw-owned"
                           ],
@@ -7286,7 +7681,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Chain Lightning\nLv.6 · Owned\nClick to open Wiki",
+                            "aria-label": "Chain Lightning\nLv.6 · Owned\nClick to open Wiki",
+                            "data-tip": "Chain Lightning\nLv.6 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7346,6 +7742,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "uw-owned"
                           ],
@@ -7354,7 +7751,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Chrono Field\nLv.7 · Owned\nClick to open Wiki",
+                            "aria-label": "Chrono Field\nLv.7 · Owned\nClick to open Wiki",
+                            "data-tip": "Chrono Field\nLv.7 · Owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7414,6 +7812,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "owned",
                             "uw-owned"
                           ],
@@ -7422,7 +7821,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Death Wave\nNot owned\nClick to open Wiki",
+                            "aria-label": "Death Wave\nNot owned\nClick to open Wiki",
+                            "data-tip": "Death Wave\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7471,6 +7871,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7478,7 +7879,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Golden Tower\nNot owned\nClick to open Wiki",
+                            "aria-label": "Golden Tower\nNot owned\nClick to open Wiki",
+                            "data-tip": "Golden Tower\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7527,6 +7929,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7534,7 +7937,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Inner Land Mines\nNot owned\nClick to open Wiki",
+                            "aria-label": "Inner Land Mines\nNot owned\nClick to open Wiki",
+                            "data-tip": "Inner Land Mines\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7583,6 +7987,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7590,7 +7995,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Poison Swamp\nNot owned\nClick to open Wiki",
+                            "aria-label": "Poison Swamp\nNot owned\nClick to open Wiki",
+                            "data-tip": "Poison Swamp\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7639,6 +8045,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7646,7 +8053,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Smart Missiles\nNot owned\nClick to open Wiki",
+                            "aria-label": "Smart Missiles\nNot owned\nClick to open Wiki",
+                            "data-tip": "Smart Missiles\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7695,6 +8103,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7702,7 +8111,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Spotlight\nNot owned\nClick to open Wiki",
+                            "aria-label": "Spotlight\nNot owned\nClick to open Wiki",
+                            "data-tip": "Spotlight\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7751,6 +8161,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7829,7 +8240,8 @@
                       "children": [
                         {
                           "attrs": {
-                            "title": "Consume\nNot owned\nClick to open Wiki",
+                            "aria-label": "Consume\nNot owned\nClick to open Wiki",
+                            "data-tip": "Consume\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7878,6 +8290,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7885,7 +8298,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Smite\nNot owned\nClick to open Wiki",
+                            "aria-label": "Smite\nNot owned\nClick to open Wiki",
+                            "data-tip": "Smite\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7934,6 +8348,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7941,7 +8356,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Chrono Loop\nNot owned\nClick to open Wiki",
+                            "aria-label": "Chrono Loop\nNot owned\nClick to open Wiki",
+                            "data-tip": "Chrono Loop\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -7990,6 +8406,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -7997,7 +8414,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Kill Wall\nNot owned\nClick to open Wiki",
+                            "aria-label": "Kill Wall\nNot owned\nClick to open Wiki",
+                            "data-tip": "Kill Wall\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -8046,6 +8464,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -8053,7 +8472,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Golden Combo\nNot owned\nClick to open Wiki",
+                            "aria-label": "Golden Combo\nNot owned\nClick to open Wiki",
+                            "data-tip": "Golden Combo\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -8102,6 +8522,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -8109,7 +8530,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Charged Mines\nNot owned\nClick to open Wiki",
+                            "aria-label": "Charged Mines\nNot owned\nClick to open Wiki",
+                            "data-tip": "Charged Mines\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -8158,6 +8580,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -8165,7 +8588,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Death Creep\nNot owned\nClick to open Wiki",
+                            "aria-label": "Death Creep\nNot owned\nClick to open Wiki",
+                            "data-tip": "Death Creep\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -8214,6 +8638,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -8221,7 +8646,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Cover Fire\nNot owned\nClick to open Wiki",
+                            "aria-label": "Cover Fire\nNot owned\nClick to open Wiki",
+                            "data-tip": "Cover Fire\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -8270,6 +8696,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",
@@ -8277,7 +8704,8 @@
                         },
                         {
                           "attrs": {
-                            "title": "Light Range\nNot owned\nClick to open Wiki",
+                            "aria-label": "Light Range\nNot owned\nClick to open Wiki",
+                            "data-tip": "Light Range\nNot owned\nClick to open Wiki",
                             "type": "button"
                           },
                           "children": [
@@ -8326,6 +8754,7 @@
                           ],
                           "classes": [
                             "catalog-cell",
+                            "has-tip",
                             "unowned"
                           ],
                           "id": "",

@@ -69,55 +69,31 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Daily Quests"
-                          ],
-                          "classes": [
-                            "gem-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
-                      "attrs": {
-                        "title": "—"
-                      },
+                      "attrs": {},
                       "children": [
-                        "—"
+                        "Daily Quests"
                       ],
                       "classes": [
-                        "gem-status",
-                        "routine-chip"
+                        "gem-name"
                       ],
-                      "id": "dailyRoutineMeta",
+                      "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "routine-main"
+                    "gem-name-line"
                   ],
                   "id": "",
                   "tag": "div"
@@ -164,7 +140,33 @@
                 }
               ],
               "classes": [
-                "gem-top"
+                "gem-top",
+                "routine-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "title": "—"
+                  },
+                  "children": [
+                    "—"
+                  ],
+                  "classes": [
+                    "gem-status",
+                    "is-muted",
+                    "routine-chip"
+                  ],
+                  "id": "dailyRoutineMeta",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "routine-meta-row"
               ],
               "id": "",
               "tag": "div"
@@ -172,6 +174,7 @@
           ],
           "classes": [
             "gem-row",
+            "has-auto",
             "routine-row"
           ],
           "id": "",
@@ -189,55 +192,31 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Guild Rewards"
-                          ],
-                          "classes": [
-                            "gem-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
-                      "attrs": {
-                        "title": "—"
-                      },
+                      "attrs": {},
                       "children": [
-                        "—"
+                        "Guild Rewards"
                       ],
                       "classes": [
-                        "gem-status",
-                        "routine-chip"
+                        "gem-name"
                       ],
-                      "id": "guildRoutineMeta",
+                      "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "routine-main"
+                    "gem-name-line"
                   ],
                   "id": "",
                   "tag": "div"
@@ -284,7 +263,33 @@
                 }
               ],
               "classes": [
-                "gem-top"
+                "gem-top",
+                "routine-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "title": "—"
+                  },
+                  "children": [
+                    "—"
+                  ],
+                  "classes": [
+                    "gem-status",
+                    "is-muted",
+                    "routine-chip"
+                  ],
+                  "id": "guildRoutineMeta",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "routine-meta-row"
               ],
               "id": "",
               "tag": "div"
@@ -292,6 +297,7 @@
           ],
           "classes": [
             "gem-row",
+            "has-auto",
             "routine-row"
           ],
           "id": "",
@@ -309,55 +315,31 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Event Missions"
-                          ],
-                          "classes": [
-                            "gem-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
-                      "attrs": {
-                        "title": "—"
-                      },
+                      "attrs": {},
                       "children": [
-                        "—"
+                        "Event Missions"
                       ],
                       "classes": [
-                        "gem-status",
-                        "routine-chip"
+                        "gem-name"
                       ],
-                      "id": "eventRoutineMeta",
+                      "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "routine-main"
+                    "gem-name-line"
                   ],
                   "id": "",
                   "tag": "div"
@@ -404,7 +386,33 @@
                 }
               ],
               "classes": [
-                "gem-top"
+                "gem-top",
+                "routine-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "title": "—"
+                  },
+                  "children": [
+                    "—"
+                  ],
+                  "classes": [
+                    "gem-status",
+                    "is-muted",
+                    "routine-chip"
+                  ],
+                  "id": "eventRoutineMeta",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "routine-meta-row"
               ],
               "id": "",
               "tag": "div"
@@ -412,6 +420,7 @@
           ],
           "classes": [
             "gem-row",
+            "has-auto",
             "routine-row"
           ],
           "id": "",
@@ -454,68 +463,44 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Battle History"
-                          ],
-                          "classes": [
-                            "gem-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {
-                            "title": "Runs synced"
-                          },
-                          "children": [
-                            "0"
-                          ],
-                          "classes": [
-                            "gem-count"
-                          ],
-                          "id": "historyCount",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Battle History"
+                      ],
+                      "classes": [
+                        "gem-name"
+                      ],
+                      "id": "",
+                      "tag": "span"
                     },
                     {
                       "attrs": {
-                        "title": "—"
+                        "title": "Runs synced"
                       },
                       "children": [
-                        "—"
+                        "0"
                       ],
                       "classes": [
-                        "gem-status",
-                        "routine-chip"
+                        "gem-count"
                       ],
-                      "id": "historySyncMeta",
+                      "id": "historyCount",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "routine-main"
+                    "gem-name-line"
                   ],
                   "id": "",
                   "tag": "div"
@@ -562,7 +547,33 @@
                 }
               ],
               "classes": [
-                "gem-top"
+                "gem-top",
+                "routine-top"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "title": "—"
+                  },
+                  "children": [
+                    "—"
+                  ],
+                  "classes": [
+                    "gem-status",
+                    "is-muted",
+                    "routine-chip"
+                  ],
+                  "id": "historySyncMeta",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "routine-meta-row"
               ],
               "id": "",
               "tag": "div"
@@ -570,6 +581,7 @@
           ],
           "classes": [
             "gem-row",
+            "has-auto",
             "routine-row"
           ],
           "id": "",
@@ -680,7 +692,8 @@
                 }
               ],
               "classes": [
-                "gem-top"
+                "gem-top",
+                "routine-top"
               ],
               "id": "",
               "tag": "div"
@@ -688,6 +701,7 @@
           ],
           "classes": [
             "gem-row",
+            "is-inline",
             "routine-row"
           ],
           "id": "",
@@ -798,7 +812,8 @@
                 }
               ],
               "classes": [
-                "gem-top"
+                "gem-top",
+                "routine-top"
               ],
               "id": "",
               "tag": "div"
@@ -806,6 +821,7 @@
           ],
           "classes": [
             "gem-row",
+            "is-inline",
             "routine-row"
           ],
           "id": "",

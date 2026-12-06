@@ -21,6 +21,84 @@
           "attrs": {},
           "children": [
             {
+              "attrs": {
+                "aria-hidden": "true"
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    "Tier"
+                  ],
+                  "classes": [
+                    "tier-col-tier"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Profile"
+                  ],
+                  "classes": [
+                    "tier-col-profile"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Med W"
+                  ],
+                  "classes": [
+                    "tier-col-wave"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Runs"
+                  ],
+                  "classes": [
+                    "tier-col-runs"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Median"
+                  ],
+                  "classes": [
+                    "tier-col-med"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Max"
+                  ],
+                  "classes": [
+                    "tier-col-max"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "tier-table-head"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
               "attrs": {},
               "children": [
                 {
@@ -28,23 +106,36 @@
                   "children": [
                     {
                       "attrs": {
-                        "title": "Open wiki for T9",
+                        "aria-label": "Open wiki for T9",
+                        "data-tip": "Open wiki for T9",
                         "type": "button"
                       },
                       "children": [
                         "T9"
                       ],
                       "classes": [
+                        "has-tip",
                         "inline-link",
-                        "tier-tag"
+                        "tier-tag",
+                        "tip-left"
                       ],
                       "id": "",
                       "tag": "button"
-                    },
+                    }
+                  ],
+                  "classes": [
+                    "tier-col-tier"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "data-tip": "Farming"
+                  },
+                  "children": [
                     {
-                      "attrs": {
-                        "title": "Farming"
-                      },
+                      "attrs": {},
                       "children": [
                         "Farming"
                       ],
@@ -53,32 +144,69 @@
                       ],
                       "id": "",
                       "tag": "span"
-                    },
-                    {
-                      "attrs": {
-                        "style": "color: var(--muted);"
-                      },
-                      "children": [
-                        "avg W4050 · 2r"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "tier-row-left"
+                    "has-tip",
+                    "tier-col-profile",
+                    "tip-left"
                   ],
                   "id": "",
-                  "tag": "div"
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Median W4050\nMax W4210\nAvg W4050",
+                    "data-tip": "Median W4050\nMax W4210\nAvg W4050",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    "W4050"
+                  ],
+                  "classes": [
+                    "has-tip",
+                    "tier-col-wave"
+                  ],
+                  "id": "",
+                  "tag": "span"
                 },
                 {
                   "attrs": {},
                   "children": [
-                    "4.06T/hr"
+                    "2r"
                   ],
                   "classes": [
-                    "cph-val"
+                    "tier-col-runs"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Median 4.05T/hr\nMean 4.06T/hr",
+                    "data-tip": "Median 4.05T/hr\nMean 4.06T/hr",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    "4.05T"
+                  ],
+                  "classes": [
+                    "cph-val",
+                    "has-tip",
+                    "tier-col-med",
+                    "tip-right"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "4.27T"
+                  ],
+                  "classes": [
+                    "cph-max",
+                    "tier-col-max"
                   ],
                   "id": "",
                   "tag": "span"
@@ -98,23 +226,36 @@
                   "children": [
                     {
                       "attrs": {
-                        "title": "Open wiki for T8",
+                        "aria-label": "Open wiki for T8",
+                        "data-tip": "Open wiki for T8",
                         "type": "button"
                       },
                       "children": [
                         "T8"
                       ],
                       "classes": [
+                        "has-tip",
                         "inline-link",
-                        "tier-tag"
+                        "tier-tag",
+                        "tip-left"
                       ],
                       "id": "",
                       "tag": "button"
-                    },
+                    }
+                  ],
+                  "classes": [
+                    "tier-col-tier"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "data-tip": "Farming"
+                  },
+                  "children": [
                     {
-                      "attrs": {
-                        "title": "Farming"
-                      },
+                      "attrs": {},
                       "children": [
                         "Farming"
                       ],
@@ -123,32 +264,69 @@
                       ],
                       "id": "",
                       "tag": "span"
-                    },
-                    {
-                      "attrs": {
-                        "style": "color: var(--muted);"
-                      },
-                      "children": [
-                        "avg W5120 · 1r"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "tier-row-left"
+                    "has-tip",
+                    "tier-col-profile",
+                    "tip-left"
                   ],
                   "id": "",
-                  "tag": "div"
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Median W5120\nMax W5120\nAvg W5120",
+                    "data-tip": "Median W5120\nMax W5120\nAvg W5120",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    "W5120"
+                  ],
+                  "classes": [
+                    "has-tip",
+                    "tier-col-wave"
+                  ],
+                  "id": "",
+                  "tag": "span"
                 },
                 {
                   "attrs": {},
                   "children": [
-                    "4.90T/hr"
+                    "1r"
                   ],
                   "classes": [
-                    "cph-val"
+                    "tier-col-runs"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "Median 4.90T/hr\nMean 4.90T/hr",
+                    "data-tip": "Median 4.90T/hr\nMean 4.90T/hr",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    "4.90T"
+                  ],
+                  "classes": [
+                    "cph-val",
+                    "has-tip",
+                    "tier-col-med",
+                    "tip-right"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "4.90T"
+                  ],
+                  "classes": [
+                    "cph-max",
+                    "tier-col-max"
                   ],
                   "id": "",
                   "tag": "span"
@@ -162,6 +340,7 @@
             }
           ],
           "classes": [
+            "history-table",
             "tier-summary-list"
           ],
           "id": "tierSummaryList",
@@ -212,102 +391,280 @@
           "children": [
             {
               "attrs": {
-                "data-run-key": "t:1768474800"
+                "aria-hidden": "true"
               },
               "children": [
                 {
                   "attrs": {},
                   "children": [
+                    "Tier"
+                  ],
+                  "classes": [
+                    "ledger-tier"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Wave"
+                  ],
+                  "classes": [
+                    "ledger-wave"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Gems"
+                  ],
+                  "classes": [
+                    "ledger-gems"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Coins"
+                  ],
+                  "classes": [
+                    "ledger-coins"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Rate"
+                  ],
+                  "classes": [
+                    "ledger-cph"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Time"
+                  ],
+                  "classes": [
+                    "ledger-dur"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Killed by"
+                  ],
+                  "classes": [
+                    "ledger-cause"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Profile"
+                  ],
+                  "classes": [
+                    "ledger-profile"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Ended"
+                  ],
+                  "classes": [
+                    "ledger-when"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "ledger-head"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "data-run-key": "t:1768474800"
+                  },
+                  "children": [
                     {
-                      "attrs": {
-                        "style": "font-weight: 700;"
-                      },
+                      "attrs": {},
                       "children": [
                         {
                           "attrs": {
-                            "title": "Open wiki for T8",
+                            "aria-label": "Open wiki for T8",
+                            "data-tip": "Open wiki for T8",
                             "type": "button"
                           },
                           "children": [
                             "T8"
                           ],
                           "classes": [
-                            "inline-link"
+                            "has-tip",
+                            "inline-link",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "button"
-                        },
-                        "W5120",
+                        }
+                      ],
+                      "classes": [
+                        "ledger-tier"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "W5120"
+                      ],
+                      "classes": [
+                        "ledger-wave"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
                         {
                           "attrs": {
-                            "title": "Ad: 1 + Floating: 1"
+                            "data-tip": "Ad: 1 + Floating: 1"
                           },
                           "children": [
                             "+2g"
                           ],
                           "classes": [
-                            "ledger-gem-badge"
+                            "has-tip",
+                            "ledger-gem-badge",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "span"
                         }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-gems"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "9.8T"
+                      ],
+                      "classes": [
+                        "ledger-coins"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cph",
+                        "tier-cell-empty"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "2h 00m"
+                      ],
+                      "classes": [
+                        "ledger-dur"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
                     {
                       "attrs": {
-                        "style": "color: var(--green);"
+                        "data-tip": "Killed by Fast"
                       },
-                      "children": [
-                        "9.8T"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
-                    }
-                  ],
-                  "classes": [
-                    "ledger-top"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {},
                       "children": [
                         {
                           "attrs": {},
                           "children": [
-                            "2h 00m"
-                          ],
-                          "classes": [],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        "·",
-                        {
-                          "attrs": {
-                            "title": "Open wiki for Fast",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Fast"
+                            {
+                              "attrs": {
+                                "aria-label": "Open wiki for Fast",
+                                "type": "button"
+                              },
+                              "children": [
+                                "Fast"
+                              ],
+                              "classes": [
+                                "inline-link"
+                              ],
+                              "id": "",
+                              "tag": "button"
+                            }
                           ],
                           "classes": [
-                            "inline-link"
+                            "ledger-cause-text"
                           ],
                           "id": "",
-                          "tag": "button"
-                        },
-                        "·",
-                        "[Farming]"
+                          "tag": "span"
+                        }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "has-tip",
+                        "ledger-cause",
+                        "tip-left"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "data-tip": "Farming"
+                      },
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-chip"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "ledger-profile",
+                        "tip-right"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
@@ -316,122 +673,181 @@
                       "children": [
                         "Jan 15 11:00"
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-when"
+                      ],
                       "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "ledger-meta"
+                    "ledger-item"
                   ],
                   "id": "",
-                  "tag": "div"
-                }
-              ],
-              "classes": [
-                "ledger-item"
-              ],
-              "id": "",
-              "tag": "li"
-            },
-            {
-              "attrs": {
-                "data-run-key": "t:1768471200"
-              },
-              "children": [
+                  "tag": "li"
+                },
                 {
-                  "attrs": {},
+                  "attrs": {
+                    "data-run-key": "t:1768471200"
+                  },
                   "children": [
                     {
-                      "attrs": {
-                        "style": "font-weight: 700;"
-                      },
+                      "attrs": {},
                       "children": [
                         {
                           "attrs": {
-                            "title": "Open wiki for T9",
+                            "aria-label": "Open wiki for T9",
+                            "data-tip": "Open wiki for T9",
                             "type": "button"
                           },
                           "children": [
                             "T9"
                           ],
                           "classes": [
-                            "inline-link"
+                            "has-tip",
+                            "inline-link",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "button"
-                        },
-                        "W3890",
+                        }
+                      ],
+                      "classes": [
+                        "ledger-tier"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "W3890"
+                      ],
+                      "classes": [
+                        "ledger-wave"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
                         {
                           "attrs": {
-                            "title": "Ad: 1 + Floating: 1"
+                            "data-tip": "Ad: 1 + Floating: 1"
                           },
                           "children": [
                             "+2g"
                           ],
                           "classes": [
-                            "ledger-gem-badge"
+                            "has-tip",
+                            "ledger-gem-badge",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "span"
                         }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-gems"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "5.1T"
+                      ],
+                      "classes": [
+                        "ledger-coins"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cph",
+                        "tier-cell-empty"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "1h 20m"
+                      ],
+                      "classes": [
+                        "ledger-dur"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
                     {
                       "attrs": {
-                        "style": "color: var(--green);"
+                        "data-tip": "Killed by Fast"
                       },
-                      "children": [
-                        "5.1T"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
-                    }
-                  ],
-                  "classes": [
-                    "ledger-top"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {},
                       "children": [
                         {
                           "attrs": {},
                           "children": [
-                            "1h 20m"
-                          ],
-                          "classes": [],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        "·",
-                        {
-                          "attrs": {
-                            "title": "Open wiki for Fast",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Fast"
+                            {
+                              "attrs": {
+                                "aria-label": "Open wiki for Fast",
+                                "type": "button"
+                              },
+                              "children": [
+                                "Fast"
+                              ],
+                              "classes": [
+                                "inline-link"
+                              ],
+                              "id": "",
+                              "tag": "button"
+                            }
                           ],
                           "classes": [
-                            "inline-link"
+                            "ledger-cause-text"
                           ],
                           "id": "",
-                          "tag": "button"
-                        },
-                        "·",
-                        "[Farming]"
+                          "tag": "span"
+                        }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "has-tip",
+                        "ledger-cause",
+                        "tip-left"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "data-tip": "Farming"
+                      },
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-chip"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "ledger-profile",
+                        "tip-right"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
@@ -440,122 +856,181 @@
                       "children": [
                         "Jan 15 10:00"
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-when"
+                      ],
                       "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "ledger-meta"
+                    "ledger-item"
                   ],
                   "id": "",
-                  "tag": "div"
-                }
-              ],
-              "classes": [
-                "ledger-item"
-              ],
-              "id": "",
-              "tag": "li"
-            },
-            {
-              "attrs": {
-                "data-run-key": "t:1768467600"
-              },
-              "children": [
+                  "tag": "li"
+                },
                 {
-                  "attrs": {},
+                  "attrs": {
+                    "data-run-key": "t:1768467600"
+                  },
                   "children": [
                     {
-                      "attrs": {
-                        "style": "font-weight: 700;"
-                      },
+                      "attrs": {},
                       "children": [
                         {
                           "attrs": {
-                            "title": "Open wiki for T9",
+                            "aria-label": "Open wiki for T9",
+                            "data-tip": "Open wiki for T9",
                             "type": "button"
                           },
                           "children": [
                             "T9"
                           ],
                           "classes": [
-                            "inline-link"
+                            "has-tip",
+                            "inline-link",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "button"
-                        },
-                        "W4210",
+                        }
+                      ],
+                      "classes": [
+                        "ledger-tier"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "W4210"
+                      ],
+                      "classes": [
+                        "ledger-wave"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
                         {
                           "attrs": {
-                            "title": "Ad: 1 + Floating: 1"
+                            "data-tip": "Ad: 1 + Floating: 1"
                           },
                           "children": [
                             "+2g"
                           ],
                           "classes": [
-                            "ledger-gem-badge"
+                            "has-tip",
+                            "ledger-gem-badge",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "span"
                         }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-gems"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "6.4T"
+                      ],
+                      "classes": [
+                        "ledger-coins"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cph",
+                        "tier-cell-empty"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "1h 30m"
+                      ],
+                      "classes": [
+                        "ledger-dur"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
                     {
                       "attrs": {
-                        "style": "color: var(--green);"
+                        "data-tip": "Killed by Fast"
                       },
-                      "children": [
-                        "6.4T"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
-                    }
-                  ],
-                  "classes": [
-                    "ledger-top"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {},
                       "children": [
                         {
                           "attrs": {},
                           "children": [
-                            "1h 30m"
-                          ],
-                          "classes": [],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        "·",
-                        {
-                          "attrs": {
-                            "title": "Open wiki for Fast",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Fast"
+                            {
+                              "attrs": {
+                                "aria-label": "Open wiki for Fast",
+                                "type": "button"
+                              },
+                              "children": [
+                                "Fast"
+                              ],
+                              "classes": [
+                                "inline-link"
+                              ],
+                              "id": "",
+                              "tag": "button"
+                            }
                           ],
                           "classes": [
-                            "inline-link"
+                            "ledger-cause-text"
                           ],
                           "id": "",
-                          "tag": "button"
-                        },
-                        "·",
-                        "[Farming]"
+                          "tag": "span"
+                        }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "has-tip",
+                        "ledger-cause",
+                        "tip-left"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "data-tip": "Farming"
+                      },
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-chip"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "ledger-profile",
+                        "tip-right"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
@@ -564,122 +1039,181 @@
                       "children": [
                         "Jan 15 09:00"
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-when"
+                      ],
                       "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "ledger-meta"
+                    "ledger-item"
                   ],
                   "id": "",
-                  "tag": "div"
-                }
-              ],
-              "classes": [
-                "ledger-item"
-              ],
-              "id": "",
-              "tag": "li"
-            },
-            {
-              "attrs": {
-                "data-run-key": "t:1768464000"
-              },
-              "children": [
+                  "tag": "li"
+                },
                 {
-                  "attrs": {},
+                  "attrs": {
+                    "data-run-key": "t:1768464000"
+                  },
                   "children": [
                     {
-                      "attrs": {
-                        "style": "font-weight: 700;"
-                      },
+                      "attrs": {},
                       "children": [
                         {
                           "attrs": {
-                            "title": "Open wiki for T7",
+                            "aria-label": "Open wiki for T7",
+                            "data-tip": "Open wiki for T7",
                             "type": "button"
                           },
                           "children": [
                             "T7"
                           ],
                           "classes": [
-                            "inline-link"
+                            "has-tip",
+                            "inline-link",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "button"
-                        },
-                        "W3000",
+                        }
+                      ],
+                      "classes": [
+                        "ledger-tier"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "W3000"
+                      ],
+                      "classes": [
+                        "ledger-wave"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
                         {
                           "attrs": {
-                            "title": "Ad: 1 + Floating: 1"
+                            "data-tip": "Ad: 1 + Floating: 1"
                           },
                           "children": [
                             "+2g"
                           ],
                           "classes": [
-                            "ledger-gem-badge"
+                            "has-tip",
+                            "ledger-gem-badge",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "span"
                         }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-gems"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "6.4T"
+                      ],
+                      "classes": [
+                        "ledger-coins"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cph",
+                        "tier-cell-empty"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "1h 00m"
+                      ],
+                      "classes": [
+                        "ledger-dur"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
                     {
                       "attrs": {
-                        "style": "color: var(--green);"
+                        "data-tip": "Killed by Fast"
                       },
-                      "children": [
-                        "6.4T"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
-                    }
-                  ],
-                  "classes": [
-                    "ledger-top"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {},
                       "children": [
                         {
                           "attrs": {},
                           "children": [
-                            "1h 00m"
-                          ],
-                          "classes": [],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        "·",
-                        {
-                          "attrs": {
-                            "title": "Open wiki for Fast",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Fast"
+                            {
+                              "attrs": {
+                                "aria-label": "Open wiki for Fast",
+                                "type": "button"
+                              },
+                              "children": [
+                                "Fast"
+                              ],
+                              "classes": [
+                                "inline-link"
+                              ],
+                              "id": "",
+                              "tag": "button"
+                            }
                           ],
                           "classes": [
-                            "inline-link"
+                            "ledger-cause-text"
                           ],
                           "id": "",
-                          "tag": "button"
-                        },
-                        "·",
-                        "[Farming]"
+                          "tag": "span"
+                        }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "has-tip",
+                        "ledger-cause",
+                        "tip-left"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "data-tip": "Farming"
+                      },
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-chip"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "ledger-profile",
+                        "tip-right"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
@@ -688,122 +1222,181 @@
                       "children": [
                         "Jan 15 08:00"
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-when"
+                      ],
                       "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "ledger-meta"
+                    "ledger-item"
                   ],
                   "id": "",
-                  "tag": "div"
-                }
-              ],
-              "classes": [
-                "ledger-item"
-              ],
-              "id": "",
-              "tag": "li"
-            },
-            {
-              "attrs": {
-                "data-run-key": "t:1768460400"
-              },
-              "children": [
+                  "tag": "li"
+                },
                 {
-                  "attrs": {},
+                  "attrs": {
+                    "data-run-key": "t:1768460400"
+                  },
                   "children": [
                     {
-                      "attrs": {
-                        "style": "font-weight: 700;"
-                      },
+                      "attrs": {},
                       "children": [
                         {
                           "attrs": {
-                            "title": "Open wiki for T8",
+                            "aria-label": "Open wiki for T8",
+                            "data-tip": "Open wiki for T8",
                             "type": "button"
                           },
                           "children": [
                             "T8"
                           ],
                           "classes": [
-                            "inline-link"
+                            "has-tip",
+                            "inline-link",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "button"
-                        },
-                        "W3111",
+                        }
+                      ],
+                      "classes": [
+                        "ledger-tier"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "W3111"
+                      ],
+                      "classes": [
+                        "ledger-wave"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
                         {
                           "attrs": {
-                            "title": "Ad: 1 + Floating: 1"
+                            "data-tip": "Ad: 1 + Floating: 1"
                           },
                           "children": [
                             "+2g"
                           ],
                           "classes": [
-                            "ledger-gem-badge"
+                            "has-tip",
+                            "ledger-gem-badge",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "span"
                         }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-gems"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "6.4T"
+                      ],
+                      "classes": [
+                        "ledger-coins"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cph",
+                        "tier-cell-empty"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "1h 10m"
+                      ],
+                      "classes": [
+                        "ledger-dur"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
                     {
                       "attrs": {
-                        "style": "color: var(--green);"
+                        "data-tip": "Killed by Fast"
                       },
-                      "children": [
-                        "6.4T"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
-                    }
-                  ],
-                  "classes": [
-                    "ledger-top"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {},
                       "children": [
                         {
                           "attrs": {},
                           "children": [
-                            "1h 10m"
-                          ],
-                          "classes": [],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        "·",
-                        {
-                          "attrs": {
-                            "title": "Open wiki for Fast",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Fast"
+                            {
+                              "attrs": {
+                                "aria-label": "Open wiki for Fast",
+                                "type": "button"
+                              },
+                              "children": [
+                                "Fast"
+                              ],
+                              "classes": [
+                                "inline-link"
+                              ],
+                              "id": "",
+                              "tag": "button"
+                            }
                           ],
                           "classes": [
-                            "inline-link"
+                            "ledger-cause-text"
                           ],
                           "id": "",
-                          "tag": "button"
-                        },
-                        "·",
-                        "[Farming]"
+                          "tag": "span"
+                        }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "has-tip",
+                        "ledger-cause",
+                        "tip-left"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "data-tip": "Farming"
+                      },
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-chip"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "ledger-profile",
+                        "tip-right"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
@@ -812,122 +1405,181 @@
                       "children": [
                         "Jan 15 07:00"
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-when"
+                      ],
                       "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "ledger-meta"
+                    "ledger-item"
                   ],
                   "id": "",
-                  "tag": "div"
-                }
-              ],
-              "classes": [
-                "ledger-item"
-              ],
-              "id": "",
-              "tag": "li"
-            },
-            {
-              "attrs": {
-                "data-run-key": "t:1768456800"
-              },
-              "children": [
+                  "tag": "li"
+                },
                 {
-                  "attrs": {},
+                  "attrs": {
+                    "data-run-key": "t:1768456800"
+                  },
                   "children": [
                     {
-                      "attrs": {
-                        "style": "font-weight: 700;"
-                      },
+                      "attrs": {},
                       "children": [
                         {
                           "attrs": {
-                            "title": "Open wiki for T9",
+                            "aria-label": "Open wiki for T9",
+                            "data-tip": "Open wiki for T9",
                             "type": "button"
                           },
                           "children": [
                             "T9"
                           ],
                           "classes": [
-                            "inline-link"
+                            "has-tip",
+                            "inline-link",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "button"
-                        },
-                        "W3222",
+                        }
+                      ],
+                      "classes": [
+                        "ledger-tier"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "W3222"
+                      ],
+                      "classes": [
+                        "ledger-wave"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
                         {
                           "attrs": {
-                            "title": "Ad: 1 + Floating: 1"
+                            "data-tip": "Ad: 1 + Floating: 1"
                           },
                           "children": [
                             "+2g"
                           ],
                           "classes": [
-                            "ledger-gem-badge"
+                            "has-tip",
+                            "ledger-gem-badge",
+                            "tip-left"
                           ],
                           "id": "",
                           "tag": "span"
                         }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-gems"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "6.4T"
+                      ],
+                      "classes": [
+                        "ledger-coins"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "—"
+                      ],
+                      "classes": [
+                        "ledger-cph",
+                        "tier-cell-empty"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {},
+                      "children": [
+                        "1h 20m"
+                      ],
+                      "classes": [
+                        "ledger-dur"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
                     {
                       "attrs": {
-                        "style": "color: var(--green);"
+                        "data-tip": "Killed by Fast"
                       },
-                      "children": [
-                        "6.4T"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
-                    }
-                  ],
-                  "classes": [
-                    "ledger-top"
-                  ],
-                  "id": "",
-                  "tag": "div"
-                },
-                {
-                  "attrs": {},
-                  "children": [
-                    {
-                      "attrs": {},
                       "children": [
                         {
                           "attrs": {},
                           "children": [
-                            "1h 20m"
-                          ],
-                          "classes": [],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        "·",
-                        {
-                          "attrs": {
-                            "title": "Open wiki for Fast",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Fast"
+                            {
+                              "attrs": {
+                                "aria-label": "Open wiki for Fast",
+                                "type": "button"
+                              },
+                              "children": [
+                                "Fast"
+                              ],
+                              "classes": [
+                                "inline-link"
+                              ],
+                              "id": "",
+                              "tag": "button"
+                            }
                           ],
                           "classes": [
-                            "inline-link"
+                            "ledger-cause-text"
                           ],
                           "id": "",
-                          "tag": "button"
-                        },
-                        "·",
-                        "[Farming]"
+                          "tag": "span"
+                        }
                       ],
-                      "classes": [],
+                      "classes": [
+                        "has-tip",
+                        "ledger-cause",
+                        "tip-left"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "data-tip": "Farming"
+                      },
+                      "children": [
+                        {
+                          "attrs": {},
+                          "children": [
+                            "Farming"
+                          ],
+                          "classes": [
+                            "profile-chip"
+                          ],
+                          "id": "",
+                          "tag": "span"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "ledger-profile",
+                        "tip-right"
+                      ],
                       "id": "",
                       "tag": "span"
                     },
@@ -936,30 +1588,33 @@
                       "children": [
                         "Jan 15 06:00"
                       ],
-                      "classes": [],
+                      "classes": [
+                        "ledger-when"
+                      ],
                       "id": "",
                       "tag": "span"
                     }
                   ],
                   "classes": [
-                    "ledger-meta"
+                    "ledger-item"
                   ],
                   "id": "",
-                  "tag": "div"
+                  "tag": "li"
                 }
               ],
               "classes": [
-                "ledger-item"
+                "ledger-list"
               ],
-              "id": "",
-              "tag": "li"
+              "id": "runLedgerList",
+              "tag": "ul"
             }
           ],
           "classes": [
-            "ledger-list"
+            "history-table",
+            "ledger-table"
           ],
-          "id": "runLedgerList",
-          "tag": "ul"
+          "id": "",
+          "tag": "div"
         },
         {
           "attrs": {

@@ -48,52 +48,101 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "End Stats → Home"
-                          ],
-                          "classes": [
-                            "rule-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
                       "attrs": {},
                       "children": [
-                        "Exit modal to Home"
+                        "End Stats → Home"
                       ],
                       "classes": [
-                        "gem-status"
+                        "rule-name"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Exit Game Stats modal back to Home",
+                        "data-tip": "Exit Game Stats modal back to Home",
+                        "tabindex": "0"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "ui-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
+                      ],
+                      "id": "",
+                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label",
+                    "flow-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -115,6 +164,8 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
+                "flow-toggle-row",
                 "rule-row"
               ],
               "id": "",
@@ -127,52 +178,101 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Direct Retry"
-                          ],
-                          "classes": [
-                            "rule-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
                       "attrs": {},
                       "children": [
-                        "Tap RETRY on Game Stats"
+                        "Direct Retry"
                       ],
                       "classes": [
-                        "gem-status"
+                        "rule-name"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Tap RETRY directly on Game Stats",
+                        "data-tip": "Tap RETRY directly on Game Stats",
+                        "tabindex": "0"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "ui-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
+                      ],
+                      "id": "",
+                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label",
+                    "flow-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -194,6 +294,8 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
+                "flow-toggle-row",
                 "rule-row"
               ],
               "id": "",
@@ -206,89 +308,134 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Auto Re-Battle"
-                          ],
-                          "classes": [
-                            "rule-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
                       "attrs": {},
                       "children": [
+                        "Auto Re-Battle"
+                      ],
+                      "classes": [
+                        "rule-name"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Tap BATTLE on main menu to restart",
+                        "data-tip": "Tap BATTLE on main menu to restart",
+                        "tabindex": "0"
+                      },
+                      "children": [
                         {
-                          "attrs": {},
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
                           "children": [
-                            "Tap BATTLE on main menu"
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
                           ],
                           "classes": [
-                            "gem-status"
+                            "ui-svg"
                           ],
                           "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {
-                            "title": "Runs restarted this session"
-                          },
-                          "children": [
-                            "0"
-                          ],
-                          "classes": [
-                            "gem-count"
-                          ],
-                          "id": "runsRestarted",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {
-                            "title": "Reset session run counter",
-                            "type": "button"
-                          },
-                          "children": [
-                            "Reset"
-                          ],
-                          "classes": [
-                            "mini-btn"
-                          ],
-                          "id": "resetRunsBtn",
-                          "tag": "button"
+                          "tag": "svg"
                         }
                       ],
                       "classes": [
-                        "rule-sub-line"
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Runs restarted this session",
+                        "data-tip": "Runs restarted this session",
+                        "tabindex": "0"
+                      },
+                      "children": [
+                        "0"
+                      ],
+                      "classes": [
+                        "gem-count",
+                        "has-tip"
+                      ],
+                      "id": "runsRestarted",
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Reset session run counter",
+                        "data-tip": "Reset session run counter",
+                        "type": "button"
+                      },
+                      "children": [
+                        "Reset"
+                      ],
+                      "classes": [
+                        "flow-reset-btn",
+                        "has-tip",
+                        "mini-btn"
+                      ],
+                      "id": "resetRunsBtn",
+                      "tag": "button"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label",
+                    "flow-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -310,6 +457,8 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
+                "flow-toggle-row",
                 "rule-row"
               ],
               "id": "",
@@ -322,52 +471,101 @@
                   "attrs": {},
                   "children": [
                     {
-                      "attrs": {},
-                      "children": [
-                        {
-                          "attrs": {
-                            "aria-hidden": "true"
-                          },
-                          "children": [],
-                          "classes": [
-                            "flow",
-                            "gem-dot"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        },
-                        {
-                          "attrs": {},
-                          "children": [
-                            "Crash Auto-Resume"
-                          ],
-                          "classes": [
-                            "rule-name"
-                          ],
-                          "id": "",
-                          "tag": "span"
-                        }
-                      ],
+                      "attrs": {
+                        "aria-hidden": "true"
+                      },
+                      "children": [],
                       "classes": [
-                        "gem-name-line"
+                        "flow",
+                        "gem-dot"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
                       "attrs": {},
                       "children": [
-                        "Tap RESUME if interrupted"
+                        "Crash Auto-Resume"
                       ],
                       "classes": [
-                        "gem-status"
+                        "rule-name"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
+                    },
+                    {
+                      "attrs": {
+                        "aria-label": "Tap RESUME if interrupted mid-run",
+                        "data-tip": "Tap RESUME if interrupted mid-run",
+                        "tabindex": "0"
+                      },
+                      "children": [
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "ui-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
+                      ],
+                      "classes": [
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
+                      ],
+                      "id": "",
+                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label",
+                    "flow-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -389,6 +587,8 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
+                "flow-toggle-row",
                 "rule-row"
               ],
               "id": "",
@@ -403,6 +603,7 @@
         }
       ],
       "classes": [
+        "flow-core-section",
         "sidebar-section"
       ],
       "id": "",
@@ -483,22 +684,80 @@
                         "rule-name"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "aria-label": "Park at Home after this run",
+                        "data-tip": "Park at Home after this run",
+                        "tabindex": "0"
+                      },
                       "children": [
-                        "Park at Home after this run"
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "ui-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
                       ],
                       "classes": [
-                        "gem-status"
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -520,6 +779,7 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
                 "rule-row"
               ],
               "id": "",
@@ -540,22 +800,80 @@
                         "rule-name"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "aria-label": "Tray alert with run summary",
+                        "data-tip": "Tray alert with run summary",
+                        "tabindex": "0"
+                      },
                       "children": [
-                        "Tray alert with run summary"
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "ui-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
                       ],
                       "classes": [
-                        "gem-status"
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -577,6 +895,7 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
                 "rule-row"
               ],
               "id": "",
@@ -627,6 +946,7 @@
                 }
               ],
               "classes": [
+                "flow-field-row",
                 "rule-field-row"
               ],
               "id": "",
@@ -677,6 +997,7 @@
                 }
               ],
               "classes": [
+                "flow-field-row",
                 "rule-field-row"
               ],
               "id": "",
@@ -727,6 +1048,7 @@
                 }
               ],
               "classes": [
+                "flow-field-row",
                 "rule-field-row"
               ],
               "id": "",
@@ -747,22 +1069,80 @@
                         "rule-name"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     },
                     {
-                      "attrs": {},
+                      "attrs": {
+                        "aria-label": "Don’t start new runs during hours",
+                        "data-tip": "Don’t start new runs during hours",
+                        "tabindex": "0"
+                      },
                       "children": [
-                        "Don’t start new runs during hours"
+                        {
+                          "attrs": {
+                            "aria-hidden": "true",
+                            "fill": "none",
+                            "height": "12",
+                            "stroke": "currentColor",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "stroke-width": "1.6",
+                            "viewBox": "0 0 16 16",
+                            "width": "12"
+                          },
+                          "children": [
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "8",
+                                "r": "5.7"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            },
+                            {
+                              "attrs": {
+                                "d": "M8 7.3v3.2"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "path"
+                            },
+                            {
+                              "attrs": {
+                                "cx": "8",
+                                "cy": "5.1",
+                                "fill": "currentColor",
+                                "r": "0.6",
+                                "stroke": "none"
+                              },
+                              "children": [],
+                              "classes": [],
+                              "id": "",
+                              "tag": "circle"
+                            }
+                          ],
+                          "classes": [
+                            "ui-svg"
+                          ],
+                          "id": "",
+                          "tag": "svg"
+                        }
                       ],
                       "classes": [
-                        "gem-status"
+                        "has-tip",
+                        "tip-left",
+                        "tip-trigger"
                       ],
                       "id": "",
-                      "tag": "div"
+                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "rule-info"
+                    "compact-toggle-label"
                   ],
                   "id": "",
                   "tag": "div"
@@ -784,6 +1164,7 @@
                 }
               ],
               "classes": [
+                "compact-toggle-row",
                 "rule-row"
               ],
               "id": "",

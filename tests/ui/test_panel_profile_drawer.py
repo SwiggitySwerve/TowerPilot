@@ -76,10 +76,11 @@ def test_push_tournament_and_new_variants_match_the_legacy_dom(dashboard):
 
 
 # The drawer's content is the same in every scenario but its profile list (profile_badges) and the page chrome around it.
+# Profiles is hidden in pixel_pair (in LEGACY_DIVERGED), so trigger its Edit / + New buttons via DOM.
 @pytest.mark.parametrize("scenario", ["base", "profile_badges", "offline"])
 def test_edit_first_profile_is_pixel_identical_to_the_legacy_page(dashboard, scenario):
     with pixel_pair(dashboard, scenario) as pair:
-        pair.each(lambda page: page.click(EDIT_FIRST))
+        pair.each(lambda page: page.evaluate("(sel) => document.querySelector(sel).click()", EDIT_FIRST))
         pair.each(lambda page: page.wait_for_selector(f"{DRAWER}:not([hidden])"))
         pair.assert_same(DRAWER, f"{scenario} profile_drawer")
         assert dashboard.page_errors == []
@@ -87,7 +88,7 @@ def test_edit_first_profile_is_pixel_identical_to_the_legacy_page(dashboard, sce
 
 def test_new_profile_is_pixel_identical_to_the_legacy_page(dashboard):
     with pixel_pair(dashboard, "base") as pair:
-        pair.each(lambda page: page.click("#newProfileBtn"))
+        pair.each(lambda page: page.evaluate("(sel) => document.querySelector(sel).click()", "#newProfileBtn"))
         pair.each(lambda page: page.wait_for_selector(f"{DRAWER}:not([hidden])"))
         pair.assert_same(DRAWER, "new profile_drawer")
 

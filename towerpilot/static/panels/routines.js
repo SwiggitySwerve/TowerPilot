@@ -140,35 +140,62 @@ function RoutineRow({ entry, ctx }) {
     post("/api/routines", { [entry.auto_key]: next }, { success: `${parity.toggleLabel || `Auto ${name}`} ${next ? "ON" : "OFF"}` });
   };
 
-  return html`
-    <div class="gem-row routine-row" title=${entry.hint || ""}>
-      <div class="gem-top">
-        <div class="routine-main">
-          <div class="gem-name-line">
-            <span class="gem-dot flow" aria-hidden="true"></span>
-            <span class="gem-name">${name}</span>
-            ${countText !== null && html`<span id=${ids.count} class="gem-count" title=${countTitle}>${countText}</span>`}
+  const hasAuto = Boolean(entry.auto_key);
+  const isQueued = ctx.claimQueue.includes(entry.id);
+  const isError = Boolean(result && !result.ok);
+  const chipTone = isError ? " is-error" : notFromHere ? " is-warn" : isQueued ? " is-queued" : hasAuto && !auto ? " is-muted" : "";
+  const chipCls = "gem-status routine-chip" + chipTone;
+
+  const nameLine = html`
+    <div class="gem-name-line">
+      <span class="gem-dot flow" aria-hidden="true"></span>
+      <span class="gem-name">${name}</span>
+      ${countText !== null && html`<span id=${ids.count} class="gem-count" title=${countTitle}>${countText}</span>`}
+    </div>`;
+
+  if (hasAuto) {
+    return html`
+      <div class="gem-row routine-row has-auto" title=${entry.hint || ""}>
+        <div class="gem-top routine-top">
+          ${nameLine}
+          <div class="routine-controls">
+            ${auto && entry.interval_key && html`
+              <span class="routine-interval">
+                <${CommitInput}
+                  id=${ids.interval}
+                  class="timer-input"
+                  type="number"
+                  min="5"
+                  max="1440"
+                  step="1"
+                  inputmode="numeric"
+                  aria-label="Interval (min)"
+                  title="Interval in minutes (5–1440)"
+                  value=${intervalMinutes(entry, parity, cfg)}
+                  invalidMessage="Interval must be 5–1440 min"
+                  onCommit=${onInterval}
+                />
+                <span class="routine-interval-unit" aria-hidden="true">m</span>
+              </span>`}
+            <${MiniBtn} tone="cyan" id=${ids.run} title=${title} data-base-title=${data ? runTitle : undefined} disabled=${disabled} onClick=${onRun}>Run<//>
+            <${ToggleBtn} id=${ids.auto} variant="flow" on=${auto} onClick=${onToggle} />
           </div>
-          <span id=${ids.meta} class="gem-status routine-chip" title=${chipTitle}>${meta}</span>
+        </div>
+        <div class="routine-meta-row">
+          <span id=${ids.meta} class=${chipCls} title=${chipTitle}>${meta}</span>
+        </div>
+      </div>`;
+  }
+
+  return html`
+    <div class="gem-row routine-row is-inline" title=${entry.hint || ""}>
+      <div class="gem-top routine-top">
+        <div class="routine-main">
+          ${nameLine}
+          <span id=${ids.meta} class=${chipCls} title=${chipTitle}>${meta}</span>
         </div>
         <div class="routine-controls">
-          ${auto && entry.interval_key && html`
-            <${CommitInput}
-              id=${ids.interval}
-              class="timer-input"
-              type="number"
-              min="5"
-              max="1440"
-              step="1"
-              inputmode="numeric"
-              aria-label="Interval (min)"
-              title="Interval in minutes (5–1440)"
-              value=${intervalMinutes(entry, parity, cfg)}
-              invalidMessage="Interval must be 5–1440 min"
-              onCommit=${onInterval}
-            />`}
           <${MiniBtn} tone="cyan" id=${ids.run} title=${title} data-base-title=${data ? runTitle : undefined} disabled=${disabled} onClick=${onRun}>Run<//>
-          ${entry.auto_key && html`<${ToggleBtn} id=${ids.auto} variant="flow" on=${auto} onClick=${onToggle} />`}
         </div>
       </div>
     </div>`;

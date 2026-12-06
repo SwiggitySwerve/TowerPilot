@@ -9,10 +9,11 @@ import { runs, metrics, sidebarTab, openWiki } from "../store.js";
 export const enabled = true;
 
 const LEDGER_STEP = 6;
-const MUTED = "color: var(--muted);";
 
-function WikiLink({ label, query, className = "inline-link" }) {
-  return html`<button type="button" class=${className} title=${`Open wiki for ${label}`} onClick=${() => openWiki(query)}>${label}</button>`;
+// Instant .has-tip tooltip; tip=false where a parent cell already carries the tooltip (a tip inside a clipped cell is cut off)
+function WikiLink({ label, query, className = "inline-link", tip = true }) {
+  const hint = `Open wiki for ${label}`;
+  return html`<button type="button" class=${className + (tip ? " has-tip tip-left" : "")} data-tip=${tip ? hint : undefined} aria-label=${hint} onClick=${() => openWiki(query)}>${label}</button>`;
 }
 
 function findIterationGems(run, iterations) {
@@ -69,53 +70,83 @@ function whenText(run) {
 }
 
 function TierRow({ row }) {
-  const wavePart = row.avg_wave ? `avg W${row.avg_wave} · ` : "";
+  const medWave = row.median_wave ?? row.avg_wave;
+  const maxWave = row.best_wave ?? medWave;
+  const waveTipBits = [];
+  if (medWave !== null && medWave !== undefined) waveTipBits.push(`Median W${medWave}`);
+  if (maxWave !== null && maxWave !== undefined) waveTipBits.push(`Max W${maxWave}`);
+  if (row.avg_wave !== null && row.avg_wave !== undefined) waveTipBits.push(`Avg W${row.avg_wave}`);
+  const waveTip = waveTipBits.join("\n") || undefined;
+
+  const medCph = row.median_coins_per_hour_fmt ?? row.coins_per_hour_fmt;
+  const maxCph = row.max_coins_per_hour_fmt ?? row.coins_per_hour_fmt;
+  const medTipBits = [];
+  if (medCph) medTipBits.push(`Median ${medCph}/hr`);
+  if (row.coins_per_hour_fmt) medTipBits.push(`Mean ${row.coins_per_hour_fmt}/hr`);
+  const medTip = medTipBits.join("\n") || undefined;
+
   return html`<div class="tier-row">
-    <div class="tier-row-left">
+    <span class="tier-col-tier">
       <${WikiLink} label=${`T${row.tier}${row.tournament ? "+" : ""}`} query=${`tier:${row.tier}`} className="inline-link tier-tag" />
-      ${row.profile ? html`<span class="profile-chip" title=${row.profile}>${row.profile}</span>` : null}
-      <span style=${MUTED}>${`${wavePart}${row.runs}r`}</span>
-    </div>
-    <span class="cph-val">${row.coins_per_hour_fmt ? `${row.coins_per_hour_fmt}/hr` : "—"}</span>
+    </span>
+    <span class=${"tier-col-profile" + (row.profile ? " has-tip tip-left" : "")} data-tip=${row.profile || undefined}>
+      ${row.profile
+        ? html`<span class="profile-chip">${row.profile}</span>`
+        : html`<span class="tier-cell-empty" aria-hidden="true">—</span>`}
+    </span>
+    ${medWave !== null && medWave !== undefined
+      ? html`<span class="tier-col-wave has-tip" data-tip=${waveTip} aria-label=${waveTip} tabindex="0">${`W${medWave}`}</span>`
+      : html`<span class="tier-col-wave tier-cell-empty">—</span>`}
+    <span class="tier-col-runs">${`${row.runs}r`}</span>
+    ${medCph
+      ? html`<span class="tier-col-med cph-val has-tip tip-right" data-tip=${medTip} aria-label=${medTip} tabindex="0">${medCph}</span>`
+      : html`<span class="tier-col-med tier-cell-empty">—</span>`}
+    <span class=${"tier-col-max " + (maxCph ? "cph-max" : "tier-cell-empty")}>${maxCph || "—"}</span>
   </div>`;
 }
 
+// One flat grid row: the stylesheet places the nine cells on two lines (narrow sidebar) or one (wide), on shared columns
 function LedgerItem({ run, iterations, itemKey }) {
   const gemInfo = findIterationGems(run, iterations);
   const totalStr = run.total_coins_raw || "";
-  const cphStr = run.coins_per_hour_fmt ? ` (${run.coins_per_hour_fmt}/hr)` : "";
+  const cphStr = run.coins_per_hour_fmt ? `${run.coins_per_hour_fmt}/hr` : "";
   const exact = run.duration_exact !== false;
-  const profileLabel = run.profile_name || run.profile;
+  const approx = Boolean(run.duration_sec) && !exact;
+  const profileLabel = run.profile_name || run.profile || "";
+  const unverified = run.coins_verified === false ? " is-unverified" : "";
+  const valueClass = (base, text) => base + (text ? unverified : " tier-cell-empty");
 
-  // Parts joined by " · " exactly as the legacy meta line builds them (separator and part are separate text nodes)
-  const parts = [];
-  if (run.duration_sec) {
-    parts.push(html`<span style=${exact ? undefined : "color: var(--amber);"} title=${exact ? undefined : "Approximate (clipped by restart) — sync Battle History for exact timing"}>${(exact ? "" : "~") + fmtDuration(run.duration_sec)}</span>`);
-  }
-  if (run.cells_raw) parts.push(`${run.cells_raw} cells`);
-  if (run.killed_by) parts.push(html`<${WikiLink} label=${run.killed_by} query=${run.killed_by} />`);
-  if (profileLabel) parts.push(`[${profileLabel}]`);
-  const leftMeta = [];
-  parts.forEach((part, i) => {
-    if (i > 0) leftMeta.push(" · ");
-    leftMeta.push(part);
-  });
+  const causeTip = [run.killed_by ? `Killed by ${run.killed_by}` : "", run.cells_raw ? `${run.cells_raw} cells` : ""]
+    .filter(Boolean).join(" · ");
 
   return html`<li class="ledger-item" data-run-key=${itemKey}>
-    <div class="ledger-top">
-      <span style="font-weight: 700;">
-        ${run.tier !== null && run.tier !== undefined
-          ? html`<${WikiLink} label=${`T${run.tier}${run.tournament ? "+" : ""}`} query=${`tier:${run.tier}`} />`
-          : "T?"}
-        ${run.wave !== null && run.wave !== undefined ? ` W${run.wave}` : " W?"}
-        ${gemInfo ? html`<span class="ledger-gem-badge" title=${`Ad: ${gemInfo.ad} + Floating: ${gemInfo.fg}`}>${`+${gemInfo.total}g`}</span>` : null}
-      </span>
-      <span style=${run.coins_verified === false ? "color: var(--amber);" : "color: var(--green);"}>${totalStr ? `${totalStr}${cphStr}` : "—"}</span>
-    </div>
-    <div class="ledger-meta">
-      <span>${parts.length ? leftMeta : "—"}</span>
-      <span>${whenText(run)}</span>
-    </div>
+    <span class="ledger-tier">
+      ${run.tier !== null && run.tier !== undefined
+        ? html`<${WikiLink} label=${`T${run.tier}${run.tournament ? "+" : ""}`} query=${`tier:${run.tier}`} />`
+        : "T?"}
+    </span>
+    <span class="ledger-wave">${run.wave !== null && run.wave !== undefined ? `W${run.wave}` : "W?"}</span>
+    <span class="ledger-gems">
+      ${gemInfo ? html`<span class="ledger-gem-badge has-tip tip-left" data-tip=${`Ad: ${gemInfo.ad} + Floating: ${gemInfo.fg}`}>${`+${gemInfo.total}g`}</span>` : null}
+    </span>
+    <span class=${valueClass("ledger-coins", totalStr)}>${totalStr || "—"}</span>
+    <span class=${valueClass("ledger-cph", cphStr)}>${cphStr || "—"}</span>
+    ${run.duration_sec
+      ? html`<span class=${"ledger-dur" + (approx ? " is-approx has-tip tip-left" : "")} data-tip=${approx ? "Approximate (clipped by restart) — sync Battle History for exact timing" : undefined}>${(exact ? "" : "~") + fmtDuration(run.duration_sec)}</span>`
+      : html`<span class="ledger-dur tier-cell-empty">—</span>`}
+    ${causeTip
+      ? html`<span class="ledger-cause has-tip tip-left" data-tip=${causeTip}>
+          <span class="ledger-cause-text">
+            ${run.killed_by ? html`<${WikiLink} label=${run.killed_by} query=${run.killed_by} tip=${false} />` : null}
+            ${run.killed_by && run.cells_raw ? " · " : null}
+            ${run.cells_raw ? `${run.cells_raw}c` : null}
+          </span>
+        </span>`
+      : html`<span class="ledger-cause tier-cell-empty" aria-hidden="true">—</span>`}
+    <span class=${"ledger-profile" + (profileLabel ? " has-tip tip-right" : "")} data-tip=${profileLabel || undefined}>
+      ${profileLabel ? html`<span class="profile-chip">${profileLabel}</span>` : null}
+    </span>
+    <span class="ledger-when">${whenText(run)}</span>
   </li>`;
 }
 
@@ -163,10 +194,20 @@ function History() {
 
   return html`<div class="sidebar-section">
       <div class="section-heading">Measured Coins / hr</div>
-      <div id="tierSummaryList" class="tier-summary-list">
+      <div id="tierSummaryList" class=${"tier-summary-list" + (byTier.length > 0 ? " history-table" : "")}>
         ${byTier.length === 0
           ? html`<div class="ledger-empty">Complete a run to measure Coins/hr.</div>`
-          : byTier.slice(0, 6).map((row, i) => html`<${TierRow} key=${i} row=${row} />`)}
+          : html`
+            <div class="tier-table-head" aria-hidden="true">
+              <span class="tier-col-tier">Tier</span>
+              <span class="tier-col-profile">Profile</span>
+              <span class="tier-col-wave">Med W</span>
+              <span class="tier-col-runs">Runs</span>
+              <span class="tier-col-med">Median</span>
+              <span class="tier-col-max">Max</span>
+            </div>
+            ${byTier.slice(0, 6).map((row, i) => html`<${TierRow} key=${i} row=${row} />`)}
+          `}
       </div>
     </div>
     <div class="sidebar-section">
@@ -174,9 +215,22 @@ function History() {
         <span>Run Ledger</span>
         <span id="ledgerCount" class="gem-count">${runList.length > 0 ? `${shown} of ${runList.length}` : "0"}</span>
       </div>
-      <ul id="runLedgerList" class="ledger-list" ref=${listRef}>
-        ${runList.length === 0 ? html`<li class="ledger-empty">No completed runs logged yet.</li>` : items}
-      </ul>
+      ${runList.length === 0
+        ? html`<ul id="runLedgerList" class="ledger-list" ref=${listRef}><li class="ledger-empty">No completed runs logged yet.</li></ul>`
+        : html`<div class="ledger-table history-table">
+          <div class="ledger-head" aria-hidden="true">
+            <span class="ledger-tier">Tier</span>
+            <span class="ledger-wave">Wave</span>
+            <span class="ledger-gems">Gems</span>
+            <span class="ledger-coins">Coins</span>
+            <span class="ledger-cph">Rate</span>
+            <span class="ledger-dur">Time</span>
+            <span class="ledger-cause">Killed by</span>
+            <span class="ledger-profile">Profile</span>
+            <span class="ledger-when">Ended</span>
+          </div>
+          <ul id="runLedgerList" class="ledger-list" ref=${listRef}>${items}</ul>
+        </div>`}
       <button id="ledgerMoreBtn" class="mini-btn ledger-more-btn" type="button" hidden=${runList.length <= shown} onClick=${showMore}>${payload ? `Show more runs (${runList.length - shown} left)` : "Show more runs"}</button>
     </div>`;
 }

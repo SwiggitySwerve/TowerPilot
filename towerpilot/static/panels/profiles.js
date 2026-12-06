@@ -1,7 +1,5 @@
-// Profiles card: the active-profile strip, the Up next chip, the Auto-Continue and Auto Tournament toggles and the
-// profile list.
-// Ported from the legacy app.js (renderActiveProfileStrip, buildNextChipText, buildProfileLines, renderProfiles,
-// activateProfile, updateProfileSlot); same element tree, ids, classes and text. Edit / New open the drawer through the
+// Profiles card: compact active-profile strip, Auto-Continue / Auto Tournament switches with hover tooltips, and
+// compact scannable profile cards with icon indicators + structured tooltips. Edit / New open the drawer through the
 // store's profileDrawer signal.
 import { render } from "preact";
 import { html, fmtDuration, MiniBtn, ToggleBtn } from "../ui.js";
@@ -33,20 +31,64 @@ function reasonWords(reason) {
   return String(reason || "").replace(/_/g, " ");
 }
 
-// Runs / Stops / Last lines of a profile card, in words.
-function buildProfileLines(profile, byId) {
-  const tier = profile.tier || {};
-  let tierText = "Current tier";
-  if (profile.kind === "tournament" || tier.mode === "ignore") {
-    tierText = "Tournament bracket";
-  } else if (tier.mode === "fixed" && tier.value) {
-    tierText = `Tier ${tier.value} (fixed)`;
-  } else if (tier.mode === "highest_unlocked") {
-    tierText = "Highest unlocked";
+// Crisp 16x16 stroke icons shared by profile badges, meta chips and toggle hints.
+function Icon({ name, size = 12 }) {
+  const common = {
+    class: "profile-svg",
+    width: size,
+    height: size,
+    viewBox: "0 0 16 16",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.6",
+    "stroke-linecap": "round",
+    "stroke-linejoin": "round",
+    "aria-hidden": "true",
+  };
+  if (name === "loop") {
+    return html`<svg ...${common}><path d="M12.5 5.5A5 5 0 0 0 3.7 4.5" /><path d="M3.5 2.5v2.5H6" /><path d="M3.5 10.5a5 5 0 0 0 8.8 1" /><path d="M12.5 13.5V11H10" /></svg>`;
   }
+  if (name === "flag") {
+    return html`<svg ...${common}><path d="M3.5 13.5v-11" /><path d="M3.5 3h7.8l-1.5 2.8 1.5 2.7H3.5" /></svg>`;
+  }
+  if (name === "layers") {
+    return html`<svg ...${common}><path d="M8 2.2 13.5 5.3 8 8.4 2.5 5.3 8 2.2Z" /><path d="M2.5 8.4 8 11.5l5.5-3.1" /><path d="M2.5 11.2 8 14.3l5.5-3.1" /></svg>`;
+  }
+  if (name === "moon") {
+    return html`<svg ...${common}><path d="M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2a5.5 5.5 0 1 0 6.9 6.9Z" /></svg>`;
+  }
+  if (name === "clock") {
+    return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M8 4.8V8l2.2 1.4" /></svg>`;
+  }
+  return html`<svg ...${common}><circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" /></svg>`;
+}
+
+// Structured profile details for compact card display and full hover tooltips.
+function buildProfileInfo(profile, byId) {
+  const tier = profile.tier || {};
+  let tierFull = "Current tier";
+  let tierShort = "Current tier";
+  if (profile.kind === "tournament" || tier.mode === "ignore") {
+    tierFull = "Tournament bracket";
+    tierShort = "Tournament bracket";
+  } else if (tier.mode === "fixed" && tier.value) {
+    tierFull = `Tier ${tier.value} (fixed)`;
+    tierShort = `Tier ${tier.value}`;
+  } else if (tier.mode === "highest_unlocked") {
+    tierFull = "Highest unlocked";
+    tierShort = "Highest tier";
+  }
+
   const presets = profile.presets || {};
-  const runs = [
-    tierText,
+  const hasPresets = Boolean(presets.cards || presets.modules);
+  const presetBits = [shortPreset(presets.cards, "C"), shortPreset(presets.modules, "M")].filter(Boolean);
+  const presetTip = [
+    presets.cards ? `Cards: ${presets.cards}` : "Cards: unchanged",
+    presets.modules ? `Modules: ${presets.modules}` : "Modules: unchanged",
+  ].join("\n");
+
+  const runsLine = [
+    tierFull,
     presets.cards ? `Cards ${presets.cards}` : "Cards unchanged",
     presets.modules ? `Modules ${presets.modules}` : "Modules unchanged",
   ].join(" · ");
@@ -61,25 +103,54 @@ function buildProfileLines(profile, byId) {
     ends.push(base !== null && base !== undefined ? `on new PB (baseline W${base})` : "on new PB");
   }
   if (maxRuns > 0) ends.push(`after ${maxRuns} run${maxRuns === 1 ? "" : "s"} (${runsDone}/${maxRuns})`);
-  let stops = ends.length ? ends.join(" or ") : "never (loops)";
-  if (profile.then) {
-    const thenProf = byId[profile.then];
-    stops += ` → then ${thenProf ? thenProf.name : profile.then}`;
-  }
+  const loops = ends.length === 0;
+  const thenProf = profile.then ? byId[profile.then] : null;
+  const thenName = profile.then ? (thenProf ? thenProf.name : profile.then) : "";
+
+  let stopsBase = loops ? "never (loops)" : ends.join(" or ");
+  if (thenName) stopsBase += ` → then ${thenName}`;
+
   const qw = profile.quiet_window || {};
-  if (qw.enabled && qw.from && qw.until) stops += ` · quiet ${qw.from}–${qw.until}`;
+  const quietRange = qw.enabled && qw.from && qw.until ? `${qw.from}–${qw.until}` : "";
   const win = profile.window || {};
-  if (win.enabled && win.from && win.until) stops += ` · window ${win.from}–${win.until}`;
+  const windowRange = win.enabled && win.from && win.until ? `${win.from}–${win.until}` : "";
+
+  let stopsLine = stopsBase;
+  if (quietRange) stopsLine += ` · quiet ${quietRange}`;
+  if (windowRange) stopsLine += ` · window ${windowRange}`;
 
   const lr = rt.last_result;
-  let last = "No runs yet";
+  let lastLine = "No runs yet";
+  let lastCompact = null;
   if (lr) {
-    const head = [lr.tier !== null && lr.tier !== undefined ? `T${lr.tier}` : "", lr.wave !== null && lr.wave !== undefined ? `W${lr.wave}` : ""]
-      .filter(Boolean).join(" ");
-    const bits = [head, fmtDuration(lr.duration_sec), lr.total_coins_raw || "", lr.killed_by ? `killed by ${lr.killed_by}` : ""];
-    last = bits.filter(Boolean).join(" · ") || "Result unreadable";
+    const head = [
+      lr.tier !== null && lr.tier !== undefined ? `T${lr.tier}` : "",
+      lr.wave !== null && lr.wave !== undefined ? `W${lr.wave}` : "",
+    ].filter(Boolean).join(" ");
+    const duration = fmtDuration(lr.duration_sec);
+    const coins = lr.total_coins_raw || "";
+    const bits = [head, duration, coins, lr.killed_by ? `killed by ${lr.killed_by}` : ""];
+    lastLine = bits.filter(Boolean).join(" · ") || "Result unreadable";
+    lastCompact = { head, coins, duration, unreadable: !head && !coins && !duration };
   }
-  return { runs, stops, last };
+
+  const fullTip = `Runs: ${runsLine}\nStops: ${stopsLine}\nLast: ${lastLine}`;
+  return {
+    tierShort,
+    thenName,
+    hasPresets,
+    presetShort: presetBits.join(" "),
+    presetTip,
+    loops,
+    runsDone,
+    maxRuns,
+    stopsTip: `Stops: ${stopsBase}`,
+    quietRange,
+    windowRange,
+    lastLine,
+    lastCompact,
+    fullTip,
+  };
 }
 
 function buildNextChipText(info, flow) {
@@ -163,8 +234,24 @@ function onAutoContinue() {
   updateProfileSlot(!cur);
 }
 
-function Badge({ text, tone, title }) {
-  return html`<span class=${"pill" + (tone ? ` ${tone}` : "")} title=${title || text}>${text}</span>`;
+function Badge({ text, tone, icon, tip }) {
+  const cls = "profile-badge" + (tone ? ` ${tone}` : "") + (tip ? " has-tip" : "");
+  return html`
+    <span class=${cls} data-tip=${tip || undefined} aria-label=${tip || text} tabindex=${tip ? "0" : undefined}>
+      ${icon && html`<${Icon} name=${icon} size=${10} />`}
+      <span>${text}</span>
+    </span>
+  `;
+}
+
+function IconChip({ icon, label, tone, tip }) {
+  const cls = "profile-icon-chip has-tip tip-right" + (tone ? ` ${tone}` : "");
+  return html`
+    <span class=${cls} data-tip=${tip} aria-label=${tip} tabindex="0">
+      <${Icon} name=${icon} size=${11} />
+      ${label ? html`<span class="profile-icon-label">${label}</span>` : null}
+    </span>
+  `;
 }
 
 function Strip() {
@@ -186,6 +273,12 @@ function Strip() {
 
   const autoContinue = info.auto_continue !== false;
   const autoTournament = info.auto_tournament === true;
+  const autoContinueTip = autoContinue
+    ? "Loop the selected profile after each run"
+    : "Stop after each run unless one is queued";
+  const autoTournamentTip = autoTournament
+    ? "Enter each tournament once, at the first run end after it opens"
+    : "Tournaments are skipped";
   const showChip = Boolean(info.active_id || info.next_id);
   const chipText = showChip ? buildNextChipText(info, flow) : "Up next: —";
 
@@ -196,25 +289,31 @@ function Strip() {
         <span id="activeProfileName" class="active-profile-name" title=${loaded ? activeName : undefined}>${activeName || "—"}</span>
         <span id="navStateText" class="nav-state-text" title=${navText || undefined} hidden=${!navText}>${navText}</span>
       </div>
-      <div class="rule-row">
-        <div class="rule-info">
-          <div class="rule-name">Auto-Continue</div>
-          <div id="autoContinueHint" class="gem-status">${autoContinue ? "Loop the selected profile after each run" : "Stop after each run unless one is queued"}</div>
-        </div>
-        <${ToggleBtn} id="autoContinueBtn" on=${autoContinue} variant="flow" onClick=${onAutoContinue} />
-      </div>
-      <div class="rule-row">
-        <div class="rule-info">
-          <div class="rule-name">Auto Tournament</div>
-          <div id="autoTournamentHint" class="gem-status">${autoTournament ? "Enter each tournament once, at the first run end after it opens" : "Tournaments are skipped"}</div>
-        </div>
-        <${ToggleBtn} id="autoTournamentBtn" on=${autoTournament} variant="flow" onClick=${onAutoTournament} />
-      </div>
       <div id="queuedChipRow" class="queued-chip-row" hidden=${!showChip}>
         <span class="queued-chip">
           <span id="queuedProfileText" title=${showChip ? chipText : undefined}>${chipText}</span>
           <button id="cancelQueuedBtn" class="queued-cancel-btn" type="button" title="Cancel queued profile" aria-label="Cancel queued profile" data-profile-id=${info.queued_id ? String(info.queued_id) : undefined} hidden=${!info.queued_id} onClick=${onCancelQueued}>×</button>
         </span>
+      </div>
+      <div class="profile-toggles">
+        <div class="rule-row profile-toggle-row">
+          <div class="profile-toggle-label">
+            <span class="rule-name">Auto-Continue</span>
+            <span id="autoContinueHint" class="profile-tip-trigger has-tip tip-left" data-tip=${autoContinueTip} aria-label=${autoContinueTip} tabindex="0">
+              <${Icon} name="info" size=${12} />
+            </span>
+          </div>
+          <${ToggleBtn} id="autoContinueBtn" on=${autoContinue} variant="flow" onClick=${onAutoContinue} />
+        </div>
+        <div class="rule-row profile-toggle-row">
+          <div class="profile-toggle-label">
+            <span class="rule-name">Auto Tournament</span>
+            <span id="autoTournamentHint" class="profile-tip-trigger has-tip tip-left" data-tip=${autoTournamentTip} aria-label=${autoTournamentTip} tabindex="0">
+              <${Icon} name="info" size=${12} />
+            </span>
+          </div>
+          <${ToggleBtn} id="autoTournamentBtn" on=${autoTournament} variant="flow" onClick=${onAutoTournament} />
+        </div>
       </div>
     </div>
   `;
@@ -223,6 +322,7 @@ function Strip() {
 function Row({ prof, byId, sp, activeId, queuedId, autoContinue }) {
   const isActive = prof.id === activeId;
   const isQueued = Boolean(queuedId && prof.id === queuedId);
+  const isLooping = isActive && autoContinue && sp.next_source === "loop" && sp.next_id === prof.id;
   const doneMap = sp.done || {};
   const doneWhy = Object.prototype.hasOwnProperty.call(doneMap, prof.id) ? doneMap[prof.id] : null;
   const cls = "profile-row"
@@ -242,8 +342,8 @@ function Row({ prof, byId, sp, activeId, queuedId, autoContinue }) {
     act = html`<${MiniBtn} tone="cyan" title="Run this profile from the next run boundary" onClick=${() => activateProfile(prof.id, "next", prof.name)}>Run next<//>`;
   }
 
-  const lines = buildProfileLines(prof, byId);
-  const summaries = [["Runs  ", lines.runs], ["Stops ", lines.stops], ["Last  ", lines.last]];
+  const info = buildProfileInfo(prof, byId);
+  const lc = info.lastCompact;
 
   return html`
     <div class=${cls}>
@@ -251,19 +351,50 @@ function Row({ prof, byId, sp, activeId, queuedId, autoContinue }) {
         <div class="profile-row-title">
           <span class=${`kind-pill ${kindClass(prof.kind)}`}>${kindLabel(prof.kind)}</span>
           <span class="profile-row-name" title=${name}>${name}</span>
-          ${isActive && html`<${Badge} text="ACTIVE" tone="green" />`}
-          ${isActive && !autoContinue && html`<${Badge} text="LAST RUN" tone="amber" />`}
-          ${isActive && autoContinue && sp.next_source === "loop" && sp.next_id === prof.id && html`<${Badge} text="LOOPING" tone="green" />`}
-          ${isQueued && html`<${Badge} text=${waiting ? `UP NEXT · waiting (${reasonWords(sp.next_wait)})` : "UP NEXT"} tone="amber" />`}
-          ${sp.next_source === "scheduled" && sp.next_id === prof.id && html`<${Badge} text="SCHEDULED" tone="cyan" />`}
-          ${doneWhy && html`<${Badge} text="DONE" title=${`Done: ${reasonWords(doneWhy)}`} />`}
+          ${isActive && html`<${Badge} text="ACTIVE" tone="green" icon=${isLooping ? "loop" : null} tip=${isLooping ? "Active · loops after each run" : "Currently active profile"} />`}
+          ${isActive && !autoContinue && html`<${Badge} text="LAST RUN" tone="amber" tip="Holds after this run (Auto-Continue off)" />`}
+          ${isQueued && html`<${Badge} text="UP NEXT" tone="amber" icon=${waiting ? "clock" : null} tip=${waiting ? `Up next · waiting (${reasonWords(sp.next_wait)})` : "Queued to run next"} />`}
+          ${sp.next_source === "scheduled" && sp.next_id === prof.id && html`<${Badge} text="SCHEDULED" tone="cyan" tip="Scheduled to run next" />`}
+          ${doneWhy && html`<${Badge} text="DONE" tip=${`Done: ${reasonWords(doneWhy)}`} />`}
         </div>
         <div class="profile-row-actions">
           ${act}
           <${MiniBtn} title=${`Edit ${name}`} onClick=${() => openProfileDrawer(prof.id)}>Edit<//>
         </div>
       </div>
-      ${summaries.map(([label, text]) => html`<div class="profile-row-summary" title=${text}>${`${label}${text}`}</div>`)}
+      <div class="profile-row-meta">
+        <div class="profile-meta-main">
+          ${lc
+            ? html`
+              <span class="profile-last-run has-tip tip-left" data-tip=${`Last: ${info.lastLine}`} aria-label=${`Last: ${info.lastLine}`} tabindex="0">
+                ${lc.unreadable
+                  ? html`<span class="profile-stat-dim">Result unreadable</span>`
+                  : html`
+                    ${lc.head && html`<span class="profile-stat-strong">${lc.head}</span>`}
+                    ${lc.head && (lc.coins || lc.duration) && html`<span class="profile-stat-sep">·</span>`}
+                    ${lc.coins && html`<span class="profile-stat-coins">${lc.coins}</span>`}
+                    ${lc.coins && lc.duration && html`<span class="profile-stat-sep">·</span>`}
+                    ${lc.duration && html`<span class="profile-stat-dim">${lc.duration}</span>`}
+                  `}
+              </span>`
+            : html`
+              <span class="profile-target-line">
+                <span class="profile-target-tier">${info.tierShort}</span>
+                ${info.thenName && html`<span class="profile-target-then">${`→ ${info.thenName}`}</span>`}
+              </span>`}
+        </div>
+        <div class="profile-meta-icons">
+          ${info.hasPresets && html`<${IconChip} icon="layers" label=${info.presetShort} tone="cyan" tip=${info.presetTip} />`}
+          ${info.maxRuns > 0
+            ? html`<${IconChip} icon="flag" label=${`${info.runsDone}/${info.maxRuns}`} tip=${info.stopsTip} />`
+            : info.loops
+              ? html`<${IconChip} icon="loop" tone=${isLooping ? "green" : ""} tip=${info.stopsTip} />`
+              : html`<${IconChip} icon="flag" tip=${info.stopsTip} />`}
+          ${info.quietRange && html`<${IconChip} icon="moon" tone="amber" tip=${`Quiet window: ${info.quietRange}`} />`}
+          ${info.windowRange && html`<${IconChip} icon="clock" tone="cyan" tip=${`Run window: ${info.windowRange}`} />`}
+          <${IconChip} icon="info" tip=${info.fullTip} />
+        </div>
+      </div>
     </div>
   `;
 }
