@@ -35,9 +35,10 @@ _STATIC = "towerpilot/static"
 # Their new height would move every panel below them, so pixel_pair removes both from layout on both pages and the
 # other ten panels are compared at identical positions.
 LEGACY_DIVERGED = frozenset({"alerts", "routines"})
-# Rows added since the legacy page (Auto Tournament, user request 2026-12-04): removed from layout on the current page
-# only, so the rest of their card still has to match the legacy pixels. Their DOM goldens keep the rows honest.
-NEW_ROWS = ".rule-row:has(#autoTournamentBtn)"
+# Elements added since the legacy page (Auto Tournament row, user request 2026-12-04; header icon, user request
+# 2026-12-06): removed from layout on the current page only, so the rest of their panel still has to match the legacy
+# pixels. Their DOM goldens keep them honest.
+NEW_ROWS = ".rule-row:has(#autoTournamentBtn), .brand-icon"
 
 
 @lru_cache(maxsize=1)

@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from towerpilot import __version__, code_identity, loadouts, ocr, wiki
+from towerpilot import __version__, code_identity, icon, loadouts, ocr, wiki
 from towerpilot.battle_menu import BattleHistoryStore
 from towerpilot.capture import FrameSource
 from towerpilot.collector import GemCollector
@@ -324,6 +324,11 @@ def create_app(
     @app.route("/")
     def index() -> Response:
         return send_from_directory(STATIC_DIR, "index.html")
+
+    @app.route("/icon.png")
+    def app_icon() -> Response:
+        """The tray icon for the header and the browser tab: data/tray_icon.png when present, else the drawn tower."""
+        return Response(icon.icon_png(64), mimetype="image/png", headers={"Cache-Control": "no-cache"})
 
     @app.route("/api/status")
     def api_status() -> Response:

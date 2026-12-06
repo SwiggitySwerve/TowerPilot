@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from towerpilot import tray
+from towerpilot import icon, tray
 
 
 @pytest.fixture(autouse=True)
@@ -127,6 +127,7 @@ def _install_fake_pystray(monkeypatch) -> types.ModuleType:
 
 def test_icon_image_generates_in_memory_rgba(tmp_path: Path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", tmp_path / "missing.png")
     img = tray.icon_image()
     assert isinstance(img, Image.Image)
     assert img.mode == "RGBA"
@@ -139,6 +140,32 @@ def test_icon_image_generates_in_memory_rgba(tmp_path: Path, monkeypatch):
     small = tray.icon_image(size=32)
     assert small.mode == "RGBA"
     assert small.size == (32, 32)
+
+
+def test_the_drawn_icon_is_a_white_tower_on_an_orange_tile(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", tmp_path / "missing.png")
+    img = tray.icon_image(64)
+    tile = img.getpixel((6, 32))
+    assert tile[0] > 200 and 90 < tile[1] < 160 and tile[2] < 80 and tile[3] == 255  # orange edge
+    assert img.getpixel((32, 30)) == (255, 255, 255, 255)  # tower body
+    assert img.getpixel((20, 13)) == (255, 255, 255, 255)  # a merlon
+    assert img.getpixel((26, 13))[2] < 80  # the gap between merlons shows the tile
+
+
+def test_a_local_icon_file_replaces_the_drawn_icon(tmp_path: Path, monkeypatch):
+    custom = tmp_path / "tray_icon.png"
+    Image.new("RGB", (256, 256), (10, 200, 30)).save(custom)
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", custom)
+    img = tray.icon_image(32)
+    assert img.mode == "RGBA" and img.size == (32, 32)
+    assert img.getpixel((16, 16)) == (10, 200, 30, 255)
+
+
+def test_an_unreadable_icon_file_falls_back_to_the_drawn_icon(tmp_path: Path, monkeypatch):
+    bad = tmp_path / "tray_icon.png"
+    bad.write_bytes(b"not an image")
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", bad)
+    assert tray.icon_image(64).getpixel((32, 30)) == (255, 255, 255, 255)
 
 
 def test_redirect_output_noop_when_interactive(tmp_path: Path, monkeypatch):
@@ -514,3 +541,22 @@ def test_run_tray_notifies_once_when_the_collector_is_stuck(monkeypatch):
     assert len(notified) == 1
     assert "collector tick stuck for 75s" in notified[0][0]
     assert logged == ["collector_stuck"]
+
+
+def test_the_dashboard_serves_the_same_icon_for_its_header_and_tab(tmp_path: Path, monkeypatch):
+    from io import BytesIO
+
+    from tests.support.fakes import FakeFrames, battle_frame, make_app
+
+    custom = tmp_path / "tray_icon.png"
+    Image.new("RGB", (256, 256), (10, 200, 30)).save(custom)
+    monkeypatch.setattr(icon, "CUSTOM_ICON_PATH", custom)
+    app = make_app(tmp_path, FakeFrames(battle_frame()))
+    try:
+        client = app.test_client()
+        res = client.get("/icon.png")
+        assert res.status_code == 200 and res.mimetype == "image/png"
+        assert Image.open(BytesIO(res.data)).convert("RGBA").getpixel((32, 32)) == (10, 200, 30, 255)
+        assert b'rel="icon" type="image/png" href="/icon.png"' in client.get("/").data
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
