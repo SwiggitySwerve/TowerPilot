@@ -2604,3 +2604,69 @@ def test_a_run_flow_change_keeps_the_claims_pending_result(tmp_path: Path, monke
         _tick_now(collector)
     assert collector.flow_hold_reason == "nav_verify_failed"
     assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
+
+
+def _make_event_boost_offer() -> screens.Screen:
+    close = screens.Target("close", screens.REF_EVENT_BOOST_X, "X", ("home",))
+    return screens.Screen("event_boost_offer", {"title": "Supercharge your rewards!", "panel": "EVENT BOOST"}, {"close": close})
+
+
+def _event_boost_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], *, closes: bool):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
+    monkeypatch.setattr(screens, "identify", lambda _f: _make_event_boost_offer() if sim["screen"] == "offer" else _make_home_screen())
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+
+    def on_tap(rec):
+        # Only the X: the price button (about 825, 1570) or anywhere else on the dialog fails the test
+        assert sim["screen"] == "offer" and _point_in_rect(rec["x"], rec["y"], screens.REF_EVENT_BOOST_X), rec
+        if closes:
+            sim["screen"] = "home"
+
+    toasts: list[str] = []
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store,
+        on_notify=lambda m, _t: toasts.append(m),
+    )
+    collector.running = True
+    return collector, tapper, toasts
+
+
+def test_the_event_boost_offer_over_home_is_closed_by_its_x(tmp_path: Path, monkeypatch):
+    sim = {"screen": "offer"}
+    collector, tapper, toasts = _event_boost_collector(tmp_path, monkeypatch, sim, closes=True)
+    for _ in range(4):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:event_boost_close"]
+    assert sim["screen"] == "home" and collector.navigator.current_screen == "home"
+    assert collector.navigator.step_failures == 0  # the post-condition (Home) held
+    assert toasts == []
+
+
+def test_an_event_boost_offer_that_stays_gets_three_taps_then_the_post_condition_hold(tmp_path: Path, monkeypatch):
+    sim = {"screen": "offer"}
+    collector, tapper, toasts = _event_boost_collector(tmp_path, monkeypatch, sim, closes=False)
+    for _ in range(10):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:event_boost_close"] * 3
+    assert collector.navigator.nav_state == "holding (nav failed 3x on event_boost_offer)"
+    assert len(toasts) == 1 and "event_boost_offer" in toasts[0]
+
+
+def test_unread_frames_between_x_taps_do_not_extend_the_bound(tmp_path: Path, monkeypatch):
+    sim = {"screen": "offer"}
+    collector, tapper, _toasts = _event_boost_collector(tmp_path, monkeypatch, sim, closes=False)
+    reads = iter(["offer", "offer", "unknown"] * 20)  # nav read, its tap frame, then an unread frame
+    real = screens.identify
+
+    def flaky(frame):
+        return screens.Screen("unknown", {}, {}) if next(reads) == "unknown" else real(frame)
+
+    monkeypatch.setattr(screens, "identify", flaky)
+    for _ in range(20):
+        _tick_now(collector)
+    assert 1 <= len(tapper.calls) <= 3

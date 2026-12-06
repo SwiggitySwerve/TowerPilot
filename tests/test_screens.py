@@ -761,3 +761,79 @@ def test_the_free_ticket_reveal_offers_only_its_claim():
 def test_the_free_ticket_reveal_needs_exactly_its_three_texts(kwargs):
     scr = screens.identify(_blank_frame(), ocr_fn=_ticket_ocr(**kwargs))
     assert scr.name != "tournament_ticket" and not scr.targets
+
+
+def _event_boost_frame(*, x: str = "x", border: bool = True) -> np.ndarray:
+    """A synthetic EVENT BOOST offer: the dialog's white frame and its X (or a filled square, or nothing) top right."""
+    frame = _blank_frame()
+    if border:
+        cv2.rectangle(frame, (76, 811), (1004, 1711), (255, 255, 255), 4)
+    if x == "x":
+        cv2.line(frame, (927, 844), (975, 890), (255, 255, 255), 12)
+        cv2.line(frame, (975, 844), (927, 890), (255, 255, 255), 12)
+    elif x == "square":
+        cv2.rectangle(frame, (925, 842), (978, 893), (255, 255, 255), -1)
+    return frame
+
+
+def _event_boost_ocr(hdr: str = "BATTLE", title: str = "Supercharge your rewards!", panel: str = "EVENT BOOST"):
+    """OCR fake keyed by crop size: Home's header, the offer's title and its panel heading read as given."""
+    sizes = {
+        (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
+        (screens.REF_EVENT_BOOST_TITLE[3], screens.REF_EVENT_BOOST_TITLE[2]): title,
+        (screens.REF_EVENT_BOOST_PANEL[3], screens.REF_EVENT_BOOST_PANEL[2]): panel,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_the_event_boost_offer_over_home_offers_only_its_x():
+    scr = screens.identify(_event_boost_frame(), ocr_fn=_event_boost_ocr())
+    assert scr.name == "event_boost_offer"
+    assert list(scr.targets) == ["close"]
+    close = scr.targets["close"]
+    assert close.rect == screens.REF_EVENT_BOOST_X and close.expects == ("home",) and close.inset_px == 16
+    # The 16px inset plus the tap's jitter and drift stays on the X, far from the price button (about 825, 1570)
+    x, y, w, h = close.rect
+    assert x + 16 - 7 >= 911 and y + h - 16 + 7 <= 900
+    # Only nav's own handler leaves it: the shared graph has no edge out
+    assert screens.plan_path("event_boost_offer", "home") is None
+
+
+@pytest.mark.parametrize(
+    "ocr",
+    [
+        {"title": "Special Offer"},
+        {"title": "Supercharge your rewards! $14.99"},
+        {"title": ""},
+        {"panel": "STARTER PACK"},
+        {"panel": "EVENT BOOST $14.99"},
+        {"panel": ""},
+        {"hdr": ""},  # Home not read behind the dialog
+        {"hdr": "TOURNAMENT"},
+        {"hdr": "CARDS"},
+    ],
+)
+def test_the_event_boost_offer_needs_its_exact_title_panel_and_home_behind(ocr):
+    assert screens.identify(_event_boost_frame(), ocr_fn=_event_boost_ocr(**ocr)).name != "event_boost_offer"
+
+
+@pytest.mark.parametrize("frame_kw", [{"x": "none"}, {"x": "square"}, {"border": False}])
+def test_the_event_boost_offer_needs_its_x_and_frame_by_pixels(frame_kw):
+    frame = _event_boost_frame(**frame_kw)
+    assert not screens.event_boost_layout(frame)
+    assert screens.identify(frame, ocr_fn=_event_boost_ocr()).name != "event_boost_offer"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        screens.Target("close", (700, 1500, 260, 130), "X", ("home",)),  # the price button
+        screens.Target("close", (911, 900, 80, 80), "X", ("home",)),
+        screens.Target("price", screens.REF_EVENT_BOOST_X, "X", ("home",)),
+        screens.Target("close", screens.REF_EVENT_BOOST_X, "$14.99", ("home",)),
+        screens.Target("close", screens.REF_EVENT_BOOST_X, "X", ("battle",)),
+        screens.Target("close", screens.REF_EVENT_BOOST_X, "X", ("home",), inset_px=0),
+    ],
+)
+def test_the_event_boost_offer_refuses_any_other_target(target):
+    assert not screens.validate_target("event_boost_offer", target)
