@@ -171,6 +171,39 @@ def test_adb_recover_starts_server_when_refused(monkeypatch):
     assert started == [("C:/adb.exe", "D:/MuMu")]
 
 
+def test_concurrent_recoveries_never_interleave(monkeypatch):
+    """Two callers (the startup check and the capture path) both recovering: the second reads the transport only after
+    the first finished, so it sees the restored link and never disconnects it."""
+    import threading
+    import time as _time
+
+    link = {"state": "missing"}
+    order: list[str] = []
+    entered = threading.Event()
+
+    def get_state(serial, timeout=2.0):
+        return link["state"]
+
+    def reconnect(serial):
+        order.append("reconnect")
+        entered.set()
+        _time.sleep(0.2)  # the window where an unserialized second caller would read a stale state
+        link["state"] = "device"
+        return True
+
+    monkeypatch.setattr(adb, "get_state", get_state)
+    monkeypatch.setattr(adb, "reconnect", reconnect)
+    monkeypatch.setattr(adb, "disconnect", lambda serial: order.append("disconnect") or True)
+    results: list[str] = []
+    first = threading.Thread(target=lambda: results.append(adb.recover("127.0.0.1:16384", attempts=1)))
+    first.start()
+    assert entered.wait(2.0)
+    results.append(adb.recover("127.0.0.1:16384", attempts=1))
+    first.join(2.0)
+    assert order == ["reconnect"]
+    assert results == ["device", "device"]
+
+
 def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, monkeypatch):
     adb_path = tmp_path / "nx_main" / "adb.exe"
     adb_path.parent.mkdir(parents=True)

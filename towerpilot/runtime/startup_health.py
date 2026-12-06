@@ -1,8 +1,8 @@
 """Startup health: after the tray starts, check each link a run needs until all are ready in the same check.
 
 Logs each link the first time it is ready, with its time since startup, then one summary line, and says once which
-link is still missing after STUCK_AFTER_SEC. Read-only: the ADB device state and the window list, never a tap and never
-an ADB recovery (the collector's own capture path owns that).
+link is still missing after STUCK_AFTER_SEC. Never taps. A dropped ADB link is brought back here (`adb.recover`, the same
+serialized recovery the capture path uses), so a quiet start does not wait for a routine's tap to reconnect.
 """
 from __future__ import annotations
 
@@ -24,9 +24,12 @@ LINKS = (
 
 
 def check_adb(frames: Any) -> tuple[bool, str | None, int | None]:
-    """The emulator answers over ADB, and the game display read fresh now is the one taps will use
-    (`frames.probe_display`: read-only, validated like a tap's). Neither recover() nor its offline timer is touched."""
+    """The emulator answers over ADB, recovering a dropped link first, and the game display read fresh now is the one
+    taps will use (`frames.probe_display`: read-only, validated like a tap's). A link that is up is only read: its state
+    read leaves recover()'s offline timer alone."""
     state = adb.get_state(frames.serial, track=False)
+    if state != "device":
+        state = frames.recover_adb()
     if state != "device":
         return False, state, None
     try:

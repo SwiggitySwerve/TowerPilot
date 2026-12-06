@@ -156,7 +156,7 @@ def test_a_link_missing_after_five_minutes_is_reported_once_with_its_reason():
     assert col.events()[-1] == "startup_ready"
 
 
-def test_the_adb_check_uses_the_read_only_display_probe(monkeypatch):
+def test_the_adb_check_recovers_a_down_link_and_uses_the_read_only_display_probe(monkeypatch):
     calls: list[tuple] = []
 
     class Frames(FakeFrames):
@@ -167,21 +167,32 @@ def test_the_adb_check_uses_the_read_only_display_probe(monkeypatch):
                 raise self.probe
             return self.probe
 
+        def recover_adb(self) -> str:
+            calls.append(("recover",))
+            return state["after_recover"]
+
     def get_state(serial: str, *, track: bool = True) -> str:
         calls.append(("state", track))
         return state["value"]
 
-    state = {"value": "offline"}
+    state = {"value": "no_server", "after_recover": "no_server"}
     monkeypatch.setattr(startup_health.adb, "get_state", get_state)
-    monkeypatch.setattr(startup_health.adb, "recover", lambda *a, **k: calls.append(("recover",)))
     frames = Frames()
-    assert startup_health.check_adb(frames) == (False, "offline", None)
-    state["value"] = "device"
+    # Down and not brought back: not ready, with the state recovery left
+    assert startup_health.check_adb(frames) == (False, "no_server", None)
+    assert calls == [("state", False), ("recover",)]
+    # Brought back by this check's own recovery: ready in the same check
+    state["after_recover"] = "device"
+    calls.clear()
     assert startup_health.check_adb(frames) == (True, None, 1)
+    assert calls == [("state", False), ("recover",)]
+    # Already up: no recovery at all
+    state["value"] = "device"
+    calls.clear()
+    assert startup_health.check_adb(frames) == (True, None, 1)
+    assert calls == [("state", False)]
     frames.probe = RuntimeError("game display moved (taps use 1, now 2)")
     assert startup_health.check_adb(frames) == (False, "game display moved (taps use 1, now 2)", None)
-    assert ("recover",) not in calls
-    assert all(c == ("state", False) for c in calls)
 
 
 def test_an_untracked_state_read_leaves_the_offline_timer_alone(monkeypatch):

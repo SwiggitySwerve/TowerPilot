@@ -358,6 +358,14 @@ class FrameSource:
             self._display_serial = serial
         return self._physical_display, self._input_display
 
+    def recover_adb(self) -> str:
+        """Bring a dropped ADB link back the way the capture path does (`adb.recover`, serialized there); the state after."""
+        with self._lock:
+            serial = self._cfg["adb"]["serial"]
+            adb_exe = self._cfg["adb"].get("exe", "")
+            mumu_dir = self._cfg["stream"].get("mumu_install_dir", "")
+        return adb.recover(serial, adb_exe=adb_exe, mumu_install_dir=mumu_dir)
+
     def probe_display(self) -> int | None:
         """Read-only: the game's input display read fresh now, validated like a tap's, and the same one taps will use.
 
