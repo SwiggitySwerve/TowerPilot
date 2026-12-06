@@ -88,7 +88,6 @@ _TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\bPRICE\b|\$\s*\d", re.IGNORECASE
 )
-_TOURNEY_GEM_PRICE_RE = re.compile(r"\bGEMS?\s+\d", re.IGNORECASE)  # prize columns alone may list "Gems N"
 _TOURNEY_NUM_GEMS_RE = re.compile(r"\b\d[\d,.]*\s*GEMS?\b", re.IGNORECASE)  # "50 Gems" is always a price, never a prize
 _GEMS_WORD_RE = re.compile(r"\bGEMS?\b", re.IGNORECASE)
 _TOURNEY_GEM_PRICE_PHRASE_RE = re.compile(r"\bGEMS?\s+\d[\d,.]*", re.IGNORECASE)  # a prize column's "Gems 230"
@@ -1103,10 +1102,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     if (
         has_modal_offer_text(board_text)
         or any(_has_promo_text(text or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(text or "") for text in board_text)
-        or any(
-            _TOURNEY_GEM_PRICE_RE.search(text or "") or _TOURNEY_NUM_GEMS_RE.search(text or "")
-            for text in (bar, rank_list, foot, button)
-        )
+        or any(_GEM_PRICE_EITHER_RE.search(text or "") for text in (bar, rank_list, foot, button))
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
     if _is_tournament_prize_screen(bar, body, rank_list, foot, button, prizes):
@@ -1307,7 +1303,7 @@ def identify(
             return Screen("unknown", {}, {})
         # The in-battle side-menu Cards/Modules overlay shares this text; only it has the return bar
         bar_txt = " ".join(reader([_crop(frame, sr(REF_BATTLE_RETURN_BAR, frame.shape))]))
-        if _RETURN_TO_GAME_RE.search(bar_txt) or re.search(r"\b(RETURN|TO\s+GAME|TAP\s+TO)\b", bar_txt, re.IGNORECASE):
+        if re.search(r"\b(RETURN|TO\s+GAME|TAP\s+TO)\b", bar_txt, re.IGNORECASE):
             return Screen("unknown", {"battle_overlay": True}, {})
         detected = _detect_preset_pills(frame, band_ref, min_w_ref=min_w, max_w_ref=max_w)
         if not detected:

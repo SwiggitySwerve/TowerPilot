@@ -43,11 +43,6 @@ _CPH_RE = re.compile(r"Coins\s*/\s*Hour\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?
 _CELLS_RE = re.compile(r"\bCells\s*:\s*([\d,.Oo]+\s*[kKmMbBtTqQsSoOnNdD]?)", re.IGNORECASE)
 
 
-
-_date_sort_key = run_rules.date_sort_key
-
-
-
 def history_entry_key(entry: dict[str, Any]) -> tuple[Any, ...]:
     """Stable deduplication key for a Battle History row."""
     return (
@@ -342,12 +337,12 @@ class BattleHistoryStore:
                     raise HistoryBackupError(str(exc)) from exc
             listed = [dict(r) for r in runs if isinstance(r, dict) and _has_coins(r)]
             listed_keys = {history_entry_key(r) for r in listed}
-            dated = [_date_sort_key(r.get("date")) for r in listed if r.get("date")]
+            dated = [run_rules.date_sort_key(r.get("date")) for r in listed if r.get("date")]
             oldest = min(dated) if dated else None
             # An undated stored run sorts as oldest and is kept: its stats alone cannot show it is a listed run
             aged_out = [
                 dict(r) for r in stored
-                if history_entry_key(r) not in listed_keys and (oldest is None or _date_sort_key(r.get("date")) <= oldest)
+                if history_entry_key(r) not in listed_keys and (oldest is None or run_rules.date_sort_key(r.get("date")) <= oldest)
             ]
             kept = _retained(listed + aged_out)
             after = {history_entry_key(r) for r in kept}
@@ -377,7 +372,7 @@ def _has_coins(run: dict[str, Any]) -> bool:
 
 def _retained(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Newest date first (stable: same-day rows keep their newest-first order), capped."""
-    return sorted(runs, key=lambda r: _date_sort_key(r.get("date")), reverse=True)[:_MAX_STORED_RUNS]
+    return sorted(runs, key=lambda r: run_rules.date_sort_key(r.get("date")), reverse=True)[:_MAX_STORED_RUNS]
 
 
 @dataclass
@@ -418,7 +413,7 @@ def complete_sync(store: BattleHistoryStore, cur: HistoryCursor, scanned: list[d
     it was."""
     # The game lists newest first (live 2026-12-01: 11/23 at the bottom, older runs aged out); the dates decide when
     # they differ, so the store is newest first either way
-    dated = [_date_sort_key(r.get("date")) for r in scanned if r.get("date")]
+    dated = [run_rules.date_sort_key(r.get("date")) for r in scanned if r.get("date")]
     runs = list(reversed(scanned)) if dated and dated[0] < dated[-1] else list(scanned)
     if cur.swipe_refused:
         read = "a scroll was refused"
@@ -510,8 +505,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     parsed = [run for *_band, run in page_runs]
     # A re-sync drops stored runs the read does not show, so one misread must not stand: an OCR pass at another scale
     # has to read the same runs, in the same order (one scale can miss a card another reads, so two are tried)
-    keys_read = [history_entry_key(r) for r in parsed]
-    passes_differ = cur.resync and not any(_keys_at(rt, fresh, s) == keys_read for s in _CONFIRM_SCALES)
+    keys = [history_entry_key(r) for r in parsed]
+    passes_differ = cur.resync and not any(_keys_at(rt, fresh, s) == keys for s in _CONFIRM_SCALES)
     if interior_bad or not parsed or passes_differ:
         # A card on the page did not read in full or the two passes disagree, or no row read at all: read this page
         # again, then note it
@@ -521,7 +516,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return True
         cur.unreadable = True
     cur.rereads = 0
-    keys = [history_entry_key(item) for item in parsed]
     new_on_page = 0
     for item, k in zip(parsed, keys):
         if k not in rt._seen_keys:
@@ -542,7 +536,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         moves = sorted(
             ay - prev for k, ay in rows.items() if ay is not None and (prev := cur.prev_rows.get(k)) is not None
         )
-        sy = fresh.shape[0] / float(detectors.REF_H)
         near, jitter = int(round(60 * sy)), int(round(12 * sy))  # rows' agreement; OCR's own y wobble
         shift: int | None = None
         if len(moves) >= 2 and moves[-1] - moves[0] <= near and cur.prev_frame is not None:

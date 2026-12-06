@@ -121,6 +121,28 @@ export function accountLabels(snap, catalogs) {
 
 // ---- components ------------------------------------------------------------------------------------------------
 
+// Shared 16x16 inline stroke SVG glyphs used across dashboard panels.
+const ICON_GLYPHS = {
+  info: () => html`<circle cx="8" cy="8" r="5.7" /><path d="M8 7.3v3.2" /><circle cx="8" cy="5.1" r="0.6" fill="currentColor" stroke="none" />`,
+  loop: () => html`<path d="M12.5 5.5A5 5 0 0 0 3.7 4.5" /><path d="M3.5 2.5v2.5H6" /><path d="M3.5 10.5a5 5 0 0 0 8.8 1" /><path d="M12.5 13.5V11H10" />`,
+  flag: () => html`<path d="M3.5 13.5v-11" /><path d="M3.5 3h7.8l-1.5 2.8 1.5 2.7H3.5" />`,
+  layers: () => html`<path d="M8 2.2 13.5 5.3 8 8.4 2.5 5.3 8 2.2Z" /><path d="M2.5 8.4 8 11.5l5.5-3.1" /><path d="M2.5 11.2 8 14.3l5.5-3.1" />`,
+  moon: () => html`<path d="M12.8 10.1A5.2 5.2 0 0 1 5.9 3.2a5.5 5.5 0 1 0 6.9 6.9Z" />`,
+  clock: () => html`<circle cx="8" cy="8" r="5.7" /><path d="M8 4.8V8l2.2 1.4" />`,
+  book: () => html`<path d="M2.5 3.5h4.2a1.8 1.8 0 0 1 1.3.6v9.1a1.5 1.5 0 0 0-1.3-.7H2.5V3.5Z" /><path d="M13.5 3.5H9.3a1.8 1.8 0 0 0-1.3.6v9.1a1.5 1.5 0 0 1 1.3-.7h4.2V3.5Z" />`,
+  freeze: () => html`<path d="M8 2v12M2.8 5l10.4 6M13.2 5 2.8 11" />`,
+  warn: () => html`<path d="M8 2.4 14 13H2L8 2.4Z" /><path d="M8 6.3v3.2" /><circle cx="8" cy="11.2" r="0.55" fill="currentColor" stroke="none" />`,
+  ok: () => html`<circle cx="8" cy="8" r="5.7" /><path d="M5.6 8.2 7.3 9.9 10.6 6.4" />`,
+  pause: () => html`<circle cx="8" cy="8" r="5.7" /><path d="M6.6 5.8v4.4M9.4 5.8v4.4" />`,
+  flask: () => html`<path d="M6.2 2.5h3.6M7 2.5v3.2L3.6 12a1.2 1.2 0 0 0 1 1.8h6.8a1.2 1.2 0 0 0 1-1.8L9 5.7V2.5" />`,
+  activity: () => html`<path d="M2 8.5h2.5l1.6-4 2.4 7 1.7-3H14" />`,
+};
+
+export function Icon({ name = "info", size = 12, className = "ui-svg" }) {
+  const glyph = ICON_GLYPHS[name] || ICON_GLYPHS.info;
+  return html`<svg class=${className} width=${size} height=${size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph()}</svg>`;
+}
+
 // setPill: <span class="pill [tone]"><span class="dot"></span>text</span>
 export function Pill({ text, tone, ...rest }) {
   return html`<span ...${rest} class=${"pill" + (tone ? " " + tone : "")}><span class="dot"></span>${text}</span>`;

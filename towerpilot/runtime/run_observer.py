@@ -134,14 +134,20 @@ class RunObserverMixin:
             now_wall = time.time()
             fmt_raw = str(coins_raw) if coins_raw else run_rules.format_coins(cval)
 
-            if self._run_start_coins is None:
-                self._run_start_coins = cval
-                self._run_start_coins_at = now_wall
+            def _rebase(val: float, raw_lbl: str, ts: float, *, clear_rate: bool = True) -> None:
+                self._run_start_coins = val
+                self._run_start_coins_at = ts
                 self._low_coins_streak = 0
                 self._high_coins_streak = 0
                 self._pending_coin_val = None
-                self.current_coins = cval
-                self.current_coins_raw = fmt_raw
+                self.current_coins = val
+                self.current_coins_raw = raw_lbl
+                if clear_rate:
+                    self.live_coins_per_hour = None
+                    self.live_coins_per_hour_fmt = None
+
+            if self._run_start_coins is None:
+                _rebase(cval, fmt_raw, now_wall, clear_rate=False)
                 return
 
             def _consistent_pending(val: float) -> bool:
@@ -156,14 +162,7 @@ class RunObserverMixin:
                 self._pending_coin_val = cval
                 if self._low_coins_streak >= 3:
                     self._coins_rebased_low = True  # possibly onto suffix-less misreads: guard jumps for the rest of the run
-                    self._run_start_coins = cval
-                    self._run_start_coins_at = now_wall
-                    self._low_coins_streak = 0
-                    self._pending_coin_val = None
-                    self.current_coins = cval
-                    self.current_coins_raw = fmt_raw
-                    self.live_coins_per_hour = None
-                    self.live_coins_per_hour_fmt = None
+                    _rebase(cval, fmt_raw, now_wall)
                 return
 
             # Upward jump > 1.5x: require 2 consecutive consistent readings before accepting (blocks 1-frame spikes
@@ -181,16 +180,9 @@ class RunObserverMixin:
                 self._pending_coin_val = cval
                 if self._high_coins_streak < 2:
                     return
-                self._high_coins_streak = 0
-                self._pending_coin_val = None
                 # Confirmed upward jump (>1.5x): always rebase cleanly so a decimal-drop misread
                 # (e.g. 6.62T -> 662T twice) never inflates Coins/hr as fake earnings.
-                self._run_start_coins = cval
-                self._run_start_coins_at = now_wall
-                self.current_coins = cval
-                self.current_coins_raw = fmt_raw
-                self.live_coins_per_hour = None
-                self.live_coins_per_hour_fmt = None
+                _rebase(cval, fmt_raw, now_wall)
                 return
 
             self._low_coins_streak = 0
@@ -247,10 +239,7 @@ class RunObserverMixin:
             else str(rules.get("profile_name") or "").strip()
         )
         profile_id = active_prof["id"] if active_prof is not None else None
-        record: dict[str, Any] = {
-            "ts": round(now_wall, 3),
-            "iso": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now_wall)),
-            "event": "run_ended",
+        fields: dict[str, Any] = {
             "tier": tier,
             "wave": wave,
             "highest_wave": parsed.get("highest_wave"),
@@ -270,31 +259,16 @@ class RunObserverMixin:
             "profile_id": profile_id,
             "profile_name": profile_label or None,
         }
+        record: dict[str, Any] = {
+            "ts": round(now_wall, 3),
+            "iso": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now_wall)),
+            "event": "run_ended",
+            **fields,
+        }
         summary = run_rules.format_death_toast(record)
         record["msg"] = f"Run ended: {summary}"
 
-        self.log(
-            record["msg"],
-            event="run_ended",
-            profile_id=profile_id,
-            profile_name=profile_label or None,
-            tier=tier,
-            wave=wave,
-            highest_wave=parsed.get("highest_wave"),
-            killed_by=parsed.get("killed_by"),
-            coins_raw=parsed.get("coins_raw"),
-            ad_coins_raw=parsed.get("ad_coins_raw"),
-            total_coins_raw=parsed.get("total_coins_raw"),
-            coins_earned=parsed.get("coins_earned"),
-            ad_coins_earned=parsed.get("ad_coins_earned"),
-            total_coins=total_coins,
-            coins_verified=bool(parsed.get("coins_verified", False)),
-            duration_sec=duration_sec,
-            duration_exact=duration_exact,
-            coins_per_hour=coins_per_hour,
-            coins_per_hour_fmt=record["coins_per_hour_fmt"],
-            profile=profile_label,
-        )
+        self.log(record["msg"], event="run_ended", **fields)
         if bool(rules.get("notify_on_death", True)):
             self._notify(summary)
         return record

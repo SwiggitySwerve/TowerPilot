@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import time
 from datetime import datetime
 from pathlib import Path
@@ -301,13 +300,22 @@ def test_finish_and_stop_still_exits_stats_then_holds_on_home(tmp_path: Path, mo
     cfg["run_flow"]["auto_battle"] = True
     cfg["run_rules"]["finish_and_stop"] = True
 
+    from towerpilot import screens
+
     frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
-    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
-    battle_hit = detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="BATTLE", screen="home", tier=9)
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    home_scr = screens.Screen(
+        "home", {"tier": 9}, {"battle": screens.Target("battle", (300, 1970, 510, 160), "BATTLE", ("battle",))}
+    )
 
     screen = {"cur": "stats"}
-    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda f: home_hit if screen["cur"] == "stats" else None)
-    monkeypatch.setattr(detectors, "detect_home_battle", lambda f: battle_hit if screen["cur"] == "home" else None)
+    monkeypatch.setattr(
+        screens,
+        "identify",
+        lambda f: stats_scr if screen["cur"] == "stats" else (home_scr if screen["cur"] == "home" else screens.Screen("unknown", {}, {})),
+    )
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
     monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
@@ -486,24 +494,19 @@ def test_collector_auto_retry_falls_back_to_home_when_holding(tmp_path: Path, mo
     cfg["run_flow"]["auto_retry"] = True
     cfg["run_flow"]["auto_home"] = True
 
+    from towerpilot import screens
+
     frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
     retry_rect = (80, 1660, 420, 150)
-    home_hit = detectors.ButtonHit(
-        rect=(560, 1660, 420, 150),
-        center=(770, 1735),
-        label="HOME",
-        screen="game_stats",
-        retry_rect=retry_rect,
+    stats_scr = screens.Screen(
+        "game_stats",
+        {"has_retry": True},
+        {
+            "home": screens.Target("home", (560, 1660, 420, 150), "HOME", ("home",)),
+            "retry": screens.Target("retry", retry_rect, "RETRY", ("battle",)),
+        },
     )
-    retry_hit = detectors.ButtonHit(
-        rect=retry_rect,
-        center=(290, 1735),
-        label="RETRY",
-        screen="game_stats",
-        retry_rect=retry_rect,
-    )
-    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda f: home_hit)
-    monkeypatch.setattr(detectors, "detect_end_stats_retry", lambda f: retry_hit)
+    monkeypatch.setattr(screens, "identify", lambda f: stats_scr)
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
     monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
@@ -548,7 +551,7 @@ def test_collector_auto_retry_falls_back_to_home_when_holding(tmp_path: Path, mo
     assert "finish & stop" in collector.flow_status
 
     # Once on Home (no stats screen), hold status stays visible instead of resetting to 'watching'
-    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda f: None)
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen("unknown", {}, {}))
     collector.flow_cooldown_until = 0.0
     collector.flow_last_scan = 0.0
     collector.step_once()
@@ -562,17 +565,25 @@ def test_collector_auto_resume_and_expected_tier_guard(tmp_path: Path, monkeypat
     cfg["run_flow"]["auto_resume"] = True
     cfg["run_rules"]["expected_tier"] = 11
 
+    from towerpilot import screens
+
     frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
     state = {"mode": "wrong_tier"}
 
-    def fake_home(frame, *, allow_resume=False):
+    def fake_screen(frame):
         if state["mode"] == "wrong_tier":
-            return detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="BATTLE", screen="home", tier=9)
-        if state["mode"] == "resume" and allow_resume:
-            return detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="RESUME", screen="home", tier=9)
-        return None
+            return screens.Screen(
+                "home", {"tier": 9}, {"battle": screens.Target("battle", (300, 1970, 510, 160), "BATTLE", ("battle",))}
+            )
+        if state["mode"] == "resume":
+            return screens.Screen(
+                "home",
+                {"tier": 9, "has_resume": True},
+                {"resume": screens.Target("resume", (300, 1970, 510, 160), "RESUME", ("battle",))},
+            )
+        return screens.Screen("unknown", {}, {})
 
-    monkeypatch.setattr(detectors, "detect_home_battle", fake_home)
+    monkeypatch.setattr(screens, "identify", fake_screen)
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
     monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
@@ -622,3 +633,26 @@ def test_a_newer_battle_history_run_leads_the_default_run_ledger(tmp_path: Path,
 def test_a_timestamp_out_of_range_falls_back_to_the_history_date():
     runs = [{"ts": 1e20, "date": "11/2/2026", "wave": 1}, {"date": "12/1/2026", "wave": 2}]
     assert [r["wave"] for r in run_rules.newest_first(runs)] == [2, 1]
+
+
+def test_summarize_by_tier_computes_median_and_max_cph_and_wave():
+    runs = [
+        # Short aborted outlier: 0.45T/hr, W1500
+        {"tier": 10, "wave": 1500, "profile": "Farming", "total_coins": 0.45e12, "duration_sec": 3600.0, "duration_exact": True, "coins_verified": True},
+        # Normal run: 1.72T/hr, W8100
+        {"tier": 10, "wave": 8100, "profile": "Farming", "total_coins": 17.2e12, "duration_sec": 36000.0, "duration_exact": True, "coins_verified": True},
+        # Best run: 1.80T/hr, W8240
+        {"tier": 10, "wave": 8240, "profile": "Farming", "total_coins": 18.0e12, "duration_sec": 36000.0, "duration_exact": True, "coins_verified": True},
+        # Inexact duration run: counted in runs & waves, excluded from CPH stats
+        {"tier": 10, "wave": 7900, "profile": "Farming", "total_coins": 99.0e12, "duration_sec": 600.0, "duration_exact": False, "coins_verified": True},
+    ]
+    rows = run_rules.summarize_by_tier(runs)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["runs"] == 4
+    assert row["median_wave"] == 8000
+    assert row["best_wave"] == 8240
+    assert row["median_coins_per_hour"] == pytest.approx(1.72e12)
+    assert row["median_coins_per_hour_fmt"] == "1.72T"
+    assert row["max_coins_per_hour"] == pytest.approx(1.80e12)
+    assert row["max_coins_per_hour_fmt"] == "1.80T"

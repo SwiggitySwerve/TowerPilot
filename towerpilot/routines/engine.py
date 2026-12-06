@@ -152,6 +152,18 @@ class BattleMenuRoutine:
         self.error: str | None = None
         self.last_result: dict[str, Any] | None = None
         self.last_completed_at: dict[str, float] = {}
+        # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
+        # re-read was unreadable (retried, not refused)
+        self._tap_gate_passed: bool | None = False
+        # Set by _safe_tap: its last call's tap may have reached the game, a reply included or lost (TapRefused, sent)
+        self._tap_maybe_sent: bool = False
+        self._last_side_menu_capture_at = float("-inf")
+        self._unknown_side_menu_notified = False
+        self.last_results: dict[str, dict[str, Any]] = {}
+        self._trigger: str = "manual"
+        self._reset_run_state()
+
+    def _reset_run_state(self) -> None:
         self._next_step_at: float = 0.0
         self._failures: int = 0
         self._toggle_taps: int = 0
@@ -166,11 +178,6 @@ class BattleMenuRoutine:
         # then counts it, once, if it was not counted already
         self._unrevealed_claim: dict[str, Any] | None = None
         self._resume_work_after_reveal: bool = False
-        # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
-        # re-read was unreadable (retried, not refused)
-        self._tap_gate_passed: bool | None = False
-        # Set by _safe_tap: its last call's tap may have reached the game, a reply included or lost (TapRefused, sent)
-        self._tap_maybe_sent: bool = False
         self._unverified_streak: int = 0
         self._accumulated_runs: list[dict[str, Any]] = []
         self._seen_keys: set[tuple[Any, ...]] = set()
@@ -181,8 +188,6 @@ class BattleMenuRoutine:
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
         self._menu_tap_frame: np.ndarray | None = None
-        self._last_side_menu_capture_at = float("-inf")
-        self._unknown_side_menu_notified = False
         # The overlay ('event' / 'guild' / 'daily' / 'store') a routine opened from the battle, or from Home (not the
         # Store), may have left open when it aborted past opening it; `entry` says which. The collector's popup escape
         # may return from that one screen only while this names it (cleared on the next start, the battle HUD back, a
@@ -190,8 +195,6 @@ class BattleMenuRoutine:
         self.left_overlay: str | None = None
         self._home_overlay_verified: bool = False  # a cancel or wrong header reaches RETURN_TO_GAME without it
         self.cursor: Any = None
-        self.last_results: dict[str, dict[str, Any]] = {}
-        self._trigger: str = "manual"
 
     def status(self) -> dict[str, Any]:
         with self._lock:
@@ -243,30 +246,7 @@ class BattleMenuRoutine:
                 self.phase = RoutinePhase.OPEN_MENU
                 self.detail = f"Opening Battle Menu for {_TASK_LABELS[task]}"
             self.error = None
-            self._next_step_at = 0.0
-            self._failures = 0
-            self._toggle_taps = 0
-            self._return_attempts = 0
-            self._return_taps_sent = 0
-            self._return_prev = None
-            self._page = 0
-            self._claims_done = 0
-            self._claim_attempts = 0
-            self._unverified_streak = 0
-            self._pending_claim = None
-            self._unrevealed_claim = None
-            self._resume_work_after_reveal = False
-            self._accumulated_runs = []
-            self._seen_keys = set()
-            self._seen_items = set()
-            self._waiting_dismiss = False
-            self._reward_waits = 0
-            self._reward_taps = 0
-            self._cancelling = False
-            self._abort_reason_after_return = None
-            self._menu_tap_frame = None
-            self.left_overlay = None
-            self._home_overlay_verified = False
+            self._reset_run_state()
             cursor_factory = WORKER_CURSORS.get(task)
             self.cursor = cursor_factory() if cursor_factory else None
             if resync:
@@ -327,23 +307,19 @@ class BattleMenuRoutine:
         batches = ocr.read_lines([img], scale=scale, timeout=2.5)
         return batches[0] if batches else []
 
-    def _read_header(self, frame: np.ndarray) -> str:
-        hx, hy, hw, hh = detectors.scale_rect(REF_OVERLAY_HEADER, frame.shape)
-        crop = frame[hy : hy + hh, hx : hx + hw]
+    def _read_crop_text(self, frame: np.ndarray, ref_rect: tuple[int, int, int, int]) -> str:
+        x, y, w, h = detectors.scale_rect(ref_rect, frame.shape)
+        crop = frame[y : y + h, x : x + w]
         if self._lines_fn is not None:
-            lines = self._read_lines(crop, scale=1.5)
-            return " ".join(t for _, _, t in lines).upper()
+            return " ".join(t for _, _, t in self._read_lines(crop, scale=1.5)).upper()
         texts = ocr.read_texts([crop], scale=1.5, timeout=2.0)
         return (texts[0] if texts else "").upper()
 
+    def _read_header(self, frame: np.ndarray) -> str:
+        return self._read_crop_text(frame, REF_OVERLAY_HEADER)
+
     def _read_return_bar(self, frame: np.ndarray) -> str:
-        rx, ry, rw, rh = detectors.scale_rect(REF_RETURN_BAR, frame.shape)
-        crop = frame[ry : ry + rh, rx : rx + rw]
-        if self._lines_fn is not None:
-            lines = self._read_lines(crop, scale=1.5)
-            return " ".join(t for _, _, t in lines).upper()
-        texts = ocr.read_texts([crop], scale=1.5, timeout=2.0)
-        return (texts[0] if texts else "").upper()
+        return self._read_crop_text(frame, REF_RETURN_BAR)
 
     def _verified_grab_and_fg(self) -> tuple[np.ndarray, int | None] | None:
         result = verified_frame(self._grab, self._check_fg, self._stop_event)
@@ -497,13 +473,12 @@ class BattleMenuRoutine:
         menu_state = detectors.side_menu_state(frame)
         layout = read_side_menu_layout(frame, self._read_lines) if menu_state == "open" else None
         unknown_reason = None
-        if layout is not None:
-            if layout.name is not None:
-                pass  # the unknown-layout notice re-arms only once an icon opened (below, in the open step)
-            elif layout.exit_rect is None:
-                unknown_reason = "Side Menu layout unknown (EXIT BATTLE label unreadable)"
-            else:
-                unknown_reason = "Side Menu layout unknown (EXIT BATTLE position unrecognized)"
+        if layout is not None and layout.name is None:
+            unknown_reason = (
+                "Side Menu layout unknown (EXIT BATTLE label unreadable)"
+                if layout.exit_rect is None
+                else "Side Menu layout unknown (EXIT BATTLE position unrecognized)"
+            )
 
         tournament_history_icon = False
         if pt is None:
@@ -1027,16 +1002,12 @@ class BattleMenuRoutine:
 
             return False
 
-    def _read_rail_lines(self, frame: np.ndarray) -> list[tuple[int, int, str]]:
-        """OCR the Home left rail; lines come back in frame coordinates."""
-        rx, ry, rw, rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, frame.shape)
-        lines = self._read_lines(frame[ry : ry + rh, rx : rx + rw], scale=2.0)
-        return [(y + ry, x + rx, t) for y, x, t in lines]
-
-    def _read_missions_lines(self, frame: np.ndarray) -> list[tuple[int, int, str]]:
-        """OCR the Home top-right MISSIONS button region; lines come back in frame coordinates."""
-        rx, ry, rw, rh = detectors.scale_rect(screens.REF_HOME_MISSIONS_ROI, frame.shape)
-        lines = self._read_lines(frame[ry : ry + rh, rx : rx + rw], scale=1.0)  # 2.0 misreads it as "Miss10Ns"
+    def _read_roi_lines(
+        self, frame: np.ndarray, ref_rect: tuple[int, int, int, int], *, scale: float
+    ) -> list[tuple[int, int, str]]:
+        """OCR a scaled reference region; lines come back in frame coordinates."""
+        rx, ry, rw, rh = detectors.scale_rect(ref_rect, frame.shape)
+        lines = self._read_lines(frame[ry : ry + rh, rx : rx + rw], scale=scale)
         return [(y + ry, x + rx, t) for y, x, t in lines]
 
     def _step_open_home_target(self, now: float) -> bool:
@@ -1056,11 +1027,12 @@ class BattleMenuRoutine:
             target = screens.Target("nav_store", detectors.scale_rect(screens.REF_NAV_STORE, fresh.shape), "STORE", ("store",))
             why = "Store tab not allowed"
         elif scr.name == "home" and rail_entry == "daily":
-            target = screens.home_missions_target(self._read_missions_lines(fresh), fresh.shape)
+            # scale=1.0: 2.0 misreads MISSIONS as "Miss10Ns"
+            target = screens.home_missions_target(self._read_roi_lines(fresh, screens.REF_HOME_MISSIONS_ROI, scale=1.0), fresh.shape)
             why = "MISSIONS button label not found unambiguously"
         elif scr.name == "home":
             target = screens.home_rail_target(
-                self._read_rail_lines(fresh), rail_entry, fresh.shape, scr.facts.get("trophy_rect")
+                self._read_roi_lines(fresh, screens.REF_HOME_LEFT_RAIL, scale=2.0), rail_entry, fresh.shape, scr.facts.get("trophy_rect")
             )
             why = f"{rail_entry.title()} label not found unambiguously below the Tournament entry"
         if target is not None and screens.validate_target("home", target, fresh.shape):
@@ -1123,36 +1095,11 @@ class BattleMenuRoutine:
                 return self._finish(*history.complete_sync(self._history_store, self.cursor, self._accumulated_runs))
             except history.HistorySyncError as exc:
                 return self._abort(str(exc))
-        if task == "cards":
-            return self._finish(
-                {"cards_seen": len(self._seen_items)},
-                f"Cards scanned in battle ({len(self._seen_items)} cards)",
-            )
-        if task == "modules":
-            return self._finish(
-                {"modules_seen": len(self._seen_items)},
-                f"Modules scanned in battle ({len(self._seen_items)} modules)",
-            )
-        if task == "daily_quests":
-            return self._finish(
-                {"claimed": self._claims_done},
-                f"Daily Quests checked ({self._claims_done} claimed)",
-            )
-        if task == "guild_rewards":
-            return self._finish(
-                {"claimed": self._claims_done},
-                f"Guild Rewards checked ({self._claims_done} claimed)",
-            )
-        if task == "event_missions":
-            return self._finish(
-                {"claimed": self._claims_done},
-                f"Event Missions checked ({self._claims_done} claimed)",
-            )
-        if task == store.TASK:
-            return self._finish(
-                {"claimed": self._claims_done},
-                f"Store Gift checked ({self._claims_done} claimed)",
-            )
+        if task in ("cards", "modules"):
+            count = len(self._seen_items)
+            return self._finish({f"{task}_seen": count}, f"{_TASK_LABELS[task]} scanned in battle ({count} {task})")
+        if task in registry.reward_ids():
+            return self._finish({"claimed": self._claims_done}, f"{_TASK_LABELS[task]} checked ({self._claims_done} claimed)")
         return self._finish({}, "Routine finished")
 
     def _abort_unverified_claim(self, frame: np.ndarray, kind: str) -> bool:

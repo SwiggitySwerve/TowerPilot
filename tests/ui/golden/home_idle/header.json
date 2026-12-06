@@ -40,25 +40,38 @@
         },
         {
           "attrs": {
-            "title": ""
+            "data-tip": "Run Flow active — auto-starting runs",
+            "tabindex": "0"
           },
           "children": [
             {
               "attrs": {},
-              "children": [],
-              "classes": [
-                "dot"
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [],
+                  "classes": [
+                    "dot"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                "Active"
               ],
-              "id": "",
+              "classes": [
+                "green",
+                "pill"
+              ],
+              "id": "sidebarStatePill",
               "tag": "span"
-            },
-            "Active"
+            }
           ],
           "classes": [
-            "green",
-            "pill"
+            "has-tip",
+            "header-tip-wrap",
+            "tip-left"
           ],
-          "id": "sidebarStatePill",
+          "id": "",
           "tag": "span"
         }
       ],
@@ -75,88 +88,209 @@
           "attrs": {},
           "children": [
             {
-              "attrs": {},
-              "children": [],
+              "attrs": {
+                "data-tip": "Capture: ADB socket screencap",
+                "tabindex": "0"
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [],
+                      "classes": [
+                        "dot"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    "ADB"
+                  ],
+                  "classes": [
+                    "cyan",
+                    "pill"
+                  ],
+                  "id": "backendPill",
+                  "tag": "span"
+                }
+              ],
               "classes": [
-                "dot"
+                "has-tip",
+                "header-tip-wrap",
+                "tip-right"
               ],
               "id": "",
               "tag": "span"
             },
-            "ADB"
-          ],
-          "classes": [
-            "cyan",
-            "pill"
-          ],
-          "id": "backendPill",
-          "tag": "span"
-        },
-        {
-          "attrs": {},
-          "children": [
             {
-              "attrs": {},
-              "children": [],
+              "attrs": {
+                "data-tip": "Waiting for active battle",
+                "tabindex": "0"
+              },
+              "children": [
+                {
+                  "attrs": {},
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [],
+                      "classes": [
+                        "dot"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    "Waiting"
+                  ],
+                  "classes": [
+                    "pill"
+                  ],
+                  "id": "battlePill",
+                  "tag": "span"
+                }
+              ],
               "classes": [
-                "dot"
+                "has-tip",
+                "header-tip-wrap",
+                "tip-right"
               ],
               "id": "",
               "tag": "span"
             },
-            "Waiting"
+            {
+              "attrs": {
+                "data-tip": "Detected game screen: home",
+                "tabindex": "0"
+              },
+              "children": [
+                "home"
+              ],
+              "classes": [
+                "has-tip",
+                "home",
+                "screen-badge",
+                "tip-right"
+              ],
+              "id": "screenBadge",
+              "tag": "span"
+            },
+            {
+              "attrs": {
+                "data-tip": "Lost connection to Tower Pilot server",
+                "hidden": "",
+                "tabindex": "0"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "hidden": ""
+                  },
+                  "children": [
+                    {
+                      "attrs": {},
+                      "children": [],
+                      "classes": [
+                        "dot"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    },
+                    "Server Offline"
+                  ],
+                  "classes": [
+                    "pill"
+                  ],
+                  "id": "connPill",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "has-tip",
+                "header-tip-wrap",
+                "tip-right"
+              ],
+              "id": "",
+              "tag": "span"
+            }
           ],
           "classes": [
-            "pill"
+            "header-status-group"
           ],
-          "id": "battlePill",
-          "tag": "span"
-        },
-        {
-          "attrs": {},
-          "children": [
-            "home"
-          ],
-          "classes": [
-            "home",
-            "screen-badge"
-          ],
-          "id": "screenBadge",
-          "tag": "span"
+          "id": "",
+          "tag": "div"
         },
         {
           "attrs": {
-            "hidden": ""
+            "aria-hidden": "true"
           },
-          "children": [
-            {
-              "attrs": {},
-              "children": [],
-              "classes": [
-                "dot"
-              ],
-              "id": "",
-              "tag": "span"
-            },
-            "Server Offline"
-          ],
+          "children": [],
           "classes": [
-            "pill"
+            "header-sep"
           ],
-          "id": "connPill",
+          "id": "",
           "tag": "span"
         },
         {
           "attrs": {
-            "title": "Open Wiki Drawer",
+            "aria-label": "Open Wiki Drawer",
+            "data-tip": "Open Game Wiki",
             "type": "button"
           },
           "children": [
-            "Wiki"
+            {
+              "attrs": {
+                "aria-hidden": "true",
+                "fill": "none",
+                "height": "12",
+                "stroke": "currentColor",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "stroke-width": "1.6",
+                "viewBox": "0 0 16 16",
+                "width": "12"
+              },
+              "children": [
+                {
+                  "attrs": {
+                    "d": "M2.5 3.5h4.2a1.8 1.8 0 0 1 1.3.6v9.1a1.5 1.5 0 0 0-1.3-.7H2.5V3.5Z"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                },
+                {
+                  "attrs": {
+                    "d": "M13.5 3.5H9.3a1.8 1.8 0 0 0-1.3.6v9.1a1.5 1.5 0 0 1 1.3-.7h4.2V3.5Z"
+                  },
+                  "children": [],
+                  "classes": [],
+                  "id": "",
+                  "tag": "path"
+                }
+              ],
+              "classes": [
+                "ui-svg"
+              ],
+              "id": "",
+              "tag": "svg"
+            },
+            {
+              "attrs": {},
+              "children": [
+                "Wiki"
+              ],
+              "classes": [],
+              "id": "",
+              "tag": "span"
+            }
           ],
           "classes": [
+            "has-tip",
             "mini-btn",
-            "sidebar-wiki-btn"
+            "sidebar-wiki-btn",
+            "tip-right"
           ],
           "id": "openWikiBtn",
           "tag": "button"

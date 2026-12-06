@@ -61,3 +61,31 @@ def test_a_focused_guard_field_is_not_overwritten_by_a_poll(dashboard):
     assert dashboard.posts == []
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
+
+
+def test_flow_and_guard_toggles_are_compact_with_info_tooltips(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    core_tips = page.locator("section[data-panel='flow'] .flow-core-grid .tip-trigger.has-tip")
+    assert core_tips.count() == 4
+    for i in range(4):
+        assert core_tips.nth(i).get_attribute("data-tip")
+
+    # Auto Re-Battle counter and Reset button sit inline on the toggle row with instant tooltips.
+    count_el = page.locator("#runsRestarted")
+    reset_el = page.locator("#resetRunsBtn")
+    assert count_el.get_attribute("data-tip") == "Runs restarted this session"
+    assert reset_el.get_attribute("data-tip") == "Reset session run counter"
+    toggle_box = page.locator("#autoBattleBtn").bounding_box()
+    reset_box = reset_el.bounding_box()
+    assert toggle_box is not None and reset_box is not None
+    assert abs((toggle_box["y"] + toggle_box["height"] / 2) - (reset_box["y"] + reset_box["height"] / 2)) < 8
+
+    # Guards & Limits toggle rows also use compact rows with info tooltips.
+    page.click("#advancedFlowDetails > summary")
+    guard_tips = page.locator("section[data-panel='flow'] .flow-details-grid .tip-trigger.has-tip")
+    assert guard_tips.count() == 3
+    for i in range(3):
+        assert guard_tips.nth(i).get_attribute("data-tip")
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []

@@ -221,3 +221,26 @@ def test_a_server_side_unavailable_routine_keeps_run_disabled_with_the_servers_m
     run = dashboard.page.locator("#runDailyBtn")
     assert run.is_disabled()
     assert run.get_attribute("title") == "Not in battle"
+
+
+def test_auto_routines_show_full_status_and_minute_unit(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    for chip_id in ("#dailyRoutineMeta", "#guildRoutineMeta", "#historySyncMeta"):
+        chip = page.locator(chip_id)
+        assert chip.evaluate("el => el.closest('.routine-meta-row') !== null")
+        assert chip.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), f"{chip_id} truncated unexpectedly"
+    interval_unit = page.locator(".routine-interval:has(#dailyIntervalInput) .routine-interval-unit")
+    assert interval_unit.inner_text().strip() == "m"
+    assert "is-muted" in (page.locator("#eventRoutineMeta").get_attribute("class") or "")
+    _assert_clean(dashboard, "base")
+
+
+def test_routine_chip_semantic_tones(dashboard):
+    dashboard.open("rewards_results")
+    assert "is-error" in (dashboard.page.locator("#eventRoutineMeta").get_attribute("class") or "")
+    _assert_clean(dashboard, "rewards_results")
+
+    dashboard.open("claim_all_running")
+    assert "is-queued" in (dashboard.page.locator("#guildRoutineMeta").get_attribute("class") or "")
+    _assert_clean(dashboard, "claim_all_running")

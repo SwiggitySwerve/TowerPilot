@@ -130,3 +130,76 @@ def test_the_startup_banner_shows_until_every_link_is_ready(dashboard, startup, 
     else:
         assert got == {"hidden": False, "text": text, "tone": [tone]}
     assert dashboard.page_errors == []
+
+
+def test_run_verdict_is_compact_aligned_and_grouped(dashboard):
+    dashboard.open("holding")
+    _wait_for_data(dashboard.page, "holding")
+    layout = dashboard.page.evaluate("""() => {
+      const box = (sel) => {
+        const el = document.querySelector(sel);
+        const r = el.getBoundingClientRect();
+        return { x: r.x, right: r.right, y: r.y, w: r.width, h: r.height, midY: r.y + r.height / 2 };
+      };
+      return {
+        banner: box('#runVerdict'),
+        keep: box('#keepRunningBtn'),
+        text: box('#runVerdictText'),
+        fix: box('#runVerdictFixBtn'),
+        stop: box('#stopAfterBtn'),
+        keepTip: document.querySelector('#runVerdict .verdict-switch .has-tip')?.getAttribute('data-tip') || '',
+        stopTip: document.querySelector('#stopAfterBtn')?.getAttribute('data-tip') || '',
+      };
+    }""")
+    # Compact single-row banner (previously 51px tall due to oversized toggle button)
+    assert layout["banner"]["h"] <= 40
+    # All controls share a single horizontal centerline
+    mids = [layout[k]["midY"] for k in ("keep", "text", "fix", "stop")]
+    assert max(mids) - min(mids) <= 2.5
+    # Verdict text sits near the left switch cluster rather than floating in mid-banner
+    assert layout["text"]["x"] - layout["keep"]["right"] < 160
+    # Fix and Stop actions are grouped cleanly together on the right
+    assert 0 <= layout["stop"]["x"] - layout["fix"]["right"] <= 16
+    # Instant CSS tooltips are wired on the switch info trigger and stop action
+    assert layout["keepTip"]
+    assert layout["stopTip"]
+
+
+def test_header_pills_are_center_aligned_with_tooltips(dashboard):
+    dashboard.open("base")
+    _wait_for_data(dashboard.page, "base")
+    header = dashboard.page.evaluate("""() => {
+      const box = (sel) => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { h: r.height, midY: r.y + r.height / 2 };
+      };
+      const tipOf = (sel) => {
+        const el = document.querySelector(sel);
+        const holder = el.matches('.has-tip') ? el : el.closest('.has-tip');
+        return holder ? holder.getAttribute('data-tip') || '' : '';
+      };
+      return {
+        bar: box('header.app-header'),
+        state: box('#sidebarStatePill'),
+        backend: box('#backendPill'),
+        battle: box('#battlePill'),
+        screen: box('#screenBadge'),
+        wiki: box('#openWikiBtn'),
+        tips: {
+          state: tipOf('#sidebarStatePill'),
+          backend: tipOf('#backendPill'),
+          battle: tipOf('#battlePill'),
+          screen: tipOf('#screenBadge'),
+          wiki: tipOf('#openWikiBtn'),
+        },
+        stateClasses: [...document.getElementById('sidebarStatePill').classList].sort(),
+      };
+    }""")
+    assert header["bar"]["h"] <= 48
+    mids = [header[k]["midY"] for k in ("state", "backend", "battle", "screen", "wiki")]
+    assert max(mids) - min(mids) <= 2.0
+    for key in ("state", "backend", "battle", "screen", "wiki"):
+        assert 21 <= header[key]["h"] <= 25
+        assert header["tips"][key], f"missing data-tip for {key}"
+    # #sidebarStatePill keeps pure pill + tone classes for test_run_state.py compatibility
+    assert header["stateClasses"] == ["green", "pill"]

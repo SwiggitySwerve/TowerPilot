@@ -404,40 +404,40 @@ class GemCollector(
                         detected_tier=self.current_tier,
                     )
 
+    def _reset_transient_state(self, *, gem_state: str, nav_state: str, clear_tap_path: bool = False) -> None:
+        """Reset transient run/watch flags shared by start() and _finish_stop()."""
+        self.foreground_blocker = None
+        if clear_tap_path:
+            self._reset_tap_path()
+        self._last_battle_state = None
+        self._last_capture_error = None
+        self.ad_pending_due_at = None
+        self.ad_visible_hit = None
+        self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
+        self._reset_stuck_watch()
+        self.frozen = False
+        self._freeze_notified = False
+        self.ad_status = gem_state if self._cfg["ad_gems"]["enabled"] else "off"
+        self.fg_status = gem_state if self._cfg["floating_gems"]["enabled"] else "off"
+        self._nav.nav_state = nav_state if self._flow_any_enabled(self._cfg.get("run_flow", {})) else "off"
+
     def start(self) -> bool:
         if self.running:
             return False  # read before the locks: a stop still waiting on a blocked tick keeps `running` True
         # The tick lock first: a start waiting on a blocked tick must not hold the lifecycle lock stop() needs
         with self._lock, self._life_lock:
-            return self._start_locked()
-
-    def _start_locked(self) -> bool:
-        with self._lock:
             if self.running or self._shut_down:  # a Harvest ON that waited out the app's shutdown starts nothing
                 return False
             self._stop_event.clear()
             self.running = True
             now_mono = time.monotonic()
             self._reset_timers(now_mono)
-            self.foreground_blocker = None
-            self._reset_tap_path()
-            self._last_battle_state = None
-            self._last_capture_error = None
-            self.ad_pending_due_at = None
-            self.ad_visible_hit = None
-            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
+            self._reset_transient_state(gem_state="starting", nav_state="watching", clear_tap_path=True)
             # A fresh start: no episode or notice carries over from before the stop
-            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+            self._reset_popup_episode()
             self._unidentified_since, self._unidentified_notified = None, False
-            self._reset_stuck_watch()
             self._wave_last_scan = now_mono
             self._wave_changed_at = now_mono
-            self.frozen = False
-            self._freeze_notified = False
-            self.ad_status = "starting" if self._cfg["ad_gems"]["enabled"] else "off"
-            self.fg_status = "starting" if self._cfg["floating_gems"]["enabled"] else "off"
-            flow_cfg = self._cfg.get("run_flow", {})
-            self._nav.nav_state = "watching" if self._flow_any_enabled(flow_cfg) else "off"
             # A fresh loop: no tick of an earlier loop counts as this one's (the startup check reads these)
             self._tick_started_at, self._tick_done_at = None, None
             self._thread = threading.Thread(target=self._run_loop, name="gem-collector", daemon=True)
@@ -488,14 +488,8 @@ class GemCollector(
                 return False
             self.running = False
             self._claim_queue.clear()
-            self._reset_stuck_watch()  # nothing is watched while harvesting is off
             self._thread = None
-            self.foreground_blocker = None
-            self._last_battle_state = None
-            self._last_capture_error = None
-            self.ad_pending_due_at = None
-            self.ad_visible_hit = None
-            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
+            self._reset_transient_state(gem_state="stopped", nav_state="stopped")
             # After a stop the person is in control and may open the same screens from Home: a restart never arms
             # the popup watch on its own, and no routine's left-open overlay carries over
             self._popup_last_hud = False
@@ -506,12 +500,6 @@ class GemCollector(
                 self._setup_tester.cancel()
             if self._battle_menu.active:
                 self._battle_menu.cancel(hard=True)
-            self.frozen = False
-            self._freeze_notified = False
-            self.ad_status = "stopped" if self._cfg["ad_gems"]["enabled"] else "off"
-            self.fg_status = "stopped" if self._cfg["floating_gems"]["enabled"] else "off"
-            flow_cfg = self._cfg.get("run_flow", {})
-            self._nav.nav_state = "stopped" if self._flow_any_enabled(flow_cfg) else "off"
             self.log(
                 "Harvesting OFF",
                 event="harvest_stopped",
@@ -548,7 +536,7 @@ class GemCollector(
             self._nav.restart_home_wait()
             # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
             # abort handoff starts a fresh one
-            self._popup_watch_from, self._popup_taps, self._popup_notified, self._popup_seen = None, 0, False, False
+            self._reset_popup_episode()
             return
 
         ok, why = self._check_safety_guard(frame, check_foreground=False)

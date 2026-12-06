@@ -26,11 +26,6 @@ from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TapRefused
 from towerpilot.profiles import ProfileStore
 
-_ORIG_DETECT_END_STATS_HOME = detectors.detect_end_stats_home
-_ORIG_DETECT_END_STATS_RETRY = detectors.detect_end_stats_retry
-_ORIG_DETECT_HOME_BATTLE = detectors.detect_home_battle
-_ORIG_SCREENS_IDENTIFY = screens.identify
-
 _PRESET_NUM_RE = re.compile(r"preset\s*(\d+)", re.IGNORECASE)
 _MAX_STEP_FAILURES = 3
 _MAX_TIER_STEPS = 25
@@ -146,67 +141,6 @@ def run_outlook(
     if hold_reason:  # a hold nav re-derives every scan (preset missing, no path, ...): not decided here
         return out(None, "unknown", "holding", f"Holding ({hold_reason})")
     return out(True, "home_battle", "home_battle", "BATTLE from Home after this run")
-
-
-def _legacy_detectors_patched() -> bool:
-    return screens.identify is _ORIG_SCREENS_IDENTIFY and (
-        detectors.detect_end_stats_home is not _ORIG_DETECT_END_STATS_HOME
-        or detectors.detect_end_stats_retry is not _ORIG_DETECT_END_STATS_RETRY
-        or detectors.detect_home_battle is not _ORIG_DETECT_HOME_BATTLE
-    )
-
-
-def _identify_via_legacy_detectors(
-    frame: np.ndarray, *, allow_resume: bool = False, legacy_kind: str | None = None
-) -> screens.Screen:
-    """Wrap monkeypatched legacy detectors.* calls into validated screens.Screen objects."""
-    ms = detectors.side_menu_state(frame)
-    if ms in ("closed", "open"):
-        return screens.Screen("battle", {"menu_state": ms}, {})
-
-    if legacy_kind in (None, "end_stats_home", "end_stats_retry"):
-        if legacy_kind == "end_stats_retry":
-            hit = detectors.detect_end_stats_retry(frame)
-            if hit is not None:
-                raw = {"retry": screens.Target("retry", hit.rect, "RETRY", ("battle",))}
-                return screens.Screen(
-                    "game_stats",
-                    {"has_retry": True},
-                    {k: v for k, v in raw.items() if screens.validate_target("game_stats", v, frame.shape)},
-                )
-        else:
-            hit = detectors.detect_end_stats_home(frame)
-            if hit is not None:
-                raw = {"home": screens.Target("home", hit.rect, "HOME", ("home",))}
-                if hit.retry_rect is not None:
-                    raw["retry"] = screens.Target("retry", hit.retry_rect, "RETRY", ("battle",))
-                return screens.Screen(
-                    "game_stats",
-                    {"has_retry": hit.retry_rect is not None},
-                    {k: v for k, v in raw.items() if screens.validate_target("game_stats", v, frame.shape)},
-                )
-        if legacy_kind in ("end_stats_home", "end_stats_retry"):
-            return screens.Screen("unknown", {}, {})
-
-    if legacy_kind in (None, "home_battle", "home_resume"):
-        home_hit = (
-            detectors.detect_home_battle(frame, allow_resume=True)
-            if (allow_resume or legacy_kind == "home_resume")
-            else detectors.detect_home_battle(frame)
-        )
-        if home_hit is not None:
-            key = home_hit.label.lower()
-            raw = {key: screens.Target(key, home_hit.rect, home_hit.label, ("battle",))}
-            facts = {
-                "tier": home_hit.tier, "highest_wave": None,
-                "has_resume": home_hit.label == "RESUME",
-                "tournament_open": False, "tournament_timer": None,
-            }
-            return screens.Screen(
-                "home", facts, {k: v for k, v in raw.items() if screens.validate_target("home", v, frame.shape)}
-            )
-
-    return screens.Screen("unknown", {}, {})
 
 
 _CAPTURE_MIN_GAP_SEC = 10.0
@@ -342,11 +276,11 @@ class MenuNavigator:
             return None
         return any(screens.is_refusal_text(t) for t in texts)
 
-    def _read_screen(self, frame: np.ndarray, now: float, **kw: Any) -> screens.Screen:
+    def _read_screen(self, frame: np.ndarray, now: float) -> screens.Screen:
         """identify(), with every failed read (an OCR error, or nothing read on a GAME STATS layout) kept on the
         outage clock and logged; a real read ends the outage."""
         try:
-            screen = self._identify_screen(frame, **kw)
+            screen = self._identify_screen(frame)
         except Exception as exc:
             self._note_identify_error(exc, now)
             raise
@@ -454,6 +388,16 @@ class MenuNavigator:
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
         self._verify_post_condition(screen, rules)
 
+    def _notify_tournament_banner(
+        self, attr: str, frame: np.ndarray | None, now: float, *, log_msg: str, event: str, toast: str,
+    ) -> None:
+        notified = getattr(self, attr)
+        saved = frame is not None and self._capture_tournament_reference(frame, now, first=not notified)
+        if not notified:
+            self._ctx.log(log_msg, event=event, reference_saved=saved)
+            self._ctx.notify(toast + (" Saved a reference frame." if saved else ""), "Tower Pilot")
+        setattr(self, attr, True)
+
     def _note_screen(
         self, screen: screens.Screen, frame: np.ndarray | None = None, now: float = 0.0, *, verified: bool = False,
     ) -> None:
@@ -475,21 +419,19 @@ class MenuNavigator:
         # Every identified frame: notify once per ticket or purchase dialog over the Tournament leaderboard. Only a
         # recognised screen re-arms it, so an unread frame between two reads of one dialog is not a new dialog.
         if screen.facts.get("tournament_offer") and not self.tournament_ticket_pending:
-            saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_offer_notified)
-            if not self._tourney_offer_notified:
-                self._ctx.log("Ticket or purchase dialog over the Tournament leaderboard: holding, no tap",
-                              event="tournament_offer_hold", reference_saved=saved)
-                msg = "A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot is holding."
-                self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
-            self._tourney_offer_notified = True
+            self._notify_tournament_banner(
+                "_tourney_offer_notified", frame, now,
+                log_msg="Ticket or purchase dialog over the Tournament leaderboard: holding, no tap",
+                event="tournament_offer_hold",
+                toast="A ticket or purchase dialog is over the Tournament leaderboard. Tower Pilot is holding.",
+            )
         elif screen.facts.get("tournament_prize") and not self.tournament_ticket_pending:
-            saved = frame is not None and self._capture_tournament_reference(frame, now, first=not self._tourney_prize_notified)
-            if not self._tourney_prize_notified:
-                self._ctx.log("Tournament prize ready to claim on the Tournament screen: holding, no tap",
-                              event="tournament_prize_hold", reference_saved=saved)
-                msg = "Your Tournament prize is ready to claim. Tower Pilot is holding."
-                self._ctx.notify(msg + (" Saved a reference frame." if saved else ""), "Tower Pilot")
-            self._tourney_prize_notified = True
+            self._notify_tournament_banner(
+                "_tourney_prize_notified", frame, now,
+                log_msg="Tournament prize ready to claim on the Tournament screen: holding, no tap",
+                event="tournament_prize_hold",
+                toast="Your Tournament prize is ready to claim. Tower Pilot is holding.",
+            )
         elif screen.name != "unknown":
             self._tourney_offer_notified = False
             self._tourney_prize_notified = False
@@ -538,9 +480,7 @@ class MenuNavigator:
             self._tourney_ticket_held = False
         self.step_failures = 0
         self.pending_action = None
-        self._expected_next = self._expected_from = self._expected_target = None
-        self._expected_tier_step = None
-        self._expected_preset = None
+        self._clear_expectation()
         self._end_entry_episode()
 
     def _end_entry_episode(self) -> None:
@@ -620,14 +560,8 @@ class MenuNavigator:
             if notify_msg:
                 self._ctx.notify(notify_msg, "Tower Pilot")
 
-    def _identify_screen(
-        self, frame: np.ndarray, *, allow_resume: bool = False, legacy_kind: str | None = None
-    ) -> screens.Screen:
-        if self._identify_fn is not None:
-            return self._identify_fn(frame)
-        if _legacy_detectors_patched():
-            return _identify_via_legacy_detectors(frame, allow_resume=allow_resume, legacy_kind=legacy_kind)
-        return screens.identify(frame)
+    def _identify_screen(self, frame: np.ndarray) -> screens.Screen:
+        return self._identify_fn(frame) if self._identify_fn is not None else screens.identify(frame)
 
     def _verify_post_condition(self, screen: screens.Screen, rules: dict[str, Any]) -> bool:
         """Verify previous tap reached expected screen/tier/preset; abort & hold after 3 failures."""
@@ -635,9 +569,7 @@ class MenuNavigator:
             return True
         exp_next, exp_from, exp_target = self._expected_next, self._expected_from, self._expected_target
         exp_tier, exp_preset = self._expected_tier_step, self._expected_preset
-        self._expected_next = self._expected_from = self._expected_target = None
-        self._expected_tier_step = None
-        self._expected_preset = None
+        self._clear_expectation()
 
         if screen.name not in exp_next:
             self.step_failures += 1
@@ -728,8 +660,6 @@ class MenuNavigator:
         reason: str,
         profile_id: str | None = None,
         dst_screen: str | None = None,
-        allow_resume: bool = False,
-        legacy_kind: str | None = None,
         cooldown_sec: float | None = None,
         before_tap_fn: Callable[[np.ndarray, screens.Screen, screens.Target], bool] | None = None,
     ) -> tuple[bool, dict[str, Any] | None, screens.Screen | None]:
@@ -748,7 +678,7 @@ class MenuNavigator:
 
         pixel_only = False
         try:
-            screen = self._read_screen(fresh, time.monotonic(), allow_resume=allow_resume, legacy_kind=legacy_kind)
+            screen = self._read_screen(fresh, time.monotonic())
         except Exception as exc:
             if not (self._pixel_stats_armed and expected_screen == "game_stats" and target_name == "home"):
                 return self._fail_tap("ocr error", "auto_restart_error", f"Auto-restart OCR failed: {exc}", quiet=True)
@@ -906,7 +836,7 @@ class MenuNavigator:
             self.nav_state = "watching"
             return False
         if entering_tournament:
-            why = self._legacy_guard(rules, profile=nxt, detected_tier=self.current_tier, check_tier=False, has_tier_arrows=False)
+            why = self.legacy_guard(rules, profile=nxt, detected_tier=self.current_tier, check_tier=False, has_tier_arrows=False)
             if why is not None:
                 self._set_hold(why, rules, profile=nxt)
                 return False
@@ -916,7 +846,7 @@ class MenuNavigator:
             )["action"] == "enter_tournament"
         return True
 
-    def _legacy_guard(
+    def legacy_guard(
         self, rules: dict[str, Any], *, profile: dict[str, Any] | None,
         detected_tier: int | None, check_tier: bool, has_tier_arrows: bool,
     ) -> str | None:
@@ -926,8 +856,6 @@ class MenuNavigator:
             detected_tier=detected_tier, check_tier=check_tier and (prof_tier_mode == "current" or not has_tier_arrows),
         )
         return reason if action == "hold" else None
-
-    legacy_guard = _legacy_guard
 
     def _record_profile_run(self, profile_store: ProfileStore, profile_id: str, record: dict[str, Any]) -> None:
         try:
@@ -1165,15 +1093,19 @@ class MenuNavigator:
         self._ctx.notify("Tower Pilot opened a Tournament screen and could not leave it. Tap Return To Game.",
                          "Tower Pilot")
 
-    def _record_entered(self, profile_store: ProfileStore) -> None:
-        """nav's trophy opened the leaderboard: the open tournament is already entered. Stored, so a restart does not
-        open it again (a failed save only costs another look)."""
+    def _save_tournament_entry(self, profile_store: ProfileStore) -> bool:
         try:
             profile_store.record_tournament_entry()
         except OSError as exc:
             self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
-            return
+            return False
         self._tourney_entered_stored = True
+        return True
+
+    def _record_entered(self, profile_store: ProfileStore) -> None:
+        """nav's trophy opened the leaderboard: the open tournament is already entered. Stored, so a restart does not
+        open it again (a failed save only costs another look)."""
+        self._save_tournament_entry(profile_store)
 
     def _record_person_entry(self, profile_store: ProfileStore) -> None:
         """A battle started while nav's entry was held, with no ticket tap from nav (or nav held partway): the person
@@ -1183,14 +1115,9 @@ class MenuNavigator:
         self._save_person_entry(profile_store)
 
     def _save_person_entry(self, profile_store: ProfileStore) -> None:
-        try:
-            profile_store.record_tournament_entry()
-        except OSError as exc:
-            self._ctx.log(f"Saving the tournament entry failed: {exc}", event="profile_save_failed", error=str(exc))
-            return
-        self._person_entry_unsaved = False
-        self._tourney_release_pending = False  # an older closed Home's release must not erase this entry
-        self._tourney_entered_stored = True
+        if self._save_tournament_entry(profile_store):
+            self._person_entry_unsaved = False
+            self._tourney_release_pending = False  # an older closed Home's release must not erase this entry
 
     def _release_unsent_entry(self, profile_store: ProfileStore, entry: dict[str, Any]) -> None:
         """The join BATTLE certainly was not sent: its reservation is removed, and only it. A failed save keeps it."""
@@ -1239,6 +1166,38 @@ class MenuNavigator:
             min_delay=self._home_start_wait(now),
         )
 
+    def _hold_or_status(self, rules: dict[str, Any], default: str = "watching") -> str:
+        return (
+            self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)
+            if self.hold_reason
+            else default
+        )
+
+    def _log_profile_switch(self, profile_store: ProfileStore, prev_pid: str | None, run_pid: str | None) -> None:
+        if not run_pid or run_pid == prev_pid:
+            return
+        prof = profile_store.get(run_pid)
+        name = prof["name"] if prof else run_pid
+        self._ctx.log(
+            f"Active profile switched: {prev_pid} -> {name}",
+            event="profile_switched", profile_id=run_pid, profile_name=name, previous_profile_id=prev_pid,
+        )
+
+    def _scrape_and_record(
+        self, frame: np.ndarray, profile_store: ProfileStore, profile_id: str | None,
+        on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None],
+    ) -> dict[str, Any] | None:
+        rec = on_run_ended_fn(frame)
+        if rec is not None and profile_id:
+            self._record_profile_run(profile_store, profile_id, rec)
+        return rec
+
+    def _refresh_closed_home(self, profile_store: ProfileStore, now: float) -> None:
+        fresh_home, home = self._fresh_verified_screen()
+        if home is not None:
+            self._note_screen(home, fresh_home, now, verified=True)
+            self._sync_tourney_store(profile_store)
+
     def _dispatch_boundary(
         self, action_key: str, *, rules: dict[str, Any], profile_store: ProfileStore,
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], on_battle_started_fn: Callable[..., None],
@@ -1246,11 +1205,6 @@ class MenuNavigator:
         if action_key == "tournament_open":
             return self._open_tournament_trophy(rules=rules, profile_store=profile_store)
         eff_pid = profile_store.snapshot().get("active_id")
-
-        def _scrape_once(fresh: np.ndarray) -> None:
-            rec = on_run_ended_fn(fresh)
-            if rec is not None and eff_pid:
-                self._record_profile_run(profile_store, eff_pid, rec)
 
         if action_key == "tournament_stats_ok":
             ok, _, _ = self._execute_verified_tap(
@@ -1275,22 +1229,19 @@ class MenuNavigator:
         if action_key == "end_stats_home":
             ok, res, _ = self._execute_verified_tap(
                 expected_screen="game_stats", target_name="home", reason="run_flow:end_stats_home",
-                profile_id=eff_pid, dst_screen="home", legacy_kind="end_stats_home",
-                before_tap_fn=lambda f, _s, _t: (_scrape_once(f), True)[1],
+                profile_id=eff_pid, dst_screen="home",
+                before_tap_fn=lambda f, _s, _t: (self._scrape_and_record(f, profile_store, eff_pid, on_run_ended_fn), True)[1],
             )
             if not ok or res is None:
                 return False
-            self.nav_state = (
-                self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)
-                if self.hold_reason else "tapped HOME"
-            )
+            self.nav_state = self._hold_or_status(rules, default="tapped HOME")
             self._ctx.log(f"End Stats -> HOME tapped at {res['x']},{res['y']}", event="end_stats_home_tapped", x=res["x"], y=res["y"])
             return True
 
         if action_key == "end_stats_retry":
             def _before_retry(fresh: np.ndarray, _s: screens.Screen, _t: screens.Target) -> bool:
-                _scrape_once(fresh)
-                why = self._legacy_guard(rules, profile=profile_store.get(eff_pid), detected_tier=self.current_tier, check_tier=True, has_tier_arrows=False)
+                self._scrape_and_record(fresh, profile_store, eff_pid, on_run_ended_fn)
+                why = self.legacy_guard(rules, profile=profile_store.get(eff_pid), detected_tier=self.current_tier, check_tier=True, has_tier_arrows=False)
                 if why is not None:
                     self._set_hold(why, rules, detected_tier=self.current_tier)
                     return False
@@ -1298,7 +1249,7 @@ class MenuNavigator:
 
             ok, res, _ = self._execute_verified_tap(
                 expected_screen="game_stats", target_name="retry", reason="run_flow:end_stats_retry",
-                profile_id=eff_pid, dst_screen="battle", legacy_kind="end_stats_retry", before_tap_fn=_before_retry,
+                profile_id=eff_pid, dst_screen="battle", before_tap_fn=_before_retry,
             )
             if not ok or res is None:
                 return False
@@ -1316,7 +1267,7 @@ class MenuNavigator:
         if action_key == "home_resume":
             ok, res, scr = self._execute_verified_tap(
                 expected_screen="home", target_name="resume", reason="run_flow:home_resume",
-                profile_id=eff_pid, dst_screen="battle", allow_resume=True, legacy_kind="home_resume",
+                profile_id=eff_pid, dst_screen="battle",
             )
             if not ok or res is None:
                 return False
@@ -1346,7 +1297,7 @@ class MenuNavigator:
             if prof is not None and not profiles.tier_matches(prof, tval, ceiling_reached=self.ceiling_tier_reached):
                 self._set_hold(HoldReason.TIER_MISMATCH, rules, profile=prof, detected_tier=tval)
                 return False
-            why = self._legacy_guard(
+            why = self.legacy_guard(
                 rules, profile=prof, detected_tier=tval,
                 check_tier=True, has_tier_arrows=("tier_next" in scr.targets or "tier_prev" in scr.targets),
             )
@@ -1364,7 +1315,7 @@ class MenuNavigator:
 
         ok, res, scr = self._execute_verified_tap(
             expected_screen="home", target_name="battle", reason="run_flow:home_battle",
-            profile_id=run_pid, dst_screen="battle", legacy_kind="home_battle", before_tap_fn=_before_battle,
+            profile_id=run_pid, dst_screen="battle", before_tap_fn=_before_battle,
         )
         if not ok or res is None:
             if res is not None and run_pid:
@@ -1377,13 +1328,7 @@ class MenuNavigator:
             return False
         if scr is not None and scr.facts.get("tier") is not None:
             self.current_tier = scr.facts["tier"]
-        if run_pid and run_pid != eff_pid:
-            prof = profile_store.get(run_pid)
-            name = prof["name"] if prof else run_pid
-            self._ctx.log(
-                f"Active profile switched: {eff_pid} -> {name}",
-                event="profile_switched", profile_id=run_pid, profile_name=name, previous_profile_id=eff_pid,
-            )
+        self._log_profile_switch(profile_store, eff_pid, run_pid)
         self.runs_restarted += 1
         self.clear_hold()
         self.nav_state = "tapped BATTLE"
@@ -1424,7 +1369,7 @@ class MenuNavigator:
         except Exception:
             return None, None
         try:
-            screen = self._read_screen(fresh, time.monotonic(), allow_resume=True)
+            screen = self._read_screen(fresh, time.monotonic())
         except Exception:
             return fresh, None  # unread (logged on the outage clock); the frame stays for a layout check
         if screen is not None and screen.name == "battle":
@@ -1514,19 +1459,12 @@ class MenuNavigator:
             self._restore_previous(profile_store, prev_pid, run_pid)
             return
         # It started: finish the bookkeeping a successful BATTLE tap does (credit already follows the saved profile).
-        if run_pid != prev_pid:
-            name = (profile_store.get(run_pid) or {}).get("name", run_pid)
-            self._ctx.log(
-                f"Active profile switched: {prev_pid} -> {name}",
-                event="profile_switched", profile_id=run_pid, profile_name=name, previous_profile_id=prev_pid,
-            )
+        self._log_profile_switch(profile_store, prev_pid, run_pid)
         self.runs_restarted += 1
         on_battle_started_fn(exact=False, tier=self.current_tier, kind="home_battle")  # a new run: its stats are unlogged
         self._clear_queued_after_battle(profile_store, run_pid)
         if scr.name == "game_stats":  # credit the run from this verified frame now; a tap cooldown may delay the scan
-            rec = on_run_ended_fn(fresh)
-            if rec is not None:
-                self._record_profile_run(profile_store, run_pid, rec)
+            if self._scrape_and_record(fresh, profile_store, run_pid, on_run_ended_fn) is not None:
                 self.settled_run_credited = True  # until a new start or Home: a preview HUD now is the stale old run
 
     @staticmethod
@@ -1549,19 +1487,24 @@ class MenuNavigator:
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None],
         on_battle_started_fn: Callable[..., None],
         force_home: bool = False,
-        scan_queued: bool = False,
     ) -> bool:
         """One-tap-per-tick off-battle navigation & passive run-end scraping."""
         flow_cfg = cfg.get("run_flow", {})
         auto_home, auto_battle = bool(flow_cfg.get("auto_home")), bool(flow_cfg.get("auto_battle"))
         auto_retry, auto_resume = bool(flow_cfg.get("auto_retry")), bool(flow_cfg.get("auto_resume"))
         rules = cfg.get("run_rules", {}) if isinstance(cfg.get("run_rules"), dict) else {}
-        must_go_home = bool(force_home or scan_queued)
+        must_go_home = bool(force_home)
         self._run_end_home_route = auto_home and auto_battle
         self._sync_tourney_store(profile_store)
         if self._last_step_at is not None and now - self._last_step_at > _WATCH_GAP_SEC:
             self.restart_home_wait()  # a backstop for any owner that does not say so
         self._last_step_at = now
+
+        def _dispatch(key: str) -> bool:
+            return self._dispatch_boundary(
+                key, rules=rules, profile_store=profile_store,
+                on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn,
+            )
 
         if self.tournament_ticket_pending:
             self._settle_tournament_ticket(now, rules, profile_store, on_battle_started_fn)
@@ -1583,19 +1526,13 @@ class MenuNavigator:
             self.nav_state = NAV_STATE_OFF
             if self._tourney_entered_stored and now - self._tourney_closed_checked_at >= _TOURNEY_CLOSED_CHECK_SEC:
                 self._tourney_closed_checked_at = now
-                fresh_home, home = self._fresh_verified_screen()
-                if home is not None:
-                    self._note_screen(home, fresh_home, now, verified=True)  # a closed Home lifts the limit
-                    self._sync_tourney_store(profile_store)
+                self._refresh_closed_home(profile_store, now)  # a closed Home lifts the limit
             if now - self.last_scan >= self._ctx.scan_interval_sec:
                 self.last_scan = now
                 try:
                     if detectors.detect_end_stats_home(frame) is not None:
                         self.current_screen = "game_stats"
-                        rec = on_run_ended_fn(frame)
-                        aid = profile_store.snapshot().get("active_id")
-                        if rec is not None and aid:
-                            self._record_profile_run(profile_store, aid, rec)
+                        self._scrape_and_record(frame, profile_store, profile_store.snapshot().get("active_id"), on_run_ended_fn)
                 except Exception:
                     pass
             return False
@@ -1622,7 +1559,7 @@ class MenuNavigator:
                 self.nav_state = "watching"
                 return False
             if key in ("home_battle", "end_stats_retry"):
-                why = self._legacy_guard(rules, profile=profile_store.get(profile_store.snapshot().get("active_id")), detected_tier=self.current_tier, check_tier=False, has_tier_arrows=False)
+                why = self.legacy_guard(rules, profile=profile_store.get(profile_store.snapshot().get("active_id")), detected_tier=self.current_tier, check_tier=False, has_tier_arrows=False)
                 if why is not None:
                     self.pending_action = None
                     self._set_hold(why, rules)
@@ -1639,7 +1576,7 @@ class MenuNavigator:
                     return False
                 self.nav_state = f"tapping {tgt.label} in {due - now:.1f}s"
                 return False
-            return self._dispatch_boundary(key, rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn)
+            return _dispatch(key)
 
         if now - self.last_scan < self._ctx.scan_interval_sec:
             if self.nav_state in ("off", "stopped", "in battle"):
@@ -1651,7 +1588,7 @@ class MenuNavigator:
             return self._entry_episode_tick(now, rules, profile_store, entering=auto_battle and not must_go_home)
 
         try:
-            screen = self._read_screen(frame, now, allow_resume=auto_resume)
+            screen = self._read_screen(frame, now)
         except Exception as exc:
             pixel = self._pixel_game_stats(frame) if (auto_home or must_go_home) and self._pixel_ready(now) else None
             if pixel is None:
@@ -1680,10 +1617,7 @@ class MenuNavigator:
         if ((self._tourney_entered_stored or self._tourney_recheck_after_run) and screen.name == "home"
                 and screen.facts.get("tournament_closed")):
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
-            fresh_home, home = self._fresh_verified_screen()
-            if home is not None:
-                self._note_screen(home, fresh_home, now, verified=True)
-                self._sync_tourney_store(profile_store)
+            self._refresh_closed_home(profile_store, now)
         if screen.name == "battle":
             self.on_enter_battle(flow_enabled=True)
             return False
@@ -1715,7 +1649,7 @@ class MenuNavigator:
                 status_prefix="tapping RESUME", detect_event="home_resume_detected",
                 # RESUME BATTLE shows after a crash and after Exit Battle -> Go Home alike: name what is seen
                 detect_msg="Saved run on Home (RESUME BATTLE) -> RESUME", tier=screen.facts.get("tier"),
-                execute_fn=lambda: self._dispatch_boundary("home_resume", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+                execute_fn=lambda: _dispatch("home_resume"),
             )
         if self.resume_pending:
             self.nav_state = "watching (resume pending)"
@@ -1733,7 +1667,7 @@ class MenuNavigator:
                 action_key="tournament_board_return", target=screen.targets["return"], now=now,
                 status_prefix="tapping Return To Game", detect_event="tournament_board_detected",
                 detect_msg="Tournament leaderboard after the run -> Tap To Return To Game",
-                execute_fn=lambda: self._dispatch_boundary("tournament_board_return", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+                execute_fn=lambda: _dispatch("tournament_board_return"),
             )
         if screen.name in ("tournament_ticket", "tournament_join", "tournament_heat"):
             self.nav_state = "watching (tournament)"  # only nav's own entry episode taps these (and only in its tick)
@@ -1746,7 +1680,7 @@ class MenuNavigator:
                 action_key="tournament_stats_ok", target=screen.targets["ok"], now=now,
                 status_prefix="tapping OK", detect_event="tournament_stats_detected",
                 detect_msg="Tournament over (TOURNAMENT STATS) -> OK",
-                execute_fn=lambda: self._dispatch_boundary("tournament_stats_ok", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+                execute_fn=lambda: _dispatch("tournament_stats_ok"),
             )
 
         if screen.name == "unknown":
@@ -1756,10 +1690,7 @@ class MenuNavigator:
                 and self._tournament_capture_eligible(profile_store)
             ):
                 self._capture_tournament_reference(frame, now)
-            self.nav_state = (
-                self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)
-                if self.hold_reason else "watching"
-            )
+            self.nav_state = self._hold_or_status(rules)
             return False
 
         store_snap = profile_store.snapshot()
@@ -1770,9 +1701,8 @@ class MenuNavigator:
 
         # Priority 2: GAME STATS boundary (scrape once, decide RETRY vs HOME).
         if screen.name == "game_stats":
-            rec = on_run_ended_fn(frame)
+            rec = self._scrape_and_record(frame, profile_store, active_id, on_run_ended_fn)
             if rec is not None and active_id:
-                self._record_profile_run(profile_store, active_id, rec)
                 store_snap = profile_store.snapshot()
                 current_prof = profile_store.get(store_snap.get("active_id"))
             ended_tier = (
@@ -1788,7 +1718,7 @@ class MenuNavigator:
                 tournament_open=self.tournament_enterable and self._run_end_home_route,
                 global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
             )
-            eff_hold = pick_hold or self._legacy_guard(
+            eff_hold = pick_hold or self.legacy_guard(
                 rules, profile=next_prof or current_prof, detected_tier=ended_tier, check_tier=True, has_tier_arrows=False
             )
             queued_id = store_snap.get("queued_id")
@@ -1805,7 +1735,7 @@ class MenuNavigator:
                         action_key="end_stats_retry", target=screen.targets["retry"], now=now,
                         status_prefix="tapping RETRY", detect_event="end_stats_retry_detected",
                         detect_msg="GAME STATS detected -> RETRY",
-                        execute_fn=lambda: self._dispatch_boundary("end_stats_retry", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+                        execute_fn=lambda: _dispatch("end_stats_retry"),
                     )
                 if eff_hold is not None:
                     self._set_hold(eff_hold, rules, profile=next_prof or current_prof, detected_tier=ended_tier)
@@ -1816,7 +1746,7 @@ class MenuNavigator:
                     action_key="end_stats_home", target=screen.targets["home"], now=now,
                     status_prefix="tapping HOME", detect_event="end_stats_detected",
                     detect_msg="GAME STATS detected -> HOME",
-                    execute_fn=lambda: self._dispatch_boundary("end_stats_home", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+                    execute_fn=lambda: _dispatch("end_stats_home"),
                 )
             switching = next_prof is not None and (current_prof is None or next_prof["id"] != current_prof["id"])
             if eff_hold is None and (switching or queue_pending):
@@ -1825,10 +1755,7 @@ class MenuNavigator:
 
         # Priority 3: Menu navigation & battle start on home / cards / modules.
         if must_go_home or not auto_battle:
-            self.nav_state = (
-                self._format_hold_label(self.hold_reason, rules, detected_tier=self.current_tier)
-                if self.hold_reason else "watching"
-            )
+            self.nav_state = self._hold_or_status(rules)
             return False
 
         next_prof, pick_hold = profiles.pick_active(
@@ -1836,7 +1763,7 @@ class MenuNavigator:
             tournament_open=self.tournament_enterable, global_finish_and_stop=bool(rules.get("finish_and_stop", False)),
         )
         has_arrows = screen.name == "home" and ("tier_next" in screen.targets or "tier_prev" in screen.targets)
-        eff_hold = pick_hold or self._legacy_guard(
+        eff_hold = pick_hold or self.legacy_guard(
             rules, profile=next_prof or current_prof, detected_tier=self.current_tier,
             check_tier=(screen.name == "home"), has_tier_arrows=has_arrows,
         )
@@ -1942,7 +1869,7 @@ class MenuNavigator:
                 status_prefix="tapping BATTLE", detect_event="home_battle_detected",
                 detect_msg="Home screen detected -> BATTLE", tier=screen.facts.get("tier"),
                 min_delay=self._home_start_wait(now),
-                execute_fn=lambda: self._dispatch_boundary("home_battle", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
+                execute_fn=lambda: _dispatch("home_battle"),
             )
 
         self.nav_state = "watching"

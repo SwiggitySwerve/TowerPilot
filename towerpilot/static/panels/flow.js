@@ -1,11 +1,11 @@
-// Run Flow and Guards card: the four flow toggles, the collapsed Guards & Limits section (Finish Run & Hold, Death Toast,
-// expected tier, max runs, freeze alert, Quiet Window). Same element tree, ids, classes and text as the legacy app.js
-// render block; every write goes through store.post (POST /api/run-rules). Before the first status arrives the card
-// shows the static markup the legacy page starts with (Death Toast ON, empty fields, "off" badge).
+// Run Flow and Guards card: four compact flow toggles with instant hover tooltips, plus the collapsed Guards & Limits
+// section (Finish Run & Hold, Death Toast, expected tier, max runs, freeze alert, Quiet Window). Every write goes
+// through store.post (POST /api/run-rules). Before the first status arrives the card shows the initial static markup
+// (Death Toast ON, empty fields, "off" badge).
 import { render } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { status, post } from "../store.js";
-import { html, ToggleBtn, MiniBtn, CommitInput } from "../ui.js";
+import { html, ToggleBtn, MiniBtn, CommitInput, Icon } from "../ui.js";
 
 export const enabled = true;
 
@@ -29,13 +29,14 @@ function flipRule(key, successFor) {
 
 function FlowToggleRow({ id, name, hint, flowKey, on, children }) {
   return html`
-    <div class="rule-row">
-      <div class="rule-info">
-        <div class="gem-name-line">
-          <span class="gem-dot flow" aria-hidden="true"></span>
-          <span class="rule-name">${name}</span>
-        </div>
-        ${children || html`<div class="gem-status">${hint}</div>`}
+    <div class="rule-row compact-toggle-row flow-toggle-row">
+      <div class="compact-toggle-label flow-toggle-label">
+        <span class="gem-dot flow" aria-hidden="true"></span>
+        <span class="rule-name">${name}</span>
+        <span class="tip-trigger has-tip tip-left" data-tip=${hint} aria-label=${hint} tabindex="0">
+          <${Icon} name="info" size=${12} />
+        </span>
+        ${children}
       </div>
       <${ToggleBtn} id=${id} variant="flow" on=${on} onClick=${() => flipFlow(flowKey)} />
     </div>
@@ -48,10 +49,12 @@ function GuardToggleRow({ id, name, hint, variant, ruleKey, on, successFor, pris
     ? html`<button id=${id} type="button" class=${`toggle-btn ${variant}`} aria-pressed="true" onClick=${() => flipRule(ruleKey, successFor)}>ON</button>`
     : html`<${ToggleBtn} id=${id} variant=${variant} on=${on} onClick=${() => flipRule(ruleKey, successFor)} />`;
   return html`
-    <div class="rule-row">
-      <div class="rule-info">
-        <div class="rule-name">${name}</div>
-        <div class="gem-status">${hint}</div>
+    <div class="rule-row compact-toggle-row">
+      <div class="compact-toggle-label">
+        <span class="rule-name">${name}</span>
+        <span class="tip-trigger has-tip tip-left" data-tip=${hint} aria-label=${hint} tabindex="0">
+          <${Icon} name="info" size=${12} />
+        </span>
       </div>
       ${toggle}
     </div>
@@ -60,7 +63,7 @@ function GuardToggleRow({ id, name, hint, variant, ruleKey, on, successFor, pris
 
 function IntField({ id, label, hint, value, min, max, field, message, successFor }) {
   return html`
-    <div class="rule-field-row">
+    <div class="rule-field-row flow-field-row">
       <label for=${id}>${label} <span class="hint">${hint}</span></label>
       <${CommitInput}
         id=${id}
@@ -152,18 +155,15 @@ function Flow() {
       <span class="title">Run Flow</span>
       <span id="flowStatus" class="gem-status">${flow.status ? String(flow.status) : "off"}</span>
     </div>
-    <div class="sidebar-section">
+    <div class="sidebar-section flow-core-section">
       <div class="flow-core-grid">
-        <${FlowToggleRow} id="autoHomeBtn" name="End Stats → Home" hint="Exit modal to Home" flowKey="auto_home" on=${Boolean(flow.auto_home)} />
-        <${FlowToggleRow} id="autoRetryBtn" name="Direct Retry" hint="Tap RETRY on Game Stats" flowKey="auto_retry" on=${Boolean(flow.auto_retry)} />
-        <${FlowToggleRow} id="autoBattleBtn" name="Auto Re-Battle" flowKey="auto_battle" on=${Boolean(flow.auto_battle)}>
-          <div class="rule-sub-line">
-            <span class="gem-status">Tap BATTLE on main menu</span>
-            <span id="runsRestarted" class="gem-count" title="Runs restarted this session">${String(flow.runs_restarted ?? 0)}</span>
-            <${MiniBtn} id="resetRunsBtn" title="Reset session run counter" onClick=${() => updateRunRules({ action: "reset_run_count" }, "Run counter reset")}>Reset<//>
-          </div>
+        <${FlowToggleRow} id="autoHomeBtn" name="End Stats → Home" hint="Exit Game Stats modal back to Home" flowKey="auto_home" on=${Boolean(flow.auto_home)} />
+        <${FlowToggleRow} id="autoRetryBtn" name="Direct Retry" hint="Tap RETRY directly on Game Stats" flowKey="auto_retry" on=${Boolean(flow.auto_retry)} />
+        <${FlowToggleRow} id="autoBattleBtn" name="Auto Re-Battle" hint="Tap BATTLE on main menu to restart" flowKey="auto_battle" on=${Boolean(flow.auto_battle)}>
+          <span id="runsRestarted" class="gem-count has-tip" data-tip="Runs restarted this session" aria-label="Runs restarted this session" tabindex="0">${String(flow.runs_restarted ?? 0)}</span>
+          <${MiniBtn} id="resetRunsBtn" className="flow-reset-btn has-tip" data-tip="Reset session run counter" aria-label="Reset session run counter" onClick=${() => updateRunRules({ action: "reset_run_count" }, "Run counter reset")}>Reset<//>
         <//>
-        <${FlowToggleRow} id="autoResumeBtn" name="Crash Auto-Resume" hint="Tap RESUME if interrupted" flowKey="auto_resume" on=${Boolean(flow.auto_resume)} />
+        <${FlowToggleRow} id="autoResumeBtn" name="Crash Auto-Resume" hint="Tap RESUME if interrupted mid-run" flowKey="auto_resume" on=${Boolean(flow.auto_resume)} />
       </div>
     </div>
 

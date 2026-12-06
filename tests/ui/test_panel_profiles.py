@@ -45,3 +45,43 @@ def test_edit_sets_the_profile_drawer_signal(dashboard):
     assert dashboard.page.evaluate("import('/static/store.js').then((s) => s.profileDrawer.peek())") == expected
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
+
+
+def test_profile_cards_are_compact_with_icon_tooltips(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    _wait_for_profiles(page, "base")
+
+    # Legacy 3-line summary prose is gone; each card renders one compact header + one meta row.
+    assert page.locator("#profilesList .profile-row-summary").count() == 0
+    rows = page.locator("#profilesList .profile-row")
+    assert rows.count() == 3
+
+    for i in range(rows.count()):
+        box = rows.nth(i).bounding_box()
+        assert box is not None and box["height"] <= 76, f"row {i} too tall: {box}"
+
+    # Farming shows its last run metrics cleanly and puts full details (incl. killed_by) in tooltips.
+    farm = rows.nth(0)
+    assert "T9 W4210" in farm.locator(".profile-last-run").inner_text()
+    assert "5.8T" in farm.locator(".profile-last-run").inner_text()
+    last_tip = farm.locator(".profile-last-run").get_attribute("data-tip") or ""
+    assert "killed by Fast" in last_tip
+    # Active + looping collapses into one compact badge with a loop tooltip.
+    assert farm.locator(".profile-badge").count() == 1
+    assert "ACTIVE" in farm.locator(".profile-badge").first.inner_text()
+
+    # Tier Push has quiet-window icon chip + run cap 0/1 chip + full info tooltip.
+    push = rows.nth(1)
+    assert "Highest tier" in push.locator(".profile-target-line").inner_text()
+    push_tips = [el.get_attribute("data-tip") or "" for el in push.locator(".profile-icon-chip").all()]
+    assert any("0/1" in tip for tip in push_tips)
+    assert any("Quiet window: 22:00–06:30" in tip for tip in push_tips)
+    assert any("Runs:" in tip and "Stops:" in tip and "Last:" in tip for tip in push_tips)
+
+    # Tournament has run-window icon chip.
+    tourney = rows.nth(2)
+    tourney_tips = [el.get_attribute("data-tip") or "" for el in tourney.locator(".profile-icon-chip").all()]
+    assert any("Run window: 18:00–20:00" in tip for tip in tourney_tips)
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []

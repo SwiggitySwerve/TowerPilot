@@ -114,6 +114,15 @@ def _error_frame(message: str, width: int = 540, height: int = 960) -> bytes:
     return buf.tobytes() if ok else b""
 
 
+def _require_section_dict(value: Any, name: str, allowed_keys: frozenset[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a JSON object")
+    unknown = set(value) - allowed_keys
+    if unknown:
+        raise ValueError(f"Unknown {name} fields: {', '.join(sorted(unknown))}")
+    return dict(value)
+
+
 def _parse_harvest_patch(payload: Any) -> tuple[bool | None, dict[str, Any]]:
     """Validate a POST /api/harvest payload and split into (running, config_patch)."""
     if not isinstance(payload, dict):
@@ -136,34 +145,14 @@ def _parse_harvest_patch(payload: Any) -> tuple[bool | None, dict[str, Any]]:
             raise ValueError(f"mode must be one of {VALID_MODES}")
         cfg_patch["mode"] = mode
 
-    for section in ("ad_gems", "floating_gems"):
-        if section not in payload:
-            continue
-        sub = payload[section]
-        if not isinstance(sub, dict):
-            raise ValueError(f"{section} must be a JSON object")
-        bad_sub = set(sub) - _HARVEST_GEM_KEYS
-        if bad_sub:
-            raise ValueError(f"Unknown {section} fields: {', '.join(sorted(bad_sub))}")
-        cfg_patch[section] = dict(sub)
-
-    if "run_flow" in payload:
-        sub = payload["run_flow"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_flow must be a JSON object")
-        bad_flow = set(sub) - _HARVEST_FLOW_KEYS
-        if bad_flow:
-            raise ValueError(f"Unknown run_flow fields: {', '.join(sorted(bad_flow))}")
-        cfg_patch["run_flow"] = dict(sub)
-
-    if "run_rules" in payload:
-        sub = payload["run_rules"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_rules must be a JSON object")
-        bad_rules = set(sub) - _RUN_RULES_KEYS
-        if bad_rules:
-            raise ValueError(f"Unknown run_rules fields: {', '.join(sorted(bad_rules))}")
-        cfg_patch["run_rules"] = dict(sub)
+    for section, allowed in (
+        ("ad_gems", _HARVEST_GEM_KEYS),
+        ("floating_gems", _HARVEST_GEM_KEYS),
+        ("run_flow", _HARVEST_FLOW_KEYS),
+        ("run_rules", _RUN_RULES_KEYS),
+    ):
+        if section in payload:
+            cfg_patch[section] = _require_section_dict(payload[section], section, allowed)
 
     return running, cfg_patch
 
@@ -183,23 +172,11 @@ def _parse_run_rules_patch(payload: Any) -> tuple[str | None, dict[str, Any]]:
 
     cfg_patch: dict[str, Any] = {}
     if "run_flow" in payload:
-        sub = payload["run_flow"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_flow must be a JSON object")
-        bad_flow = set(sub) - _HARVEST_FLOW_KEYS
-        if bad_flow:
-            raise ValueError(f"Unknown run_flow fields: {', '.join(sorted(bad_flow))}")
-        cfg_patch["run_flow"] = dict(sub)
+        cfg_patch["run_flow"] = _require_section_dict(payload["run_flow"], "run_flow", _HARVEST_FLOW_KEYS)
 
     rules_patch: dict[str, Any] = {}
     if "run_rules" in payload:
-        sub = payload["run_rules"]
-        if not isinstance(sub, dict):
-            raise ValueError("run_rules must be a JSON object")
-        bad_rules = set(sub) - _RUN_RULES_KEYS
-        if bad_rules:
-            raise ValueError(f"Unknown run_rules fields: {', '.join(sorted(bad_rules))}")
-        rules_patch.update(sub)
+        rules_patch.update(_require_section_dict(payload["run_rules"], "run_rules", _RUN_RULES_KEYS))
 
     for key in _RUN_RULES_KEYS:
         if key in payload:
@@ -259,20 +236,22 @@ def create_app(
             "startup": startup.snapshot() if startup is not None else None,
         }
 
+    def apply_config_patch(cfg_patch: dict[str, Any], *, stop_first: bool = False) -> None:
+        with cfg_lock:
+            saved = save_config(deep_merge(state["cfg"], cfg_patch), config_path)
+            state["cfg"] = saved
+            if stop_first:
+                # Validated and saved; before anything that waits on the collector lock, so a blocked tick sends
+                # no further tap once it returns
+                gem_collector.request_stop()
+            gem_collector.reconfigure(saved)
+
     def update_harvest(payload: dict[str, Any]) -> dict[str, Any]:
         running, cfg_patch = _parse_harvest_patch(payload)
         if running is not None:
             cfg_patch["running"] = running
-        with cfg_lock:
-            if cfg_patch:
-                merged = deep_merge(state["cfg"], cfg_patch)
-                saved = save_config(merged, config_path)
-                state["cfg"] = saved
-                if running is False:
-                    # Validated and saved; before anything that waits on the collector lock, so a blocked tick sends
-                    # no further tap once it returns
-                    gem_collector.request_stop()
-                gem_collector.reconfigure(saved)
+        if cfg_patch:
+            apply_config_patch(cfg_patch, stop_first=(running is False))
         if running is True:
             gem_collector.start()
         elif running is False:
@@ -501,11 +480,7 @@ def create_app(
         try:
             action, cfg_patch = _parse_run_rules_patch(payload)
             if cfg_patch:
-                with cfg_lock:
-                    merged = deep_merge(state["cfg"], cfg_patch)
-                    saved = save_config(merged, config_path)
-                    state["cfg"] = saved
-                    gem_collector.reconfigure(saved)
+                apply_config_patch(cfg_patch)
             if action == "reset_run_count":
                 gem_collector.reset_runs_restarted()
             return jsonify(status_payload())
@@ -625,18 +600,9 @@ def create_app(
             return jsonify({"error": f"Unknown action: {action}"}), 400
 
         # Otherwise update automatic routine toggles / intervals
-        sub = payload.get("routines") if "routines" in payload else payload
-        if not isinstance(sub, dict):
-            return jsonify({"error": "routines must be a JSON object"}), 400
-        bad = set(sub) - _ROUTINES_KEYS
-        if bad:
-            return jsonify({"error": f"Unknown routines fields: {', '.join(sorted(bad))}"}), 400
         try:
-            with cfg_lock:
-                merged = deep_merge(state["cfg"], {"routines": dict(sub)})
-                saved = save_config(merged, config_path)
-                state["cfg"] = saved
-                gem_collector.reconfigure(saved)
+            sub = _require_section_dict(payload.get("routines") if "routines" in payload else payload, "routines", _ROUTINES_KEYS)
+            apply_config_patch({"routines": sub})
             return jsonify(status_payload())
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -658,8 +624,13 @@ def create_app(
 
     @app.route("/api/stream.mjpg")
     def api_stream() -> Response:
+        def _mjpeg_part(jpg: bytes, backend: str) -> bytes:
+            header = (
+                f"Content-Type: image/jpeg\r\nContent-Length: {len(jpg)}\r\nX-Stream-Backend: {backend}\r\n\r\n"
+            ).encode("ascii")
+            return b"--frame\r\n" + header + jpg + b"\r\n"
+
         def generate():
-            boundary = b"--frame\r\n"
             while not shutdown_event.is_set():
                 started = time.monotonic()
                 with cfg_lock:
@@ -673,26 +644,14 @@ def create_app(
                     ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
                     if not ok:
                         continue
-                    jpg = buf.tobytes()
-                    header = (
-                        f"Content-Type: image/jpeg\r\n"
-                        f"Content-Length: {len(jpg)}\r\n"
-                        f"X-Stream-Backend: {backend}\r\n\r\n"
-                    ).encode("ascii")
-                    yield boundary + header + jpg + b"\r\n"
+                    yield _mjpeg_part(buf.tobytes(), backend)
                     sleep_for = (1.0 / fps) - (time.monotonic() - started)
                     if sleep_for > 0:
                         shutdown_event.wait(sleep_for)
                 except GeneratorExit:
                     return
                 except Exception as exc:
-                    jpg = _error_frame(str(exc))
-                    header = (
-                        f"Content-Type: image/jpeg\r\n"
-                        f"Content-Length: {len(jpg)}\r\n"
-                        f"X-Stream-Backend: offline\r\n\r\n"
-                    ).encode("ascii")
-                    yield boundary + header + jpg + b"\r\n"
+                    yield _mjpeg_part(_error_frame(str(exc)), "offline")
                     shutdown_event.wait(1.5)
 
         return Response(

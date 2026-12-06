@@ -50,6 +50,14 @@ def _require_int(val: Any, name: str, lo: int, hi: int) -> int:
     return val
 
 
+def _require_preset(val: Any, valid: tuple[str, ...], name: str) -> str | None:
+    if val in (None, ""):
+        return None
+    if isinstance(val, str) and val in valid:
+        return val
+    raise ValueError(f"{name} must be None or one of {valid}")
+
+
 def _validate_window(raw: Any, name: str, *, allow_none: bool) -> dict[str, Any] | None:
     if raw is None:
         return None if allow_none else {"enabled": False, "from": "23:00", "until": "07:00"}
@@ -124,20 +132,8 @@ def validate_profile(raw: dict[str, Any]) -> dict[str, Any]:
     presets_raw = {} if raw.get("presets") is None else raw.get("presets")
     if not isinstance(presets_raw, dict):
         raise ValueError("presets must be a mapping")
-    cards_raw, mods_raw = presets_raw.get("cards"), presets_raw.get("modules")
-    if cards_raw in (None, ""):
-        cards_preset = None
-    elif isinstance(cards_raw, str) and cards_raw in VALID_CARD_PRESETS:
-        cards_preset = cards_raw
-    else:
-        raise ValueError(f"presets.cards must be None or one of {VALID_CARD_PRESETS}")
-
-    if mods_raw in (None, ""):
-        modules_preset = None
-    elif isinstance(mods_raw, str) and mods_raw in VALID_MODULE_PRESETS:
-        modules_preset = mods_raw
-    else:
-        raise ValueError(f"presets.modules must be None or one of {VALID_MODULE_PRESETS}")
+    cards_preset = _require_preset(presets_raw.get("cards"), VALID_CARD_PRESETS, "presets.cards")
+    modules_preset = _require_preset(presets_raw.get("modules"), VALID_MODULE_PRESETS, "presets.modules")
 
     max_runs = _require_int(raw.get("max_runs", 0), "max_runs", 0, 9999)
     window = _validate_window(raw.get("window"), "window", allow_none=True)

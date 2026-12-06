@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-from towerpilot import detectors, loadouts, screens
+from towerpilot import detectors, loadouts, module_scan, screens
 from towerpilot.enums import ScanPhase
 from towerpilot.gates import VerifiedFrame, verified_frame
 
@@ -32,39 +32,16 @@ _MAX_CARD_PAGES = 8
 _CARD_STALL_THRESHOLD = 2
 _CARD_STALL_MAD = 2.5
 _MAX_SCROLL_TOP_SWIPES = 6
-_MAX_MOD_INV_PAGES = 5
-_MAX_MOD_INV_TOP_SWIPES = 4
-_MAX_MOD_INV_TAPS = 50
 _SWIPE_DURATION_MS = 550
 
-# Reference 1080x2560 geometry fences
+# Reference 1080x2560 Cards inventory geometry
 _REF_INV_ROI = (30, 1000, 1020, 1360)
-_REF_MOD_INV_ROI = (30, 1090, 1020, 1170)
 _REF_INV_SWIPE_X, _REF_INV_SWIPE_BOT_Y, _REF_INV_SWIPE_TOP_Y = 540, 2050, 1250
-_REF_MOD_SLOT_X = (100, 980)
-_REF_MOD_SLOT_Y = (450, 870)
-_REF_MOD_INV_X = (40, 1040)
-_REF_MOD_INV_Y = (1100, 2235)
-_REF_MOD_SAFE_DISMISS = (540, 140)
-_REF_MOD_CLOSE_X_MIN, _REF_MOD_CLOSE_Y = 680, (130, 900)
-_REF_MOD_BUY_Y = (310, 420)
 
 
 def _home_has_resume(screen: screens.Screen) -> bool:
     return screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
-
-def _is_forbidden_detail(detail: dict[str, Any]) -> bool:
-    if detail.get("forbidden"):
-        return True
-    for key in ("name", "forbidden_text", "popup_text", "raw_text"):
-        val = detail.get(key)
-        if isinstance(val, str) and screens.is_forbidden_label(val):
-            return True
-    for sub in detail.get("substats") or ():
-        if isinstance(sub, str) and screens.is_forbidden_label(sub):
-            return True
-    return False
 
 _PRESET_NUM_RE = re.compile(r"preset\s*(\d+)", re.IGNORECASE)
 
@@ -94,17 +71,6 @@ def _order_presets(presets: list[str] | None, active: str | None) -> list[str | 
     if clean_active:
         return [clean_active] + [p for p in seen if p != clean_active]
     return list(seen) if seen else [None]
-
-
-def _inventory_roi(frame: np.ndarray) -> np.ndarray:
-    x, y, w, h = detectors.scale_rect(_REF_INV_ROI, frame.shape)
-    return frame[y : y + h, x : x + w].copy()
-
-
-def _roi_mad(prev_roi: np.ndarray, curr_roi: np.ndarray) -> float:
-    if prev_roi.shape != curr_roi.shape or prev_roi.size == 0:
-        return 255.0
-    return float(np.mean(np.abs(curr_roi.astype(np.float32) - prev_roi.astype(np.float32))))
 
 
 class InventoryScanner:
@@ -251,25 +217,30 @@ class InventoryScanner:
         self._log(f"Inventory scan started ({scope})", event="inventory_scan_started", scope=scope)
         return self.status()
 
-    def cancel(self, *, hard: bool = False) -> dict[str, Any]:
-        if (
-            not hard
-            and self.running
+    def _can_restore_preset(self) -> bool:
+        return (
+            self.running
             and not self._stop_event.is_set()
             and self._substate != "restore"
             and (
-                (self.phase == ScanPhase.CARDS and self._orig_card_preset)
-                or (self.phase == ScanPhase.MODULES and self._orig_mod_preset)
+                (self.phase == ScanPhase.CARDS and bool(self._orig_card_preset))
+                or (self.phase == ScanPhase.MODULES and bool(self._orig_mod_preset))
             )
-        ):
+        )
+
+    def _enter_restore(self, detail: str) -> None:
+        self._phase_queue = []
+        self._substate = "restore"
+        self._failures = 0
+        self._awaiting_preset = None
+        self._next_step_at = 0.0
+        self.detail = detail
+
+    def cancel(self, *, hard: bool = False) -> dict[str, Any]:
+        if not hard and self._can_restore_preset():
             self._cancelling = True
             self._abort_after_restore = None
-            self._phase_queue = []
-            self._substate = "restore"
-            self._failures = 0
-            self._awaiting_preset = None
-            self._next_step_at = 0.0
-            self.detail = "Cancelling — restoring original preset"
+            self._enter_restore("Cancelling — restoring original preset")
             self._log("Inventory scan cancelling (restoring preset)", event="inventory_scan_cancelled", scope=self.scope)
             return self.status()
         self._reset_cursor()
@@ -285,22 +256,11 @@ class InventoryScanner:
     def _abort(self, error_msg: str, *, reason: str = "aborted", notify: bool = True) -> None:
         if (
             reason not in ("battle_live", "forbidden_prompt", "forbidden_target", "home_resume_pending", "unsafe_swipe")
-            and self.running
-            and not self._stop_event.is_set()
-            and self._substate != "restore"
             and self._abort_after_restore is None
-            and (
-                (self.phase == ScanPhase.CARDS and self._orig_card_preset)
-                or (self.phase == ScanPhase.MODULES and self._orig_mod_preset)
-            )
+            and self._can_restore_preset()
         ):
             self._abort_after_restore = (error_msg, reason)
-            self._phase_queue = []
-            self._substate = "restore"
-            self._failures = 0
-            self._awaiting_preset = None
-            self._next_step_at = 0.0
-            self.detail = f"Restoring preset before pausing ({error_msg})"
+            self._enter_restore(f"Restoring preset before pausing ({error_msg})")
             return
         self._reset_cursor()
         self.running = self.queued = False
@@ -454,36 +414,6 @@ class InventoryScanner:
         self._arm_delay(now)
         return True
 
-    def _safe_module_slot_point(self, center: Any, slot: str, frame_shape: tuple[int, ...]) -> tuple[int, int] | None:
-        fh, fw = int(frame_shape[0]), int(frame_shape[1])
-        sx, sy = fw / detectors.REF_W, fh / detectors.REF_H
-        if isinstance(center, (tuple, list)) and len(center) == 2:
-            cx, cy = int(round(center[0])), int(round(center[1]))
-        else:
-            rx, ry, rw, rh = detectors.scale_rect(loadouts.REF_MODULE_SLOTS[slot], frame_shape)
-            cx, cy = rx + rw // 2, ry + rh // 2
-        if (
-            int(round(_REF_MOD_SLOT_X[0] * sx)) <= cx <= int(round(_REF_MOD_SLOT_X[1] * sx))
-            and int(round(_REF_MOD_SLOT_Y[0] * sy)) <= cy <= int(round(_REF_MOD_SLOT_Y[1] * sy))
-        ):
-            return (cx, cy)
-        return None
-
-    def _safe_module_dismiss_point(self, close_center: Any, frame_shape: tuple[int, ...]) -> tuple[int, int]:
-        fh, fw = int(frame_shape[0]), int(frame_shape[1])
-        sx, sy = fw / detectors.REF_W, fh / detectors.REF_H
-        if isinstance(close_center, (tuple, list)) and len(close_center) == 2:
-            cx, cy = int(round(close_center[0])), int(round(close_center[1]))
-            in_buy_band = int(round(_REF_MOD_BUY_Y[0] * sy)) <= cy <= int(round(_REF_MOD_BUY_Y[1] * sy))
-            if (
-                not in_buy_band
-                and int(round(_REF_MOD_CLOSE_X_MIN * sx)) <= cx < fw
-                and int(round(_REF_MOD_CLOSE_Y[0] * sy)) <= cy <= int(round(_REF_MOD_CLOSE_Y[1] * sy))
-            ):
-                return (cx, cy)
-        dx, dy = detectors.scale_point(_REF_MOD_SAFE_DISMISS, frame_shape)
-        return (int(round(dx)), int(round(dy)))
-
     def _advance_phase(self) -> None:
         if self._cancelling:
             self.cancel(hard=True)
@@ -598,10 +528,10 @@ class InventoryScanner:
         if self._substate == "scan_page":
             preset_label = self._card_presets[self._card_preset_idx] or active_preset
             self.progress = f"Preset {self._card_preset_idx + 1}/{len(self._card_presets)}"
-            inv_roi = _inventory_roi(fresh)
+            inv_roi = module_scan.crop_ref_roi(fresh, _REF_INV_ROI)
             mad = 255.0
             if self._card_page_idx > 0 and self._card_prev_inv is not None:
-                mad = _roi_mad(self._card_prev_inv, inv_roi)
+                mad = module_scan.roi_mad(self._card_prev_inv, inv_roi)
                 self._card_stall_count = self._card_stall_count + 1 if mad < _CARD_STALL_MAD else 0
 
             if self._card_page_idx == 0 or mad >= _CARD_STALL_MAD:
@@ -633,8 +563,8 @@ class InventoryScanner:
             return True
 
         if self._substate == "scroll_top":
-            inv_roi = _inventory_roi(fresh)
-            if (self._card_scroll_top_count > 0 and self._card_prev_inv is not None and _roi_mad(self._card_prev_inv, inv_roi) < _CARD_STALL_MAD) or self._card_scroll_top_count >= _MAX_SCROLL_TOP_SWIPES:
+            inv_roi = module_scan.crop_ref_roi(fresh, _REF_INV_ROI)
+            if (self._card_scroll_top_count > 0 and self._card_prev_inv is not None and module_scan.roi_mad(self._card_prev_inv, inv_roi) < _CARD_STALL_MAD) or self._card_scroll_top_count >= _MAX_SCROLL_TOP_SWIPES:
                 self._substate = "preset_select"
                 return False
             self._card_prev_inv = inv_roi
@@ -671,10 +601,10 @@ class InventoryScanner:
                     return True
                 detail = self._parse_detail(fresh)
                 if detail is not None:
-                    if _is_forbidden_detail(detail):
+                    if module_scan.is_forbidden_module_detail(detail):
                         self._abort("Forbidden prompt detected on module popup", reason="forbidden_prompt")
                         return True
-                    pt = self._safe_module_dismiss_point(detail.get("close_center"), fresh.shape)
+                    pt = module_scan.safe_module_dismiss_point(detail.get("close_center"), fresh.shape)
                     self._tap(pt, fresh, reason="scan:module_close_retry", input_display=input_display)
                     self._arm_delay(now)
                 return True
@@ -723,7 +653,7 @@ class InventoryScanner:
             preset_label = self._mod_presets[self._mod_preset_idx] or active_preset
             slot_info = dict(self._mod_slots.get(slot) or {})
             self._account_store.record_module_slot(preset_label, slot, {"level": slot_info.get("level"), "rarity": slot_info.get("rarity") or ""})
-            pt = self._safe_module_slot_point(slot_info.get("center"), slot, fresh.shape)
+            pt = module_scan.safe_module_slot_point(slot_info.get("center"), slot, fresh.shape)
             if pt is None:
                 self._record_failure(f"Module slot '{slot}' tap point outside safe y=450..870 fence")
                 return True
@@ -741,14 +671,13 @@ class InventoryScanner:
             if self._mod_inv_top_swipes == 0 and int(self._detect_mod_inv(fresh).get("total_tiles") or 0) == 0:
                 self._substate = "restore"
                 return False
-            rx, ry, rw, rh = detectors.scale_rect(_REF_MOD_INV_ROI, fresh.shape)
-            inv_roi = fresh[ry : ry + rh, rx : rx + rw].copy()
+            inv_roi = module_scan.crop_ref_roi(fresh, module_scan.REF_MOD_INV_ROI)
             at_top = (
                 self._mod_inv_top_swipes > 0
                 and self._mod_inv_prev_roi is not None
-                and _roi_mad(self._mod_inv_prev_roi, inv_roi) < _CARD_STALL_MAD
+                and module_scan.roi_mad(self._mod_inv_prev_roi, inv_roi) < module_scan.MOD_INV_STALL_MAD
             )
-            if at_top or self._mod_inv_top_swipes >= _MAX_MOD_INV_TOP_SWIPES:
+            if at_top or self._mod_inv_top_swipes >= module_scan.MAX_MOD_INV_TOP_SWIPES:
                 self._mod_inv_prev_roi = None
                 self._substate = "inv_scan"
             else:
@@ -759,9 +688,8 @@ class InventoryScanner:
                 return True
 
         if self._substate == "inv_scan":
-            rx, ry, rw, rh = detectors.scale_rect(_REF_MOD_INV_ROI, fresh.shape)
-            inv_roi = fresh[ry : ry + rh, rx : rx + rw].copy()
-            if self._mod_inv_page > 0 and self._mod_inv_prev_roi is not None and _roi_mad(self._mod_inv_prev_roi, inv_roi) < _CARD_STALL_MAD:
+            inv_roi = module_scan.crop_ref_roi(fresh, module_scan.REF_MOD_INV_ROI)
+            if self._mod_inv_page > 0 and self._mod_inv_prev_roi is not None and module_scan.roi_mad(self._mod_inv_prev_roi, inv_roi) < module_scan.MOD_INV_STALL_MAD:
                 self._substate = "restore"
                 return False
             self._mod_inv_prev_roi = inv_roi
@@ -771,17 +699,7 @@ class InventoryScanner:
                 self._substate = "restore"
                 return False
             self._mod_inv_has_lower = bool(detected.get("has_lower_tier"))
-            queue: list[dict[str, Any]] = []
-            for tile in detected.get("tiles") or []:
-                if self._mod_inv_taps + len(queue) >= _MAX_MOD_INV_TAPS:
-                    break
-                rar = str(tile.get("rarity") or "")
-                sig = tile.get("sig")
-                if isinstance(sig, np.ndarray) and loadouts.is_duplicate_module_sig(rar, sig, self._mod_seen_sigs):
-                    continue
-                if isinstance(sig, np.ndarray):
-                    self._mod_seen_sigs.append((rar, sig))
-                queue.append(tile)
+            queue = module_scan.queue_module_inv_tiles(detected, self._mod_seen_sigs, module_scan.MAX_MOD_INV_TAPS - self._mod_inv_taps)
             self._mod_inv_queue = queue
             if queue:
                 self._substate = "inv_tap"
@@ -789,18 +707,13 @@ class InventoryScanner:
                 return self._advance_mod_inv_page(fresh, input_display, now)
 
         if self._substate == "inv_tap":
-            if not self._mod_inv_queue or self._mod_inv_taps >= _MAX_MOD_INV_TAPS:
+            if not self._mod_inv_queue or self._mod_inv_taps >= module_scan.MAX_MOD_INV_TAPS:
                 return self._advance_mod_inv_page(fresh, input_display, now)
             tile = self._mod_inv_queue.pop(0)
-            fh, fw = fresh.shape[:2]
-            sx, sy = fw / detectors.REF_W, fh / detectors.REF_H
-            cx, cy = int(round(tile["center"][0])), int(round(tile["center"][1]))
-            if not (
-                int(round(_REF_MOD_INV_X[0] * sx)) <= cx <= int(round(_REF_MOD_INV_X[1] * sx))
-                and int(round(_REF_MOD_INV_Y[0] * sy)) <= cy <= int(round(_REF_MOD_INV_Y[1] * sy))
-            ):
+            pt = (int(round(tile["center"][0])), int(round(tile["center"][1])))
+            if not module_scan.in_module_inv_bounds(pt, fresh.shape):
                 return False
-            if self._tap((cx, cy), fresh, reason=f"scan:module_inv_{self._mod_inv_taps}", input_display=input_display) is None:
+            if self._tap(pt, fresh, reason=f"scan:module_inv_{self._mod_inv_taps}", input_display=input_display) is None:
                 self._record_failure("Tap refused for module inventory tile")
                 return True
             self._mod_inv_taps += 1
@@ -821,8 +734,8 @@ class InventoryScanner:
     def _advance_mod_inv_page(self, fresh: np.ndarray, input_display: int | None, now: float) -> bool:
         if (
             self._mod_inv_has_lower
-            or self._mod_inv_page + 1 >= _MAX_MOD_INV_PAGES
-            or self._mod_inv_taps >= _MAX_MOD_INV_TAPS
+            or self._mod_inv_page + 1 >= module_scan.MAX_MOD_INV_PAGES
+            or self._mod_inv_taps >= module_scan.MAX_MOD_INV_TAPS
         ):
             self._substate = "restore"
             return False
@@ -839,21 +752,13 @@ class InventoryScanner:
             self._record_failure(f"Module inventory detail parse failed: {exc}")
             return True
         if detail is not None:
-            if _is_forbidden_detail(detail):
+            if module_scan.is_forbidden_module_detail(detail):
                 self._abort("Forbidden prompt detected on module popup", reason="forbidden_prompt")
                 return True
             if detail.get("slug"):
                 tile_rar = (self._mod_current_tile or {}).get("rarity") or ""
-                self._account_store.record_module_item(
-                    {
-                        "slug": detail.get("slug"),
-                        "name": detail.get("name"),
-                        "slot": detail.get("slot") or "",
-                        "rarity": detail.get("rarity") or tile_rar,
-                        "substats": list(detail.get("substats") or []),
-                    }
-                )
-            pt = self._safe_module_dismiss_point(detail.get("close_center"), fresh.shape)
+                self._account_store.record_module_item(module_scan.build_module_item_record(detail, tile_rar))
+            pt = module_scan.safe_module_dismiss_point(detail.get("close_center"), fresh.shape)
             if self._tap(pt, fresh, reason="scan:module_inv_close", input_display=input_display) is None:
                 self._record_failure("Tap refused dismissing module inventory detail")
                 return True
@@ -884,20 +789,12 @@ class InventoryScanner:
             return True
 
         if detail is not None:
-            if _is_forbidden_detail(detail):
+            if module_scan.is_forbidden_module_detail(detail):
                 self._abort("Forbidden prompt detected on module popup", reason="forbidden_prompt")
                 return True
-            merged = {
-                "slug": detail.get("slug"),
-                "name": detail.get("name"),
-                "slot": detail.get("slot") or slot,
-                # Slot level (player's slot, read off the Modules screen); modules have no level
-                "level": base.get("level") if base.get("level") is not None else detail.get("level"),
-                "rarity": detail.get("rarity") or base.get("rarity") or "",
-                "substats": list(detail.get("substats") or []),
-            }
+            merged = module_scan.build_module_slot_record(detail, slot, base)
             self._account_store.record_module_slot(target_preset, slot, merged)
-            pt = self._safe_module_dismiss_point(detail.get("close_center"), fresh.shape)
+            pt = module_scan.safe_module_dismiss_point(detail.get("close_center"), fresh.shape)
             if self._tap(pt, fresh, reason=f"scan:module_close_{slot}", input_display=input_display) is None:
                 self._record_failure(f"Tap refused dismissing module detail for {slot}")
                 return True

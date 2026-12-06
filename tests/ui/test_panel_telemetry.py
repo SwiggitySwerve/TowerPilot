@@ -1,6 +1,6 @@
-"""The Telemetry panel (panels/telemetry.js) reproduces the legacy tab: DOM goldens, pixels, metrics refetch.
+"""The Preact Telemetry panel (panels/telemetry.js): DOM goldens, live refetch, alignment & tooltip polish.
 
-Requests: test_legacy_interactions.py.
+Per-scenario DOM goldens: test_legacy_dom.py. Requests: test_legacy_interactions.py.
 """
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import pytest
 from . import scenarios
 from .domsnap import snapshot
 from .panels import PANELS
-from .visual import pixel_pair
 
 pytestmark = pytest.mark.ui
 
@@ -48,7 +47,7 @@ def _stray_errors(dashboard, scenario: str) -> list[str]:
 
 
 @pytest.mark.parametrize("scenario", scenarios.names())
-def test_dom_matches_the_legacy_golden_in_both_scopes(dashboard, scenario):
+def test_dom_matches_the_golden_in_both_scopes(dashboard, scenario):
     _open_telemetry(dashboard, scenario)
     page = dashboard.page
     assert snapshot(page, SELECTOR) == _golden(scenario)
@@ -60,18 +59,6 @@ def test_dom_matches_the_legacy_golden_in_both_scopes(dashboard, scenario):
         assert session == _golden("base", "telemetry__scope")
     assert _stray_errors(dashboard, scenario) == []
     assert dashboard.page_errors == []
-
-
-@pytest.mark.parametrize("scenario", scenarios.names())
-def test_pixels_match_the_legacy_page_in_both_scopes(dashboard, scenario):
-    with pixel_pair(dashboard, scenario) as pair:
-        pair.each(lambda page: page.click(_TAB))
-        pair.each(lambda page: page.wait_for_selector("#tabTelemetry:not([hidden])"))
-        pair.assert_same(SELECTOR, "telemetry (all time)")
-        pair.each(lambda page: page.click(_SESSION))
-        pair.each(lambda page: page.wait_for_selector(f"{_SESSION}[aria-pressed='true']"))
-        pair.assert_same(SELECTOR, "telemetry (session)")
-        assert dashboard.page_errors == []
 
 
 def test_metrics_are_refetched_when_the_telemetry_signature_changes(dashboard):
@@ -89,4 +76,90 @@ def test_metrics_are_refetched_when_the_telemetry_signature_changes(dashboard):
 
     page.wait_for_function("document.getElementById('metricTotalGems').textContent.trim() === '99'")
     assert count() > before
+    assert dashboard.page_errors == []
+
+
+def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(dashboard):
+    dashboard.install("base")
+    dashboard.scenario["metrics"]["by_profile"] = {
+        "farm-default": {
+            "profile_id": "farm-default",
+            "profile_name": "Farming",
+            "runs": 12,
+            "avg_wave": 6420,
+            "best_wave": 7105,
+            "avg_duration_sec": 7200.0,
+            "coins_per_hour_fmt": "4.41T",
+            "gems_per_hour": 14.5,
+            "total_gems": 180,
+            "ad_gems": 110,
+            "floating_gems": 70,
+        },
+        "tier-push": {
+            "profile_id": "tier-push",
+            "profile_name": "Tier Push",
+            "runs": 2,
+            "avg_wave": 1820,
+            "best_wave": 1950,
+            "avg_duration_sec": 3600.0,
+            "coins_per_hour_fmt": "",
+            "gems_per_hour": 6.2,
+            "total_gems": 12,
+            "ad_gems": 8,
+            "floating_gems": 4,
+        },
+        "tournament": {
+            "profile_id": "tournament",
+            "profile_name": "Tournament",
+            "runs": 1,
+            "avg_wave": 950,
+            "best_wave": 950,
+            "avg_duration_sec": 1800.0,
+            "coins_per_hour_fmt": "320.0M",
+            "gems_per_hour": 0.0,
+            "total_gems": 0,
+            "ad_gems": 0,
+            "floating_gems": 0,
+        },
+    }
+    dashboard.page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    page = dashboard.page
+    _wait_loaded(page, "base")
+    page.click(_TAB)
+    page.wait_for_selector("#tabTelemetry:not([hidden])")
+
+    # 4-column single-row KPI strip with instant .has-tip tooltips (no native title double-tooltip).
+    cells = page.locator("#metricsSection .metrics-strip .metric-cell")
+    assert cells.count() == 4
+    ys = [round(cells.nth(i).bounding_box()["y"], 1) for i in range(4)]
+    assert len(set(ys)) == 1, f"KPI strip cells did not sit on one row: {ys}"
+    strip_box = page.locator("#metricsSection .metrics-strip").bounding_box()
+    assert strip_box is not None and strip_box["height"] <= 56, f"KPI strip too tall: {strip_box}"
+    for i in range(4):
+        assert cells.nth(i).get_attribute("data-tip"), f"KPI cell {i} missing data-tip"
+        assert cells.nth(i).get_attribute("title") is None
+
+    # Per-profile table header + rows align vertically across every column even when Coins/hr is missing.
+    assert page.locator("#metricsByProfileList .metric-profile-head").count() == 1
+    rows = page.locator("#metricsByProfileList .metric-profile-row")
+    assert rows.count() == 3
+    for col in (".metric-col-name", ".metric-col-runs", ".metric-col-cph", ".metric-col-gph"):
+        head_x = round(page.locator(f"#metricsByProfileList .metric-profile-head {col}").bounding_box()["x"], 1)
+        row_xs = [round(rows.nth(i).locator(col).bounding_box()["x"], 1) for i in range(3)]
+        assert len(set([head_x, *row_xs])) == 1, f"profile column {col} misaligned: head={head_x}, rows={row_xs}"
+
+    # Profile row tooltips carry wave/duration and gem breakdown.
+    first_name_tip = rows.nth(0).locator(".metric-col-name").get_attribute("data-tip") or ""
+    assert "Avg W6420" in first_name_tip and "Best W7105" in first_name_tip
+    first_gph_tip = rows.nth(0).locator(".metric-col-gph").get_attribute("data-tip") or ""
+    assert "180 gems" in first_gph_tip and "110 ad" in first_gph_tip
+
+    # Activity list aligns flush with the metrics strip left edge and shows item count.
+    act_box = page.locator("#activityList").bounding_box()
+    assert act_box is not None and abs(act_box["x"] - strip_box["x"]) <= 1.0, (
+        f"activity list misaligned with metrics strip: {act_box['x']} vs {strip_box['x']}"
+    )
+    assert page.locator("#activityCount").inner_text().strip() == "8"
+    assert dashboard.console_errors == []
     assert dashboard.page_errors == []

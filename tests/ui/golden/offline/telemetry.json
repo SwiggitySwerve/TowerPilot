@@ -66,34 +66,42 @@
                 },
                 {
                   "attrs": {
+                    "aria-label": "Open Prometheus metrics",
+                    "data-tip": "Open Prometheus metrics",
                     "href": "/api/metrics?format=prometheus",
                     "rel": "noopener noreferrer",
-                    "target": "_blank",
-                    "title": "Prometheus metrics"
+                    "target": "_blank"
                   },
                   "children": [
                     "Prom"
                   ],
                   "classes": [
+                    "has-tip",
                     "metric-link",
-                    "mini-btn"
+                    "mini-btn",
+                    "tip-down",
+                    "tip-right"
                   ],
                   "id": "",
                   "tag": "a"
                 },
                 {
                   "attrs": {
+                    "aria-label": "Open OTLP JSON metrics",
+                    "data-tip": "Open OTLP JSON metrics",
                     "href": "/api/metrics?format=otlp",
                     "rel": "noopener noreferrer",
-                    "target": "_blank",
-                    "title": "OTLP JSON metrics"
+                    "target": "_blank"
                   },
                   "children": [
                     "OTLP"
                   ],
                   "classes": [
+                    "has-tip",
                     "metric-link",
-                    "mini-btn"
+                    "mini-btn",
+                    "tip-down",
+                    "tip-right"
                   ],
                   "id": "",
                   "tag": "a"
@@ -118,12 +126,16 @@
           },
           "children": [
             {
-              "attrs": {},
+              "attrs": {
+                "aria-label": "Total gems: 6\nAd: 3 · Floating: 3",
+                "data-tip": "Total gems: 6\nAd: 3 · Floating: 3",
+                "tabindex": "0"
+              },
               "children": [
                 {
                   "attrs": {},
                   "children": [
-                    "Total Gems"
+                    "Gems"
                   ],
                   "classes": [
                     "stat-label"
@@ -132,13 +144,12 @@
                   "tag": "span"
                 },
                 {
-                  "attrs": {
-                    "title": "Ad: 3 · Floating: 3"
-                  },
+                  "attrs": {},
                   "children": [
                     "6"
                   ],
                   "classes": [
+                    "metric-val-cyan",
                     "stat-value"
                   ],
                   "id": "metricTotalGems",
@@ -146,13 +157,20 @@
                 }
               ],
               "classes": [
-                "metric-cell"
+                "has-tip",
+                "metric-cell",
+                "tip-down",
+                "tip-left"
               ],
               "id": "",
               "tag": "div"
             },
             {
-              "attrs": {},
+              "attrs": {
+                "aria-label": "Completed: 3\nRestarted: 0",
+                "data-tip": "Completed: 3\nRestarted: 0",
+                "tabindex": "0"
+              },
               "children": [
                 {
                   "attrs": {},
@@ -166,9 +184,7 @@
                   "tag": "span"
                 },
                 {
-                  "attrs": {
-                    "title": "Restarted: 0"
-                  },
+                  "attrs": {},
                   "children": [
                     "3"
                   ],
@@ -180,13 +196,19 @@
                 }
               ],
               "classes": [
-                "metric-cell"
+                "has-tip",
+                "metric-cell",
+                "tip-down"
               ],
               "id": "",
               "tag": "div"
             },
             {
-              "attrs": {},
+              "attrs": {
+                "aria-label": "Nav taps: 0\nHolds: 0 · Freezes: 0",
+                "data-tip": "Nav taps: 0\nHolds: 0 · Freezes: 0",
+                "tabindex": "0"
+              },
               "children": [
                 {
                   "attrs": {},
@@ -200,9 +222,7 @@
                   "tag": "span"
                 },
                 {
-                  "attrs": {
-                    "title": "Holds: 0 · Freezes: 0"
-                  },
+                  "attrs": {},
                   "children": [
                     "0"
                   ],
@@ -214,18 +234,24 @@
                 }
               ],
               "classes": [
-                "metric-cell"
+                "has-tip",
+                "metric-cell",
+                "tip-down"
               ],
               "id": "",
               "tag": "div"
             },
             {
-              "attrs": {},
+              "attrs": {
+                "aria-label": "Active profile: Farming\n1.2/hr · 6 total gems",
+                "data-tip": "Active profile: Farming\n1.2/hr · 6 total gems",
+                "tabindex": "0"
+              },
               "children": [
                 {
                   "attrs": {},
                   "children": [
-                    "Profile Gems/hr"
+                    "Gems/hr"
                   ],
                   "classes": [
                     "stat-label"
@@ -239,6 +265,7 @@
                     "1.2/hr"
                   ],
                   "classes": [
+                    "metric-val-cyan",
                     "stat-value"
                   ],
                   "id": "metricGemsPerHour",
@@ -246,7 +273,10 @@
                 }
               ],
               "classes": [
-                "metric-cell"
+                "has-tip",
+                "metric-cell",
+                "tip-down",
+                "tip-right"
               ],
               "id": "",
               "tag": "div"
@@ -262,15 +292,73 @@
           "attrs": {},
           "children": [
             {
-              "attrs": {},
+              "attrs": {
+                "aria-hidden": "true"
+              },
               "children": [
                 {
                   "attrs": {},
                   "children": [
+                    "Profile"
+                  ],
+                  "classes": [
+                    "metric-col-name"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Runs"
+                  ],
+                  "classes": [
+                    "metric-col-runs"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Coins/hr"
+                  ],
+                  "classes": [
+                    "metric-col-cph"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "Gems/hr"
+                  ],
+                  "classes": [
+                    "metric-col-gph"
+                  ],
+                  "id": "",
+                  "tag": "span"
+                }
+              ],
+              "classes": [
+                "metric-profile-head"
+              ],
+              "id": "",
+              "tag": "div"
+            },
+            {
+              "attrs": {},
+              "children": [
+                {
+                  "attrs": {
+                    "aria-label": "Farming\nAvg W4407 · Best W5120\nAvg run: 1h 36m",
+                    "data-tip": "Farming\nAvg W4407 · Best W5120\nAvg run: 1h 36m",
+                    "tabindex": "0"
+                  },
+                  "children": [
                     {
-                      "attrs": {
-                        "title": "Farming"
-                      },
+                      "attrs": {},
                       "children": [
                         "Farming"
                       ],
@@ -279,24 +367,26 @@
                       ],
                       "id": "",
                       "tag": "span"
-                    },
-                    {
-                      "attrs": {
-                        "style": "color: var(--muted);"
-                      },
-                      "children": [
-                        "3r"
-                      ],
-                      "classes": [],
-                      "id": "",
-                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "metric-profile-left"
+                    "has-tip",
+                    "metric-col-name",
+                    "tip-left"
                   ],
                   "id": "",
-                  "tag": "div"
+                  "tag": "span"
+                },
+                {
+                  "attrs": {},
+                  "children": [
+                    "3r"
+                  ],
+                  "classes": [
+                    "metric-col-runs"
+                  ],
+                  "id": "",
+                  "tag": "span"
                 },
                 {
                   "attrs": {},
@@ -311,26 +401,31 @@
                       ],
                       "id": "",
                       "tag": "span"
-                    },
-                    {
-                      "attrs": {
-                        "title": "6 gems (3 ad, 3 float)"
-                      },
-                      "children": [
-                        "1.2 g/hr"
-                      ],
-                      "classes": [
-                        "metric-gph"
-                      ],
-                      "id": "",
-                      "tag": "span"
                     }
                   ],
                   "classes": [
-                    "metric-profile-stats"
+                    "metric-col-cph"
                   ],
                   "id": "",
-                  "tag": "div"
+                  "tag": "span"
+                },
+                {
+                  "attrs": {
+                    "aria-label": "6 gems (3 ad · 3 float)",
+                    "data-tip": "6 gems (3 ad · 3 float)",
+                    "tabindex": "0"
+                  },
+                  "children": [
+                    "1.2 g/hr"
+                  ],
+                  "classes": [
+                    "has-tip",
+                    "metric-col-gph",
+                    "metric-gph",
+                    "tip-right"
+                  ],
+                  "id": "",
+                  "tag": "span"
                 }
               ],
               "classes": [
