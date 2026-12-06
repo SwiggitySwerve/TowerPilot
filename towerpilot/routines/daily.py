@@ -11,7 +11,7 @@ import numpy as np
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
-from towerpilot.routines.event import detect_event_claim_button
+from towerpilot.routines.event import resolve_claim_button_rect
 from towerpilot.routines.vision import (
     _estimate_token_center_x,
     _find_green_claim_buttons,
@@ -310,15 +310,10 @@ def _tap_home_daily_claim(
     ly, lx, text = labels[0]
     label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
     lane = (int(round(120 * sx)), ly - int(round(40 * sy)), int(round(740 * sx)), int(round(130 * sy)))
-    button = detect_event_claim_button(fresh, label_box, lane)
-    if button is None:
-        return rt._abort_via_return("Daily CLAIM button not found unambiguously; not tapping")
-    outer, _fill = button
-    if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, labels[0], outer, fresh.shape):
-        return rt._abort_via_return("other text on the Daily CLAIM button; not tapping")
-    tap_rect = screens.event_claim_tap_rect(outer, lane)
-    if tap_rect is None or not screens.box_inside(label_box, tap_rect):
-        return rt._abort_via_return("Daily CLAIM label is off the claim lane; not tapping")
+    tap_rect, reason = resolve_claim_button_rect(fresh, lines, labels[0], label_box, lane, "Daily")
+    if reason is not None:
+        return rt._abort_via_return(reason)
+    assert tap_rect is not None
     pt = rt._tap_point(tap_rect, 16)
     if pt is None:
         return rt._abort_via_return("Daily CLAIM button too small for an inset tap")

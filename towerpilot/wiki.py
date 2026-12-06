@@ -81,8 +81,6 @@ _CARDS: tuple[tuple[str, str], ...] = (
     ("Area of Effect", "epic"),
 )
 
-_CARD_NAMES: tuple[str, ...] = tuple(name for name, _ in _CARDS)
-
 _MODULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     # Cannon (7)
     ("Amplifying Strike", "cannon", ("AS",)),
@@ -408,46 +406,34 @@ def clean_wikitext(raw: str) -> str:
     # Flatten wikitable markup into readable pipe-separated rows
     lines: list[str] = []
     cur_row: list[str] = []
+
+    def _flush() -> None:
+        if cur_row:
+            lines.append(" | ".join(cur_row))
+            cur_row.clear()
+
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
-            if cur_row:
-                lines.append(" | ".join(cur_row))
-                cur_row = []
+            _flush()
             lines.append("")
             continue
-        if line.startswith("{|") or line.startswith("|}") or line.startswith("|+"):
-            if cur_row:
-                lines.append(" | ".join(cur_row))
-                cur_row = []
+        if line.startswith(("{|", "|}", "|+", "|-")):
+            _flush()
             continue
-        if line.startswith("|-"):
-            if cur_row:
-                lines.append(" | ".join(cur_row))
-                cur_row = []
-            continue
-        if line.startswith("|") or line.startswith("!"):
-            cell = line[1:].strip()
-            parts = re.split(r"\|\||!!", cell)
-            for p in parts:
-                # Strip cell style prefix like 'style="..." | Value'
+        if line.startswith(("|", "!")):
+            for p in re.split(r"\|\||!!", line[1:].strip()):
                 if "|" in p:
                     p = p.split("|", 1)[1]
                 p = " ".join(p.split())
                 if p:
                     cur_row.append(p)
             continue
-        if cur_row:
-            lines.append(" | ".join(cur_row))
-            cur_row = []
+        _flush()
         # Normalize section headings == Heading ==
         m_hdr = re.match(r"^={2,5}\s*(.+?)\s*={2,5}$", line)
-        if m_hdr:
-            lines.append(f"## {m_hdr.group(1).strip()}")
-        else:
-            lines.append(" ".join(line.split()))
-    if cur_row:
-        lines.append(" | ".join(cur_row))
+        lines.append(f"## {m_hdr.group(1).strip()}" if m_hdr else " ".join(line.split()))
+    _flush()
 
     # Collapse excessive blank lines
     compact: list[str] = []
@@ -634,12 +620,15 @@ def fetch_entry(
                 page_data = cached_page
                 from_cache = True
 
+    base = {
+        "slug": slug,
+        "name": display_name,
+        "category": category,
+        "aliases": list(item.aliases) if item else [],
+    }
     if page_data is None:
         return {
-            "slug": slug,
-            "name": display_name,
-            "category": category,
-            "aliases": list(item.aliases) if item else [],
+            **base,
             "page_title": target_page,
             "url": WIKI_PAGE_BASE + urllib.parse.quote(target_page.replace(" ", "_")),
             "revid": None,
@@ -652,17 +641,13 @@ def fetch_entry(
     title = page_data["title"]
     # Dedicated page (e.g. "Golden Tower") -> show the page from the top rather than jumping to a sub-heading
     effective_highlight = "" if title.strip().lower() == highlight.strip().lower() else highlight
-    excerpt = extract_relevant_excerpt(page_data.get("clean_text", ""), effective_highlight)
     return {
-        "slug": slug,
-        "name": display_name,
-        "category": category,
-        "aliases": list(item.aliases) if item else [],
+        **base,
         "page_title": title,
         "url": WIKI_PAGE_BASE + urllib.parse.quote(title.replace(" ", "_")),
         "revid": page_data.get("revid"),
         "fetched_at": page_data.get("fetched_at"),
         "cached": from_cache,
-        "excerpt": excerpt,
+        "excerpt": extract_relevant_excerpt(page_data.get("clean_text", ""), effective_highlight),
         "error": error,
     }

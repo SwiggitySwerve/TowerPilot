@@ -195,6 +195,27 @@ def detect_event_claim_button(
     return (bx0, by0, bx1 - bx0, by1 - by0), (x, y, w, h)
 
 
+def resolve_claim_button_rect(
+    frame: np.ndarray,
+    lines: list[tuple[int, int, str]],
+    label_line: tuple[int, int, str],
+    label_box: tuple[int, int, int, int],
+    lane: tuple[int, int, int, int],
+    kind: str,
+) -> tuple[tuple[int, int, int, int] | None, str | None]:
+    """Verify the real CLAIM button under `label_line` and clip it to `lane`, returning `(tap_rect, abort_reason)`."""
+    button = detect_event_claim_button(frame, label_box, lane)
+    if button is None:
+        return None, f"{kind} CLAIM button not found unambiguously; not tapping"
+    outer, _fill = button
+    if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, label_line, outer, frame.shape):
+        return None, f"other text on the {kind} CLAIM button; not tapping"
+    tap_rect = screens.event_claim_tap_rect(outer, lane)
+    if tap_rect is None or not screens.box_inside(label_box, tap_rect):
+        return None, f"{kind} CLAIM label is off the claim lane; not tapping"
+    return tap_rect, None
+
+
 @dataclass
 class EventCursor:
     """Event Missions scan position; engine.start() gives each run a fresh one."""
@@ -312,15 +333,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
         if rt.entry == "home":
             # Tap the real CLAIM button under this label, only when the label is its only text
-            button = detect_event_claim_button(fresh, label_box, claim_lane)
-            if button is None:
-                return rt._abort_via_return("Event CLAIM button not found unambiguously; not tapping")
-            outer, _fill = button
-            if not screens.box_inside(label_box, outer) or not screens.only_label_on(lines, (ly, lx, text), outer, fresh.shape):
-                return rt._abort_via_return("other text on the Event CLAIM button; not tapping")
-            tap_rect = screens.event_claim_tap_rect(outer, claim_lane)
-            if tap_rect is None or not screens.box_inside(label_box, tap_rect):
-                return rt._abort_via_return("Event CLAIM label is off the claim lane; not tapping")
+            tap_rect, reason = resolve_claim_button_rect(fresh, lines, (ly, lx, text), label_box, claim_lane, "Event")
+            if reason is not None:
+                return rt._abort_via_return(reason)
+            assert tap_rect is not None
             # Never past the mission list's top or bottom edge
             list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
             top, bottom = max(tap_rect[1], list_lo), min(tap_rect[1] + tap_rect[3], list_hi)

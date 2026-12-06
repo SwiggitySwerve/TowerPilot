@@ -16,6 +16,13 @@ from towerpilot.routines import registry as routine_registry
 _OFF_BATTLE_SCREENS = frozenset({"home", "cards", "modules"})  # nav screens that are known to be outside a run
 
 
+def _nav_prop(attr: str) -> property:
+    return property(
+        lambda self: getattr(self._nav, attr),
+        lambda self, value: setattr(self._nav, attr, value),
+    )
+
+
 class StatusMixin:
     """The /api/status payload and the status-shaped read accessors."""
 
@@ -47,62 +54,27 @@ class StatusMixin:
         with self._lock:
             return self._scanner.status()
 
+    def _preview_battle_state(self) -> tuple[bool, str] | None:
+        preview = getattr(self._frames, "last_frame", None)
+        if preview is None:
+            return None
+        menu_state = detectors.side_menu_state(preview)
+        battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
+        return battle_live, menu_state
+
     def _effective_battle_live(self) -> bool:
-        battle_live = self.battle_live
         if not self.running or self._last_battle_state is None:
-            preview = getattr(self._frames, "last_frame", None)
-            if preview is not None:
-                menu_state = detectors.side_menu_state(preview)
-                battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
-        return bool(battle_live)
+            preview_state = self._preview_battle_state()
+            if preview_state is not None:
+                return preview_state[0]
+        return bool(self.battle_live)
 
-    @property
-    def flow_status(self) -> str:
-        return self._nav.nav_state
-
-    @flow_status.setter
-    def flow_status(self, value: str) -> None:
-        self._nav.nav_state = value
-
-    @property
-    def flow_hold_reason(self) -> str | None:
-        return self._nav.hold_reason
-
-    @flow_hold_reason.setter
-    def flow_hold_reason(self, value: str | None) -> None:
-        self._nav.hold_reason = value
-
-    @property
-    def flow_pending_action(self) -> tuple[str, Any, float] | None:
-        return self._nav.pending_action
-
-    @flow_pending_action.setter
-    def flow_pending_action(self, value: tuple[str, Any, float] | None) -> None:
-        self._nav.pending_action = value
-
-    @property
-    def flow_last_scan(self) -> float:
-        return self._nav.last_scan
-
-    @flow_last_scan.setter
-    def flow_last_scan(self, value: float) -> None:
-        self._nav.last_scan = value
-
-    @property
-    def flow_cooldown_until(self) -> float:
-        return self._nav.cooldown_until
-
-    @flow_cooldown_until.setter
-    def flow_cooldown_until(self, value: float) -> None:
-        self._nav.cooldown_until = value
-
-    @property
-    def runs_restarted(self) -> int:
-        return self._nav.runs_restarted
-
-    @runs_restarted.setter
-    def runs_restarted(self, value: int) -> None:
-        self._nav.runs_restarted = value
+    flow_status = _nav_prop("nav_state")
+    flow_hold_reason = _nav_prop("hold_reason")
+    flow_pending_action = _nav_prop("pending_action")
+    flow_last_scan = _nav_prop("last_scan")
+    flow_cooldown_until = _nav_prop("cooldown_until")
+    runs_restarted = _nav_prop("runs_restarted")
 
     @property
     def runs_logged(self) -> int:
@@ -127,10 +99,9 @@ class StatusMixin:
             menu_state = self.menu_state
             blocker = self.foreground_blocker
             if not self.running:
-                preview = getattr(self._frames, "last_frame", None)
-                if preview is not None:
-                    menu_state = detectors.side_menu_state(preview)
-                    battle_live = (not self._cfg["safety"]["battle_only"]) or menu_state in ("closed", "open")
+                preview_state = self._preview_battle_state()
+                if preview_state is not None:
+                    battle_live, menu_state = preview_state
                     if battle_live:
                         self.foreground_blocker = None
                         blocker = None
@@ -278,10 +249,17 @@ class StatusMixin:
                 "scan": self._scanner.status(),
                 "setup_test": self._setup_tester.status(),
                 "routines": {
-                    **{spec.auto.flag_key: bool(self._routines_cfg().get(spec.auto.flag_key, False)) for spec in routine_registry.auto_specs()},
                     **{
-                        spec.auto.interval_key: int(self._routines_cfg().get(spec.auto.interval_key, spec.auto.default_interval_min) or spec.auto.default_interval_min)
+                        k: v
+                        for rcfg in (self._routines_cfg(),)
                         for spec in routine_registry.auto_specs()
+                        for k, v in (
+                            (spec.auto.flag_key, bool(rcfg.get(spec.auto.flag_key, False))),
+                            (
+                                spec.auto.interval_key,
+                                int(rcfg.get(spec.auto.interval_key, spec.auto.default_interval_min) or spec.auto.default_interval_min),
+                            ),
+                        )
                     },
                     "availability": availability,
                     "claim_queue": list(self._claim_queue),

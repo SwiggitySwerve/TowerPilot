@@ -345,21 +345,22 @@ def test_collector_auto_home_and_auto_battle_flow(tmp_path, monkeypatch):
     cfg["run_flow"]["auto_home"] = True
     cfg["run_flow"]["auto_battle"] = True
 
+    from towerpilot import screens
+
     obscured = np.zeros((2560, 1080, 3), dtype=np.uint8)
     frames = FakeFrames(obscured)
-    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
-    battle_hit = detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="BATTLE", screen="home")
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    home_scr = screens.Screen(
+        "home", {"tier": None}, {"battle": screens.Target("battle", (300, 1970, 510, 160), "BATTLE", ("battle",))}
+    )
 
     state = {"screen": "stats"}
     monkeypatch.setattr(
-        detectors,
-        "detect_end_stats_home",
-        lambda frame: home_hit if state["screen"] == "stats" else None,
-    )
-    monkeypatch.setattr(
-        detectors,
-        "detect_home_battle",
-        lambda frame: battle_hit if state["screen"] == "home" else None,
+        screens,
+        "identify",
+        lambda frame: stats_scr if state["screen"] == "stats" else (home_scr if state["screen"] == "home" else screens.Screen("unknown", {}, {})),
     )
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
@@ -394,15 +395,24 @@ def test_collector_auto_home_and_auto_battle_flow(tmp_path, monkeypatch):
 
 def _home_start_harness(tmp_path, monkeypatch):
     """Home with BATTLE showing and Auto Re-Battle on, under the live 30 s Home start wait."""
+    from towerpilot import screens
+
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"]["auto_home"] = True
     cfg["run_flow"]["auto_battle"] = True
     frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
-    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
-    battle_hit = detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="BATTLE", screen="home")
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    home_scr = screens.Screen(
+        "home", {"tier": None}, {"battle": screens.Target("battle", (300, 1970, 510, 160), "BATTLE", ("battle",))}
+    )
     state = {"screen": "home"}
-    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda frame: home_hit if state["screen"] == "stats" else None)
-    monkeypatch.setattr(detectors, "detect_home_battle", lambda frame: battle_hit if state["screen"] == "home" else None)
+    monkeypatch.setattr(
+        screens,
+        "identify",
+        lambda frame: stats_scr if state["screen"] == "stats" else (home_scr if state["screen"] == "home" else screens.Screen("unknown", {}, {})),
+    )
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
     monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
@@ -680,9 +690,13 @@ def test_run_flow_still_runs_when_battle_only_is_false_and_does_not_fall_through
     cfg["floating_gems"]["enabled"] = False
     cfg["run_flow"]["auto_home"] = True
 
+    from towerpilot import screens
+
     frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
-    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
-    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda frame: home_hit)
+    stats_scr = screens.Screen(
+        "game_stats", {"has_retry": False}, {"home": screens.Target("home", (549, 1663, 449, 148), "HOME", ("home",))}
+    )
+    monkeypatch.setattr(screens, "identify", lambda frame: stats_scr)
     monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
     tapped: list[str] = []
     monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")

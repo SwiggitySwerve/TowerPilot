@@ -10,7 +10,6 @@ GAME STATS -> HOME -> hold) WITHOUT ever risking a live farming or tournament ru
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any, Callable
 
 import numpy as np
@@ -74,18 +73,32 @@ class SetupTester:
             }
 
     @staticmethod
-    def _validate_max_wave(max_wave: int) -> int:
+    def validate_max_wave(max_wave: int) -> int:
         if isinstance(max_wave, bool) or not isinstance(max_wave, int):
             raise ValueError("max_wave must be an integer")
         if not (1 <= max_wave <= MAX_ALLOWED_WAVE_CAP):
             raise ValueError(f"max_wave must be between 1 and {MAX_ALLOWED_WAVE_CAP}")
         return max_wave
 
-    validate_max_wave = _validate_max_wave
     name = "setup_test"
 
     def owns_screen(self) -> bool:
         return self.active
+
+    def _arm(self, *, mode: str, phase: str, cap: int, detail: str, log_msg: str, **log_meta: Any) -> dict[str, Any]:
+        with self._lock:
+            self.active = True
+            self.mode = mode
+            self.phase = phase
+            self.max_wave = cap
+            self.detail = detail
+            self.error = None
+            self._next_step_at = 0.0
+            self._failures = 0
+            self._toggle_taps = 0
+            self._stats_home_taps = 0
+            self._log(log_msg, event="setup_test_started", mode=mode, max_wave=cap, **log_meta)
+            return self.status()
 
     def start_surrender(
         self,
@@ -96,7 +109,7 @@ class SetupTester:
         max_wave: int = DEFAULT_MAX_WAVE,
     ) -> dict[str, Any]:
         """Request an immediate gated surrender of a low-wave non-tournament battle."""
-        cap = self._validate_max_wave(max_wave)
+        cap = self.validate_max_wave(max_wave)
         if not battle_live:
             raise RuntimeError("No live battle to surrender")
         if is_tournament:
@@ -107,25 +120,14 @@ class SetupTester:
             raise RuntimeError(
                 f"Refused: live battle is at Wave {current_wave} (exceeds safety cap {cap})"
             )
-        with self._lock:
-            self.active = True
-            self.mode = "surrender_only"
-            self.phase = SetupPhase.OPEN_MENU
-            self.max_wave = cap
-            self.detail = f"Surrendering Wave {current_wave} (cap {cap})"
-            self.error = None
-            self._next_step_at = 0.0
-            self._failures = 0
-            self._toggle_taps = 0
-            self._stats_home_taps = 0
-            self._log(
-                f"Setup test surrender armed at Wave {current_wave} (cap {cap})",
-                event="setup_test_started",
-                mode="surrender_only",
-                wave=current_wave,
-                max_wave=cap,
-            )
-            return self.status()
+        return self._arm(
+            mode="surrender_only",
+            phase=SetupPhase.OPEN_MENU,
+            cap=cap,
+            detail=f"Surrendering Wave {current_wave} (cap {cap})",
+            log_msg=f"Setup test surrender armed at Wave {current_wave} (cap {cap})",
+            wave=current_wave,
+        )
 
     def start_iteration(
         self,
@@ -136,31 +138,20 @@ class SetupTester:
         max_wave: int = DEFAULT_MAX_WAVE,
     ) -> dict[str, Any]:
         """Start a Home -> Battle -> verify wave <= cap -> Surrender -> Home setup test."""
-        cap = self._validate_max_wave(max_wave)
+        cap = self.validate_max_wave(max_wave)
         if battle_live and is_tournament:
             raise RuntimeError("Refused: setup test never cancels a tournament run")
         if battle_live and (current_wave is None or current_wave < 1 or current_wave > cap):
             raise RuntimeError(
                 f"Live battle in progress (wave={current_wave}); wait until it finishes before running a setup test"
             )
-        with self._lock:
-            self.active = True
-            self.mode = "iteration"
-            self.phase = SetupPhase.OPEN_MENU if battle_live else SetupPhase.ENTER_BATTLE
-            self.max_wave = cap
-            self.detail = "Entering battle for setup test" if not battle_live else f"Surrendering Wave {current_wave}"
-            self.error = None
-            self._next_step_at = 0.0
-            self._failures = 0
-            self._toggle_taps = 0
-            self._stats_home_taps = 0
-            self._log(
-                f"Setup test iteration armed (cap Wave {cap})",
-                event="setup_test_started",
-                mode="iteration",
-                max_wave=cap,
-            )
-            return self.status()
+        return self._arm(
+            mode="iteration",
+            phase=SetupPhase.OPEN_MENU if battle_live else SetupPhase.ENTER_BATTLE,
+            cap=cap,
+            detail="Entering battle for setup test" if not battle_live else f"Surrendering Wave {current_wave}",
+            log_msg=f"Setup test iteration armed (cap Wave {cap})",
+        )
 
     def cancel(self) -> dict[str, Any]:
         with self._lock:
@@ -187,6 +178,13 @@ class SetupTester:
             except Exception:
                 pass
         return False
+
+    def _fail_or_retry(self, now: float, abort_reason: str) -> bool:
+        self._failures += 1
+        if self._failures >= _MAX_FAILURES:
+            return self._abort(abort_reason)
+        self._next_step_at = now + self._cooldown_sec
+        return True
 
     def _charge_stats_home_tap(self) -> bool:
         """Count one HOME tap on a GAME STATS screen. Once the budget is spent (checked on a fresh frame that still
@@ -301,19 +299,11 @@ class SetupTester:
                     self._tap(pt, fresh, reason="setup_test:clear_stats", input_display=input_display)
                     self._next_step_at = now + 1.5
                     return True
-                self._failures += 1
-                if self._failures >= _MAX_FAILURES:
-                    return self._abort(f"expected home screen to start battle, saw {scr.name}")
-                self._next_step_at = now + self._cooldown_sec
-                return True
+                return self._fail_or_retry(now, f"expected home screen to start battle, saw {scr.name}")
 
             if self.phase == SetupPhase.WAIT_BATTLE:
                 if not in_battle:
-                    self._failures += 1
-                    if self._failures >= _MAX_FAILURES:
-                        return self._abort("battle HUD did not appear after tapping BATTLE")
-                    self._next_step_at = now + self._cooldown_sec
-                    return True
+                    return self._fail_or_retry(now, "battle HUD did not appear after tapping BATTLE")
                 ok, info = self._check_wave_and_tourney_guard(frame, known_wave=known_wave)
                 if not ok:
                     return self._abort(info)
@@ -359,11 +349,7 @@ class SetupTester:
                         self._failures = 0
                         self._next_step_at = now + 1.0
                     return True
-                self._failures += 1
-                if self._failures >= _MAX_FAILURES:
-                    return self._abort("side menu toggle obscured")
-                self._next_step_at = now + self._cooldown_sec
-                return True
+                return self._fail_or_retry(now, "side menu toggle obscured")
 
             if self.phase == SetupPhase.TAP_EXIT:
                 grabbed = self._verified_grab_and_fg()
@@ -391,11 +377,7 @@ class SetupTester:
                         self._failures = 0
                         self._next_step_at = now + 1.2
                     return True
-                self._failures += 1
-                if self._failures >= _MAX_FAILURES:
-                    return self._abort("EXIT BATTLE / END ROUND button not found")
-                self._next_step_at = now + self._cooldown_sec
-                return True
+                return self._fail_or_retry(now, "EXIT BATTLE / END ROUND button not found")
 
             if self.phase == SetupPhase.CONFIRM_SURRENDER:
                 grabbed = self._verified_grab_and_fg()
@@ -447,11 +429,7 @@ class SetupTester:
                         )
                         self._next_step_at = now + 1.5
                     return True
-                self._failures += 1
-                if self._failures >= _MAX_FAILURES:
-                    return self._abort("Surrender confirmation dialog not found")
-                self._next_step_at = now + self._cooldown_sec
-                return True
+                return self._fail_or_retry(now, "Surrender confirmation dialog not found")
 
             if self.phase == SetupPhase.VERIFY_DECLINE:
                 # One decline tap per refusal: only check on a fresh frame that the battle HUD came back
@@ -461,14 +439,11 @@ class SetupTester:
                 fresh, _ = grabbed
                 if detectors.menu_toggle_visible(fresh):
                     return self._abort(f"{self._decline_reason}; battle HUD visible after the decline attempt")
-                self._failures += 1
-                if self._failures >= _MAX_FAILURES:
-                    return self._abort(
-                        f"{self._decline_reason}; could not verify the dialog closed after the decline tap "
-                        "(no battle HUD on fresh frames)"
-                    )
-                self._next_step_at = now + self._cooldown_sec
-                return True
+                return self._fail_or_retry(
+                    now,
+                    f"{self._decline_reason}; could not verify the dialog closed after the decline tap "
+                    "(no battle HUD on fresh frames)",
+                )
 
             if self.phase == SetupPhase.TAP_HOME:
                 grabbed = self._verified_grab_and_fg()
@@ -501,10 +476,6 @@ class SetupTester:
                         self._next_step_at = now + 1.5
                     return True
                 # One confirm tap per Setup Test: a dialog still showing after it only counts toward the abort.
-                self._failures += 1
-                if self._failures >= _MAX_FAILURES:
-                    return self._abort(f"did not return to Home after surrender (saw {scr.name})")
-                self._next_step_at = now + self._cooldown_sec
-                return True
+                return self._fail_or_retry(now, f"did not return to Home after surrender (saw {scr.name})")
 
             return False

@@ -59,6 +59,21 @@ REF_MODULE_INV_TILE_H = 188
 REF_MODULE_INV_Y0 = 1090
 REF_MODULE_INV_Y1 = 2260
 MODULE_EPIC_PLUS_RARITIES: frozenset[str] = frozenset({"Ancestral", "Mythic", "Legendary", "Epic"})
+# Shared Modules screen scan geometry & limits (1080x2560 reference)
+REF_MOD_INV_ROI = (30, 1090, 1020, 1170)
+REF_MOD_SLOT_X = (100, 980)
+REF_MOD_SLOT_Y = (450, 870)
+REF_MOD_INV_X = (40, 1040)
+REF_MOD_INV_Y = (1100, 2235)
+REF_MOD_SAFE_DISMISS = (540, 140)
+REF_MOD_BUY_Y = (310, 420)
+REF_MOD_CLOSE_X_MIN = 680
+REF_MOD_CLOSE_Y = (130, 900)
+MAX_MOD_INV_PAGES = 5
+MAX_MOD_INV_TOP_SWIPES = 4
+MAX_MOD_INV_TAPS = 50
+MOD_INV_STALL_MAD = 2.5
+
 _MODULE_RARITY_RANK: dict[str, int] = {
     "ancestral": 7,
     "mythic+": 6,
@@ -102,6 +117,17 @@ def _normalize_rarity(raw: str) -> str:
     return f"{mapping[base]}{plus}" if base in mapping else cleaned
 
 
+def _extract_level(match: re.Match[str] | None, max_val: int) -> int | None:
+    if not match:
+        return None
+    digits = match.group(1).translate(_OCR_DIGIT_TRANS)
+    if digits.isdigit():
+        val = int(digits)
+        if 1 <= val <= max_val:
+            return val
+    return None
+
+
 def _parse_level_int(text: str, *, strict: bool = False, max_val: int = 500) -> int | None:
     """Parse level integer from OCR text like 'Lv.132', 'LC.131', 'Lv.ioo'.
 
@@ -111,33 +137,14 @@ def _parse_level_int(text: str, *, strict: bool = False, max_val: int = 500) -> 
     raw = (text or "").strip()
     if not raw:
         return None
-    m = _LEVEL_RE.search(raw)
-    if m:
-        digits = m.group(1).translate(_OCR_DIGIT_TRANS)
-        if digits.isdigit():
-            val = int(digits)
-            if 1 <= val <= max_val:
-                return val
-    if strict:
-        return None
+    val = _extract_level(_LEVEL_RE.search(raw), max_val)
+    if val is not None or strict:
+        return val
     # Fallback: fuzzy Lv prefix or standalone 1-3 digit token after fixing common OCR slips
     fixed = re.sub(r"\bL[a-zA-Z0-9]?[\s.:_-]+", "Lv.", raw)
-    m2 = _LEVEL_RE.search(fixed)
-    if m2:
-        digits = m2.group(1).translate(_OCR_DIGIT_TRANS)
-        if digits.isdigit():
-            val = int(digits)
-            if 1 <= val <= max_val:
-                return val
-    # Fallback for 'Lv.132' missing the 'v' like 'L .132' or '.132'
-    m3 = re.search(r"(?:^|[\s.:-])([0-9OoIl]{2,3})\b", raw)
-    if m3:
-        digits = m3.group(1).translate(_OCR_DIGIT_TRANS)
-        if digits.isdigit():
-            val = int(digits)
-            if 1 <= val <= max_val:
-                return val
-    return None
+    return _extract_level(_LEVEL_RE.search(fixed), max_val) or _extract_level(
+        re.search(r"(?:^|[\s.:-])([0-9OoIl]{2,3})\b", raw), max_val
+    )
 
 
 def _classify_screen(lines: list[tuple[int, int, str]]) -> str:
@@ -186,6 +193,53 @@ def _candidate_phrases(text: str) -> list[str]:
     if stripped and stripped != cleaned:
         phrases.append(stripped)
     return phrases
+
+
+def _match_phrase(
+    text: str,
+    categories: tuple[str, ...],
+    *,
+    stop_on_topic: bool = True,
+) -> wiki.IndexItem | None:
+    """Match an OCR line against `categories` (exact first, then fuzzy), ignoring topic headings."""
+    for phrase in _candidate_phrases(text):
+        if wiki.match_name(phrase, category="topic", exact_only=True) is not None:
+            if stop_on_topic:
+                return None
+            continue
+        for exact_only in (True, False):
+            for cat in categories:
+                hit = wiki.match_name(phrase, category=cat, exact_only=exact_only)
+                if hit is not None:
+                    return hit
+    return None
+
+
+def _active_preset_pill_rect(
+    frame: np.ndarray,
+    band_ref: tuple[int, int, int, int],
+    *,
+    min_w_ref: int,
+    max_w_ref: int,
+) -> tuple[int, int, int, int] | None:
+    for rect, is_active in screens._detect_preset_pills(frame, band_ref, min_w_ref=min_w_ref, max_w_ref=max_w_ref):
+        if is_active:
+            return rect
+    return None
+
+
+def _format_card_level_text(
+    stars: int | None,
+    mastery_unlocked: bool,
+    mastery_level: int | None,
+    progress: str,
+) -> str:
+    bits = [f"{stars}★"] if stars else []
+    if mastery_unlocked and mastery_level is not None:
+        bits.append(f"M{mastery_level}")
+    elif progress:
+        bits.append(progress)
+    return " ".join(bits)
 
 
 def observe_frame(
@@ -254,25 +308,7 @@ def observe_frame(
             if re.search(r"\b(?:UNLOCK|LOCKED)\b", local_text, re.IGNORECASE):
                 continue
 
-        hit: wiki.IndexItem | None = None
-        for phrase in _candidate_phrases(text):
-            # Ignore exact topic headings (e.g. "CARDS", "MODULES") so they never fuzzy-match an item
-            if wiki.match_name(phrase, category="topic", exact_only=True) is not None:
-                hit = None
-                break
-            for cat in preferred_cats:
-                hit = wiki.match_name(phrase, category=cat, exact_only=True)
-                if hit is not None:
-                    break
-            if hit is not None:
-                break
-            for cat in preferred_cats:
-                hit = wiki.match_name(phrase, category=cat)
-                if hit is not None:
-                    break
-            if hit is not None:
-                break
-
+        hit = _match_phrase(text, preferred_cats)
         if hit is None:
             continue
 
@@ -423,14 +459,7 @@ def _build_card_entry(
         stars = raw_stars
 
     equipped = _has_green_checkmark(frame, tile_rect)
-    bits: list[str] = []
-    if stars > 0:
-        bits.append(f"{stars}★")
-    if mastery_unlocked and mastery_level is not None:
-        bits.append(f"M{mastery_level}")
-    elif progress:
-        bits.append(progress)
-    level_text = " ".join(bits)
+    level_text = _format_card_level_text(stars, mastery_unlocked, mastery_level, progress)
 
     return {
         "slug": hit.slug,
@@ -533,16 +562,7 @@ def _detect_card_grid_tiles(frame: np.ndarray) -> list[tuple[int, int, int, int]
 
 
 def _match_card_phrase(text: str) -> wiki.IndexItem | None:
-    for phrase in _candidate_phrases(text):
-        if wiki.match_name(phrase, category="topic", exact_only=True) is not None:
-            continue
-        hit = wiki.match_name(phrase, category="card", exact_only=True)
-        if hit is not None:
-            return hit
-        hit = wiki.match_name(phrase, category="card")
-        if hit is not None:
-            return hit
-    return None
+    return _match_phrase(text, ("card",), stop_on_topic=False)
 
 
 def _parse_cards_from_lines(
@@ -666,11 +686,7 @@ def parse_cards_page(
     ax, ay, aw, ah = detectors.scale_rect(REF_CARDS_ACTIVE_SLOTS_BOX, frame.shape)
     crops.append(frame[ay : ay + ah, ax : ax + aw])
 
-    active_pill_rect: tuple[int, int, int, int] | None = None
-    for rect, is_active in screens._detect_preset_pills(frame, screens.REF_CARDS_PRESET_BAND, min_w_ref=130, max_w_ref=240):
-        if is_active:
-            active_pill_rect = rect
-            break
+    active_pill_rect = _active_preset_pill_rect(frame, screens.REF_CARDS_PRESET_BAND, min_w_ref=130, max_w_ref=240)
     has_pill_crop = active_pill_rect is not None
     if active_pill_rect is not None:
         px, py, pw, ph = active_pill_rect
@@ -808,11 +824,7 @@ def parse_modules_equipped(
         enhanced = [_enhance_level_crop(c) for c in raw_level_crops]
         batch = raw_level_crops + enhanced
 
-        active_pill_rect: tuple[int, int, int, int] | None = None
-        for rect, is_active in screens._detect_preset_pills(frame, screens.REF_MODULES_PRESET_BAND, min_w_ref=350, max_w_ref=560):
-            if is_active:
-                active_pill_rect = rect
-                break
+        active_pill_rect = _active_preset_pill_rect(frame, screens.REF_MODULES_PRESET_BAND, min_w_ref=350, max_w_ref=560)
         if active_pill_rect is not None:
             px, py, pw, ph = active_pill_rect
             batch.append(frame[py : py + ph, px : px + pw])
@@ -961,6 +973,129 @@ def detect_module_inventory_tiles(
     }
 
 
+def crop_ref_roi(frame: np.ndarray, ref_rect: tuple[int, int, int, int]) -> np.ndarray:
+    """Copy a scaled 1080x2560 reference ROI out of `frame`."""
+    x, y, w, h = detectors.scale_rect(ref_rect, frame.shape)
+    return frame[y : y + h, x : x + w].copy()
+
+
+def roi_mad(prev_roi: np.ndarray, curr_roi: np.ndarray) -> float:
+    """Mean absolute pixel diff between two ROI snapshots, or 255.0 on shape mismatch/empty."""
+    if prev_roi.shape != curr_roi.shape or prev_roi.size == 0:
+        return 255.0
+    return float(np.mean(np.abs(curr_roi.astype(np.float32) - prev_roi.astype(np.float32))))
+
+
+def is_forbidden_module_detail(detail: dict[str, Any]) -> bool:
+    """True when a parsed module popup contains any forbidden/spend label."""
+    if detail.get("forbidden"):
+        return True
+    for key in ("name", "forbidden_text", "popup_text", "raw_text"):
+        val = detail.get(key)
+        if isinstance(val, str) and screens.is_forbidden_label(val):
+            return True
+    return any(isinstance(sub, str) and screens.is_forbidden_label(sub) for sub in detail.get("substats") or ())
+
+
+def safe_module_slot_point(center: Any, slot: str, frame_shape: tuple[int, ...]) -> tuple[int, int] | None:
+    """Resolve an equipped module slot tap point inside the safe slot band, or None."""
+    fh, fw = int(frame_shape[0]), int(frame_shape[1])
+    sx, sy = fw / float(REF_W), fh / float(REF_H)
+    if isinstance(center, (tuple, list)) and len(center) == 2:
+        cx, cy = int(round(center[0])), int(round(center[1]))
+    else:
+        rx, ry, rw, rh = detectors.scale_rect(REF_MODULE_SLOTS[slot], frame_shape)
+        cx, cy = rx + rw // 2, ry + rh // 2
+    if (
+        int(round(REF_MOD_SLOT_X[0] * sx)) <= cx <= int(round(REF_MOD_SLOT_X[1] * sx))
+        and int(round(REF_MOD_SLOT_Y[0] * sy)) <= cy <= int(round(REF_MOD_SLOT_Y[1] * sy))
+    ):
+        return (cx, cy)
+    return None
+
+
+def in_module_inv_bounds(pt: tuple[int, int], frame_shape: tuple[int, ...]) -> bool:
+    """True when `pt` sits inside the safe Modules Inventory tile tap band."""
+    fh, fw = int(frame_shape[0]), int(frame_shape[1])
+    sx, sy = fw / float(REF_W), fh / float(REF_H)
+    cx, cy = pt
+    return (
+        int(round(REF_MOD_INV_X[0] * sx)) <= cx <= int(round(REF_MOD_INV_X[1] * sx))
+        and int(round(REF_MOD_INV_Y[0] * sy)) <= cy <= int(round(REF_MOD_INV_Y[1] * sy))
+    )
+
+
+def safe_module_dismiss_point(
+    close_center: Any,
+    frame_shape: tuple[int, ...],
+    *,
+    forbidden_rects: tuple[tuple[int, int, int, int], ...] = (),
+) -> tuple[int, int]:
+    """Safe close-X tap point on a module detail popup, falling back to `REF_MOD_SAFE_DISMISS`."""
+    fh, fw = int(frame_shape[0]), int(frame_shape[1])
+    sx, sy = fw / float(REF_W), fh / float(REF_H)
+    if isinstance(close_center, (tuple, list)) and len(close_center) == 2:
+        cx, cy = int(round(close_center[0])), int(round(close_center[1]))
+        in_buy = int(round(REF_MOD_BUY_Y[0] * sy)) <= cy <= int(round(REF_MOD_BUY_Y[1] * sy))
+        in_forbidden = any(
+            rx <= cx <= rx + rw and ry <= cy <= ry + rh
+            for rx, ry, rw, rh in (detectors.scale_rect(r, frame_shape) for r in forbidden_rects)
+        )
+        if (
+            not in_buy
+            and not in_forbidden
+            and int(round(REF_MOD_CLOSE_X_MIN * sx)) <= cx < fw
+            and int(round(REF_MOD_CLOSE_Y[0] * sy)) <= cy <= int(round(REF_MOD_CLOSE_Y[1] * sy))
+        ):
+            return (cx, cy)
+    dx, dy = detectors.scale_point(REF_MOD_SAFE_DISMISS, frame_shape)
+    return (int(round(dx)), int(round(dy)))
+
+
+def queue_module_inv_tiles(
+    detected: dict[str, Any],
+    seen_sigs: list[tuple[str, np.ndarray]],
+    max_remaining: int,
+) -> list[dict[str, Any]]:
+    """Filter detected Epic+ inventory tiles against visual duplicates and the remaining tap budget."""
+    queue: list[dict[str, Any]] = []
+    for tile in detected.get("tiles") or []:
+        if len(queue) >= max_remaining:
+            break
+        rar = str(tile.get("rarity") or "")
+        sig = tile.get("sig")
+        if isinstance(sig, np.ndarray) and is_duplicate_module_sig(rar, sig, seen_sigs):
+            continue
+        if isinstance(sig, np.ndarray):
+            seen_sigs.append((rar, sig))
+        queue.append(tile)
+    return queue
+
+
+def build_module_slot_record(detail: dict[str, Any], slot: str, base: dict[str, Any]) -> dict[str, Any]:
+    """Merge a module detail popup with the equipped slot's level/rarity baseline."""
+    return {
+        "slug": detail.get("slug"),
+        "name": detail.get("name"),
+        "slot": detail.get("slot") or slot,
+        # Slot level (player's slot, read off the Modules screen); modules have no level
+        "level": base.get("level") if base.get("level") is not None else detail.get("level"),
+        "rarity": detail.get("rarity") or base.get("rarity") or "",
+        "substats": list(detail.get("substats") or []),
+    }
+
+
+def build_module_item_record(detail: dict[str, Any], tile_rarity: str = "") -> dict[str, Any]:
+    """Build an `AccountStore.record_module_item` payload from a parsed inventory detail popup."""
+    return {
+        "slug": detail.get("slug"),
+        "name": detail.get("name"),
+        "slot": detail.get("slot") or "",
+        "rarity": detail.get("rarity") or tile_rarity,
+        "substats": list(detail.get("substats") or []),
+    }
+
+
 # --- Pure Module Detail Popup Parser -------------------------------------
 
 def _is_static_modules_chrome(y: int, text: str, sy: float) -> bool:
@@ -1027,14 +1162,10 @@ def parse_module_detail(
             close_center = (int(x), iy)
 
         if hit is None:
-            for phrase in _candidate_phrases(cleaned):
-                if wiki.match_name(phrase, category="topic", exact_only=True) is not None:
-                    break
-                cand = wiki.match_name(phrase, category="module", exact_only=True) or wiki.match_name(phrase, category="module")
-                if cand is not None:
-                    hit = cand
-                    name_y = iy
-                    break
+            cand = _match_phrase(cleaned, ("module",))
+            if cand is not None:
+                hit = cand
+                name_y = iy
 
     # Fallback: join adjacent vertically stacked title lines in case a module name wrapped
     if hit is None and len(body_lines) >= 2:
@@ -1043,17 +1174,11 @@ def parse_module_detail(
             y1, _x1, t1 = body_lines[idx]
             y2, _x2, t2 = body_lines[idx + 1]
             if 0 <= (y2 - y1) <= max_dy:
-                joined_title = f"{t1} {t2}"
-                for phrase in _candidate_phrases(joined_title):
-                    if wiki.match_name(phrase, category="topic", exact_only=True) is not None:
-                        break
-                    cand = wiki.match_name(phrase, category="module", exact_only=True) or wiki.match_name(phrase, category="module")
-                    if cand is not None:
-                        hit = cand
-                        name_y = y2
-                        break
-            if hit is not None:
-                break
+                cand = _match_phrase(f"{t1} {t2}", ("module",))
+                if cand is not None:
+                    hit = cand
+                    name_y = y2
+                    break
 
     # Extract rarity & level relative to the popup title (`name_y`) so dimmed background
     # equipped slot levels (e.g. Cannon Lv.137 at y=582) never bleed into inventory popups.
@@ -1080,41 +1205,32 @@ def parse_module_detail(
     forbidden = bool(forbidden_hits)
     forbidden_text = " | ".join(forbidden_hits)
 
+    def _payload(*, slug: str | None = None, name: str = "", slot: str = "", subs: list[str] | None = None, **extra: Any) -> dict[str, Any]:
+        return {
+            "slug": slug,
+            "name": name,
+            "slot": slot,
+            "rarity": rarity,
+            "level": level,
+            "substats": subs or [],
+            "close_center": close_center,
+            "forbidden": forbidden,
+            "forbidden_text": forbidden_text,
+            "popup_text": popup_text,
+            "raw_text": popup_text,
+            **extra,
+        }
+
     if hit is None:
         if forbidden:
-            return {
-                "slug": None,
-                "name": "",
-                "slot": "",
-                "rarity": rarity,
-                "level": level,
-                "substats": [],
-                "close_center": close_center,
-                "forbidden": True,
-                "forbidden_text": forbidden_text,
-                "popup_text": popup_text,
-                "raw_text": popup_text,
-            }
+            return _payload()
         # Generic / fodder module detail popup (e.g. Solar Dyson Sphere): open modal, not in 28-module catalog
         has_modal_chrome = bool(
             close_center is not None
             or re.search(r"\b(?:EQUIP|UNEQUIP|RESTORE|SUB-?MODULE|FAVORITE)\b", popup_text, re.IGNORECASE)
         )
         if has_modal_chrome and (rarity or level is not None or close_center is not None):
-            return {
-                "slug": None,
-                "name": "",
-                "slot": "",
-                "rarity": rarity,
-                "level": level,
-                "substats": [],
-                "close_center": close_center,
-                "forbidden": False,
-                "forbidden_text": "",
-                "non_unique": True,
-                "popup_text": popup_text,
-                "raw_text": popup_text,
-            }
+            return _payload(non_unique=True)
         return None
 
     # Collect substat lines (e.g. "+5% Attack Speed", "+0.4x Coins/Kill Bonus", "+12% Crit Factor")
@@ -1142,19 +1258,7 @@ def parse_module_detail(
                 seen_sub.add(key)
                 substats.append(cleaned)
 
-    return {
-        "slug": hit.slug,
-        "name": hit.name,
-        "slot": hit.slot,
-        "rarity": rarity,
-        "level": level,
-        "substats": substats,
-        "close_center": close_center,
-        "forbidden": forbidden,
-        "forbidden_text": forbidden_text,
-        "popup_text": popup_text,
-        "raw_text": popup_text,
-    }
+    return _payload(slug=hit.slug, name=hit.name, slot=hit.slot, subs=substats)
 
 
 # --- Enriched Thread-Safe AccountStore -----------------------------------
@@ -1229,25 +1333,11 @@ class AccountStore:
         merged: dict[str, list[dict[str, Any]]] = {"cards": [], "modules": [], "uws": [], "uw_plus": [], "workshop": []}
 
         for group_key in ("cards", "modules", "uws", "uw_plus", "workshop"):
+            eq_src = card_equipped_in if group_key == "cards" else (mod_equipped_in if group_key == "modules" else {})
             for base in master[group_key]:
                 slug = base["slug"]
                 obs = items_by_slug.get(slug)
-                owned = obs is not None
-                eq_src = card_equipped_in if group_key == "cards" else (mod_equipped_in if group_key == "modules" else {})
-                equipped_in = sorted(set(eq_src.get(slug, [])), key=_preset_sort_key)
-
-                obs_rarity = (obs.get("rarity") or "") if obs else ""
-                rarity = obs_rarity or base.get("rarity", "")
-                level = obs.get("level") if obs else None
-                stars = obs.get("stars") if obs else None
-                maxed = bool(obs.get("maxed")) if obs else False
-                mastery_unlocked = bool(obs.get("mastery_unlocked")) if obs else False
-                mastery_level = obs.get("mastery_level") if obs else None
-                progress = (obs.get("progress") or "") if obs else ""
-                detail = (obs.get("detail") or "") if obs else ""
-                substats = list(obs.get("substats") or []) if obs else []
-                last_seen = obs.get("last_seen") if obs else None
-
+                o = obs or {}
                 merged[group_key].append(
                     {
                         "slug": slug,
@@ -1255,18 +1345,18 @@ class AccountStore:
                         "category": base["category"],
                         "aliases": list(base["aliases"]),
                         "slot": base.get("slot", ""),
-                        "rarity": rarity,
-                        "owned": owned,
-                        "level": level,
-                        "stars": stars,
-                        "maxed": maxed,
-                        "mastery_unlocked": mastery_unlocked,
-                        "mastery_level": mastery_level,
-                        "progress": progress,
-                        "detail": detail,
-                        "equipped_in": equipped_in,
-                        "substats": substats,
-                        "last_seen": last_seen,
+                        "rarity": (o.get("rarity") or "") or base.get("rarity", ""),
+                        "owned": obs is not None,
+                        "level": o.get("level"),
+                        "stars": o.get("stars"),
+                        "maxed": bool(o.get("maxed")),
+                        "mastery_unlocked": bool(o.get("mastery_unlocked")),
+                        "mastery_level": o.get("mastery_level"),
+                        "progress": o.get("progress") or "",
+                        "detail": o.get("detail") or "",
+                        "equipped_in": sorted(set(eq_src.get(slug, [])), key=_preset_sort_key),
+                        "substats": list(o.get("substats") or []),
+                        "last_seen": o.get("last_seen"),
                     }
                 )
 
@@ -1372,6 +1462,27 @@ class AccountStore:
             self._write_unlocked(data)
         return self.snapshot()
 
+    @staticmethod
+    def _register_preset(data: dict[str, Any], preset_name: str | None) -> str | None:
+        clean = " ".join(preset_name.strip().split()) if preset_name else None
+        if clean and clean not in data["presets"]:
+            data["presets"].append(clean)
+            data["presets"].sort(key=_preset_sort_key)
+        return clean
+
+    @staticmethod
+    def _resolve_module_info(info: dict[str, Any]) -> tuple[str | None, wiki.IndexItem | None, str, str, list[str]]:
+        slug = info.get("slug")
+        item_meta = wiki.BY_SLUG.get(slug) if slug else None
+        if item_meta is None and info.get("name"):
+            item_meta = wiki.match_name(str(info["name"]), category="module")
+            if item_meta is not None:
+                slug = item_meta.slug
+        name = info.get("name") or (item_meta.name if item_meta is not None else "")
+        rarity = _normalize_rarity(str(info.get("rarity") or ""))
+        substats = [str(s).strip() for s in (info.get("substats") or []) if str(s).strip()]
+        return slug, item_meta, name, rarity, substats
+
     def record_cards_scan(
         self,
         preset_name: str | None,
@@ -1389,11 +1500,8 @@ class AccountStore:
             if active_slots:
                 data["active_card_slots"] = str(active_slots).strip()
 
-            clean_preset = " ".join(preset_name.strip().split()) if preset_name else None
+            clean_preset = self._register_preset(data, preset_name)
             if clean_preset:
-                if clean_preset not in data["presets"]:
-                    data["presets"].append(clean_preset)
-                    data["presets"].sort(key=_preset_sort_key)
                 if replace_preset or clean_preset not in data["card_presets"]:
                     data["card_presets"][clean_preset] = []
                 equipped_list: list[str] = list(data["card_presets"][clean_preset])
@@ -1445,12 +1553,7 @@ class AccountStore:
                         maxed = True
                         stars = 7
                     progress = "Max" if maxed else (raw_progress or prev.get("progress") or "")
-                bits = [f"{stars}★"] if stars else []
-                if mastery_unlocked and mastery_level is not None:
-                    bits.append(f"M{mastery_level}")
-                elif progress:
-                    bits.append(progress)
-                level_text = " ".join(bits)
+                level_text = _format_card_level_text(stars, mastery_unlocked, mastery_level, progress)
                 detail = level_text or prev.get("detail") or ""
 
                 merged_item = dict(prev)
@@ -1547,20 +1650,11 @@ class AccountStore:
             data["updated_at"] = now
             data["last_screen"] = "modules"
 
-            slug = info.get("slug")
-            item_meta = wiki.BY_SLUG.get(slug) if slug else None
-            if item_meta is None and info.get("name"):
-                item_meta = wiki.match_name(str(info["name"]), category="module")
-                if item_meta is not None:
-                    slug = item_meta.slug
-
+            slug, item_meta, name, rarity, substats = self._resolve_module_info(info)
             if slug and (item_meta is None or item_meta.category == "module"):
-                name = info.get("name") or (item_meta.name if item_meta is not None else "")
-                rarity = _normalize_rarity(str(info.get("rarity") or ""))
                 if rarity.rstrip("+") in ("Rare", "Common"):
                     # Blue Rare / grey Common copies are fodder; the inventory tracks Epic+ only.
                     return self.snapshot()
-                substats = [str(s).strip() for s in (info.get("substats") or []) if str(s).strip()]
                 slot = (item_meta.slot if item_meta and item_meta.slot else str(info.get("slot") or "").strip().lower())
                 self._upsert_module_item(
                     data,
@@ -1592,18 +1686,9 @@ class AccountStore:
             data["updated_at"] = now
             data["last_screen"] = "modules"
 
-            slug = info.get("slug")
-            item_meta = wiki.BY_SLUG.get(slug) if slug else None
-            if item_meta is None and info.get("name"):
-                item_meta = wiki.match_name(str(info["name"]), category="module")
-                if item_meta is not None:
-                    slug = item_meta.slug
-
-            name = info.get("name") or (item_meta.name if item_meta is not None else "")
+            slug, item_meta, name, rarity, substats = self._resolve_module_info(info)
             level = info.get("level")
             level = int(level) if level is not None else None
-            rarity = _normalize_rarity(str(info.get("rarity") or ""))
-            substats = [str(s).strip() for s in (info.get("substats") or []) if str(s).strip()]
 
             if slug:
                 self._upsert_module_item(
@@ -1617,11 +1702,8 @@ class AccountStore:
                     from_equipped=True,
                 )
 
-            clean_preset = " ".join(preset_name.strip().split()) if preset_name else None
+            clean_preset = self._register_preset(data, preset_name)
             if clean_preset:
-                if clean_preset not in data["presets"]:
-                    data["presets"].append(clean_preset)
-                    data["presets"].sort(key=_preset_sort_key)
                 slot_map = data["module_presets"].setdefault(clean_preset, {})
                 prev_slot = slot_map.get(clean_slot) if isinstance(slot_map.get(clean_slot), dict) else {}
                 slot_entry = {

@@ -10,19 +10,25 @@ from towerpilot.loadouts import AccountStore
 from towerpilot.profiles import ProfileStore
 
 
-class _MemoryProfileStore(ProfileStore):
-    """In-memory ProfileStore used when GemCollector is constructed without an explicit store."""
+class _MemoryJsonMixin:
+    """Deep-copied in-memory backing shared by the fallback stores."""
 
-    def __init__(self, cfg: dict[str, Any] | None = None) -> None:
-        super().__init__(path=Path("__memory_profiles__.json"))
-        self._mem_data: dict[str, Any] | None = None
-        self.seed_from_config(cfg)
+    _mem_data: dict[str, Any] | None
 
     def _read_unlocked(self) -> dict[str, Any]:
         return copy.deepcopy(self._mem_data) if self._mem_data is not None else self._empty()
 
     def _write_unlocked(self, data: dict[str, Any]) -> None:
         self._mem_data = copy.deepcopy(data)
+
+
+class _MemoryProfileStore(_MemoryJsonMixin, ProfileStore):
+    """In-memory ProfileStore used when GemCollector is constructed without an explicit store."""
+
+    def __init__(self, cfg: dict[str, Any] | None = None) -> None:
+        super().__init__(path=Path("__memory_profiles__.json"))
+        self._mem_data = None
+        self.seed_from_config(cfg)
 
     def seed_from_config(self, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:
@@ -31,29 +37,17 @@ class _MemoryProfileStore(ProfileStore):
             return super().seed_from_config(cfg)
 
 
-class _MemoryAccountStore(AccountStore):
+class _MemoryAccountStore(_MemoryJsonMixin, AccountStore):
     """In-memory AccountStore used when GemCollector is constructed without an explicit store."""
 
     def __init__(self) -> None:
         super().__init__(path=Path("__memory_account__.json"))
-        self._mem_data: dict[str, Any] | None = None
-
-    def _read_unlocked(self) -> dict[str, Any]:
-        return copy.deepcopy(self._mem_data) if self._mem_data is not None else self._empty()
-
-    def _write_unlocked(self, data: dict[str, Any]) -> None:
-        self._mem_data = copy.deepcopy(data)
+        self._mem_data = None
 
 
-class _MemoryBattleHistoryStore(BattleHistoryStore):
+class _MemoryBattleHistoryStore(_MemoryJsonMixin, BattleHistoryStore):
     """In-memory BattleHistoryStore used when GemCollector is constructed without an explicit store."""
 
     def __init__(self) -> None:
         super().__init__(path=Path("__memory_history__.json"))
-        self._mem_data: dict[str, Any] | None = None
-
-    def _read_unlocked(self) -> dict[str, Any]:
-        return copy.deepcopy(self._mem_data) if self._mem_data is not None else self._empty()
-
-    def _write_unlocked(self, data: dict[str, Any]) -> None:
-        self._mem_data = copy.deepcopy(data)
+        self._mem_data = None
