@@ -269,6 +269,11 @@ class MuMuStream:
             _terminate_tree(proc)
 
 
+def _check_display_pair(physical: str | None, logical: int | None) -> None:
+    if physical is not None and logical is None:
+        raise CaptureError(f"Secondary display {physical} has no matching logical input display")
+
+
 class FrameSource:
     """Unified emulator frame source for both the live web stream and the collector.
 
@@ -346,12 +351,29 @@ class FrameSource:
             if physical is not None and logical is None:
                 self._physical_display, self._input_display = physical, None
                 self._display_serial = None
-                raise CaptureError(
-                    f"Secondary display {physical} has no matching logical input display"
-                )
+                _check_display_pair(physical, logical)
             self._physical_display, self._input_display = physical, logical
             self._display_serial = serial
         return self._physical_display, self._input_display
+
+    def probe_display(self) -> int | None:
+        """Read-only: the game's input display read fresh now, validated like a tap's, and the same one taps will use.
+
+        Raises CaptureError when the pair is unpaired or differs from the cached pair. Never writes the cache, so a
+        probe before the secondary display appears cannot leave taps on the default display."""
+        serial = self._cfg["adb"]["serial"]
+        if not serial:
+            raise CaptureError("No ADB serial configured")
+        try:
+            physical, logical = adb.resolve_game_display(serial)
+        except (OSError, adb.AdbError) as exc:
+            raise CaptureError(f"Display lookup failed: {exc}") from exc
+        _check_display_pair(physical, logical)
+        with self._lock:
+            cached = (self._physical_display, self._input_display) if self._display_serial == serial else None
+        if cached is not None and cached != (physical, logical):
+            raise CaptureError(f"game display moved (taps use {cached[1]}, now {logical})")
+        return logical
 
     def grab_adb_with_display(self) -> tuple[np.ndarray, int | None]:
         """Capture a fresh ADB frame paired atomically with its verified logical input display."""

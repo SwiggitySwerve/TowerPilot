@@ -24,22 +24,16 @@ LINKS = (
 
 
 def check_adb(frames: Any) -> tuple[bool, str | None, int | None]:
-    """The emulator answers over ADB, and the game display read fresh now is the one the tap gate uses.
-
-    The gate's display comes from the capture (`frames.input_display`, which also validates the pair); a fresh read
-    that disagrees means taps would go to a stale display, so startup keeps waiting. Neither recover() nor its offline
-    timer is touched."""
+    """The emulator answers over ADB, and the game display read fresh now is the one taps will use
+    (`frames.probe_display`: read-only, validated like a tap's). Neither recover() nor its offline timer is touched."""
     state = adb.get_state(frames.serial, track=False)
     if state != "device":
         return False, state, None
     try:
-        gate = frames.input_display
-        _physical, fresh = adb.resolve_game_display(frames.serial)
+        display = frames.probe_display()
     except Exception as exc:  # noqa: BLE001 - any failure means not ready yet
-        return False, f"display lookup failed ({exc})"[:160], None
-    if fresh != gate:
-        return False, f"game display moved (taps use {gate}, now {fresh})", None
-    return True, None, gate
+        return False, str(exc)[:160] or type(exc).__name__, None
+    return True, None, display
 
 
 def check_game(serial: str, display: int | None) -> tuple[bool, str | None]:

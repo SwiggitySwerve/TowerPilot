@@ -156,37 +156,30 @@ def test_a_link_missing_after_five_minutes_is_reported_once_with_its_reason():
     assert col.events()[-1] == "startup_ready"
 
 
-def test_the_adb_check_needs_the_fresh_display_to_match_the_tap_gates(monkeypatch):
+def test_the_adb_check_uses_the_read_only_display_probe(monkeypatch):
     calls: list[tuple] = []
 
     class Frames(FakeFrames):
-        gate: Any = 1
+        probe: Any = 1
 
-        @property
-        def input_display(self) -> int:
-            if isinstance(self.gate, Exception):
-                raise self.gate
-            return self.gate
+        def probe_display(self) -> int | None:
+            if isinstance(self.probe, Exception):
+                raise self.probe
+            return self.probe
 
     def get_state(serial: str, *, track: bool = True) -> str:
         calls.append(("state", track))
         return state["value"]
 
-    state, fresh = {"value": "offline"}, {"value": ("2", 1)}
+    state = {"value": "offline"}
     monkeypatch.setattr(startup_health.adb, "get_state", get_state)
-    monkeypatch.setattr(startup_health.adb, "resolve_game_display", lambda serial: fresh["value"])
     monkeypatch.setattr(startup_health.adb, "recover", lambda *a, **k: calls.append(("recover",)))
     frames = Frames()
     assert startup_health.check_adb(frames) == (False, "offline", None)
     state["value"] = "device"
     assert startup_health.check_adb(frames) == (True, None, 1)
-    fresh["value"] = ("2", 2)  # Android remapped the display; the capture still holds 1
+    frames.probe = RuntimeError("game display moved (taps use 1, now 2)")
     assert startup_health.check_adb(frames) == (False, "game display moved (taps use 1, now 2)", None)
-    frames.gate = 2
-    assert startup_health.check_adb(frames) == (True, None, 2)
-    frames.gate = RuntimeError("Secondary display 2 has no matching logical input display")
-    ok, detail, _ = startup_health.check_adb(frames)
-    assert ok is False and detail.startswith("display lookup failed (Secondary display 2")
     assert ("recover",) not in calls
     assert all(c == ("state", False) for c in calls)
 
