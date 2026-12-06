@@ -46,6 +46,7 @@ _FG_TAPS_PER_BURST = 3
 _FLOW_SCAN_INTERVAL_SEC = 3.0
 _FLOW_COOLDOWN_SEC = 15.0
 _FLOW_DELAY_SEC = (2.0, 4.0)
+_HOME_START_DELAY_SEC = 30.0  # the owner, 2026-12-06: start the next battle about 30 s after Home is seen
 _WAVE_SCAN_INTERVAL_SEC = 5.0
 # One tick normally takes well under 10 s (OCR reads time out at 2.5 s); a minute in one tick means it is blocked
 TICK_HUNG_SEC = 60.0
@@ -69,6 +70,7 @@ class GemCollector(
         fg_taps_per_burst: int = _FG_TAPS_PER_BURST,
         max_taps_per_sec: float = _TAP_MAX_PER_SEC,
         flow_delay_sec: tuple[float, float] = _FLOW_DELAY_SEC,
+        home_start_delay_sec: float | None = None,
         wave_scan_interval_sec: float = _WAVE_SCAN_INTERVAL_SEC,
         event_log_path: Path | None = None,
         now_local_fn: Callable[[], datetime] | None = None,
@@ -189,6 +191,7 @@ class GemCollector(
             rng=self._rng,
             now_local_fn=self._now_local_fn,
             delay_sec=flow_delay_sec,
+            home_start_delay_sec=_HOME_START_DELAY_SEC if home_start_delay_sec is None else home_start_delay_sec,
             scan_interval_sec=_FLOW_SCAN_INTERVAL_SEC,
             cooldown_sec=_FLOW_COOLDOWN_SEC,
             failure_backoff_sec=_FAILURE_BACKOFF_SEC,

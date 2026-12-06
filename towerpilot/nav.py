@@ -60,6 +60,9 @@ class VerifiedTapContext:
     rng: random.Random
     now_local_fn: Callable[[], datetime]
     delay_sec: tuple[float, float] = (2.0, 4.0)
+    # A battle start from Home (BATTLE, or the open tournament's trophy) waits at least this long after Home is seen,
+    # and is cancelled if the screen leaves Home or Auto Re-Battle goes off meanwhile
+    home_start_delay_sec: float = 0.0
     scan_interval_sec: float = 3.0
     cooldown_sec: float = 15.0
     menu_cooldown_sec: float = 1.5
@@ -802,9 +805,10 @@ class MenuNavigator:
 
     def _schedule_or_execute(
         self, *, action_key: str, target: screens.Target, now: float, status_prefix: str,
-        detect_event: str, detect_msg: str, execute_fn: Callable[[], bool], **detect_meta: Any,
+        detect_event: str, detect_msg: str, execute_fn: Callable[[], bool], min_delay: float = 0.0,
+        **detect_meta: Any,
     ) -> bool:
-        delay = self._ctx.rng.uniform(float(self._ctx.delay_sec[0]), float(self._ctx.delay_sec[1]))
+        delay = max(min_delay, self._ctx.rng.uniform(float(self._ctx.delay_sec[0]), float(self._ctx.delay_sec[1])))
         self.pending_action = (action_key, target, now + delay)
         self.nav_state = f"{status_prefix} in {delay:.1f}s"
         self._ctx.log(
@@ -812,6 +816,21 @@ class MenuNavigator:
             rect=list(target.rect), delay_sec=round(delay, 2), **detect_meta,
         )
         return execute_fn() if delay <= 0.05 else False
+
+    def _home_start_interrupted(self, frame: np.ndarray, now: float) -> bool:
+        """While a battle start from Home waits, read the preview each scan interval: another screen identified there
+        (a menu opened, a battle started by hand) cancels it. An unread frame does not; the tap re-verifies Home."""
+        if now - self.last_scan < self._ctx.scan_interval_sec:
+            return False
+        self.last_scan = now
+        try:
+            seen = self._identify_screen(frame).name
+        except Exception:
+            return False
+        if seen in ("home", "unknown"):
+            return False
+        self._ctx.log(f"Battle start cancelled: the screen left Home ({seen})", event="home_start_cancelled", screen=seen)
+        return True
 
     def _sync_active_profile(self, profile_store: ProfileStore, next_profile: dict[str, Any] | None) -> None:
         """Track the profile being set up for the next run. The store's `active_id` changes only when
@@ -1185,6 +1204,7 @@ class MenuNavigator:
             action_key="tournament_open", target=target, now=now, status_prefix="tapping tournament trophy",
             detect_event="tournament_trophy_detected", detect_msg="Tournament is open -> trophy",
             execute_fn=lambda: self._open_tournament_trophy(rules=rules, profile_store=profile_store),
+            min_delay=self._ctx.home_start_delay_sec,
         )
 
     def _dispatch_boundary(
@@ -1576,6 +1596,12 @@ class MenuNavigator:
                     self.pending_action = None
                     return False
             if now < due:
+                if key in ("home_battle", "tournament_open") and self._home_start_interrupted(frame, now):
+                    self.pending_action = None
+                    if key == "tournament_open":
+                        self._end_entry_episode()
+                    self.nav_state = "watching"
+                    return False
                 self.nav_state = f"tapping {tgt.label} in {due - now:.1f}s"
                 return False
             return self._dispatch_boundary(key, rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn)
@@ -1880,6 +1906,7 @@ class MenuNavigator:
                 action_key="home_battle", target=screen.targets["battle"], now=now,
                 status_prefix="tapping BATTLE", detect_event="home_battle_detected",
                 detect_msg="Home screen detected -> BATTLE", tier=screen.facts.get("tier"),
+                min_delay=self._ctx.home_start_delay_sec,
                 execute_fn=lambda: self._dispatch_boundary("home_battle", rules=rules, profile_store=profile_store, on_run_ended_fn=on_run_ended_fn, on_battle_started_fn=on_battle_started_fn),
             )
 

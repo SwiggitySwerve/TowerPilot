@@ -392,6 +392,70 @@ def test_collector_auto_home_and_auto_battle_flow(tmp_path, monkeypatch):
     assert "home_battle_tapped" in events
 
 
+def _home_start_harness(tmp_path, monkeypatch):
+    """Home with BATTLE showing and Auto Re-Battle on, under the live 30 s Home start wait."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"]["auto_home"] = True
+    cfg["run_flow"]["auto_battle"] = True
+    frames = FakeFrames(np.zeros((2560, 1080, 3), dtype=np.uint8))
+    home_hit = detectors.ButtonHit(rect=(549, 1663, 449, 148), center=(773, 1737), label="HOME", screen="game_stats")
+    battle_hit = detectors.ButtonHit(rect=(300, 1970, 510, 160), center=(555, 2050), label="BATTLE", screen="home")
+    state = {"screen": "home"}
+    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda frame: home_hit if state["screen"] == "stats" else None)
+    monkeypatch.setattr(detectors, "detect_home_battle", lambda frame: battle_hit if state["screen"] == "home" else None)
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    tapped: list[str] = []
+    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
+    collector = GemCollector(
+        frames, cfg, flow_delay_sec=(2.0, 4.0), home_start_delay_sec=30.0, max_taps_per_sec=100.0,
+        event_log_path=tmp_path / "events.jsonl",
+    )
+    return collector, cfg, state, tapped
+
+
+def _rescan(collector) -> None:
+    collector.flow_cooldown_until = 0.0
+    collector.flow_last_scan = 0.0
+
+
+def test_a_battle_start_waits_30_seconds_on_home_then_taps(tmp_path, monkeypatch):
+    """The owner, 2026-12-06: start the next battle about 30 s after Home is seen."""
+    collector, _cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    key, _target, due = collector._nav.pending_action
+    assert key == "home_battle" and tapped == []
+    assert 25.0 <= due - time.monotonic() <= 30.0
+    _rescan(collector)
+    collector.step_once()  # Home still up, the wait still running: no tap yet
+    assert tapped == [] and collector._nav.nav_state.startswith("tapping BATTLE in")
+    collector._nav.pending_action = (key, _target, time.monotonic() - 0.1)  # the 30 s are up
+    collector.step_once()
+    assert len(tapped) == 1 and collector.runs_restarted == 1
+
+
+def test_leaving_home_during_the_wait_cancels_the_battle_start(tmp_path, monkeypatch):
+    collector, _cfg, state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    key, target, _due = collector._nav.pending_action
+    state["screen"] = "stats"  # another screen took over while the start waited
+    _rescan(collector)
+    collector.step_once()
+    assert collector._nav.pending_action is None
+    events = (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+    assert "home_start_cancelled" in events
+    assert not any("2050" in cmd for cmd in tapped)  # never the BATTLE point
+
+
+def test_turning_auto_battle_off_during_the_wait_cancels_the_battle_start(tmp_path, monkeypatch):
+    collector, cfg, _state, tapped = _home_start_harness(tmp_path, monkeypatch)
+    collector.step_once()
+    assert collector._nav.pending_action is not None
+    cfg["run_flow"]["auto_battle"] = False
+    collector._nav.pending_action = (*collector._nav.pending_action[:2], time.monotonic() - 0.1)  # even once due
+    collector.step_once()
+    assert collector._nav.pending_action is None and tapped == []
+
+
 def test_floating_gem_burst_rechecks_each_tap_and_aborts_when_covered(monkeypatch):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["mode"] = "timer"

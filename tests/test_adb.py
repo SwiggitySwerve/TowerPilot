@@ -192,6 +192,39 @@ def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, mon
     assert calls == [[str(adb_path), "start-server"]]
 
 
+def test_server_refuses_a_closed_port_that_answers_slower_than_the_probe(monkeypatch):
+    """Live 2026-12-06: after a reboot no ADB server ran. Windows takes ~2 s to refuse a closed loopback port, so the
+    1 s probe in start_server timed out, read that as a live server, and never ran `adb start-server`."""
+    import socket
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed_port = probe.getsockname()[1]
+    probe.close()  # nothing listens here now
+    monkeypatch.setattr(adb, "HOST", ("127.0.0.1", closed_port))
+    assert adb._server_refuses(timeout=0.2) is True
+
+
+def test_start_server_runs_when_the_probe_times_out(tmp_path: Path, monkeypatch):
+    adb_path = tmp_path / "nx_main" / "adb.exe"
+    adb_path.parent.mkdir(parents=True)
+    adb_path.write_text("", encoding="utf-8")
+    monkeypatch.setattr(adb, "_start_failed_until", 0.0)
+
+    def connect_times_out(*_a, **_kw):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(adb.socket, "create_connection", connect_times_out)
+    calls = []
+
+    class FakeProc:
+        returncode = 0
+
+    monkeypatch.setattr(adb.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or FakeProc())
+    assert adb.start_server(str(adb_path)) is True
+    assert calls == [[str(adb_path), "start-server"]]
+
+
 def test_frame_source_refuses_display_lookup_failure_closed(monkeypatch):
     cfg = config.validate_config({"adb": {"serial": "127.0.0.1:16384"}})
     monkeypatch.setattr(
