@@ -244,7 +244,7 @@ class RoutineSchedulerMixin:
     ) -> dict[str, Any]:
         """Off-battle is not proof of Home (popups, run-end stats): queue, then start only if `frame` confirms it."""
         self._scanner.request_scan(scope=scope, battle_live=True, queue_if_battle=True, allow_paused_run=allow_paused_run)
-        if frame is not None:
+        if frame is not None and not self._nav.prize_claim_pending:  # a sent prize CLAIM's result is read first
             self._scanner.try_start_from_frame(frame, time.monotonic())
         return self._scanner.status()
 

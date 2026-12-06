@@ -77,7 +77,8 @@ def _make_home_screen(
     }
     if tournament_open:
         targets["tournament"] = screens.Target(
-            "tournament", screens.REF_HOME_DEFAULT_TROPHY, "TOURNAMENT", ("tournament_board",)
+            "tournament", screens.REF_HOME_DEFAULT_TROPHY, "TOURNAMENT",
+            ("tournament_ticket", "tournament_join", "tournament_board", "tournament_prize"),
         )
     return screens.Screen(
         "home",
@@ -2355,3 +2356,251 @@ def test_a_battle_between_two_offers_rearms_the_notice(tmp_path: Path, monkeypat
     collector.navigator.on_enter_battle(flow_enabled=True)
     _tick_now(collector)
     assert len(toasts) == 2
+
+
+def _make_prize_screen(tournament_id: str = "FEEHFIEUCHVTSFDR") -> screens.Screen:
+    claim = screens.Target("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM", ("tournament_board", "home"))
+    return screens.Screen("tournament_prize", {"tournament_id": tournament_id}, {"claim": claim})
+
+
+def _prize_collector(tmp_path: Path, monkeypatch, identify, on_tap, *, auto_home: bool = True, auto_battle: bool = False):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": auto_home, "auto_battle": auto_battle, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    monkeypatch.setattr(screens, "identify", identify)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    toasts: list[str] = []
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0,
+        on_notify=lambda m, _t: toasts.append(m), profile_store=store,
+        telemetry=Telemetry(event_log_path=tmp_path / "events.jsonl"),
+    )
+    collector.running = True
+    collector.navigator.on_enter_battle(flow_enabled=True)  # a tournament run just ended
+    return collector, tapper, toasts
+
+
+def _events(tmp_path: Path) -> list[str]:
+    return [json.loads(line)["event"] for line in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize("after_claim", ["tournament_board", "home"])
+def test_a_finished_tournaments_prize_is_claimed_once_then_the_board_goes_home(tmp_path: Path, monkeypatch, tournament_capture_dir, after_claim):
+    """Prize screen -> CLAIM (verified on a fresh frame: the board without its prize, or Home) -> Return bar -> Home."""
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    sim = {"screen": "prize"}
+
+    def identify(_frame):
+        if sim["screen"] == "prize":
+            return _make_prize_screen()
+        if sim["screen"] == "tournament_board":
+            return screens.Screen("tournament_board", {}, {"return": bar})
+        return _make_home_screen()
+
+    def on_tap(rec):
+        if sim["screen"] == "prize" and _point_in_rect(rec["x"], rec["y"], screens.REF_TOURNEY_PRIZE_CLAIM):
+            sim["screen"] = after_claim
+        elif sim["screen"] == "tournament_board" and _point_in_rect(rec["x"], rec["y"], screens.REF_BATTLE_RETURN_BAR):
+            sim["screen"] = "home"
+        else:
+            raise AssertionError(f"Unexpected tap {rec}")
+
+    collector, tapper, toasts = _prize_collector(tmp_path, monkeypatch, identify, on_tap)
+    for _ in range(5):
+        _tick_now(collector)
+    expected = ["run_flow:tournament_prize_claim"]
+    if after_claim == "tournament_board":
+        expected.append("run_flow:tournament_board_return")
+    assert [c["reason"] for c in tapper.calls] == expected
+    assert sim["screen"] == "home"
+    assert toasts == [] and collector.flow_hold_reason is None
+    assert _events(tmp_path).count("tournament_prize_claimed") == 1
+    assert collector.navigator.step_failures == 0
+
+
+@pytest.mark.parametrize("after_claim", ["prize", "unknown", "offer", "unread"])
+def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: Path, monkeypatch, tournament_capture_dir, after_claim):
+    """The CLAIM's result is read fresh for up to three scans: still the prize, an unknown screen (a reward reveal), an
+    offer, or nothing readable means a hard hold there, the frame saved and one notice; nothing is tapped after it, not
+    even the leaderboard's Return bar, until the person releases it (here: a new battle)."""
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    sim = {"screen": "prize", "id": "FEEHFIEUCHVTSFDR"}
+
+    def identify(_frame):
+        if sim["screen"] == "prize":
+            return _make_prize_screen(sim["id"])
+        if sim["screen"] == "unread":
+            raise RuntimeError("ocr down")
+        if sim["screen"] == "board":
+            return screens.Screen("tournament_board", {}, {"return": bar})
+        return screens.Screen("unknown", {"tournament_offer": True} if sim["screen"] == "offer" else {}, {})
+
+    def on_tap(rec):
+        assert sim["screen"] == "prize" and _point_in_rect(rec["x"], rec["y"], screens.REF_TOURNEY_PRIZE_CLAIM)
+        sim["screen"] = after_claim
+
+    collector, tapper, toasts = _prize_collector(tmp_path, monkeypatch, identify, on_tap)
+    collector.navigator._tourney_offer_notified = True  # an earlier offer's notice never silences this attempt's
+    for _ in range(8):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
+    assert collector.flow_hold_reason == "nav_verify_failed"
+    assert len(toasts) == 1 and ("Tournament leaderboard" if after_claim == "offer" else "could not confirm") in toasts[0]
+    events = _events(tmp_path)
+    assert events.count("tournament_prize_unverified") == 1 and "tournament_prize_claimed" not in events
+    assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
+    # An offer shows during the hold (one notice per attempt), then the person closes whatever showed: the
+    # leaderboard after a run, still held, so no Return tap
+    for screen in ("offer", "board", "board", "board"):
+        sim["screen"] = screen
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"] and len(toasts) == 1
+    # A battle (here a stale preview's) releases the hold but never re-arms this tournament's CLAIM
+    sim["screen"] = "prize"
+    collector.navigator.on_enter_battle(flow_enabled=True)
+    for _ in range(2):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
+    # The next finished tournament's prize (a new Tournament ID) is claimed
+    sim["id"] = "NEXTTOURNEY01"
+    _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"] * 2
+
+
+def test_tournament_stats_ok_onto_a_prize_claims_it_and_goes_home(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    """TOURNAMENT STATS OK -> the prize screen is a verified step (even after two earlier failed steps) -> CLAIM ->
+    the leaderboard -> Return -> Home."""
+    ok = screens.Target("ok", screens.REF_TOURNEY_STATS_OK, "OK", ("home", "tournament_board", "tournament_prize"))
+    bar = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("home",))
+    sim = {"screen": "stats"}
+
+    def identify(_frame):
+        return {
+            "stats": lambda: screens.Screen("tournament_stats", {}, {"ok": ok}),
+            "prize": _make_prize_screen,
+            "board": lambda: screens.Screen("tournament_board", {}, {"return": bar}),
+        }.get(sim["screen"], _make_home_screen)()
+
+    def on_tap(rec):
+        pt = (rec["x"], rec["y"])
+        nxt = {("stats", "ok"): "prize", ("prize", "claim"): "board", ("board", "return"): "home"}
+        rects = {"ok": screens.REF_TOURNEY_STATS_OK, "claim": screens.REF_TOURNEY_PRIZE_CLAIM,
+                 "return": screens.REF_BATTLE_RETURN_BAR}
+        hit = [name for name, rect in rects.items() if (sim["screen"], name) in nxt and _point_in_rect(*pt, rect)]
+        assert len(hit) == 1, f"Unexpected tap {rec} on {sim['screen']}"
+        sim["screen"] = nxt[(sim["screen"], hit[0])]
+
+    collector, tapper, toasts = _prize_collector(tmp_path, monkeypatch, identify, on_tap)
+    collector.navigator.step_failures = 2
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == [
+        "run_flow:tournament_stats_ok", "run_flow:tournament_prize_claim", "run_flow:tournament_board_return",
+    ]
+    assert sim["screen"] == "home" and toasts == [] and collector.flow_hold_reason is None
+
+
+def test_the_prize_claim_rereads_its_tap_frame(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    """The preview read the prize screen, the fresh ADB tap frame reads an offer over it: no tap."""
+    reads = iter([_make_prize_screen(), screens.Screen("unknown", {"tournament_offer": True}, {})])
+    collector, tapper, _toasts = _prize_collector(
+        tmp_path, monkeypatch, lambda _f: next(reads, screens.Screen("unknown", {}, {})), lambda rec: None,
+    )
+    _tick_now(collector)
+    assert tapper.calls == []
+
+
+def test_end_stats_home_off_leaves_the_prize_to_the_person(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    collector, tapper, toasts = _prize_collector(
+        tmp_path, monkeypatch, lambda _f: _make_prize_screen(), lambda rec: None, auto_home=False, auto_battle=True,
+    )
+    for _ in range(3):
+        _tick_now(collector)
+    assert tapper.calls == []
+    assert len(toasts) == 1 and "prize is ready to claim" in toasts[0]
+
+
+def test_a_prize_opened_by_the_entry_trophy_is_claimed_then_the_entry_starts_over(tournament_entry, monkeypatch):
+    """Home -> trophy -> a finished tournament's prize (no ticket at stake: no hold) -> CLAIM -> the board nav's trophy
+    opened -> Return -> Home -> trophy -> the new tournament's pre-join screen -> BATTLE -> Heat BATTLE."""
+    collector, tapper, _store, _sim, _frames, _captures, toasts = tournament_entry
+    sim = {"screen": "home", "claimed": False}
+
+    def identify(_frame):
+        if sim["screen"] == "home":
+            return _make_home_screen(tournament_open=True)
+        if sim["screen"] == "prize":
+            return _make_prize_screen()
+        if sim["screen"] == "board":
+            return _make_tournament_board()
+        if sim["screen"] == "join":
+            return _make_tournament_join()
+        if sim["screen"] == "heat":
+            return _make_tournament_heat()
+        return screens.Screen("battle", {"menu_state": "closed"})
+
+    def on_tap(rec):
+        pt = (rec["x"], rec["y"])
+        if sim["screen"] == "home" and _point_in_rect(*pt, screens.REF_HOME_DEFAULT_TROPHY):
+            sim["screen"] = "join" if sim["claimed"] else "prize"
+        elif sim["screen"] == "prize" and _point_in_rect(*pt, screens.REF_TOURNEY_PRIZE_CLAIM):
+            sim["screen"], sim["claimed"] = "board", True
+        elif sim["screen"] == "board" and _point_in_rect(*pt, screens.REF_BATTLE_RETURN_BAR):
+            sim["screen"] = "home"
+        elif sim["screen"] == "join" and _point_in_rect(*pt, screens.REF_TOURNEY_JOIN_BATTLE):
+            sim["screen"] = "heat"
+        elif sim["screen"] == "heat" and _point_in_rect(*pt, screens.REF_TOURNEY_HEAT_BATTLE):
+            sim["screen"] = "battle"
+        else:
+            raise AssertionError(f"Unexpected tap {rec} on {sim['screen']}")
+
+    monkeypatch.setattr(screens, "identify", identify)
+    tapper._on_tap = on_tap
+    for _ in range(12):
+        _tick_now(collector)
+        if sim["screen"] == "battle":
+            break
+    assert [c["reason"] for c in tapper.calls] == [
+        "run_flow:tournament_open", "run_flow:tournament_prize_claim", "run_flow:tournament_board_return",
+        "run_flow:tournament_open", "run_flow:tournament_join", "run_flow:tournament_heat",
+    ]
+    assert sim["screen"] == "battle" and toasts == []
+
+
+def test_a_queued_scan_waits_for_the_prize_claims_result(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    """CLAIM lands on Home and a scan is queued: the CLAIM's fresh read settles first; the scan starts after."""
+    sim = {"screen": "prize"}
+    collector, tapper, _toasts = _prize_collector(
+        tmp_path, monkeypatch,
+        lambda _f: _make_prize_screen() if sim["screen"] == "prize" else _make_home_screen(),
+        lambda rec: sim.update(screen="home"),
+    )
+    _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]
+    assert collector.navigator.prize_claim_pending
+    collector._scanner.queued = True
+    _tick_now(collector)
+    assert not collector._scanner.running and not collector.navigator.prize_claim_pending
+    assert _events(tmp_path).count("tournament_prize_claimed") == 1
+
+
+def test_a_run_flow_change_keeps_the_claims_pending_result(tmp_path: Path, monkeypatch, tournament_capture_dir):
+    """Turning on another Run Flow option while the CLAIM's result is unread does not drop that read."""
+    sim = {"screen": "prize"}
+    collector, tapper, _toasts = _prize_collector(
+        tmp_path, monkeypatch,
+        lambda _f: _make_prize_screen() if sim["screen"] == "prize" else screens.Screen("unknown", {}, {}),
+        lambda rec: sim.update(screen="reveal"),
+    )
+    _tick_now(collector)
+    assert collector.navigator.prize_claim_pending
+    cfg = copy.deepcopy(collector._cfg)
+    cfg["run_flow"]["auto_retry"] = True
+    collector.reconfigure(cfg)
+    assert collector.navigator.prize_claim_pending
+    for _ in range(4):
+        _tick_now(collector)
+    assert collector.flow_hold_reason == "nav_verify_failed"
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_prize_claim"]

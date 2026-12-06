@@ -23,6 +23,7 @@ class ScreenName(StrEnum):
     TOURNAMENT_TICKET = "tournament_ticket"  # the free ticket reveal the Home trophy may open
     TOURNAMENT_JOIN = "tournament_join"  # the pre-join screen (BATTLE opens the Heat dialog)
     TOURNAMENT_HEAT = "tournament_heat"  # the TOURNAMENT HEAT dialog (its BATTLE spends the ticket)
+    TOURNAMENT_PRIZE = "tournament_prize"  # that leaderboard once the tournament is over: its free prize CLAIM
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"
