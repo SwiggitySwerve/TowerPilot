@@ -119,7 +119,7 @@ class BattleMenuRoutine:
         history_store: BattleHistoryStore,
         account_store: loadouts.AccountStore,
         notify: Callable[[str], None] | None = None,
-        on_finish: Callable[[str, float], None] | None = None,
+        on_finish: Callable[[str, float, bool], None] | None = None,
         stop_event: threading.Event | None = None,
         step_delay_sec: float = _STEP_DELAY_SEC,
         lines_fn: Callable[[list[np.ndarray]], list[list[tuple[int, int, str]]]] | None = None,
@@ -136,7 +136,8 @@ class BattleMenuRoutine:
         self._history_store = history_store
         self._account_store = account_store
         self._notify = notify
-        # Called with (task, monotonic time) when a routine finishes or aborts, however it was started; a cancel is no finish
+        # Called with (task, monotonic time, ok) when a routine finishes (ok) or aborts, however it was started; a cancel
+        # is no finish
         self._on_finish = on_finish
         self._stop_event = stop_event or threading.Event()
         self._step_delay_sec = step_delay_sec
@@ -384,7 +385,7 @@ class BattleMenuRoutine:
         self._unverified_streak = 0
         if task is not None:
             if self._on_finish is not None:
-                self._on_finish(task, time.monotonic())
+                self._on_finish(task, time.monotonic(), False)
             self.last_results[task] = {
                 "at": round(time.time(), 3),
                 "ok": False,
@@ -438,7 +439,7 @@ class BattleMenuRoutine:
         self.last_result = {"task": task, "summary": summary, **result}
         self.last_completed_at[task] = round(time.time(), 3)
         if self._on_finish is not None:
-            self._on_finish(task, time.monotonic())
+            self._on_finish(task, time.monotonic(), True)
         self.last_results[task] = {
             "at": self.last_completed_at[task],
             "ok": True,

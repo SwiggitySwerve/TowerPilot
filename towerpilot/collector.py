@@ -245,6 +245,7 @@ class GemCollector(
         # The start or finish each auto routine waits its interval from (an interval change re-times from it); None
         # while a fixed wait is in charge: startup, auto switched on, a refused start
         self._auto_routine_anchor: dict[str, float | None] = dict.fromkeys(self._auto_routine_next_at)
+        self._auto_routine_failures: dict[str, int] = {}  # failed runs in a row, per routine: a sooner retry
         self._home_auto_check_at: float = 0.0
         self._claim_queue: list[str] = []
         self._claim_next_try_at: float = 0.0
@@ -333,7 +334,7 @@ class GemCollector(
                     self._auto_routine_next_at[task] = now + 2.0
                     self._auto_routine_anchor[task] = None
                 elif anchor is not None:  # a new interval counts from the same start or finish
-                    self._auto_routine_next_at[task] = anchor + intervals[task]
+                    self._auto_routine_next_at[task] = anchor + self._auto_wait_sec(task, intervals[task])
 
             if cfg["mode"] != old_mode:
                 self.ad_pending_due_at = None

@@ -16,6 +16,10 @@ from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import validate_scope as validate_scan_scope
 
 _HOME_AUTO_CHECK_SEC = 5.0
+# A failed run (an abort: a claim the game never took, reads that kept failing) is retried this long after it, doubling
+# for each failure in a row and never longer than the routine's interval, so a passing fault costs minutes, not hours
+# (the owner, 2026-12-07)
+_RETRY_AFTER_FAILURE_SEC = 10 * 60.0
 # A Claim all head refused this long (another owner, not on Home, ...) is dropped with the rest of the batch
 _CLAIM_GIVE_UP_SEC = 300.0
 
@@ -384,7 +388,7 @@ class RoutineSchedulerMixin:
             try:
                 self._battle_menu.start(task, battle_live=(entry == "battle"), trigger="auto", entry=entry)
                 # Until it finishes, the start is the anchor (a run cancelled before its finish records none)
-                self._auto_routine_next_at[task] = now + interval_sec
+                self._auto_routine_next_at[task] = now + self._auto_wait_sec(task, interval_sec)
                 self._auto_routine_anchor[task] = now
             except Exception:
                 # Back off briefly instead of consuming the full 30-60 min schedule
@@ -392,11 +396,20 @@ class RoutineSchedulerMixin:
                 self._auto_routine_anchor[task] = None
             return
 
-    def _on_routine_finished(self, task: str, at: float) -> None:
-        """The engine finished or aborted a routine (an auto, manual or Claim all run): an auto routine waits its interval
-        from that finish (the owner, 2026-12-07). Runs inside the engine's step, on the collector tick."""
+    def _on_routine_finished(self, task: str, at: float, ok: bool) -> None:
+        """The engine finished (ok) or aborted a routine (an auto, manual or Claim all run): an auto routine waits from
+        that finish, its interval or a failure's retry wait (the owner, 2026-12-07). Runs inside the engine's step, on
+        the collector tick."""
         if task not in self._auto_routine_anchor:
             return  # no auto schedule (Card and Module Inventory)
+        self._auto_routine_failures[task] = 0 if ok else self._auto_routine_failures.get(task, 0) + 1
         intervals = {t: interval_sec for t, _enabled, interval_sec in self._auto_schedule()}
         self._auto_routine_anchor[task] = at
-        self._auto_routine_next_at[task] = at + intervals[task]
+        self._auto_routine_next_at[task] = at + self._auto_wait_sec(task, intervals[task])
+
+    def _auto_wait_sec(self, task: str, interval_sec: float) -> float:
+        """How long after its last finish an auto routine runs again: its interval, or sooner after failures."""
+        fails = self._auto_routine_failures.get(task, 0)
+        if fails == 0:
+            return interval_sec
+        return min(interval_sec, _RETRY_AFTER_FAILURE_SEC * 2 ** min(fails - 1, 10))

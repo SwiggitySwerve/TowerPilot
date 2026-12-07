@@ -260,8 +260,11 @@ EXPECTED_GATED_INVENTORY = {
     ("_step_open_home_target", "_safe_tap"): 1,
     # was _step_work (reward_dismiss 2, safe_tap 3, tap_point 2) + _step_modules_work (safe_tap 6)
     # + _step_event_work (tap_point 2, safe_tap 2), now all named step_work in routines/*
-    ("step_work", "_safe_tap"): 11,
-    ("step_work", "_tap_point"): 4,
+    ("step_work", "_safe_tap"): 10,
+    ("step_work", "_tap_point"): 3,
+    # Guild (routines/guild.py): its one chest tap, shared by the first tap and the retaps of a pending claim
+    ("_tap_chest", "_tap_point"): 1,
+    ("_tap_chest", "_safe_tap"): 1,
     ("_tap_home_daily_claim", "_tap_point"): 1,
     ("_tap_home_daily_claim", "_safe_tap"): 1,
     # Store Gift (routines/store.py): the gift tile, the reveal CLAIM, and the verified way back off the Store
