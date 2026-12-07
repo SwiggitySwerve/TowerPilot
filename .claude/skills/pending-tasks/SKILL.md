@@ -7,7 +7,7 @@ description: Create high-quality deferred work documents with deep context so a 
 
 **When deferred work is identified during ANY task, capture it as a pending-task document immediately — do not ask, do not lose it. But default to folding small work inline: filing is the carve-out, not the norm.**
 
-Store pending tasks as local markdown files in a dedicated directory (e.g. `docs/pending-tasks/` or the project's equivalent), named `[YYYY-MM-DD][Status] {Title}.task.md`.
+Store pending tasks as markdown files tracked in git under `tasks/`, named `[YYYY-MM-DD][Status] {Title}.task.md`. Queue each open task in `tasks/FOCUS.md` (see [delivery-flow](../delivery-flow/SKILL.md)).
 
 ---
 
