@@ -13,8 +13,13 @@ from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDE
 from towerpilot.routines.vision import _green_checkmark_ratio
 
 # Live 2026-12-01/02: a tapped chest read unclaimed for ~6 s before its reward reveal opened; retapped about once a
-# second, chests took 5 to 14 taps. Seconds from the claim tap to wait for the reveal before retapping.
+# second, chests took 5 to 14 taps. Seconds from the last claim tap to wait for the reveal before settling the claim.
 _REVEAL_WAIT_SEC = 15.0
+# Live 2026-12-07: a busy battle drops taps (a chest opened on its third tap, 15 s apart; two runs gave up after three).
+# While its claim is pending, a chest that still reads claimable is tapped again this often, up to this many taps; a
+# tap that did land only opens the same chest, whose one reveal counts the claim once.
+_RETAP_SEC = 2.0
+_MAX_CHEST_TAPS = 5
 
 
 # Pixel-verified 1080px horizontal chest centers on Guild screen (measured from live_guild.png)
@@ -87,6 +92,24 @@ def detect_guild_claimables(
     }
 
 
+def _tap_chest(rt: WorkerContext, fresh: np.ndarray, disp: int | None, thr: int, rect: tuple[int, int, int, int]) -> bool:
+    """One gated tap on a chest; True when it may have reached the game (sent, or its reply lost)."""
+    pt = rt._tap_point(rect, 12)
+    if pt is None:
+        rt._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
+        return False
+    rt._safe_tap(
+        pt,
+        fresh,
+        reason=f"battle_menu:claim_guild_{thr}",
+        input_display=disp,
+        guild_guard=True,
+        allow_guild_750_chest=(thr == 750),
+        target=screens.Target("guild_chest", rect, str(thr), ("guild",)),
+    )
+    return rt._tap_maybe_sent
+
+
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     if "GUILD" not in hdr:
@@ -98,6 +121,17 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
         pending = rt._pending_claim
         thr = pending.get("key")
+        rect = next((r for t, r in found["chest_claims"] if t == thr), None)
+        if rect is not None and now >= pending["retap_at"] and pending["taps"] < _MAX_CHEST_TAPS:
+            if _tap_chest(rt, fresh, disp, thr, rect):
+                pending["taps"] += 1
+                pending["retap_at"] = now + _RETAP_SEC
+                pending["reveal_due"] = now + _REVEAL_WAIT_SEC
+                pending["rechecked"] = False
+            rt._waiting_dismiss = True
+            rt._failures = 0
+            rt._next_step_at = now + rt._step_delay_sec
+            return rt.active
         # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
         # its reward reveal (the game handing over the chest's reward, whatever the chest still looks like; the engine
         # counts it once its SKIP passes the tap gate, ending this pending claim), or, once the wait is out with no
@@ -130,19 +164,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         claims = [c for c in claims if c[0] == rt._unrevealed_claim.get("key")]
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN and claims:
         thr, rect = claims[0]
-        pt = rt._tap_point(rect, 12)
-        if pt is None:
-            return rt._abort_via_return(f"Guild chest ({thr}) too small for an inset tap")
-        rt._safe_tap(
-            pt,
-            fresh,
-            reason=f"battle_menu:claim_guild_{thr}",
-            input_display=disp,
-            guild_guard=True,
-            allow_guild_750_chest=(thr == 750),
-            target=screens.Target("guild_chest", rect, str(thr), ("guild",)),
-        )
-        if rt._tap_maybe_sent:
+        if _tap_chest(rt, fresh, disp, thr, rect):
             # A tap whose reply was lost may still have opened the chest: wait for its reveal like any sent claim
             rt._claim_attempts += 1
             rt._pending_claim = {
@@ -151,6 +173,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 "total_contribution": found["total_contribution"],
                 "reveal_due": now + _REVEAL_WAIT_SEC,  # the wait for its reveal, here and in the return phase (engine)
                 "reveal_proves": True,
+                "taps": 1,
+                "retap_at": now + _RETAP_SEC,
             }
             rt._unrevealed_claim = None  # the same chest: this pending claim's reveal now stands for both taps
             rt._waiting_dismiss = True
