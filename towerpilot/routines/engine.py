@@ -119,6 +119,7 @@ class BattleMenuRoutine:
         history_store: BattleHistoryStore,
         account_store: loadouts.AccountStore,
         notify: Callable[[str], None] | None = None,
+        on_finish: Callable[[str, float], None] | None = None,
         stop_event: threading.Event | None = None,
         step_delay_sec: float = _STEP_DELAY_SEC,
         lines_fn: Callable[[list[np.ndarray]], list[list[tuple[int, int, str]]]] | None = None,
@@ -135,6 +136,8 @@ class BattleMenuRoutine:
         self._history_store = history_store
         self._account_store = account_store
         self._notify = notify
+        # Called with (task, monotonic time) when a routine finishes or aborts, however it was started; a cancel is no finish
+        self._on_finish = on_finish
         self._stop_event = stop_event or threading.Event()
         self._step_delay_sec = step_delay_sec
         self._lines_fn = lines_fn
@@ -152,9 +155,6 @@ class BattleMenuRoutine:
         self.error: str | None = None
         self.last_result: dict[str, Any] | None = None
         self.last_completed_at: dict[str, float] = {}
-        # When each routine last finished or aborted (monotonic), however it was started: the auto schedule waits each
-        # routine's interval from here
-        self.last_finished_mono: dict[str, float] = {}
         # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
         # re-read was unreadable (retried, not refused)
         self._tap_gate_passed: bool | None = False
@@ -383,7 +383,8 @@ class BattleMenuRoutine:
         self._pending_claim = None
         self._unverified_streak = 0
         if task is not None:
-            self.last_finished_mono[task] = time.monotonic()
+            if self._on_finish is not None:
+                self._on_finish(task, time.monotonic())
             self.last_results[task] = {
                 "at": round(time.time(), 3),
                 "ok": False,
@@ -436,7 +437,8 @@ class BattleMenuRoutine:
         self.error = None
         self.last_result = {"task": task, "summary": summary, **result}
         self.last_completed_at[task] = round(time.time(), 3)
-        self.last_finished_mono[task] = time.monotonic()
+        if self._on_finish is not None:
+            self._on_finish(task, time.monotonic())
         self.last_results[task] = {
             "at": self.last_completed_at[task],
             "ok": True,

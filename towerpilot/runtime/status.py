@@ -37,7 +37,6 @@ class StatusMixin:
             st = self._attach_history_meta(self._battle_menu.status())
             now_mono = time.monotonic()
             rcfg = self._routines_cfg()
-            self._take_routine_finishes(self._auto_schedule())  # a finish shows its next run before the next tick
             next_auto: dict[str, float | None] = {}
             for spec in routine_registry.auto_specs():
                 key, task = spec.auto.flag_key, spec.id
