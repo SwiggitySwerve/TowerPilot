@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import time
 
 import pytest
 
@@ -77,8 +78,13 @@ def test_switching_auto_on_runs_soon_and_ignores_the_earlier_finish(monkeypatch)
     col, started = _collector(monkeypatch)
     col._on_routine_finished(TASK, 1000.0)
     _set_routines(col, auto_claim_event=False)
+    before = time.monotonic()
     _set_routines(col, auto_claim_event=True, event_interval_min=60)  # the interval change keeps the 2 s start
+    after = time.monotonic()
     due = col._auto_routine_next_at[TASK]
+    assert before + 2.0 <= due <= after + 2.0
+    _set_routines(col, event_interval_min=120)  # a fixed wait has no anchor to re-time from
+    assert col._auto_routine_next_at[TASK] == due
     col._start_due_auto_routine(due + 0.1, entry="battle")
     assert started == [TASK]
 
