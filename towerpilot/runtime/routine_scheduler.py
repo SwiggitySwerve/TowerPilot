@@ -388,7 +388,7 @@ class RoutineSchedulerMixin:
             try:
                 self._battle_menu.start(task, battle_live=(entry == "battle"), trigger="auto", entry=entry)
                 # Until it finishes, the start is the anchor (a run cancelled before its finish records none)
-                self._auto_routine_next_at[task] = now + interval_sec
+                self._auto_routine_next_at[task] = now + self._auto_wait_sec(task, interval_sec)
                 self._auto_routine_anchor[task] = now
             except Exception:
                 # Back off briefly instead of consuming the full 30-60 min schedule

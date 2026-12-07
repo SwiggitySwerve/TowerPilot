@@ -123,15 +123,23 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         thr = pending.get("key")
         rect = next((r for t, r in found["chest_claims"] if t == thr), None)
         if rect is not None and now >= pending["retap_at"] and pending["taps"] < _MAX_CHEST_TAPS:
-            if _tap_chest(rt, fresh, disp, thr, rect):
+            pending["retap_at"] = now + _RETAP_SEC  # a refused retap waits its turn too
+            sent = _tap_chest(rt, fresh, disp, thr, rect)
+            if rt._pending_claim is not pending:
+                # The retap was refused into leaving: an earlier tap's reveal may still open, so the return phase
+                # waits it out and SKIPs it (as at the failure cap)
+                if rt.active and pending.get("reveal_proves"):
+                    rt._unrevealed_claim = dict(pending)
+                return rt.active
+            if sent:
                 pending["taps"] += 1
-                pending["retap_at"] = now + _RETAP_SEC
                 pending["reveal_due"] = now + _REVEAL_WAIT_SEC
                 pending["rechecked"] = False
-            rt._waiting_dismiss = True
-            rt._failures = 0
-            rt._next_step_at = now + rt._step_delay_sec
-            return rt.active
+                rt._waiting_dismiss = True
+                rt._failures = 0
+                rt._next_step_at = now + rt._step_delay_sec
+                return True
+            # Refused before ADB: nothing new reached the game, so the wait for the earlier taps' reveal goes on below
         # Count the claim only on proof, never on a chest gone from one read (a dropped label or a total misread low):
         # its reward reveal (the game handing over the chest's reward, whatever the chest still looks like; the engine
         # counts it once its SKIP passes the tap gate, ending this pending claim), or, once the wait is out with no

@@ -433,6 +433,42 @@ def test_guild_chest_retaps_stop_at_the_cap_then_wait_out_the_reveal(tmp_path: P
     assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"][:1] == [24.0]
 
 
+
+def test_guild_chest_retaps_refused_before_adb_still_settle_the_claim(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Review of #130: a retap refused before ADB moved neither the retap time nor the reveal wait and skipped the wait
+    # check, so a refusal that lasted retapped every tick and the claim never settled
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
+        tmp_path, monkeypatch, reveal_after=99.0, refused_claims=frozenset(range(1, 200)), max_chest_taps=_LIVE_TAPS
+    )
+    before_settle = [t for t, r in taps if r == "battle_menu:claim_guild_500" and t is not None and t < 16.0]
+    assert before_settle == [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0]  # the first tap, then one attempt per 2 s
+    assert [e["at"] for e in logs if e.get("event") == "battle_menu_claim_unverified"][:1] == [16.0]
+
+
+def test_a_guild_retap_that_aborts_still_waits_for_the_earlier_taps_reveal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # Review of #130: a retap refused into a return (a Home-entry re-read failing) dropped the pending claim, so the
+    # return bar was tapped while the first tap's reveal was still on its way and the reveal opened over the run
+    tap_chest = guild._tap_chest
+    calls = {"n": 0}
+
+    def refused_retap(rt, fresh, disp, thr, rect):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            rt._abort_via_return("refused Home tap (battle_menu:claim_guild_500): target unreadable")
+            return False
+        return tap_chest(rt, fresh, disp, thr, rect)
+
+    monkeypatch.setattr(guild, "_tap_chest", refused_retap)
+    ctrl, taps, logs = _run_guild_chest_with_slow_reveal(tmp_path, monkeypatch, reveal_after=6.0, max_chest_taps=_LIVE_TAPS)
+    reasons = [r for _t, r in taps]
+    assert reasons == [
+        "battle_menu:claim_guild_500",
+        "battle_menu:skip_reward_guild_rewards",
+        "battle_menu:return_guild_rewards",
+    ]
+    assert [e["at"] for e in logs if e.get("event") == "guild_reward_claimed"] == [6.0]
+
+
 @pytest.mark.parametrize(
     "odd_read",
     [

@@ -152,3 +152,15 @@ def test_an_interval_change_keeps_a_failures_retry_wait(monkeypatch):
     assert col._auto_routine_next_at[TASK] == pytest.approx(1000.0 + 10 * 60)
     _set_routines(col, event_interval_min=5)
     assert col._auto_routine_next_at[TASK] == pytest.approx(1000.0 + 5 * 60), "never longer than the interval"
+
+
+def test_a_retry_run_cancelled_before_its_finish_keeps_the_retry_wait(monkeypatch):
+    """Review of #130: a retry run's start is its anchor like any other, so a cancel (no finish) leaves the next run at
+    the retry wait, the same as a later interval change would compute."""
+    col, started = _collector(monkeypatch)
+    col._on_routine_finished(TASK, 1000.0, False)
+    col._start_due_auto_routine(1600.0, entry="battle")
+    assert started == [TASK]
+    assert col._auto_routine_next_at[TASK] == pytest.approx(1600.0 + 10 * 60)  # one failure in a row, not 240 min
+    _set_routines(col, event_interval_min=240)
+    assert col._auto_routine_next_at[TASK] == pytest.approx(1600.0 + 10 * 60)
