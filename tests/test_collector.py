@@ -12,6 +12,10 @@ from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.input import Tapper
 
+# time.monotonic() on Windows ticks every ~15.6 ms, so `due` and the read after it often see the same value; the
+# upper bound is then exact and float addition can land a hair above it (238.859 + 30.0 - 238.859 > 30.0).
+_CLOCK_EPS = 1e-9
+
 
 def _battle_frame() -> np.ndarray:
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
@@ -434,7 +438,7 @@ def test_a_battle_start_waits_30_seconds_on_home_then_taps(tmp_path, monkeypatch
     collector.step_once()
     key, _target, due = collector._nav.pending_action
     assert key == "home_battle" and tapped == []
-    assert 25.0 <= due - time.monotonic() <= 30.0
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS
     _rescan(collector)
     collector.step_once()  # Home still up, the wait still running: no tap yet
     assert tapped == [] and collector._nav.nav_state.startswith("tapping BATTLE in")
@@ -470,7 +474,7 @@ def test_an_overlay_read_as_unknown_cancels_and_home_starts_the_wait_over(tmp_pa
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS and tapped == []
 
 
 def test_the_wait_counts_from_nav_s_own_tap_onto_home(tmp_path, monkeypatch):
@@ -489,7 +493,7 @@ def test_the_wait_counts_from_nav_s_own_tap_onto_home(tmp_path, monkeypatch):
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 10.0 <= due - time.monotonic() <= 15.0
+    assert 10.0 <= due - time.monotonic() <= 15.0 + _CLOCK_EPS
 
 
 def test_a_gap_in_watching_drops_the_wait_and_starts_it_over(tmp_path, monkeypatch):
@@ -505,7 +509,7 @@ def test_a_gap_in_watching_drops_the_wait_and_starts_it_over(tmp_path, monkeypat
     collector.step_once()
     assert tapped == []
     _key, _target, due = collector._nav.pending_action
-    assert 25.0 <= due - time.monotonic() <= 30.0
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS
 
 
 def test_an_overlay_read_after_nav_s_home_tap_restarts_the_wait(tmp_path, monkeypatch):
@@ -526,7 +530,7 @@ def test_an_overlay_read_after_nav_s_home_tap_restarts_the_wait(tmp_path, monkey
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 25.0 <= due - time.monotonic() <= 30.0
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS
 
 
 def test_harvesting_off_and_on_restarts_the_wait(tmp_path, monkeypatch):
@@ -540,7 +544,7 @@ def test_harvesting_off_and_on_restarts_the_wait(tmp_path, monkeypatch):
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS and tapped == []
 
 
 def test_a_routine_taking_the_screen_drops_the_wait(tmp_path, monkeypatch):
@@ -555,7 +559,7 @@ def test_a_routine_taking_the_screen_drops_the_wait(tmp_path, monkeypatch):
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS and tapped == []
 
 
 def test_a_profile_switch_on_home_keeps_the_home_clock(tmp_path, monkeypatch):
@@ -568,7 +572,7 @@ def test_a_profile_switch_on_home_keeps_the_home_clock(tmp_path, monkeypatch):
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 10.0 <= due - time.monotonic() <= 15.0
+    assert 10.0 <= due - time.monotonic() <= 15.0 + _CLOCK_EPS
 
 
 def _set_flow(collector, **flow) -> None:
@@ -588,7 +592,7 @@ def test_switching_auto_battle_on_while_on_home_starts_the_30_seconds_then(tmp_p
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 25.0 <= due - time.monotonic() <= 30.0 and tapped == []
+    assert 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS and tapped == []
 
 
 def test_another_run_flow_switch_keeps_the_wait(tmp_path, monkeypatch):
@@ -600,7 +604,7 @@ def test_another_run_flow_switch_keeps_the_wait(tmp_path, monkeypatch):
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 2.0 <= due - time.monotonic() <= 5.0  # the usual flow delay is the floor
+    assert 2.0 <= due - time.monotonic() <= 5.0 + _CLOCK_EPS  # the usual flow delay is the floor
 
 
 def test_the_live_home_start_delay_is_30_seconds(monkeypatch):

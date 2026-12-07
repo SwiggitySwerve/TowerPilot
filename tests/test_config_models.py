@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 import yaml
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, given, seed, settings
 from hypothesis import strategies as st
 
 from towerpilot import config
@@ -487,16 +487,14 @@ def _same(a: Any, b: Any) -> bool:
 
 
 DIFFERENTIAL_EXAMPLES = 3000
+# The examples run as chunks with their own fixed seeds, so xdist spreads them over workers. Each chunk needs a
+# distinct seed: derandomize would give every chunk the same examples. Two chunks in one worker can draw slightly
+# different examples than each alone (the module-level strategies keep state), so a failure is reproduced from the
+# blob Hypothesis prints, not by rerunning the chunk.
+DIFFERENTIAL_CHUNKS = 6
 
 
-@settings(
-    max_examples=DIFFERENTIAL_EXAMPLES,
-    derandomize=True,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
-)
-@given(_config_like())
-def test_differential_matches_legacy(raw):
+def _differential_matches_legacy(raw):
     legacy = _run(legacy_validate_config, raw)
     new = _run(validate_config_pydantic, raw)
     assert legacy[0] == new[0]
@@ -507,6 +505,16 @@ def test_differential_matches_legacy(raw):
         legacy_yaml = yaml.safe_dump(legacy[1], sort_keys=False, default_flow_style=False)
         new_yaml = yaml.safe_dump(new[1], sort_keys=False, default_flow_style=False)
         assert legacy_yaml.encode("utf-8") == new_yaml.encode("utf-8")
+
+
+for _chunk in range(DIFFERENTIAL_CHUNKS):
+    globals()[f"test_differential_matches_legacy_{_chunk}"] = seed(_chunk)(
+        settings(
+            max_examples=DIFFERENTIAL_EXAMPLES // DIFFERENTIAL_CHUNKS,
+            deadline=None,
+            suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large],
+        )(given(_config_like())(_differential_matches_legacy))
+    )
 
 
 def test_yaml_bytes_identical_for_contract_cases():

@@ -21,6 +21,9 @@ from towerpilot.profiles import ProfileStore
 from towerpilot.telemetry import Telemetry
 
 _SHAPE = (2560, 1080, 3)
+# time.monotonic() on Windows ticks every ~15.6 ms, so `due` and the read after it often see the same value; the
+# upper bound is then exact and float addition can land a hair above it (238.859 + 30.0 - 238.859 > 30.0).
+_CLOCK_EPS = 1e-9
 
 
 def _blank_frame() -> np.ndarray:
@@ -559,7 +562,7 @@ def test_the_trophy_tap_waits_the_home_start_delay_and_a_left_home_cancels_it(to
     collector._nav._ctx.home_start_delay_sec = 30.0
     _tick_now(collector)
     key, target, due = collector._nav.pending_action
-    assert key == "tournament_open" and 25.0 <= due - time.monotonic() <= 30.0
+    assert key == "tournament_open" and 25.0 <= due - time.monotonic() <= 30.0 + _CLOCK_EPS
     assert not [c for c in tapper.calls if c["reason"] == "run_flow:tournament_open"]
     sim["screen"] = "tournament_join"  # the person opened the Tournament screen during the wait
     _tick_now(collector)
@@ -2450,7 +2453,8 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
     assert len(toasts) == 1 and ("Tournament leaderboard" if after_claim == "offer" else "could not confirm") in toasts[0]
     events = _events(tmp_path)
     assert events.count("tournament_prize_unverified") == 1 and "tournament_prize_claimed" not in events
-    assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
+    if os.name == "nt":  # the handle-verified reference writer is Windows-only
+        assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
     # An offer shows during the hold (one notice per attempt), then the person closes whatever showed: the
     # leaderboard after a run, still held, so no Return tap
     for screen in ("offer", "board", "board", "board"):

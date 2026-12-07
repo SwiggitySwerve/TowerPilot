@@ -12,6 +12,9 @@ from PIL import Image
 
 from towerpilot import icon, tray
 
+# The tray's single-instance lock uses msvcrt; CI's Windows run on master covers these.
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the tray instance lock uses msvcrt")
+
 
 @pytest.fixture(autouse=True)
 def _isolated_instance_lock(monkeypatch, tmp_path):
@@ -256,6 +259,7 @@ def test_serving_probes_api_status(monkeypatch):
     assert tray.serving(8620) is False
 
 
+@windows_only
 def test_main_single_instance_opens_browser_and_exits(monkeypatch):
     opened: list[str] = []
     factory_called = False
@@ -275,6 +279,7 @@ def test_main_single_instance_opens_browser_and_exits(monkeypatch):
     assert factory_called is False
 
 
+@windows_only
 def test_main_single_instance_background_is_silent(monkeypatch):
     opened: list[str] = []
     monkeypatch.setattr(tray, "redirect_output", lambda force=False: None)
@@ -286,6 +291,7 @@ def test_main_single_instance_background_is_silent(monkeypatch):
     assert opened == []
 
 
+@windows_only
 def test_second_launch_during_first_startup_starts_no_second_collector(monkeypatch):
     # The scheduled task can fire while a restarted tray is still building its app, so the
     # HTTP probe sees nothing; on Windows the second bind on the port also succeeds.
@@ -309,6 +315,7 @@ def test_second_launch_during_first_startup_starts_no_second_collector(monkeypat
     assert second_apps == []
 
 
+@windows_only
 def test_instance_lock_io_error_is_not_mistaken_for_another_tray(monkeypatch):
     import errno
     import msvcrt
@@ -399,6 +406,7 @@ def test_run_tray_fallback_when_pystray_unavailable(monkeypatch):
     assert app.shutdown_calls == 1
 
 
+@windows_only
 def test_main_starts_server_autostart_and_runs_tray(monkeypatch):
     app = FakeApp(with_shutdown=True)
     opened: list[str] = []
@@ -422,6 +430,7 @@ def test_main_starts_server_autostart_and_runs_tray(monkeypatch):
     assert tray_args == {"app": app, "port": 8655, "host": "127.0.0.1"}
 
 
+@windows_only
 def test_main_startup_failure_shuts_down_and_returns_nonzero(monkeypatch):
     app = FakeApp(with_shutdown=True)
     failures: list[str] = []
@@ -437,6 +446,7 @@ def test_main_startup_failure_shuts_down_and_returns_nonzero(monkeypatch):
     assert len(failures) == 1
 
 
+@windows_only
 def test_main_resumes_persisted_running_state_without_autostart_flag(monkeypatch):
     app = FakeApp(with_shutdown=True)
     app.extensions["towerpilot"]["state"] = {"cfg": {"running": True}}
@@ -620,6 +630,7 @@ def test_relaunch_starts_a_tray_that_waits_for_the_lock_then_exits(monkeypatch):
     assert float(args[args.index("--wait-lock") + 1]) == tray.RELAUNCH_LOCK_WAIT_SEC
 
 
+@windows_only
 def test_the_replacement_tray_waits_for_the_old_one_to_release_the_lock():
     old = tray.acquire_instance_lock(8656)
     assert old is not None
@@ -633,6 +644,7 @@ def test_the_replacement_tray_waits_for_the_old_one_to_release_the_lock():
             new.close()
 
 
+@windows_only
 def test_waiting_for_the_lock_gives_up_at_its_deadline():
     old = tray.acquire_instance_lock(8657)
     try:

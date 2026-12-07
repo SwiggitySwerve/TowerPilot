@@ -1,9 +1,24 @@
 """Shared pytest fixtures keeping offline tests isolated from live runtime directories."""
 from __future__ import annotations
 
+import os
+
 import pytest
 
+from tests.support.sharding import parse_shard, shard_items
 from towerpilot import collector, ocr, reference_frames
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """CI splits a suite over parallel jobs with TP_SHARD="k/n". This runs after the -m filter, and every xdist
+    worker collects the same items in the same order, so all workers of a job keep the same share."""
+    spec = os.environ.get("TP_SHARD")
+    if not spec:
+        return
+    kept, dropped = shard_items(items, *parse_shard(spec))
+    config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
 
 
 @pytest.fixture(autouse=True)
