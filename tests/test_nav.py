@@ -2453,7 +2453,8 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
     assert len(toasts) == 1 and ("Tournament leaderboard" if after_claim == "offer" else "could not confirm") in toasts[0]
     events = _events(tmp_path)
     assert events.count("tournament_prize_unverified") == 1 and "tournament_prize_claimed" not in events
-    assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
+    if os.name == "nt":  # the handle-verified reference writer is Windows-only
+        assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
     # An offer shows during the hold (one notice per attempt), then the person closes whatever showed: the
     # leaderboard after a run, still held, so no Return tap
     for screen in ("offer", "board", "board", "board"):

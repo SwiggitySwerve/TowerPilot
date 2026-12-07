@@ -1,90 +1,77 @@
 name: CI
+# The pull request gate: the whole suite on Linux, split over parallel jobs, in under a minute. The app runs on
+# Windows, so windows.yml runs the full suite there (including the Windows-only tests skipped here) after every push
+# to master.
 on:
-  push:
-    branches: [master, v2/*]
   pull_request:
     branches: [master]
 permissions:
   contents: read
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
-# Each suite is split over parallel jobs (TP_SHARD, tests/conftest.py) so the whole run finishes in under a minute.
-# Bytecode is compiled once up front; otherwise every xdist worker compiles every module it imports.
 jobs:
   tests:
-    name: Unit tests (${{ matrix.shard }}/6)
-    runs-on: windows-latest
+    name: Unit tests (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: x64
       - uses: astral-sh/setup-uv@v6
         with:
+          python-version: '3.12'
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: requirements*.txt
-          save-cache: ${{ matrix.shard == 1 }}
       - name: Install dependencies
-        env:
-          UV_COMPILE_BYTECODE: 1
-        run: uv pip install --system -r requirements-dev.txt
-      - name: Syntax check and compile
-        run: python -m compileall -q -j 0 app.py towerpilot tests
+        run: uv pip install -r requirements-dev.txt
+      - name: Syntax check
+        if: matrix.shard == 1
+        run: python -m compileall -q app.py towerpilot
       - name: Run unit tests
         env:
-          TP_SHARD: ${{ matrix.shard }}/6
+          TP_SHARD: ${{ matrix.shard }}/2
         run: python -m pytest -m "not ui"
   ui-tests:
-    name: UI tests (${{ matrix.shard }}/12)
-    runs-on: windows-latest
+    name: UI tests (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Fetch the pinned legacy dashboard commit
-        shell: pwsh
-        run: git fetch --depth=1 origin (Get-Content tests/ui/legacy_ref.txt).Trim()
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          architecture: x64
+        run: git fetch --depth=1 origin "$(tr -d '[:space:]' < tests/ui/legacy_ref.txt)"
       - uses: astral-sh/setup-uv@v6
         with:
+          python-version: '3.12'
+          activate-environment: true
           enable-cache: true
           cache-dependency-glob: requirements*.txt
-          save-cache: false
       - name: Install dependencies
-        env:
-          UV_COMPILE_BYTECODE: 1
-        run: uv pip install --system -r requirements-dev.txt
-      - name: Compile
-        run: python -m compileall -q -j 0 app.py towerpilot tests
+        run: uv pip install -r requirements-dev.txt
       - name: Playwright version
         id: playwright
-        run: python -c "import importlib.metadata as m, os; open(os.environ['GITHUB_OUTPUT'], 'a').write('version=' + m.version('playwright') + '\n')"
+        run: echo "version=$(python -c "import importlib.metadata as m; print(m.version('playwright'))")" >> "$GITHUB_OUTPUT"
       # Headless runs use Chromium's headless shell, so that is the only browser installed and cached.
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
-          path: ~\AppData\Local\ms-playwright
+          path: ~/.cache/ms-playwright
           key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       - name: Install Chromium headless shell
         run: python -m playwright install --only-shell chromium
       - name: Run UI tests
         env:
-          TP_SHARD: ${{ matrix.shard }}/12
+          TP_SHARD: ${{ matrix.shard }}/4
         run: python -m pytest -m ui
