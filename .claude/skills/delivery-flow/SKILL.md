@@ -28,11 +28,11 @@ idea / finding -> task file (Open) -> queued in FOCUS.md -> branch + PR (In Prog
 ```
 
 1. **File it.** A finding becomes a task file when [pending-tasks](../pending-tasks/SKILL.md)' rubric says file; otherwise fold it into the current PR. Search `tasks/` first and update an existing task over a near-duplicate.
-2. **Queue it.** Add one row to the right `tasks/FOCUS.md` table: *Next* (code work, in order) or *Needs the person* (a live run, visual acceptance or a decision).
+2. **Queue it.** Add one row to the right `tasks/FOCUS.md` table: *Next* (code work, in order) or *Needs the person* (a live run, visual acceptance or a decision), and bump its `> **Updated:**` date.
 3. **Start it.** Rename to `[In Progress]`, branch `feat|fix|test|docs|ci|chore/<slug>` off the current `master`, write the failing test first.
 4. **Land it.** One PR to the fork's `master` per task; CI must be green. The PR description links the task file.
 5. **Check it live.** Anything that reaches the collector or dashboard is deployed right after its merge, in this order so the tray never runs against newer files: wait until `/api/status` shows no routine, scan or Setup Test running (a live battle keeps running through a tray restart), stop the tray (and its `mumu_worker` and `winocr.ps1` children), fast-forward the live checkout to `master`, then relaunch the tray (the `\TowerPilot Dashboard` scheduled task). `/api/status` `code.stale` must read `false`; the tray also says once when the checkout moves under a running tray. Do branch work in a separate worktree, never in the live checkout. Ad and orbit successes keep their usual rate, or new work stops until the drop is explained.
-6. **Close it.** Rename to `[Done]`, set `> **Status:** Done`, add the merge commit and the live-check result, and remove its `FOCUS.md` row.
+6. **Close it.** Rename to `[Done]`, set `> **Status:** Done`, add the merge commit and the live-check result, and remove its `FOCUS.md` row (bumping `> **Updated:**`).
 
 ---
 
@@ -51,16 +51,16 @@ At most two PRs in flight, and only when they touch different files.
 
 ## Upstream
 
-The fork (`origin`, SwiggitySwerve) and the original (`upstream`, TaBuPeH) no longer share a layout. Upstream merged the fork as of 2026-10-29 (upstream PR #28, merged 2026-12-06). On 2026-11-26 the fork rebuilt itself as `app.py` + `towerpilot/` + `tests/` (fork PR #52), while upstream kept `backend/` and `frontend/`. A merge between them conflicts on every file one side deleted.
+The fork (`origin`, SwiggitySwerve) and the original (`upstream`, TaBuPeH) no longer share a layout. The fork's content as of 2026-10-29 was merged upstream via upstream PR #28 (into `develop`, merged 2026-12-06). On 2026-11-26 the fork rebuilt itself as `app.py` + `towerpilot/` + `tests/` (fork PR #52), while upstream kept `backend/` and `frontend/`. A merge between them conflicts on every file one side deleted.
 
-The person decided on 2026-12-07 not to open a PR against upstream ("No upstream PR"). There is no routine intake or outbound sync. Touch upstream only when the person asks; their PRs target `develop`, need a maintainer approval and run no CI.
+The person decided on 2026-12-07 not to open a PR against upstream ("No upstream PR"). There is no routine intake or outbound sync. Touch upstream only when the person asks; a PR there targets `develop`, needs a maintainer approval and runs no CI.
 
 ---
 
 ## Working rules
 
 - Never stop, restart or touch the emulator (MuMu) or adb; only the dashboard and collector are restarted, as in step 5 of the lifecycle (no routine, scan or Setup Test running). Hard rules: [CLAUDE.md](../../../CLAUDE.md).
-- Tests never reach live ports (adb 5037, dashboard 8620).
+- New tests use the offline fakes in `tests/support/fakes.py` and must not open adb (5037) or dashboard (8620) sockets; nothing enforces this.
 - Do not edit a tree a long test run or a live process is using; work in a separate worktree when a runner launches from the checkout.
 
 ---

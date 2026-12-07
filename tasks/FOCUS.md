@@ -1,5 +1,4 @@
 # Tower Pilot: current focus
-
 > **Status:** Active
 > **Type:** Queue
 > **Created:** 2026-12-07
