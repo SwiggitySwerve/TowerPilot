@@ -11,6 +11,9 @@ docs/
 tools/
 .omo/
 
+# Agent worktrees (Claude Code / workflow runs) live inside the checkout
+.claude/worktrees/
+
 # All game-derived images / recordings stay local; none ship.
 *.png
 *.jpg
