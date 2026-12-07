@@ -28,24 +28,24 @@ def _assert_clean(dashboard, scenario: str) -> None:
 _META = {"daily_quests": "dailyRoutineMeta", "guild_rewards": "guildRoutineMeta", "event_missions": "eventRoutineMeta", "history": "historySyncMeta"}
 
 _BASE_SENTENCES = {
-    "daily_quests": "via side menu · next in 9m · last 11:10: 2 claimed",
-    "guild_rewards": "via side menu · next in 21m",
+    "daily_quests": "via side menu · next 12:09 (9m) · last 11:10: 2 claimed",
+    "guild_rewards": "via side menu · next 12:21 (21m)",
     "event_missions": "via side menu · auto off",
-    "history": "via side menu · next in 5m · last 11:30: done",
+    "history": "via side menu · next 12:05 (5m) · last 11:30: done",
 }
 _SENTENCES = {
     "base": _BASE_SENTENCES,
     "rewards_results": {
-        "daily_quests": "via side menu · next in 12m · last 11:50: 2 claimed",
-        "guild_rewards": "via side menu · next in 21m · last 11:55: 0 claimed",
-        "event_missions": "via side menu · next in 30s · last 11:57: failed",
-        "history": "via side menu · next in 5m · last 11:30: done",
+        "daily_quests": "via side menu · next 12:12 (12m) · last 11:50: 2 claimed",
+        "guild_rewards": "via side menu · next 12:21 (21m) · last 11:55: 0 claimed",
+        "event_missions": "via side menu · next 12:00 (30s) · last 11:57: failed",
+        "history": "via side menu · next 12:05 (5m) · last 11:30: done",
     },
     "claim_all_running": {
-        "daily_quests": "via side menu · next in 9m · last 11:10: 2 claimed",
-        "guild_rewards": "queued · via side menu · next in 21m",
+        "daily_quests": "via side menu · next 12:09 (9m) · last 11:10: 2 claimed",
+        "guild_rewards": "queued · via side menu · next 12:21 (21m)",
         "event_missions": "queued · via side menu · auto off",
-        "history": "via side menu · next in 5m · last 11:30: done",
+        "history": "via side menu · next 12:05 (5m) · last 11:30: done",
     },
     "harvest_off": {
         "daily_quests": "via side menu · waits for Gem Harvesting · last 11:10: 2 claimed",
@@ -86,8 +86,8 @@ def test_off_battle_rows_name_their_route_and_refuse_with_the_servers_message(da
     dashboard.page.goto(dashboard.base_url + "/")
     dashboard.wait_for_render()
     page = dashboard.page
-    assert _meta(page, "daily_quests") == "via Home · next in 9m · last 11:10: 2 claimed"
-    assert _meta(page, "guild_rewards") == "not from here · next in 21m"
+    assert _meta(page, "daily_quests") == "via Home · next 12:09 (9m) · last 11:10: 2 claimed"
+    assert _meta(page, "guild_rewards") == "not from here · next 12:21 (21m)"
     assert page.locator("#guildRoutineMeta").get_attribute("title").endswith("\nGuild Rewards need the battle HUD")
     assert _meta(page, "event_missions") == "not from here · auto off"
     assert page.locator("#eventRoutineMeta").get_attribute("title").endswith("\nGo to Home first")

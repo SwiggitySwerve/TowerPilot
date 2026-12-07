@@ -236,11 +236,15 @@ class GemCollector(
             history_store=self._history_store,
             account_store=self._account_store,
             notify=self._notify,
+            on_finish=self._on_routine_finished,
             stop_event=self._stop_event,
         )
         self._auto_routine_next_at: dict[str, float] = {
             task: now_mono + delay for task, delay in routine_registry.first_delays().items()
         }
+        # The start or finish each auto routine waits its interval from (an interval change re-times from it); None
+        # while a fixed wait is in charge: startup, auto switched on, a refused start
+        self._auto_routine_anchor: dict[str, float | None] = dict.fromkeys(self._auto_routine_next_at)
         self._home_auto_check_at: float = 0.0
         self._claim_queue: list[str] = []
         self._claim_next_try_at: float = 0.0
@@ -321,10 +325,15 @@ class GemCollector(
             now = time.monotonic()
 
             new_routines = cfg.get("routines") or {}
+            intervals = {task: interval_sec for task, _enabled, interval_sec in self._auto_schedule()}
             for spec in routine_registry.auto_specs():
                 key, task = spec.auto.flag_key, spec.id
+                anchor = self._auto_routine_anchor[task]
                 if new_routines.get(key) and not old_routines.get(key):
                     self._auto_routine_next_at[task] = now + 2.0
+                    self._auto_routine_anchor[task] = None
+                elif anchor is not None:  # a new interval counts from the same start or finish
+                    self._auto_routine_next_at[task] = anchor + intervals[task]
 
             if cfg["mode"] != old_mode:
                 self.ad_pending_due_at = None

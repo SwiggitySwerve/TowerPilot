@@ -383,8 +383,20 @@ class RoutineSchedulerMixin:
                 return  # stays due
             try:
                 self._battle_menu.start(task, battle_live=(entry == "battle"), trigger="auto", entry=entry)
+                # Until it finishes, the start is the anchor (a run cancelled before its finish records none)
                 self._auto_routine_next_at[task] = now + interval_sec
+                self._auto_routine_anchor[task] = now
             except Exception:
                 # Back off briefly instead of consuming the full 30-60 min schedule
                 self._auto_routine_next_at[task] = now + 30.0
+                self._auto_routine_anchor[task] = None
             return
+
+    def _on_routine_finished(self, task: str, at: float) -> None:
+        """The engine finished or aborted a routine (an auto, manual or Claim all run): an auto routine waits its interval
+        from that finish (the owner, 2026-12-07). Runs inside the engine's step, on the collector tick."""
+        if task not in self._auto_routine_anchor:
+            return  # no auto schedule (Card and Module Inventory)
+        intervals = {t: interval_sec for t, _enabled, interval_sec in self._auto_schedule()}
+        self._auto_routine_anchor[task] = at
+        self._auto_routine_next_at[task] = at + intervals[task]
