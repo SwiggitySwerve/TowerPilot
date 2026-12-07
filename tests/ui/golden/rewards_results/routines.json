@@ -195,10 +195,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "via side menu · next in 12m · last 11:50: 2 claimed\nDaily Quests checked (2 claimed)"
+                    "title": "via side menu · next 12:12 (12m) · last 11:50: 2 claimed\nDaily Quests checked (2 claimed)"
                   },
                   "children": [
-                    "via side menu · next in 12m · last 11:50: 2 claimed"
+                    "via side menu · next 12:12 (12m) · last 11:50: 2 claimed"
                   ],
                   "classes": [
                     "gem-status",
@@ -361,10 +361,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "via side menu · next in 21m · last 11:55: 0 claimed\nGuild Rewards checked (0 claimed)"
+                    "title": "via side menu · next 12:21 (21m) · last 11:55: 0 claimed\nGuild Rewards checked (0 claimed)"
                   },
                   "children": [
-                    "via side menu · next in 21m · last 11:55: 0 claimed"
+                    "via side menu · next 12:21 (21m) · last 11:55: 0 claimed"
                   ],
                   "classes": [
                     "gem-status",
@@ -527,10 +527,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "via side menu · next in 30s · last 11:57: failed\noverlay did not open (still on battle HUD)"
+                    "title": "via side menu · next 12:00 (30s) · last 11:57: failed\noverlay did not open (still on battle HUD)"
                   },
                   "children": [
-                    "via side menu · next in 30s · last 11:57: failed"
+                    "via side menu · next 12:00 (30s) · last 11:57: failed"
                   ],
                   "classes": [
                     "gem-status",
@@ -733,10 +733,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "via side menu · next in 5m · last 11:30: done\nBattle History synced (1 new, 3 total runs)"
+                    "title": "via side menu · next 12:05 (5m) · last 11:30: done\nBattle History synced (1 new, 3 total runs)"
                   },
                   "children": [
-                    "via side menu · next in 5m · last 11:30: done"
+                    "via side menu · next 12:05 (5m) · last 11:30: done"
                   ],
                   "classes": [
                     "gem-status",

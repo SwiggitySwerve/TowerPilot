@@ -196,10 +196,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "via side menu · next in 1h02m · last 11:10: 2 claimed\nDaily Quests checked (2 claimed)"
+                    "title": "via side menu · next 13:02 (1h02m) · last 11:10: 2 claimed\nDaily Quests checked (2 claimed)"
                   },
                   "children": [
-                    "via side menu · next in 1h02m · last 11:10: 2 claimed"
+                    "via side menu · next 13:02 (1h02m) · last 11:10: 2 claimed"
                   ],
                   "classes": [
                     "gem-status",
@@ -736,10 +736,10 @@
               "children": [
                 {
                   "attrs": {
-                    "title": "next in 59s · last 11:30: done\nBattle History synced (1 new, 3 total runs)"
+                    "title": "next 12:00 (59s) · last 11:30: done\nBattle History synced (1 new, 3 total runs)"
                   },
                   "children": [
-                    "next in 59s · last 11:30: done"
+                    "next 12:00 (59s) · last 11:30: done"
                   ],
                   "classes": [
                     "gem-status",

@@ -372,9 +372,11 @@ class RoutineSchedulerMixin:
         """Start the first due auto routine this context can run; `admit` is checked only once one is due. None starts
         while screen reading (OCR) is failing: a routine that cannot read its screen leaves an overlay over the run
         (live 2026-12-04 00:49); they stay due."""
+        schedule = self._auto_schedule()
+        self._take_routine_finishes(schedule)
         if ocr.failing():
             return
-        for task, enabled, interval_sec in self._auto_schedule():
+        for task, enabled, interval_sec in schedule:
             if not enabled or (entry == "home" and task not in HOME_ENTRY_TASKS):
                 continue
             if now < self._auto_routine_next_at[task]:
@@ -383,8 +385,21 @@ class RoutineSchedulerMixin:
                 return  # stays due
             try:
                 self._battle_menu.start(task, battle_live=(entry == "battle"), trigger="auto", entry=entry)
+                # Until it finishes, the start is the anchor (a run cancelled before its finish records none)
                 self._auto_routine_next_at[task] = now + interval_sec
+                self._auto_routine_anchor[task] = (now, True)
             except Exception:
                 # Back off briefly instead of consuming the full 30-60 min schedule
                 self._auto_routine_next_at[task] = now + 30.0
+                self._auto_routine_anchor[task] = (now, False)
             return
+
+    def _take_routine_finishes(self, schedule: tuple[tuple[str, bool, float], ...]) -> None:
+        """A routine that finished or aborted after its last schedule event (an auto, manual or Claim all run) waits its
+        interval from that finish (the owner, 2026-12-07)."""
+        finished = self._battle_menu.last_finished_mono
+        for task, _enabled, interval_sec in schedule:
+            at = finished.get(task)
+            if at is not None and at > self._auto_routine_anchor[task][0]:
+                self._auto_routine_anchor[task] = (at, True)
+                self._auto_routine_next_at[task] = at + interval_sec

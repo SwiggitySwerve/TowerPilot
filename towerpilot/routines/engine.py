@@ -152,6 +152,9 @@ class BattleMenuRoutine:
         self.error: str | None = None
         self.last_result: dict[str, Any] | None = None
         self.last_completed_at: dict[str, float] = {}
+        # When each routine last finished or aborted (monotonic), however it was started: the auto schedule waits each
+        # routine's interval from here
+        self.last_finished_mono: dict[str, float] = {}
         # Set by _safe_tap: its last call's gate passed (True) or refused (False) the tap; None for a SKIP whose reveal
         # re-read was unreadable (retried, not refused)
         self._tap_gate_passed: bool | None = False
@@ -380,6 +383,7 @@ class BattleMenuRoutine:
         self._pending_claim = None
         self._unverified_streak = 0
         if task is not None:
+            self.last_finished_mono[task] = time.monotonic()
             self.last_results[task] = {
                 "at": round(time.time(), 3),
                 "ok": False,
@@ -432,6 +436,7 @@ class BattleMenuRoutine:
         self.error = None
         self.last_result = {"task": task, "summary": summary, **result}
         self.last_completed_at[task] = round(time.time(), 3)
+        self.last_finished_mono[task] = time.monotonic()
         self.last_results[task] = {
             "at": self.last_completed_at[task],
             "ok": True,

@@ -94,7 +94,12 @@ function metaText(entry, parity, ctx) {
   }
   const auto = Boolean(cfg[entry.auto_key]);
   const next = nextAuto[entry.id];
-  const nextText = !running ? "waits for Gem Harvesting" : typeof next === "number" ? `next in ${fmtCountdown(next)}` : "waits for a battle";
+  // The next run's clock time, then the countdown to it (the owner, 2026-12-07: next = last finish + interval)
+  const nextText = !running
+    ? "waits for Gem Harvesting"
+    : typeof next === "number"
+      ? `next ${clock(Date.now() / 1000 + next)} (${fmtCountdown(next)})`
+      : "waits for a battle";
   return [
     claimQueue.includes(entry.id) ? "queued" : null,
     routeText(avail),
