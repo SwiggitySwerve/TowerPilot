@@ -12,13 +12,13 @@ concurrency:
   cancel-in-progress: true
 jobs:
   tests:
-    name: Unit tests (${{ matrix.shard }}/2)
+    name: Unit tests (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,16 +36,16 @@ jobs:
         run: python -m compileall -q app.py towerpilot
       - name: Run unit tests
         env:
-          TP_SHARD: ${{ matrix.shard }}/2
+          TP_SHARD: ${{ matrix.shard }}/3
         run: python -m pytest -m "not ui"
   ui-tests:
-    name: UI tests (${{ matrix.shard }}/4)
+    name: UI tests (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,5 +73,5 @@ jobs:
         run: python -m playwright install --only-shell chromium
       - name: Run UI tests
         env:
-          TP_SHARD: ${{ matrix.shard }}/4
+          TP_SHARD: ${{ matrix.shard }}/6
         run: python -m pytest -m ui
