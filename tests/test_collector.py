@@ -604,7 +604,7 @@ def test_another_run_flow_switch_keeps_the_wait(tmp_path, monkeypatch):
     _rescan(collector)
     collector.step_once()
     _key, _target, due = collector._nav.pending_action
-    assert 2.0 <= due - time.monotonic() <= 5.0  # the usual flow delay is the floor
+    assert 2.0 <= due - time.monotonic() <= 5.0 + _CLOCK_EPS  # the usual flow delay is the floor
 
 
 def test_the_live_home_start_delay_is_30_seconds(monkeypatch):

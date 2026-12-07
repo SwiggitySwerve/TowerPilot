@@ -487,8 +487,10 @@ def _same(a: Any, b: Any) -> bool:
 
 
 DIFFERENTIAL_EXAMPLES = 3000
-# The examples run as chunks with their own fixed seeds, so xdist spreads them over workers and the run stays
-# deterministic. Each chunk needs a distinct seed: derandomize would give every chunk the same examples.
+# The examples run as chunks with their own fixed seeds, so xdist spreads them over workers. Each chunk needs a
+# distinct seed: derandomize would give every chunk the same examples. Two chunks in one worker can draw slightly
+# different examples than each alone (the module-level strategies keep state), so a failure is reproduced from the
+# blob Hypothesis prints, not by rerunning the chunk.
 DIFFERENTIAL_CHUNKS = 6
 
 

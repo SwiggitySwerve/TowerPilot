@@ -10,17 +10,20 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 # Each suite is split over parallel jobs (TP_SHARD, tests/conftest.py) so the whole run finishes in under a minute.
+# Bytecode is compiled once up front; otherwise every xdist worker compiles every module it imports.
 jobs:
   tests:
-    name: Unit tests (${{ matrix.shard }}/4)
+    name: Unit tests (${{ matrix.shard }}/6)
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -29,25 +32,29 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: requirements*.txt
+          save-cache: ${{ matrix.shard == 1 }}
       - name: Install dependencies
+        env:
+          UV_COMPILE_BYTECODE: 1
         run: uv pip install --system -r requirements-dev.txt
-      - name: Syntax check
-        if: matrix.shard == 1
-        run: python -m compileall -q app.py towerpilot
+      - name: Syntax check and compile
+        run: python -m compileall -q -j 0 app.py towerpilot tests
       - name: Run unit tests
         env:
-          TP_SHARD: ${{ matrix.shard }}/4
+          TP_SHARD: ${{ matrix.shard }}/6
         run: python -m pytest -m "not ui"
   ui-tests:
-    name: UI tests (${{ matrix.shard }}/10)
+    name: UI tests (${{ matrix.shard }}/12)
     runs-on: windows-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Fetch the pinned legacy dashboard commit
         shell: pwsh
         run: git fetch --depth=1 origin (Get-Content tests/ui/legacy_ref.txt).Trim()
@@ -59,16 +66,25 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: requirements*.txt
+          save-cache: false
       - name: Install dependencies
+        env:
+          UV_COMPILE_BYTECODE: 1
         run: uv pip install --system -r requirements-dev.txt
+      - name: Compile
+        run: python -m compileall -q -j 0 app.py towerpilot tests
+      - name: Playwright version
+        id: playwright
+        run: python -c "import importlib.metadata as m, os; open(os.environ['GITHUB_OUTPUT'], 'a').write('version=' + m.version('playwright') + '\n')"
+      # Headless runs use Chromium's headless shell, so that is the only browser installed and cached.
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
           path: ~\AppData\Local\ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-dev.txt') }}
-      - name: Install Chromium
-        run: python -m playwright install chromium
+          key: playwright-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Chromium headless shell
+        run: python -m playwright install --only-shell chromium
       - name: Run UI tests
         env:
-          TP_SHARD: ${{ matrix.shard }}/10
+          TP_SHARD: ${{ matrix.shard }}/12
         run: python -m pytest -m ui
