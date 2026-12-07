@@ -3,8 +3,8 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { effect } from "@preact/signals";
-import { html, fmtDuration, fmtInt, fmtRate, fmtTime } from "../ui.js";
-import { status, metrics, metricsFailed, sidebarTab } from "../store.js";
+import { html, fmtDuration, fmtInt, fmtRate, fmtTime, resolveProfileKind } from "../ui.js";
+import { status, metrics, metricsFailed, profiles, sidebarTab } from "../store.js";
 
 export const enabled = true;
 
@@ -48,8 +48,9 @@ function computeProfileGemsPerHourInfo(data, bucket, scope) {
   return { value: EM_DASH, tip: data ? "Active profile gems/hr" : undefined };
 }
 
-function ProfileRow({ row }) {
+function ProfileRow({ row, profileStore }) {
   const name = row.profile_name || row.profile_id || "default";
+  const kind = resolveProfileKind(row, profileStore);
   const nameTipLines = [name];
   const waveBits = [];
   if (row.avg_wave !== null && row.avg_wave !== undefined) waveBits.push(`Avg W${row.avg_wave}`);
@@ -61,7 +62,7 @@ function ProfileRow({ row }) {
 
   return html`<div class="metric-profile-row">
     <span class="metric-col-name has-tip tip-left" data-tip=${nameTip} aria-label=${nameTip} tabindex="0">
-      <span class="metric-profile-name">${name}</span>
+      <span class=${"profile-chip" + (kind ? ` ${kind}` : "")}>${name}</span>
     </span>
     <span class="metric-col-runs">${`${row.runs ?? 0}r`}</span>
     <span class="metric-col-cph">
@@ -74,6 +75,7 @@ function ProfileRow({ row }) {
 }
 
 function ProfileList({ data, failed }) {
+  const profileStore = profiles.value;
   if (!data) {
     return html`<div id="metricsByProfileList" class="metrics-profile-list">
       <div class="ledger-empty">${failed ? "Telemetry unavailable." : "No profile metrics yet."}</div>
@@ -93,7 +95,7 @@ function ProfileList({ data, failed }) {
       <span class="metric-col-cph">Coins/hr</span>
       <span class="metric-col-gph">Gems/hr</span>
     </div>
-    ${rows.slice(0, 6).map((row, idx) => html`<${ProfileRow} key=${row.profile_id || row.profile_name || idx} row=${row} />`)}
+    ${rows.slice(0, 6).map((row, idx) => html`<${ProfileRow} key=${row.profile_id || row.profile_name || idx} row=${row} profileStore=${profileStore} />`)}
   </div>`;
 }
 

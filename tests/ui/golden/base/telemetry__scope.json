@@ -363,7 +363,8 @@
                         "Farming"
                       ],
                       "classes": [
-                        "metric-profile-name"
+                        "farm",
+                        "profile-chip"
                       ],
                       "id": "",
                       "tag": "span"

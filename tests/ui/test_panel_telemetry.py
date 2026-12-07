@@ -148,6 +148,9 @@ def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(
         head_x = round(page.locator(f"#metricsByProfileList .metric-profile-head {col}").bounding_box()["x"], 1)
         row_xs = [round(rows.nth(i).locator(col).bounding_box()["x"], 1) for i in range(3)]
         assert len(set([head_x, *row_xs])) == 1, f"profile column {col} misaligned: head={head_x}, rows={row_xs}"
+    assert "farm" in (rows.nth(0).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "push" in (rows.nth(1).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "tournament" in (rows.nth(2).locator(".profile-chip").get_attribute("class") or "").split()
 
     # Profile row tooltips carry wave/duration and gem breakdown.
     first_name_tip = rows.nth(0).locator(".metric-col-name").get_attribute("data-tip") or ""

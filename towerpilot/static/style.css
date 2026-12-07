@@ -14,6 +14,8 @@
       --green-dim: rgba(52, 211, 153, 0.16);
       --amber: #fbbf24;
       --amber-dim: rgba(251, 191, 36, 0.14);
+      --violet: #a78bfa;
+      --violet-dim: rgba(167, 139, 250, 0.14);
       --red: #f87171;
       --red-dim: rgba(248, 113, 113, 0.14);
       --radius: 12px;
@@ -712,6 +714,18 @@
     .gem-dot.ad { background: var(--cyan); }
     .gem-dot.floating { background: var(--pink); }
     .gem-dot.flow { background: var(--green); }
+    .gem-dot.sync { background: var(--violet); }
+    .gem-dot.is-off {
+      background: transparent;
+      border: 1.5px solid #4b5d7a;
+    }
+    .gem-dot.is-manual {
+      background: transparent;
+      border: 1.5px solid var(--violet);
+    }
+    .gem-dot.flow.is-manual {
+      border-color: var(--green);
+    }
 
     .gem-name {
       font-size: 14px;
@@ -938,6 +952,11 @@
     .inline-link:hover {
       color: var(--cyan);
       text-decoration-color: var(--cyan);
+    }
+
+    .inline-link.is-tournament:hover {
+      color: var(--amber);
+      text-decoration-color: var(--amber);
     }
 
     /* Slide-over Contextual Wiki Drawer */
@@ -1182,7 +1201,22 @@
     }
 
     .routine-group-heading {
-      padding: 7px 12px 4px;
+      padding: 5px 12px 5px 9px;
+      border-left: 3px solid var(--border-strong);
+      border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+    }
+
+    .routine-group-heading.group-rewards {
+      border-left-color: var(--green);
+      background: rgba(52, 211, 153, 0.08);
+      color: #6ee7b7;
+    }
+
+    .routine-group-heading.group-data {
+      border-left-color: var(--violet);
+      background: rgba(167, 139, 250, 0.09);
+      color: #c4b5fd;
     }
 
     .gem-list + .routine-group-heading {
@@ -1587,6 +1621,11 @@
       color: var(--cyan);
     }
 
+    .tier-tag.is-tournament,
+    .ledger-tier .is-tournament {
+      color: var(--amber);
+    }
+
     /* 12px line + 2px bottom padding + border = the row's 16px line; the uneven padding lifts the sans label 1px onto
        the baseline of the monospace cells beside it */
     .profile-chip {
@@ -1594,9 +1633,9 @@
       min-width: 0;
       padding: 0 6px 2px;
       border-radius: 999px;
-      background: rgba(34, 211, 238, 0.12);
-      border: 1px solid rgba(34, 211, 238, 0.3);
-      color: var(--cyan);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--muted);
       font-family: var(--sans);
       font-size: 10px;
       font-weight: 600;
@@ -1604,6 +1643,24 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    .profile-chip.farm {
+      color: var(--cyan);
+      border-color: rgba(34, 211, 238, 0.4);
+      background: var(--cyan-dim);
+    }
+
+    .profile-chip.push {
+      color: var(--pink);
+      border-color: rgba(244, 114, 182, 0.4);
+      background: var(--pink-dim);
+    }
+
+    .profile-chip.tournament {
+      color: var(--amber);
+      border-color: rgba(251, 191, 36, 0.4);
+      background: var(--amber-dim);
     }
 
     .cph-val {
@@ -1991,12 +2048,18 @@
       gap: 6px;
       padding: 2px 7px;
       border-radius: 999px;
-      border: 1px solid rgba(251, 191, 36, 0.45);
-      background: var(--amber-dim);
-      color: var(--amber);
+      border: 1px solid var(--border-strong);
+      background: rgba(10, 14, 22, 0.55);
+      color: var(--muted);
       font-size: 11px;
       font-weight: 600;
       max-width: 100%;
+    }
+
+    .queued-chip.is-alert {
+      border-color: rgba(251, 191, 36, 0.45);
+      background: var(--amber-dim);
+      color: var(--amber);
     }
 
     .queued-cancel-btn {
@@ -2465,6 +2528,11 @@
       padding: 8px 12px;
     }
 
+    .flow-details.is-hold {
+      box-shadow: inset 3px 0 0 var(--amber);
+      background: rgba(251, 191, 36, 0.05);
+    }
+
     .flow-summary {
       list-style: none;
       cursor: pointer;
@@ -2705,17 +2773,12 @@
     }
 
     .ledger-gem-badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 0 5px;
-      border-radius: 999px;
-      background: var(--cyan-dim);
-      border: 1px solid rgba(34, 211, 238, 0.3);
+      display: inline-block;
       color: var(--cyan);
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 700;
-      line-height: 14px;
+      line-height: 16px;
     }
 
     /* Profile Editor Slide-over Drawer */

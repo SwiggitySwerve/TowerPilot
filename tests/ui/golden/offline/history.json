@@ -140,6 +140,7 @@
                         "Farming"
                       ],
                       "classes": [
+                        "farm",
                         "profile-chip"
                       ],
                       "id": "",
@@ -260,6 +261,7 @@
                         "Farming"
                       ],
                       "classes": [
+                        "farm",
                         "profile-chip"
                       ],
                       "id": "",
@@ -684,6 +686,7 @@
                             "Farming"
                           ],
                           "classes": [
+                            "farm",
                             "profile-chip"
                           ],
                           "id": "",
@@ -886,6 +889,7 @@
                             "Farming"
                           ],
                           "classes": [
+                            "farm",
                             "profile-chip"
                           ],
                           "id": "",
@@ -1088,6 +1092,7 @@
                             "Farming"
                           ],
                           "classes": [
+                            "farm",
                             "profile-chip"
                           ],
                           "id": "",

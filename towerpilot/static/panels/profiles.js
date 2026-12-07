@@ -121,6 +121,15 @@ function buildProfileInfo(profile, byId) {
   };
 }
 
+function isNextChipAlert(info, flow) {
+  if (info.next_hold) return true;
+  if (info.next_id && info.next_id !== info.active_id) return true;
+  if (info.next_wait && info.queued_id && info.queued_id !== info.next_id) return true;
+  const f = flow || {};
+  if (!f.auto_battle && !f.auto_retry) return true;
+  return false;
+}
+
 function buildNextChipText(info, flow) {
   let text;
   if (info.next_hold) {
@@ -249,6 +258,7 @@ function Strip() {
     : "Tournaments are skipped";
   const showChip = Boolean(info.active_id || info.next_id);
   const chipText = showChip ? buildNextChipText(info, flow) : "Up next: —";
+  const chipAlert = showChip && isNextChipAlert(info, flow);
 
   return html`
     <div id="activeProfileStrip" class="profile-screen-strip" aria-label="Active Profile">
@@ -258,7 +268,7 @@ function Strip() {
         <span id="navStateText" class="nav-state-text" title=${navText || undefined} hidden=${!navText}>${navText}</span>
       </div>
       <div id="queuedChipRow" class="queued-chip-row" hidden=${!showChip}>
-        <span class="queued-chip">
+        <span class=${"queued-chip" + (chipAlert ? " is-alert" : "")}>
           <span id="queuedProfileText" title=${showChip ? chipText : undefined}>${chipText}</span>
           <button id="cancelQueuedBtn" class="queued-cancel-btn" type="button" title="Cancel queued profile" aria-label="Cancel queued profile" data-profile-id=${info.queued_id ? String(info.queued_id) : undefined} hidden=${!info.queued_id} onClick=${onCancelQueued}>×</button>
         </span>
@@ -280,7 +290,7 @@ function Strip() {
               <${Icon} name="info" size=${12} className="profile-svg" />
             </span>
           </div>
-          <${ToggleBtn} id="autoTournamentBtn" on=${autoTournament} variant="flow" onClick=${onAutoTournament} />
+          <${ToggleBtn} id="autoTournamentBtn" on=${autoTournament} variant="amber" onClick=${onAutoTournament} />
         </div>
       </div>
     </div>

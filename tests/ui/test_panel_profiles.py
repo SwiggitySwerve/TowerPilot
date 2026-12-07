@@ -85,3 +85,20 @@ def test_profile_cards_are_compact_with_icon_tooltips(dashboard):
     assert any("Run window: 18:00–20:00" in tip for tip in tourney_tips)
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
+
+
+def test_profile_strip_calm_vs_alert_and_auto_tournament_amber(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    _wait_for_profiles(page, "base")
+
+    # Steady looping with Run Flow on is calm (not amber alert); Auto Tournament uses amber variant.
+    assert "is-alert" not in (page.locator("#queuedChipRow .queued-chip").get_attribute("class") or "").split()
+    assert "amber" in (page.locator("#autoTournamentBtn").get_attribute("class") or "").split()
+
+    # Queuing another profile or holding turns the queued-chip amber (is-alert).
+    dashboard.open("profile_badges")
+    _wait_for_profiles(page, "profile_badges")
+    assert "is-alert" in (page.locator("#queuedChipRow .queued-chip").get_attribute("class") or "").split()
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []

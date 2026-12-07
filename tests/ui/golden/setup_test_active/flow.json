@@ -54,7 +54,8 @@
                       "children": [],
                       "classes": [
                         "flow",
-                        "gem-dot"
+                        "gem-dot",
+                        "is-off"
                       ],
                       "id": "",
                       "tag": "span"
@@ -184,7 +185,8 @@
                       "children": [],
                       "classes": [
                         "flow",
-                        "gem-dot"
+                        "gem-dot",
+                        "is-off"
                       ],
                       "id": "",
                       "tag": "span"
@@ -314,7 +316,8 @@
                       "children": [],
                       "classes": [
                         "flow",
-                        "gem-dot"
+                        "gem-dot",
+                        "is-off"
                       ],
                       "id": "",
                       "tag": "span"
@@ -477,7 +480,8 @@
                       "children": [],
                       "classes": [
                         "flow",
-                        "gem-dot"
+                        "gem-dot",
+                        "is-off"
                       ],
                       "id": "",
                       "tag": "span"
