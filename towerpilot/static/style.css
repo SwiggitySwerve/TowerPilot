@@ -15,7 +15,6 @@
       --amber: #fbbf24;
       --amber-dim: rgba(251, 191, 36, 0.14);
       --violet: #a78bfa;
-      --violet-dim: rgba(167, 139, 250, 0.14);
       --red: #f87171;
       --red-dim: rgba(248, 113, 113, 0.14);
       --radius: 12px;
@@ -1645,24 +1644,6 @@
       white-space: nowrap;
     }
 
-    .profile-chip.farm {
-      color: var(--cyan);
-      border-color: rgba(34, 211, 238, 0.4);
-      background: var(--cyan-dim);
-    }
-
-    .profile-chip.push {
-      color: var(--pink);
-      border-color: rgba(244, 114, 182, 0.4);
-      background: var(--pink-dim);
-    }
-
-    .profile-chip.tournament {
-      color: var(--amber);
-      border-color: rgba(251, 191, 36, 0.4);
-      background: var(--amber-dim);
-    }
-
     .cph-val {
       font-weight: 700;
       color: var(--green);
@@ -2007,9 +1988,12 @@
     }
 
     .kind-pill[hidden] { display: none; }
-    .kind-pill.farm { color: var(--cyan); border-color: rgba(34, 211, 238, 0.4); background: var(--cyan-dim); }
-    .kind-pill.push { color: var(--pink); border-color: rgba(244, 114, 182, 0.4); background: var(--pink-dim); }
-    .kind-pill.tournament { color: var(--amber); border-color: rgba(251, 191, 36, 0.4); background: var(--amber-dim); }
+    .kind-pill.farm,
+    .profile-chip.farm { color: var(--cyan); border-color: rgba(34, 211, 238, 0.4); background: var(--cyan-dim); }
+    .kind-pill.push,
+    .profile-chip.push { color: var(--pink); border-color: rgba(244, 114, 182, 0.4); background: var(--pink-dim); }
+    .kind-pill.tournament,
+    .profile-chip.tournament { color: var(--amber); border-color: rgba(251, 191, 36, 0.4); background: var(--amber-dim); }
 
     .active-profile-name {
       font-size: 12px;
@@ -2526,6 +2510,8 @@
     .flow-details {
       gap: 0;
       padding: 8px 12px;
+      border-bottom-left-radius: calc(var(--radius) - 1px);
+      border-bottom-right-radius: calc(var(--radius) - 1px);
     }
 
     .flow-details.is-hold {
@@ -2747,16 +2733,6 @@
       gap: 5px;
       min-width: 0;
       overflow: hidden;
-    }
-
-    .metric-profile-name {
-      font-family: var(--sans);
-      font-weight: 700;
-      font-size: 11px;
-      color: var(--text);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
 
     .metric-profile-stats {

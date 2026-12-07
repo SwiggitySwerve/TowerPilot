@@ -121,21 +121,14 @@ function buildProfileInfo(profile, byId) {
   };
 }
 
-function isNextChipAlert(info, flow) {
-  if (info.next_hold) return true;
-  if (info.next_id && info.next_id !== info.active_id) return true;
-  if (info.next_wait && info.queued_id && info.queued_id !== info.next_id) return true;
-  const f = flow || {};
-  if (!f.auto_battle && !f.auto_retry) return true;
-  return false;
-}
-
-function buildNextChipText(info, flow) {
+function buildNextChip(info, flow) {
   let text;
+  let alert = true;
   if (info.next_hold) {
     text = `After this run: hold (${reasonWords(info.next_hold)})`;
   } else if (info.next_source === "loop") {
     text = "Up next: same (looping)";
+    alert = false;
   } else if (info.next_id && info.next_id === info.active_id) {
     text = "Up next: same (one more run)";
   } else {
@@ -144,10 +137,14 @@ function buildNextChipText(info, flow) {
   }
   if (info.next_wait && info.queued_id && info.queued_id !== info.next_id) {
     text += ` · ${info.queued_name || info.queued_id} waiting (${reasonWords(info.next_wait)})`;
+    alert = true;
   }
   const f = flow || {};
-  if (!f.auto_battle && !f.auto_retry) text += " · Run Flow off";
-  return text;
+  if (!f.auto_battle && !f.auto_retry) {
+    text += " · Run Flow off";
+    alert = true;
+  }
+  return { text, alert };
 }
 
 // Legacy order: the store from the reply first, then the status; mutate applies data.status after fn returns.
@@ -257,8 +254,9 @@ function Strip() {
     ? "Enter each tournament once, at the first run end after it opens"
     : "Tournaments are skipped";
   const showChip = Boolean(info.active_id || info.next_id);
-  const chipText = showChip ? buildNextChipText(info, flow) : "Up next: —";
-  const chipAlert = showChip && isNextChipAlert(info, flow);
+  const chip = showChip ? buildNextChip(info, flow) : { text: "Up next: —", alert: false };
+  const chipText = chip.text;
+  const chipAlert = chip.alert;
 
   return html`
     <div id="activeProfileStrip" class="profile-screen-strip" aria-label="Active Profile">

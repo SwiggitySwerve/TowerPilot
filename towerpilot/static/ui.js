@@ -63,14 +63,11 @@ export function fmtRate(val) {
 const PROFILE_KINDS = new Set(["farm", "push", "tournament"]);
 
 // Resolve a run, by_tier row, or telemetry profile row to a known profile kind ("farm" | "push" | "tournament" | "").
-// Priority: explicit tournament flag -> profile_kind -> profile_id match -> unambiguous name match -> "" (neutral).
+// Priority: explicit tournament flag -> profile_id match -> unambiguous name match -> "" (neutral).
 export function resolveProfileKind(entry, profileStore) {
   if (!entry || typeof entry !== "object") return "";
   if (entry.tournament) return "tournament";
-  if (PROFILE_KINDS.has(entry.profile_kind)) return entry.profile_kind;
-  const list = Array.isArray(profileStore)
-    ? profileStore
-    : (profileStore && Array.isArray(profileStore.profiles) ? profileStore.profiles : []);
+  const list = profileStore && Array.isArray(profileStore.profiles) ? profileStore.profiles : [];
   if (list.length === 0) return "";
 
   const pid = entry.profile_id;

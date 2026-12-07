@@ -100,5 +100,20 @@ def test_profile_strip_calm_vs_alert_and_auto_tournament_amber(dashboard):
     dashboard.open("profile_badges")
     _wait_for_profiles(page, "profile_badges")
     assert "is-alert" in (page.locator("#queuedChipRow .queued-chip").get_attribute("class") or "").split()
+
+    # Clicking "Run again" on the active profile while Auto-Continue is off also shows is-alert.
+    dashboard.install("base")
+    prof = dashboard.scenario["status"]["profile"]
+    prof["auto_continue"] = False
+    prof["queued_id"] = prof["active_id"]
+    prof["queued_name"] = prof["active_name"]
+    prof["next_id"] = prof["active_id"]
+    prof["next_name"] = prof["active_name"]
+    prof["next_source"] = "queued"
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    _wait_for_profiles(page, "base")
+    assert "one more run" in page.locator("#queuedProfileText").inner_text()
+    assert "is-alert" in (page.locator("#queuedChipRow .queued-chip").get_attribute("class") or "").split()
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
