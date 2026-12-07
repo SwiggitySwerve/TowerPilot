@@ -46,6 +46,7 @@
         }
       ],
       "classes": [
+        "group-rewards",
         "routine-group-heading",
         "section-heading"
       ],
@@ -407,7 +408,8 @@
                       "children": [],
                       "classes": [
                         "flow",
-                        "gem-dot"
+                        "gem-dot",
+                        "is-off"
                       ],
                       "id": "",
                       "tag": "span"
@@ -527,6 +529,7 @@
         "Data Sync"
       ],
       "classes": [
+        "group-data",
         "routine-group-heading",
         "section-heading"
       ],
@@ -555,8 +558,8 @@
                       },
                       "children": [],
                       "classes": [
-                        "flow",
-                        "gem-dot"
+                        "gem-dot",
+                        "sync"
                       ],
                       "id": "",
                       "tag": "span"
@@ -737,8 +740,9 @@
                           },
                           "children": [],
                           "classes": [
-                            "flow",
-                            "gem-dot"
+                            "gem-dot",
+                            "is-manual",
+                            "sync"
                           ],
                           "id": "",
                           "tag": "span"
@@ -858,8 +862,9 @@
                           },
                           "children": [],
                           "classes": [
-                            "flow",
-                            "gem-dot"
+                            "gem-dot",
+                            "is-manual",
+                            "sync"
                           ],
                           "id": "",
                           "tag": "span"

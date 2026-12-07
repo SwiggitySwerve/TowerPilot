@@ -3,8 +3,8 @@
 import { render } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { effect } from "@preact/signals";
-import { html, fmtDuration, fmtRunWhen } from "../ui.js";
-import { runs, metrics, sidebarTab, openWiki } from "../store.js";
+import { html, fmtDuration, fmtRunWhen, resolveProfileKind } from "../ui.js";
+import { runs, metrics, profiles, sidebarTab, openWiki } from "../store.js";
 
 export const enabled = true;
 
@@ -99,7 +99,7 @@ function whenText(run) {
   return "";
 }
 
-function TierRow({ row }) {
+function TierRow({ row, profileStore }) {
   const medWave = row.median_wave ?? row.avg_wave;
   const maxWave = row.best_wave ?? medWave;
   const waveTipBits = [];
@@ -114,14 +114,15 @@ function TierRow({ row }) {
   if (medCph) medTipBits.push(`Median ${medCph}/hr`);
   if (row.coins_per_hour_fmt) medTipBits.push(`Mean ${row.coins_per_hour_fmt}/hr`);
   const medTip = medTipBits.join("\n") || undefined;
+  const kind = row.profile ? resolveProfileKind(row, profileStore) : "";
 
   return html`<div class="tier-row">
     <span class="tier-col-tier">
-      <${WikiLink} label=${`T${row.tier}${row.tournament ? "+" : ""}`} query=${`tier:${row.tier}`} className="inline-link tier-tag" />
+      <${WikiLink} label=${`T${row.tier}${row.tournament ? "+" : ""}`} query=${`tier:${row.tier}`} className=${"inline-link tier-tag" + (row.tournament ? " is-tournament" : "")} />
     </span>
     <span class=${"tier-col-profile" + (row.profile ? " has-tip tip-left" : "")} data-tip=${row.profile || undefined}>
       ${row.profile
-        ? html`<span class="profile-chip">${row.profile}</span>`
+        ? html`<span class=${"profile-chip" + (kind ? ` ${kind}` : "")}>${row.profile}</span>`
         : html`<span class="tier-cell-empty" aria-hidden="true">—</span>`}
     </span>
     ${medWave !== null && medWave !== undefined
@@ -137,13 +138,14 @@ function TierRow({ row }) {
 
 // One flat grid row: compact sidebar hides Killed by (shown on Wave hover) and puts compact Cells under Wave;
 // wide stacked layout shows all ten columns on one line.
-function LedgerItem({ run, iterations, itemKey }) {
+function LedgerItem({ run, iterations, itemKey, profileStore }) {
   const gemInfo = findIterationGems(run, iterations);
   const totalStr = run.total_coins_raw || "";
   const cphStr = run.coins_per_hour_fmt ? `${run.coins_per_hour_fmt}/hr` : "";
   const exact = run.duration_exact !== false;
   const approx = Boolean(run.duration_sec) && !exact;
   const profileLabel = run.profile_name || run.profile || "";
+  const profileKind = profileLabel ? resolveProfileKind(run, profileStore) : "";
   const unverified = run.coins_verified === false ? " is-unverified" : "";
   const valueClass = (base, text) => base + (text ? unverified : " tier-cell-empty");
 
@@ -157,7 +159,7 @@ function LedgerItem({ run, iterations, itemKey }) {
   return html`<li class="ledger-item" data-run-key=${itemKey}>
     <span class="ledger-tier">
       ${run.tier !== null && run.tier !== undefined
-        ? html`<${WikiLink} label=${`T${run.tier}${run.tournament ? "+" : ""}`} query=${`tier:${run.tier}`} />`
+        ? html`<${WikiLink} label=${`T${run.tier}${run.tournament ? "+" : ""}`} query=${`tier:${run.tier}`} className=${"inline-link" + (run.tournament ? " is-tournament" : "")} />`
         : "T?"}
     </span>
     ${killerTip
@@ -180,7 +182,7 @@ function LedgerItem({ run, iterations, itemKey }) {
         </span>`
       : html`<span class="ledger-cause tier-cell-empty" aria-hidden="true">—</span>`}
     <span class=${"ledger-profile" + (profileLabel ? " has-tip tip-right" : "")} data-tip=${profileLabel || undefined}>
-      ${profileLabel ? html`<span class="profile-chip">${profileLabel}</span>` : null}
+      ${profileLabel ? html`<span class=${"profile-chip" + (profileKind ? ` ${profileKind}` : "")}>${profileLabel}</span>` : null}
     </span>
     <span class="ledger-when">${whenText(run)}</span>
   </li>`;
@@ -192,6 +194,7 @@ function History() {
   const focusIndex = useRef(null);
 
   const metricsData = metrics.value;
+  const profileStore = profiles.value;
   const iterations = metricsData && Array.isArray(metricsData.iterations) ? metricsData.iterations : [];
   // The ledger comes from /api/runs; until that loads, the metrics' iterations stand in for it.
   let payload = runs.value;
@@ -225,7 +228,7 @@ function History() {
     const n = seen.get(base) || 0;
     seen.set(base, n + 1);
     const itemKey = n === 0 ? base : `${base}#${n}`;
-    return html`<${LedgerItem} key=${itemKey} itemKey=${base} run=${run} iterations=${iterations} />`;
+    return html`<${LedgerItem} key=${itemKey} itemKey=${base} run=${run} iterations=${iterations} profileStore=${profileStore} />`;
   });
 
   return html`<div class="sidebar-section">
@@ -242,7 +245,7 @@ function History() {
               <span class="tier-col-med">Median</span>
               <span class="tier-col-max">Max</span>
             </div>
-            ${byTier.slice(0, 6).map((row, i) => html`<${TierRow} key=${i} row=${row} />`)}
+            ${byTier.slice(0, 6).map((row, i) => html`<${TierRow} key=${i} row=${row} profileStore=${profileStore} />`)}
           `}
       </div>
     </div>

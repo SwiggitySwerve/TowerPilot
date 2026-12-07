@@ -1251,6 +1251,7 @@
       ],
       "classes": [
         "flow-details",
+        "is-hold",
         "sidebar-section"
       ],
       "id": "advancedFlowDetails",

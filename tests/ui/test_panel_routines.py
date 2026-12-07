@@ -244,3 +244,23 @@ def test_routine_chip_semantic_tones(dashboard):
     dashboard.open("claim_all_running")
     assert "is-queued" in (dashboard.page.locator("#guildRoutineMeta").get_attribute("class") or "")
     _assert_clean(dashboard, "claim_all_running")
+
+
+def test_routine_groups_and_state_aware_dots(dashboard):
+    dashboard.open("base")
+    page = dashboard.page
+    assert page.locator(f"{PANELS['routines']} .routine-group-heading.group-rewards").count() == 1
+    assert page.locator(f"{PANELS['routines']} .routine-group-heading.group-data").count() == 1
+
+    # Rewards: Daily Quests is ON (lit green), Event Missions is OFF (hollow).
+    daily_dot = (page.locator(".routine-row:has(#dailyRoutineMeta) .gem-dot").get_attribute("class") or "").split()
+    assert "flow" in daily_dot and "is-off" not in daily_dot and "is-manual" not in daily_dot
+    event_dot = (page.locator(".routine-row:has(#eventRoutineMeta) .gem-dot").get_attribute("class") or "").split()
+    assert "flow" in event_dot and "is-off" in event_dot
+
+    # Data Sync: Battle History is ON (lit violet), Cards/Modules are manual-only (hollow violet ring).
+    hist_dot = (page.locator(".routine-row:has(#historySyncMeta) .gem-dot").get_attribute("class") or "").split()
+    assert "sync" in hist_dot and "is-off" not in hist_dot and "is-manual" not in hist_dot
+    cards_dot = (page.locator(".routine-row:has(#cardsSyncMeta) .gem-dot").get_attribute("class") or "").split()
+    assert "sync" in cards_dot and "is-manual" in cards_dot
+    _assert_clean(dashboard, "base")

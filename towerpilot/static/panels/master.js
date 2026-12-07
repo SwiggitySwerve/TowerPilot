@@ -57,7 +57,7 @@ function GemRow({ gem, mode, name, prefix, field, tip }) {
       <div class="gem-top compact-toggle-row">
         <div class="gem-info">
           <div class="gem-name-line">
-            <span class=${"gem-dot " + prefix} aria-hidden="true"></span>
+            <span class=${`gem-dot ${prefix}` + (gem.enabled ? "" : " is-off")} aria-hidden="true"></span>
             <span class="gem-name">${name}</span>
             <span class="tip-trigger has-tip tip-left" data-tip=${tip} aria-label=${tip} tabindex="0">
               <${Icon} name="info" size=${12} />

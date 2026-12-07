@@ -60,6 +60,32 @@ export function fmtRate(val) {
   return n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(1);
 }
 
+const PROFILE_KINDS = new Set(["farm", "push", "tournament"]);
+
+// Resolve a run, by_tier row, or telemetry profile row to a known profile kind ("farm" | "push" | "tournament" | "").
+// Priority: explicit tournament flag -> profile_id match -> unambiguous name match -> "" (neutral).
+export function resolveProfileKind(entry, profileStore) {
+  if (!entry || typeof entry !== "object") return "";
+  if (entry.tournament) return "tournament";
+  const list = profileStore && Array.isArray(profileStore.profiles) ? profileStore.profiles : [];
+  if (list.length === 0) return "";
+
+  const pid = entry.profile_id;
+  if (pid) {
+    const byId = list.find((p) => p && p.id === pid);
+    if (byId && PROFILE_KINDS.has(byId.kind)) return byId.kind;
+  }
+
+  const name = String(entry.profile_name || entry.profile || "").trim();
+  if (!name) return "";
+  const kinds = new Set();
+  for (const p of list) {
+    if (!p || !PROFILE_KINDS.has(p.kind)) continue;
+    if (p.name === name || p.id === name) kinds.add(p.kind);
+  }
+  return kinds.size === 1 ? kinds.values().next().value : "";
+}
+
 // ---- inventory labels (shared by the routines and loadout panels) ------------------------------------------------
 
 export function sectionCatalog(snap, key, category) {

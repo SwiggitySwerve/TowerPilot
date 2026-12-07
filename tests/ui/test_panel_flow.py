@@ -89,3 +89,24 @@ def test_flow_and_guard_toggles_are_compact_with_info_tooltips(dashboard):
         assert guard_tips.nth(i).get_attribute("data-tip")
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
+
+
+def test_flow_dots_reflect_toggle_state_and_guards_hold_strip(dashboard):
+    dashboard.install("base")
+    dashboard.scenario["status"]["run_flow"]["auto_home"] = True
+    dashboard.scenario["status"]["run_flow"]["auto_retry"] = False
+    page = dashboard.page
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+
+    home_dot = (page.locator(".flow-toggle-row:has(#autoHomeBtn) .gem-dot").get_attribute("class") or "").split()
+    retry_dot = (page.locator(".flow-toggle-row:has(#autoRetryBtn) .gem-dot").get_attribute("class") or "").split()
+    assert "is-off" not in home_dot
+    assert "is-off" in retry_dot
+    assert "is-hold" not in (page.locator("#advancedFlowDetails").get_attribute("class") or "").split()
+
+    # When finish_and_stop is active, Guards & Limits gets the amber hold strip.
+    dashboard.open("finishing")
+    assert "is-hold" in (page.locator("#advancedFlowDetails").get_attribute("class") or "").split()
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []

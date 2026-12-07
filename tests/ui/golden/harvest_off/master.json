@@ -401,7 +401,8 @@
                           "children": [],
                           "classes": [
                             "floating",
-                            "gem-dot"
+                            "gem-dot",
+                            "is-off"
                           ],
                           "id": "",
                           "tag": "span"

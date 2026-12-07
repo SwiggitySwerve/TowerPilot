@@ -361,7 +361,7 @@
                     "OFF"
                   ],
                   "classes": [
-                    "flow",
+                    "amber",
                     "toggle-btn"
                   ],
                   "id": "autoTournamentBtn",

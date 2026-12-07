@@ -31,7 +31,7 @@ function FlowToggleRow({ id, name, hint, flowKey, on, children }) {
   return html`
     <div class="rule-row compact-toggle-row flow-toggle-row">
       <div class="compact-toggle-label flow-toggle-label">
-        <span class="gem-dot flow" aria-hidden="true"></span>
+        <span class=${"gem-dot flow" + (on ? "" : " is-off")} aria-hidden="true"></span>
         <span class="rule-name">${name}</span>
         <span class="tip-trigger has-tip tip-left" data-tip=${hint} aria-label=${hint} tabindex="0">
           <${Icon} name="info" size=${12} />
@@ -167,7 +167,7 @@ function Flow() {
       </div>
     </div>
 
-    <details id="advancedFlowDetails" class="sidebar-section flow-details" ref=${details}>
+    <details id="advancedFlowDetails" class=${"sidebar-section flow-details" + (loaded && rules.finish_and_stop ? " is-hold" : "")} ref=${details}>
       <summary class="section-heading flow-summary">
         <span class="flow-summary-left">
           <span class="flow-caret" aria-hidden="true">▸</span>

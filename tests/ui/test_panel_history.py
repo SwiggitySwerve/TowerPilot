@@ -353,3 +353,56 @@ def test_ledger_compacts_cells_to_three_sig_figs(dashboard):
         assert cell.get_attribute("data-tip") == f"{raw} cells"
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
+
+
+def test_history_color_codes_profile_kinds_and_tournament_tiers(dashboard):
+    page = dashboard.page
+    page.set_viewport_size({"width": 1600, "height": 960})
+    dashboard.install("base")
+    dashboard.scenario["profiles"]["profiles"].extend([
+        {"id": "shared-farm", "name": "Shared", "kind": "farm", "enabled": True, "priority": 50, "tier": {"mode": "current"}},
+        {"id": "shared-push", "name": "Shared", "kind": "push", "enabled": True, "priority": 40, "tier": {"mode": "highest_unlocked"}},
+    ])
+    dashboard.scenario["runs"] = {
+        "by_tier": [
+            _tier(10, "Farming", 12, 8000, 8200, 7900, "1.70T", "1.72T", "1.80T"),
+            _tier(12, "Tier Push", 2, 4100, 4200, 4100, "1.10T", "1.10T", "1.20T"),
+            _tier(8, "Tournament", 3, 1700, 1800, 1700, "300M", "300M", "340M", tournament=True),
+            _tier(9, "Deleted Profile", 1, 3000, 3000, 3000, "500B", "500B", "500B"),
+            _tier(11, "Shared", 1, 2000, 2000, 2000, "400B", "400B", "400B"),
+        ],
+        "runs": [
+            _run(1768474800.0, 10, 8085, 38340.0, "18.72T", "1.76T", "Ranged", "Farming"),
+            _run(1768464000.0, 12, 4100, 7200.0, "2.20T", "1.10T", "Boss", "Renamed Push", profile_id="tier-push"),
+            _run(1768453200.0, 8, 1762, 7200.0, "595.0M", "297.5M", "Fast", "Tournament", tournament=True),
+            _run(1768442400.0, 9, 3000, 5400.0, "750B", "500B", "Fast", "Deleted Profile"),
+            _run(1768431600.0, 11, 2000, 3600.0, "400B", "400B", "Fast", "Shared"),
+        ],
+    }
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    page.wait_for_function("document.getElementById('ledgerCount').textContent.trim() === '5 of 5'")
+
+    tier_rows = page.locator("#tierSummaryList .tier-row")
+    assert "farm" in (tier_rows.nth(0).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "push" in (tier_rows.nth(1).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "tournament" in (tier_rows.nth(2).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "is-tournament" in (tier_rows.nth(2).locator(".tier-tag").get_attribute("class") or "").split()
+    assert "is-tournament" not in (tier_rows.nth(0).locator(".tier-tag").get_attribute("class") or "").split()
+    # Unknown and ambiguous names fall back to neutral (no kind class).
+    for idx in (3, 4):
+        cls = (tier_rows.nth(idx).locator(".profile-chip").get_attribute("class") or "").split()
+        assert not ({"farm", "push", "tournament"} & set(cls))
+
+    ledger_rows = page.locator("#runLedgerList > li")
+    assert "farm" in (ledger_rows.nth(0).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "push" in (ledger_rows.nth(1).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "tournament" in (ledger_rows.nth(2).locator(".profile-chip").get_attribute("class") or "").split()
+    assert "is-tournament" in (ledger_rows.nth(2).locator(".ledger-tier button").get_attribute("class") or "").split()
+    assert "is-tournament" not in (ledger_rows.nth(0).locator(".ledger-tier button").get_attribute("class") or "").split()
+    for idx in (3, 4):
+        cls = (ledger_rows.nth(idx).locator(".profile-chip").get_attribute("class") or "").split()
+        assert not ({"farm", "push", "tournament"} & set(cls))
+
+    assert dashboard.console_errors == []
+    assert dashboard.page_errors == []

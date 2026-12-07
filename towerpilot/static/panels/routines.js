@@ -146,9 +146,11 @@ function RoutineRow({ entry, ctx }) {
   const chipTone = isError ? " is-error" : notFromHere ? " is-warn" : isQueued ? " is-queued" : hasAuto && !auto ? " is-muted" : "";
   const chipCls = "gem-status routine-chip" + chipTone;
 
+  const dotTone = entry.group === "data" ? "sync" : "flow";
+  const dotState = !hasAuto ? " is-manual" : !auto ? " is-off" : "";
   const nameLine = html`
     <div class="gem-name-line">
-      <span class="gem-dot flow" aria-hidden="true"></span>
+      <span class=${`gem-dot ${dotTone}${dotState}`} aria-hidden="true"></span>
       <span class="gem-name">${name}</span>
       ${countText !== null && html`<span id=${ids.count} class="gem-count" title=${countTitle}>${countText}</span>`}
     </div>`;
@@ -243,7 +245,7 @@ function Routines() {
     </div>
     ${GROUPS.map(
       ({ group, heading, label }) => html`
-        <div class="section-heading routine-group-heading">
+        <div class=${`section-heading routine-group-heading group-${group}`}>
           ${heading}
           ${group === "rewards" && html`<${ClaimAllBtn} running=${base.running} queued=${Boolean(cfg.claim_all_active)} />`}
         </div>
