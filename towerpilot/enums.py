@@ -25,6 +25,7 @@ class ScreenName(StrEnum):
     TOURNAMENT_HEAT = "tournament_heat"  # the TOURNAMENT HEAT dialog (its BATTLE spends the ticket)
     TOURNAMENT_PRIZE = "tournament_prize"  # that leaderboard once the tournament is over: its free prize CLAIM
     EVENT_BOOST_OFFER = "event_boost_offer"  # the paid EVENT BOOST offer over Home; only its X closes it
+    UPDATE_AVAILABLE = "update_available"  # the UPDATE AVAILABLE dialog over Home; only its X closes it
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"

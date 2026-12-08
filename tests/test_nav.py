@@ -2674,3 +2674,148 @@ def test_unread_frames_between_x_taps_do_not_extend_the_bound(tmp_path: Path, mo
     for _ in range(20):
         _tick_now(collector)
     assert 1 <= len(tapper.calls) <= 3
+
+
+def _make_update_popup() -> screens.Screen:
+    close = screens.Target("close", screens.REF_UPDATE_AVAILABLE_X, "X", ("home",))
+    return screens.Screen(
+        "update_available",
+        {"title": "UPDATE AVAILABLE", "body": "A new version of the game is available!", "button": "PLAY STORE"},
+        {"close": close},
+    )
+
+
+def _update_popup_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], *, closes: bool):
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    log_path = tmp_path / "events.jsonl"
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
+
+    def fake_identify(_f):
+        if sim["screen"] == "update":
+            return _make_update_popup()
+        if sim["screen"] == "game_stats":
+            return screens.Screen(
+                "game_stats",
+                {"has_retry": True},
+                {"home": screens.Target("home", screens.REF_STATS_DEFAULT_HOME, "HOME", ("home",))},
+            )
+        if sim["screen"] == "unknown":
+            return screens.Screen("unknown", {}, {})
+        return _make_home_screen()
+
+    monkeypatch.setattr(screens, "identify", fake_identify)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+
+    def on_tap(rec):
+        if sim["screen"] == "game_stats":
+            assert _point_in_rect(rec["x"], rec["y"], screens.REF_STATS_DEFAULT_HOME), rec
+            sim["screen"] = "update"
+            return
+        # Only the X: PLAY STORE or anywhere else on the dialog fails the test
+        assert sim["screen"] == "update" and _point_in_rect(rec["x"], rec["y"], screens.REF_UPDATE_AVAILABLE_X), rec
+        assert not _point_in_rect(rec["x"], rec["y"], screens.REF_UPDATE_AVAILABLE_BUTTON), rec
+        if closes:
+            sim["screen"] = "home"
+
+    toasts: list[str] = []
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store,
+        telemetry=Telemetry(event_log_path=log_path), on_notify=lambda m, _t: toasts.append(m),
+    )
+    collector.running = True
+    return collector, tapper, toasts, log_path
+
+
+def _read_events(log_path: Path) -> list[str]:
+    if not log_path.exists():
+        return []
+    return [json.loads(line)["event"] for line in log_path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_update_popup_over_home_is_closed_by_its_x(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, toasts, log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=True)
+    for _ in range(4):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert sim["screen"] == "home" and collector.navigator.current_screen == "home"
+    assert collector.navigator.step_failures == 0
+    assert toasts == []
+    events = _read_events(log_path)
+    assert "update_available_detected" in events
+    assert "tap_sent" in events
+    assert events.count("update_available_closed") == 1
+
+
+def test_update_popup_repeat_opens_log_each_close_and_reset_failures(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, toasts, log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=True)
+    for _ in range(4):
+        _tick_now(collector)
+    assert sim["screen"] == "home" and collector.navigator.step_failures == 0
+    # Popup reappears in a later episode: fresh 3-tap budget and a second logged close
+    sim["screen"] = "update"
+    for _ in range(4):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"] * 2
+    assert sim["screen"] == "home" and collector.navigator.step_failures == 0
+    assert toasts == []
+    assert _read_events(log_path).count("update_available_closed") == 2
+
+
+def test_update_popup_after_end_stats_home_closes_and_recovers(tmp_path: Path, monkeypatch):
+    sim = {"screen": "game_stats"}
+    collector, tapper, toasts, log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=True)
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:end_stats_home", "run_flow:update_available_close"]
+    assert sim["screen"] == "home" and collector.navigator.current_screen == "home"
+    assert collector.navigator.step_failures == 0
+    assert toasts == []
+    assert _read_events(log_path).count("update_available_closed") == 1
+
+
+def test_update_popup_that_stays_gets_three_taps_then_post_condition_hold(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=False)
+    for _ in range(10):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"] * 3
+    assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+    assert len(toasts) == 1 and "update_available" in toasts[0]
+
+
+def test_update_popup_unread_frames_between_x_taps_do_not_extend_bound(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=False)
+    reads = iter(["update", "update", "unknown"] * 20)
+    real = screens.identify
+
+    def flaky(frame):
+        return screens.Screen("unknown", {}, {}) if next(reads) == "unknown" else real(frame)
+
+    monkeypatch.setattr(screens, "identify", flaky)
+    for _ in range(20):
+        _tick_now(collector)
+    assert 1 <= len(tapper.calls) <= 3
+
+
+def test_update_popup_refuses_tap_when_tap_frame_changes(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, _toasts, log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=True)
+    # Preview sees the dialog; the fresh ADB tap frame reads unknown (e.g. title or price changed)
+    reads = iter(["update", "unknown", "unknown", "unknown"])
+    real = screens.identify
+
+    def vanish(frame):
+        return screens.Screen("unknown", {}, {}) if next(reads, "unknown") == "unknown" else real(frame)
+
+    monkeypatch.setattr(screens, "identify", vanish)
+    for _ in range(4):
+        _tick_now(collector)
+    assert tapper.calls == []
+    assert "auto_restart_gone" in _read_events(log_path)
