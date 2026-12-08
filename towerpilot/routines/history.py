@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from towerpilot import detectors, ocr, run_rules, storage
+from towerpilot import detectors, ocr, run_rules, screens, storage
 from towerpilot.routines.constants import _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.vision import _clean_amount
@@ -464,7 +464,8 @@ def _keys_at(rt: WorkerContext, fresh: np.ndarray, scale: float) -> list[tuple[A
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
-    if "HISTORY" not in hdr:
+    bar = rt._read_return_bar(fresh)
+    if screens.identify_rail_overlay(hdr, bar) != "history":
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
             return rt._abort_wrong_screen("BATTLE HISTORY", hdr)

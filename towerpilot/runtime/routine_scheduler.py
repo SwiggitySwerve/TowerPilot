@@ -26,8 +26,8 @@ _CLAIM_GIVE_UP_SEC = 300.0
 # Routine goal -> game context -> mechanism. The same goal uses different controls in battle (side
 # menu) and on Home; a missing context means the goal cannot run there. Nothing ever leaves a live
 # run (end round / pause / surrender) to reach another context. Event and Guild open from the Home
-# rail, Daily Quests from the Home MISSIONS n/8 button and Store Gift from the bottom-bar Store tab
-# ("home_menu"); History is not mapped yet.
+# rail, Daily Quests from the Home MISSIONS n/8 button, Battle History from the Home right-rail
+# History icon and Store Gift from the bottom-bar Store tab ("home_menu").
 ROUTINE_PATHS: dict[str, dict[str, str]] = routine_registry.routine_paths()
 
 _ROUTINE_REFUSALS: dict[str, str] = {
@@ -131,7 +131,7 @@ class RoutineSchedulerMixin:
                 self._battle_menu.start(task, battle_live=True, trigger=trigger, resync=resync)
                 return {**dec, "outcome": "started", "message": f"Started {label} (battle side menu)"}
             if dec["via"] == "home_menu":
-                self._battle_menu.start(task, battle_live=False, trigger=trigger, entry="home")
+                self._battle_menu.start(task, battle_live=False, trigger=trigger, entry="home", resync=resync)
                 return {**dec, "outcome": "started", "message": f"Started {label} (Home)"}
             scan = self._queue_scan_until_home(task, frame)
             if scan["running"]:
@@ -356,7 +356,7 @@ class RoutineSchedulerMixin:
         )
 
     def _step_home_auto_routines(self, frame: np.ndarray, now: float) -> None:
-        """Auto Event / Guild claims while the player sits idle on a confirmed Home and nothing else owns the screen."""
+        """Auto Home-entry routines while the player sits idle on a confirmed Home and nothing else owns the screen."""
         if owners.screen_free(self._owner_snapshot(), "auto_routine_home") is not None or now < self._home_auto_check_at:
             return
 

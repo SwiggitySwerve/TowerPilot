@@ -133,6 +133,11 @@ REF_HOME_TIER_PREV = (365, 1367, 51, 66)
 REF_HOME_TIER_NEXT = (664, 1367, 51, 66)
 REF_HOME_LEFT_RAIL = (10, 215, 230, 1285)
 REF_HOME_MISSIONS_ROI = (860, 140, 220, 190)  # top-right "MISSIONS n/8" button (opens Daily Missions)
+# Home right-rail bottom icon (clock-with-list, opens Battle History; live 2026-12-08: white frame x 984-1061,
+# y 774-850, pitch 97px below Mail at y 676-755). Slot crop adds 5px margin on each side so +-4px UI shift keeps
+# the white border inside the glyph matcher while staying clear of Mail above.
+REF_HOME_HISTORY = (983, 773, 79, 79)
+REF_HOME_HISTORY_SLOT = (978, 768, 89, 89)
 REF_HOME_DEFAULT_TROPHY = (48, 344, 149, 149)
 
 REF_NAV_HOME = (15, 2420, 140, 100)
@@ -363,10 +368,17 @@ def home_missions_target(lines: Sequence[tuple[int, int, str]], frame_shape: tup
     return Target("home_missions", rect, text, ("daily",))
 
 
-# Overlays opened from Home (Event / Guild from the left rail, Daily Missions from the MISSIONS button): the
-# header names the screen, the bottom bar reads exactly "Tap To Return To Game". The Store opened from the battle side
-# menu carries the same bar (header "STORE USD"); from Home it is a bottom-bar tab with no bar (identify_store_screen).
-RAIL_OVERLAY_HEADERS: dict[str, str] = {"event": "EVENT", "guild": "GUILD", "daily": r"DAILY\s+MISSIONS", "store": "STORE"}
+# Overlays opened from Home (Event / Guild from the left rail, Daily Missions from the MISSIONS button, Battle History
+# from the right-rail History icon): the header names the screen, the bottom bar reads exactly "Tap To Return To Game".
+# The Store opened from the battle side menu carries the same bar (header "STORE USD"); from Home it is a bottom-bar
+# tab with no bar (identify_store_screen).
+RAIL_OVERLAY_HEADERS: dict[str, str] = {
+    "event": "EVENT",
+    "guild": "GUILD",
+    "daily": r"DAILY\s+MISSIONS",
+    "history": r"BATTLE\s+HISTORY",
+    "store": "STORE",
+}
 _DAILY_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
 _DAILY_CHEST_LABELS = frozenset({"5", "10", "15", "20", "25", "30", "35"})
 _REF_DAILY_CHEST_ROW_Y = (390, 500)  # milestone number band (battle_menu.detect_daily_missions_claimables)
@@ -441,7 +453,7 @@ def is_return_bar_label(text: str) -> bool:
 
 
 def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
-    """'event' / 'guild' when the header names exactly one of them and the bar reads the full return label."""
+    """'event' / 'guild' / 'daily' / 'history' / 'store' when the header names exactly one and the bar reads the full return label."""
     if not is_return_bar_label(bar_text) or is_forbidden_label(header_text) or _has_promo_text(header_text):
         return None
     hits = [name for name, tok in RAIL_OVERLAY_HEADERS.items() if re.search(rf"\b{tok}\b", header_text or "", re.IGNORECASE)]
@@ -771,6 +783,13 @@ def validate_target(
                 and x >= int(round(860 * sx))
                 and int(round(140 * sy)) <= y
                 and y + h <= int(round(330 * sy))
+            )
+        if target.name == "home_history":
+            return (
+                (target.label or "").strip().upper() == "HISTORY"
+                and target.rect == detectors.scale_rect(REF_HOME_HISTORY, frame_shape)
+                and target.expects == ("history",)
+                and target.inset_px == 16
             )
         if target.name == "nav_store":
             # Store Gift entry only (never in the Home screen's own targets, so nav cannot route to the Store)

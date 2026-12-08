@@ -36,7 +36,7 @@ def side_menu(tmp_path, monkeypatch):
     _draw_history_icon(menu, 969, 649)  # the tournament History slot (its left neighbour stays empty)
     overlay = np.ones_like(menu)
     closed = np.full_like(menu, 2)
-    state = {"frame": menu, "exit_y": 681, "ocr_error": False, "fence_text": None}
+    state = {"frame": menu, "exit_y": 681, "exit_label": "EXIT BATTLE", "ocr_error": False, "fence_text": None}
     taps, reads, captures, notices = [], [], [], []
     monkeypatch.setattr(
         detectors, "side_menu_state",
@@ -56,7 +56,7 @@ def side_menu(tmp_path, monkeypatch):
             if state["ocr_error"]:
                 raise OSError("OCR timed out")
             y = state["exit_y"]
-            return [[(y, 50, "EXIT BATTLE")]] if y is not None else [[]]
+            return [[(y, 50, state["exit_label"])]] if y is not None else [[]]
         if crop.shape[1] == geometry.REF_OVERLAY_HEADER[2]:
             return [[(10, 10, "TOURNAMENT")]]
         return [[(10, 10, "Tap To Return To Game")]]
@@ -109,13 +109,22 @@ def test_opens_icon_from_exit_label_on_tap_frame(side_menu, exit_y, task, expect
 
 
 def test_unknown_exit_row_aborts_and_captures_and_notifies_once(side_menu):
-    ctrl, open_icon, state, menu, _, _, taps, _, captures, notices = side_menu
+    ctrl, open_icon, state, menu, _, closed, taps, _, captures, notices = side_menu
     state["exit_y"] = 910
     open_icon("guild_rewards")
+    assert taps == [] and ctrl.phase == RoutinePhase.OPEN_TARGET
+    now = 102.0
+    while ctrl.active:
+        ctrl.step(closed, now)
+        now += 1.0
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED
     assert "unrecognized" in ctrl.error and "EXIT BATTLE" in ctrl.error
-    open_icon("history", now=102.0)
+    open_icon("history", now=now + 2.0)
+    now += 4.0
+    while ctrl.active:
+        ctrl.step(closed, now)
+        now += 1.0
     assert taps == []
     assert len(captures) == 1 and captures[0][0] is menu and captures[0][1] == "side_menu"
     assert len(notices) == 1 and "EXIT BATTLE" in notices[0]
@@ -146,14 +155,121 @@ def test_exit_fence_covers_button_and_margin_in_shared_tap_gate(side_menu, point
 
 @pytest.mark.parametrize("ocr_error", [False, True])
 def test_unreadable_exit_refuses_lower_icon_and_keeps_upper_icon(side_menu, ocr_error):
-    ctrl, open_icon, state, _, _, _, taps, _, _, _ = side_menu
+    ctrl, open_icon, state, _, _, closed, taps, _, captures, notices = side_menu
     state.update(exit_y=None, ocr_error=ocr_error)
     open_icon("history")
+    # First unreadable read waits for a re-read on a later frame with no tap and no capture yet
+    assert taps == []
+    assert ctrl.phase == RoutinePhase.OPEN_TARGET
+    assert captures == [] and notices == []
+    # Exhausting the retry cap aborts with no tap
+    now = 102.0
+    while ctrl.active:
+        ctrl.step(closed, now)
+        now += 1.0
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED
     assert "EXIT BATTLE label unreadable" in ctrl.error
-    open_icon("event_missions", now=102.0)
+    assert len(captures) == 1 and len(notices) == 1
+    open_icon("event_missions", now=now + 2.0)
     assert [(point, reason) for point, reason, _ in taps] == [((910, 485), "battle_menu:open_event_missions")]
+
+
+@pytest.mark.parametrize(
+    ("exit_y", "task", "expected"),
+    [
+        (681, "guild_rewards", (1015, 590)),
+        (681, "history", (910, 590)),
+        (786, "guild_rewards", (910, 590)),
+        (786, "history", (1015, 695)),
+    ],
+)
+def test_end_round_exit_label_resolves_layout_and_keeps_exit_fence(side_menu, exit_y, task, expected):
+    """Live 2026-12-08 wave 1: the side menu exit button reads END ROUND instead of EXIT BATTLE."""
+    ctrl, open_icon, state, menu, _, _, taps, _, _, _ = side_menu
+    state["exit_label"] = "END ROUND"
+    state["exit_y"] = exit_y
+    open_icon(task)
+    assert [(point, reason) for point, reason, _ in taps] == [(expected, f"battle_menu:open_{task}")]
+    assert ctrl.phase == RoutinePhase.WORK
+    # The END ROUND button itself is fenced identically to EXIT BATTLE
+    layout = geometry.read_side_menu_layout(menu, lambda _crop: [(exit_y, 50, "END ROUND")])
+    assert layout.name == ("normal" if exit_y == 681 else "tournament")
+    assert layout.exit_rect is not None and geometry._pt_in_rect((960, exit_y), layout.exit_rect)
+
+
+def test_end_round_at_unrecognized_row_still_aborts_and_fences(side_menu):
+    ctrl, open_icon, state, menu, _, closed, taps, _, captures, _ = side_menu
+    state["exit_label"] = "END ROUND"
+    state["exit_y"] = 910
+    open_icon("guild_rewards")
+    assert taps == [] and ctrl.phase == RoutinePhase.OPEN_TARGET
+    now = 102.0
+    while ctrl.active:
+        ctrl.step(closed, now)
+        now += 1.0
+    assert taps == []
+    assert ctrl.phase == RoutinePhase.ABORTED
+    assert "unrecognized" in ctrl.error
+    assert len(captures) == 1
+    layout = geometry.read_side_menu_layout(menu, lambda _crop: [(910, 50, "END ROUND")])
+    assert layout.name is None and layout.exit_rect is not None
+    assert geometry._pt_in_rect((960, 910), layout.exit_rect)
+
+
+@pytest.mark.parametrize("first_read", [(708, 47, "E.X BATTLE"), (708, 47, "EXIT BATTLE")])
+@pytest.mark.parametrize("exit_label", ["EXIT BATTLE", "END ROUND"])
+def test_unreadable_or_shifted_first_read_rereads_on_later_frame_then_opens_with_fence(
+    side_menu, monkeypatch, first_read, exit_label
+):
+    """Mid-animation side menu (unreadable OR shifted ~27px low) re-reads on a later fresh frame and keeps the fence."""
+    ctrl, _, state, menu, _, closed, taps, reads, captures, notices = side_menu
+    menu_ready = menu.copy()
+    monkeypatch.setattr(
+        detectors, "side_menu_state",
+        lambda frame: "open" if (frame is menu or frame is menu_ready) else "closed" if frame is closed else "obscured",
+    )
+    frame_seq = iter([menu, menu, menu_ready])
+    ctrl._grab = lambda: (next(frame_seq, menu_ready), None)
+
+    def staged_read(crops):
+        crop, = crops
+        if np.shares_memory(crop, menu):
+            reads.append(menu)
+            return [[first_read]]  # faint unreadable OR shifted ~27px low mid-animation
+        if np.shares_memory(crop, menu_ready):
+            reads.append(menu_ready)
+            return [[(681, 48, exit_label)]]
+        return [[]]
+
+    ctrl._lines_fn = staged_read
+    ctrl.start("guild_rewards", battle_live=True)
+    assert ctrl.step(closed, 100.0)  # OPEN_MENU -> OPEN_TARGET
+    assert ctrl.step(closed, 101.0)  # OPEN_TARGET read 1 (mid-animation): no tap, stay in OPEN_TARGET
+    assert taps == [] and captures == [] and notices == []
+    assert ctrl.phase == RoutinePhase.OPEN_TARGET
+    assert ctrl.step(closed, 102.0)  # OPEN_TARGET read 2 (fresh settled frame): taps icon
+    assert [(point, reason) for point, reason, _ in taps] == [((1015, 590), "battle_menu:open_guild_rewards")]
+    assert taps[0][2] is menu_ready
+    assert ctrl.phase == RoutinePhase.WORK
+    assert captures == [] and notices == []
+
+
+def test_reread_frame_still_enforces_exit_fence_on_the_tap_frame(side_menu, monkeypatch):
+    """After an unreadable first frame, a tap landing on the exit button on the settled frame is still refused."""
+    ctrl, _, state, menu, _, closed, taps, _, _, _ = side_menu
+    state["exit_label"] = "END ROUND"
+    state["exit_y"] = None
+    monkeypatch.setitem(geometry._TASK_ICON_RECTS, "guild_rewards", (864, 660, 92, 92))
+    ctrl.start("guild_rewards", battle_live=True)
+    assert ctrl.step(closed, 100.0)  # OPEN_MENU -> OPEN_TARGET
+    assert ctrl.step(closed, 101.0)  # read 1 unreadable -> waits
+    assert taps == [] and ctrl.phase == RoutinePhase.OPEN_TARGET
+    state["exit_y"] = 681  # settled frame: END ROUND sits where the forged icon rect points
+    assert not ctrl.step(closed, 102.0)
+    assert taps == []
+    assert ctrl.phase == RoutinePhase.ABORTED
+    assert "inside Exit Battle" in ctrl.error
 
 
 def test_unreadable_exit_blocks_from_fallback_cutoff_in_tap_gate(side_menu):

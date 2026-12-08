@@ -41,7 +41,9 @@ from towerpilot.routines.geometry import (
     REF_REWARD_PRIZE_BAND,
     REF_REWARD_SKIP_BUTTON,
     REF_UNVERIFIED_MENU_ROWS,
+    SideMenuLayout,
     _pt_in_rect,
+    home_history_icon_seen,
     read_side_menu_layout,
     tournament_history_slot_seen,
 )
@@ -54,7 +56,8 @@ VALID_TASKS = registry.task_ids()
 _REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNORECASE)
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
-# top-right MISSIONS button): task -> (Home entry / overlay name, header token on the opened screen)
+# top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar
+# Store tab): task -> (Home entry / overlay name, header token on the opened screen)
 _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = registry.home_entry_map()
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
@@ -192,10 +195,10 @@ class BattleMenuRoutine:
         self._cancelling: bool = False
         self._abort_reason_after_return: str | None = None
         self._menu_tap_frame: np.ndarray | None = None
-        # The overlay ('event' / 'guild' / 'daily' / 'store') a routine opened from the battle, or from Home (not the
-        # Store), may have left open when it aborted past opening it; `entry` says which. The collector's popup escape
-        # may return from that one screen only while this names it (cleared on the next start, the battle HUD back, a
-        # known screen, the episode's end, or a stop).
+        # The overlay ('event' / 'guild' / 'daily' / 'history' / 'store') a routine opened from the battle, or from
+        # Home (not the Store), may have left open when it aborted past opening it; `entry` says which. The collector's
+        # popup escape may return from that one screen only while this names it (cleared on the next start, the battle
+        # HUD back, a known screen, the episode's end, or a stop).
         self.left_overlay: str | None = None
         self._home_overlay_verified: bool = False  # a cancel or wrong header reaches RETURN_TO_GAME without it
         self.cursor: Any = None
@@ -469,6 +472,7 @@ class BattleMenuRoutine:
         allow_guild_750_chest: bool = False,
         target: screens.Target | None = None,
         allow_store_icon: bool = False,
+        menu_layout: tuple[np.ndarray, SideMenuLayout] | None = None,
     ) -> dict[str, Any] | None:
         """Single point-level safety fence enforced on EVERY Battle Menu routine tap.
 
@@ -479,7 +483,14 @@ class BattleMenuRoutine:
         self._tap_gate_passed = False
         self._tap_maybe_sent = False
         menu_state = detectors.side_menu_state(frame)
-        layout = read_side_menu_layout(frame, self._read_lines) if menu_state == "open" else None
+        if menu_state == "open":
+            layout = (
+                menu_layout[1]
+                if menu_layout is not None and menu_layout[0] is frame
+                else read_side_menu_layout(frame, self._read_lines)
+            )
+        else:
+            layout = None
         unknown_reason = None
         if layout is not None and layout.name is None:
             unknown_reason = (
@@ -609,14 +620,16 @@ class BattleMenuRoutine:
                 return f"{_REVEAL_UNREAD} (SKIP with NEXT below not found)"
             skip = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame.shape)
             return None if target.rect == skip else "target reward_skip is not the SKIP button"
-        if target.name.startswith("rail_") or target.name in ("home_missions", "nav_store"):
+        if target.name.startswith("rail_") or target.name in ("home_missions", "home_history", "nav_store"):
+            if target.name == "home_history" and not home_history_icon_seen(frame):
+                return "Battle History icon not confirmed on this frame"
             # Home identified and the entry label (or, for the Store tab, the allowlisted rect) checked by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
         # Inside an overlay: name the actual screen on this frame, then validate the target against it
         overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
         actual = screens.identify_rail_overlay(self._read_header(frame), self._read_return_bar(frame))
         if actual is None:
-            return "screen not identified as an Event, Guild or Daily Missions overlay"
+            return "screen not identified as an Event, Guild, Daily Missions or Battle History overlay"
         if target.name != "return" and actual != overlay:
             return f"screen is the {actual.title()} overlay, not {overlay.title()}"
         if not screens.validate_target(actual, target, frame.shape):
@@ -904,8 +917,19 @@ class BattleMenuRoutine:
                 is_store = self.task == store.TASK
                 if is_store and not store.cart_icon_visible(fresh):
                     return self._abort("Store icon not identified in the side menu")
+                layout = read_side_menu_layout(fresh, self._read_lines)
+                if layout.icon_rect(self.task) is None and self._failures + 1 < _MAX_FAILURES:
+                    # Mid-animation side menu (unreadable or shifted exit label): re-read on a later fresh frame
+                    self._failures += 1
+                    self._next_step_at = now + self._step_delay_sec
+                    return True
                 self._safe_tap(
-                    None, fresh, reason=f"battle_menu:open_{self.task}", input_display=disp, allow_store_icon=is_store
+                    None,
+                    fresh,
+                    reason=f"battle_menu:open_{self.task}",
+                    input_display=disp,
+                    allow_store_icon=is_store,
+                    menu_layout=(fresh, layout),
                 )
                 if self._tap_maybe_sent:  # sent, or its reply lost: either may have opened the overlay
                     self._menu_tap_frame = fresh
@@ -1038,6 +1062,14 @@ class BattleMenuRoutine:
             # scale=1.0: 2.0 misreads MISSIONS as "Miss10Ns"
             target = screens.home_missions_target(self._read_roi_lines(fresh, screens.REF_HOME_MISSIONS_ROI, scale=1.0), fresh.shape)
             why = "MISSIONS button label not found unambiguously"
+        elif scr.name == "home" and rail_entry == "history":
+            slot = detectors.scale_rect(screens.REF_HOME_HISTORY_SLOT, fresh.shape)
+            slot_lines = self._read_roi_lines(fresh, screens.REF_HOME_HISTORY_SLOT, scale=1.0)
+            if home_history_icon_seen(fresh) and not screens.text_in_rect(slot_lines, slot, fresh.shape):
+                target = screens.Target(
+                    "home_history", detectors.scale_rect(screens.REF_HOME_HISTORY, fresh.shape), "HISTORY", ("history",)
+                )
+            why = "Battle History icon not found unambiguously on the Home right rail"
         elif scr.name == "home":
             target = screens.home_rail_target(
                 self._read_roi_lines(fresh, screens.REF_HOME_LEFT_RAIL, scale=2.0), rail_entry, fresh.shape, scr.facts.get("trophy_rect")

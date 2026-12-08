@@ -33,6 +33,7 @@ class ScreenName(StrEnum):
     EVENT = "event"
     GUILD = "guild"
     DAILY = "daily"
+    HISTORY = "history"
     STORE = "store"
     STORE_REVEAL = "store_reveal"  # the gem reveal a Store gift claim opens (screens.store_reveal_target)
 

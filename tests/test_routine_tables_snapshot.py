@@ -31,8 +31,9 @@ EXPECTED = {
         "guild_rewards": ("guild", "GUILD"),
         "daily_quests": ("daily", "DAILY"),
         "store_gift": ("store", "STORE"),
+        "history": ("history", "HISTORY"),
     },
-    "home_entry_tasks": ("event_missions", "guild_rewards", "daily_quests", "store_gift"),
+    "home_entry_tasks": ("event_missions", "guild_rewards", "daily_quests", "store_gift", "history"),
     "task_labels": {
         "history": "Battle History",
         "cards": "Cards",
@@ -52,7 +53,7 @@ EXPECTED = {
         "store_gift": (872, 22, 76, 82),
     },
     "routine_paths": {
-        "history": {"battle": "battle_menu"},
+        "history": {"battle": "battle_menu", "home": "home_menu"},
         "cards": {"battle": "battle_menu", "home": "scan"},
         "modules": {"battle": "battle_menu", "home": "scan"},
         "daily_quests": {"battle": "battle_menu", "home": "home_menu"},
@@ -76,7 +77,7 @@ EXPECTED = {
             "setup_test_active": "Cannot run a routine while a Setup Test is active",
             "routine_active": "Another Battle Menu routine is already running",
             "scan_running": "An inventory scan is already running",
-            "battle_only": "Battle History runs only from the battle side menu; start it during a live battle",
+            "not_home": "Battle History runs off-battle only from the Home screen; open Home and try again",
         },
         "cards": {
             "harvesting_off": "Turn Gem Harvesting ON before running a routine",

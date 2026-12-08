@@ -40,7 +40,7 @@ class StatusMixin:
             next_auto: dict[str, float | None] = {}
             for spec in routine_registry.auto_specs():
                 key, task = spec.auto.flag_key, spec.id
-                runs_here = self.battle_live or task in HOME_ENTRY_TASKS  # Event / Guild also run from Home
+                runs_here = self.battle_live or task in HOME_ENTRY_TASKS  # Home-entry routines also run from Home
                 if self.running and runs_here and bool(rcfg.get(key, False)):
                     due = self._auto_routine_next_at[task]
                     next_auto[task] = max(0.0, round(due - now_mono, 1))

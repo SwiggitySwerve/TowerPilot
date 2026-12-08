@@ -845,7 +845,10 @@ def test_p3_routine_countdown_is_none_off_battle_and_failed_start_backs_off(tmp_
 
     collector._cfg["routines"]["auto_sync_history"] = True
     st = collector.battle_menu_status()
-    assert st["next_auto_sec"]["history"] is None  # battle-only: no countdown off-battle
+    assert st["next_auto_sec"]["history"] is not None  # Battle History also runs from Home
+    collector.running = False
+    assert collector.battle_menu_status()["next_auto_sec"]["history"] is None  # no countdown while stopped
+    collector.running = True
     collector._cfg["routines"]["auto_sync_history"] = False  # History is scheduled first; keep it out of the battle check
 
     # Failed start during battle backs off 30s instead of consuming full 30m interval
