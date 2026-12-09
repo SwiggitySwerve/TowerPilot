@@ -85,6 +85,7 @@ _TOURNEY_PRIZE_PATTERNS = (
     re.compile(r"^VIEW A[A-Z]{2} (?:P?R)?IZES$"),
 )
 _TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF_TOURNEY_PRIZE_BUTTON)
+_TOURNEY_TOP_PRIZE_RE = re.compile(r"^CURRENT PRIZE RANK 1 GEMS \d+ STONES \d+$")  # rank 1: no Next Prize column
 # A finished tournament's prize screen (Rule 2 carve-out): its free CLAIM button, where the ticket BATTLE sits on the
 # open board (frame measured on the 2026-12-02 reference: x 285-794, y 2085-2249 with its glow). Its label is read in
 # the REF_TOURNEY_BOARD_BATTLE crop, which lies on the button.
@@ -1235,15 +1236,17 @@ def _identify_tournament_stats(frame: np.ndarray, reader: Callable[[list[np.ndar
 
 def _is_prize_panel(columns: Sequence[str]) -> bool:
     """The leaderboard's prize panel and nothing over it: the Current and Next Prize columns each read exactly
-    "<CURRENT|NEXT> Prize Rank N[-M] Gems N Stones N" and the button "View all prizes". One-letter reads of the gem and
+    "<CURRENT|NEXT> Prize Rank N[-M] Gems N Stones N" and the button "View all prizes". The top prize (Current Prize
+    Rank 1) has no Next Prize column: then, and only then, that column reads empty. One-letter reads of the gem and
     stone icons are dropped first; anything else, such as a "50 Gems" price over a column, fails the match."""
     if len(columns) != len(_TOURNEY_PRIZE_PATTERNS):
         return False
-    for text, pattern in zip(columns, _TOURNEY_PRIZE_PATTERNS):
-        words = [w for w in (text or "").upper().split() if len(w) > 1 or w.isdigit() or w == "-"]
-        if not pattern.match(" ".join(words)):
-            return False
-    return True
+    reads = [" ".join(w for w in (t or "").upper().split() if len(w) > 1 or w.isdigit() or w == "-") for t in columns]
+    top_prize = not reads[1] and bool(_TOURNEY_TOP_PRIZE_RE.match(reads[0]))
+    return all(
+        (top_prize and i == 1) or pattern.match(read)
+        for i, (read, pattern) in enumerate(zip(reads, _TOURNEY_PRIZE_PATTERNS))
+    )
 
 
 def _unexplained_gems(body: str, prizes: list[str]) -> bool:
@@ -1340,7 +1343,8 @@ def _prize_claim_ready(
 
 def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
     """The Tournament leaderboard: header exactly "TOURNAMENT", its bottom bar exactly "Tap To Return To Game", and
-    its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize and Time left)
+    its own text readable top to bottom (the rank list's RANK and WAVE titles; Current Prize, Next Prize unless at the
+    top prize, and Time left)
     with nothing over it. A ticket, offer or price over it means hold with no tap: the screen is unknown with the
     `tournament_offer` fact set. A clean finished-tournament prize screen is `tournament_prize`, with its free CLAIM as
     the one target and its `tournament_id` fact when `_prize_claim_ready` (neither otherwise: nav holds).

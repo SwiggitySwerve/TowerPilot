@@ -542,6 +542,70 @@ def test_the_view_all_prizes_button_tolerates_ocr_letter_slips(button):
     assert scr.name == "tournament_board"
 
 
+# Real OCR of the 2026-12-08 board after a finished run at rank 1 (logs/evidence/tournament-2026-12-08): the top prize
+# has no Next Prize column, so that crop reads nothing
+_TOP_LIST = (
+    "6 Platinum League Try again to improve your position and win better prizes Rank Name Wave 1750 2 Recure Basti 3 "
+    "1740 To be promoted to Champion League 8 DARKKNIGHT 1610 15 Shubinternet 1470"
+)
+_TOP_FOOT = "BATTLE Time left to join: 17h 32m Tournament ID\x07. RSUFSEVRWVUVSCRS"
+_TOP_BODY = _TOP_LIST + " Current Prize Rank 1 View all Gems 425 rizes A Stones 180 " + _TOP_FOOT
+_TOP_PRIZES = ("Current Prize Rank 1 Gems 425 A Stones 180", "", "View all rizes")
+
+
+def _top_board_ocr(body: str = _TOP_BODY, rank_list: str = _TOP_LIST, foot: str = _TOP_FOOT, prizes=_TOP_PRIZES, button="BATTLE"):
+    return _tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", body, rank_list, foot, prizes, button)
+
+
+def test_the_board_at_the_top_prize_has_no_next_prize_and_offers_only_its_return_bar():
+    """Live 2026-12-08 23:26: after TOURNAMENT STATS -> OK the board at rank 1 shows only its Current Prize; it is
+    still the leaderboard, left only by its return bar, never BATTLE, View all prizes or a prize CLAIM."""
+    scr = screens.identify(_blank_frame(), ocr_fn=_top_board_ocr())
+    assert scr.name == "tournament_board"
+    assert set(scr.targets) == {"return"} and scr.targets["return"].rect == screens.REF_BATTLE_RETURN_BAR
+    for name, rect, label in (
+        ("battle", screens.REF_TOURNEY_BOARD_BATTLE, "BATTLE"),
+        ("view_all", screens.REF_TOURNEY_PRIZE_BUTTON, "View all prizes"),
+        ("claim", screens.REF_TOURNEY_PRIZE_CLAIM, "CLAIM"),
+    ):
+        assert not screens.validate_target("tournament_board", screens.Target(name, rect, label, ("home",)))
+
+
+def test_only_the_top_prize_may_have_no_next_prize():
+    prizes = ("Current Prize Rank 11 - 12 Gems 230 A Stones 56", "", "View all rizes")
+    scr = screens.identify(_blank_frame(), ocr_fn=_tourney_board_ocr("TOURNAMENT", "Tap To Return To Game", prizes=prizes))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
+@pytest.mark.parametrize(
+    ("body", "rank_list", "foot", "prizes"),
+    [
+        (_TOP_BODY + " GET ANOTHER TICKET", _TOP_LIST, _TOP_FOOT, _TOP_PRIZES),  # a ticket offer over it
+        (_TOP_BODY + " 50 Gems", _TOP_LIST + " 50 Gems", _TOP_FOOT, _TOP_PRIZES),  # a gem price over the rank list
+        (_TOP_BODY + " 50 Gems", _TOP_LIST, _TOP_FOOT, _TOP_PRIZES),  # a price only the full-board read sees
+        (_TOP_BODY + " Gems 50", _TOP_LIST, _TOP_FOOT, (_TOP_PRIZES[0], "Gems 50", _TOP_PRIZES[2])),  # in the empty slot
+        (_TOP_BODY + " $4.99", _TOP_LIST, _TOP_FOOT, (_TOP_PRIZES[0], "$4.99", _TOP_PRIZES[2])),
+        (_TOP_BODY + " BUY", _TOP_LIST, _TOP_FOOT, _TOP_PRIZES),
+    ],
+)
+def test_a_dialog_over_the_top_prize_board_still_holds(body, rank_list, foot, prizes):
+    scr = screens.identify(_blank_frame(), ocr_fn=_top_board_ocr(body, rank_list, foot, prizes))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
+@pytest.mark.parametrize("prizes", [(_TOP_PRIZES[0], "Next Prize", _TOP_PRIZES[2]), (_TOP_PRIZES[0], "", "")])
+def test_the_top_prize_board_still_needs_the_rest_of_its_panel_exact(prizes):
+    scr = screens.identify(_blank_frame(), ocr_fn=_top_board_ocr(prizes=prizes))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
+def test_the_top_prize_board_is_not_a_prize_screen_even_with_a_claim_read():
+    """Its "Current Prize" panel is informational: without "You finished rank N" and the finished-prize panel it is
+    never `tournament_prize`, so no CLAIM target, even if CLAIM were read on its button."""
+    scr = screens.identify(_blank_frame(), ocr_fn=_top_board_ocr(button="CLAIM"))
+    assert scr.name != "tournament_prize" and "claim" not in scr.targets
+
+
 @pytest.mark.parametrize("button", ["View a50 rizes", "View all rizes 50", "View all"])
 def test_the_view_all_prizes_button_still_refuses_numbers_or_extra_text(button):
     scr = screens.identify(
