@@ -2685,9 +2685,11 @@ def _make_update_popup() -> screens.Screen:
     )
 
 
-def _update_popup_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], *, closes: bool):
+def _update_popup_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], *, closes: bool, flow_on: bool = True):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
-    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    cfg["run_flow"] = {"auto_home": flow_on, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    # The dialog's pixel layout is on the frame exactly while the sim shows it (the test frame itself is blank)
+    monkeypatch.setattr(screens, "update_available_layout", lambda _f: sim["screen"] in ("update", "layout_only"))
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config(cfg)
     log_path = tmp_path / "events.jsonl"
@@ -2704,6 +2706,10 @@ def _update_popup_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], *,
             )
         if sim["screen"] == "unknown":
             return screens.Screen("unknown", {}, {})
+        if sim["screen"] == "layout_only":  # the layout matched, but the read is another dialog
+            return _make_event_boost_offer()
+        if sim["screen"] == "ocr_fail":
+            raise RuntimeError("OCR down")
         return _make_home_screen()
 
     monkeypatch.setattr(screens, "identify", fake_identify)
@@ -2787,6 +2793,213 @@ def test_update_popup_that_stays_gets_three_taps_then_post_condition_hold(tmp_pa
     assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"] * 3
     assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
     assert len(toasts) == 1 and "update_available" in toasts[0]
+
+
+def test_update_popup_is_closed_with_run_flow_off(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, toasts, log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=True, flow_on=False)
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert sim["screen"] == "home" and collector.navigator.step_failures == 0
+    assert collector.navigator.nav_state == "off"  # Home back: nav is off again, nothing else is started
+    assert toasts == []
+    assert _read_events(log_path).count("update_available_closed") == 1
+
+
+def test_update_popup_that_stays_with_run_flow_off_holds_until_it_is_gone(tmp_path: Path, monkeypatch):
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"] * 3
+    assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+    assert len(toasts) == 1
+    sim["screen"] = "home"  # the person closes it: the read of Home ends the hold
+    _tick_now(collector)
+    assert collector.navigator.nav_state == "off" and collector.navigator.hold_reason is None
+    assert collector.navigator.step_failures == 0
+    sim["screen"] = "update"  # a later dialog gets a fresh 3-tap budget
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 6 and len(toasts) == 2
+
+
+def test_run_flow_off_popup_hold_outlasts_a_frame_without_the_dialog(tmp_path: Path, monkeypatch):
+    """After the 3rd X tap, a preview frame that misses the layout (a glitch, a transition) and reads as nothing does
+    not end the hold: no 4th tap, no second notice."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    sim["screen"] = "unknown"
+    for _ in range(3):
+        _tick_now(collector)
+    sim["screen"] = "update"
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+def test_a_run_flow_on_popup_hold_survives_run_flow_off(tmp_path: Path, monkeypatch):
+    """3 X taps with Run Flow on, then Run Flow off with the dialog still up: no 4th tap, no second notice (Neon, PR #133
+    round 2)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=False)
+    for _ in range(10):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    collector._cfg["run_flow"]["auto_home"] = False
+    for _ in range(10):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+@pytest.mark.parametrize("flow_on_after", [False, True])
+def test_a_popup_hold_ends_when_the_dialog_is_closed_by_hand(tmp_path: Path, monkeypatch, flow_on_after):
+    """The dialog closed by hand ends its hold on the first read of Home, also when Run Flow is turned on meanwhile:
+    Run Flow is never left holding on Home (Neon, PR #133 round 2)."""
+    sim = {"screen": "update"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    assert collector.navigator.hold_reason is not None
+    sim["screen"] = "home"
+    collector._cfg["run_flow"]["auto_home"] = flow_on_after
+    _tick_now(collector)
+    assert collector.navigator.hold_reason is None and collector.navigator.step_failures == 0
+    assert len(tapper.calls) == 3
+
+
+def test_a_run_flow_off_popup_hold_ends_after_the_dialog_is_missing_for_a_while(tmp_path: Path, monkeypatch):
+    """Dialog gone and the screen never read (OCR down): the hold keeps its label, then ends once the layout has been
+    missing for _UPDATE_POPUP_GONE_SEC, so it cannot wedge nav with Run Flow off (Neon, PR #133 round 2)."""
+    sim = {"screen": "update"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    navigator = collector.navigator
+    sim["screen"] = "ocr_fail"
+    for _ in range(3):
+        _tick_now(collector)
+    assert navigator.nav_state == "holding (nav failed 3x on update_available)"  # not "ocr error"
+    navigator._update_popup_gone_since -= nav._UPDATE_POPUP_GONE_SEC
+    _tick_now(collector)
+    assert navigator.hold_reason is None and navigator.nav_state == "off"
+    assert len(tapper.calls) == 3
+
+
+def test_run_flow_off_a_frame_without_the_dialog_between_x_taps_keeps_the_budget(tmp_path: Path, monkeypatch):
+    """After a missed X tap and before the next, one frame that misses the layout and reads as nothing does not reset
+    the count: still 3 X taps in all (Neon, PR #133 round 3)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    navigator = collector.navigator
+    for _ in range(12):
+        _tick_now(collector)
+        if tapper.calls:
+            break
+    assert len(tapper.calls) == 1 and navigator._expected_from == "update_available"
+    sim["screen"] = "unknown"  # the X tap's post-condition reads nothing (a miss), then a frame without the dialog
+    _tick_now(collector)
+    assert navigator.step_failures == 1 and navigator._expected_from is None and navigator.pending_action is None
+    _tick_now(collector)
+    sim["screen"] = "update"
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    assert navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+def test_a_third_miss_onto_another_screen_keeps_the_run_flow_hold(tmp_path: Path, monkeypatch):
+    """Run Flow on: an X tap that lands on another recognised screen (an EVENT BOOST offer) as the 3rd miss is an
+    ordinary nav hold, kept until Unstick, and the offer gets no tap (Neon, PR #133 round 3)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=False)
+    monkeypatch.setattr(tapper, "_on_tap", lambda _rec: sim.update(screen="layout_only"))
+    navigator = collector.navigator
+    navigator.step_failures = 2
+    for _ in range(10):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert navigator.hold_reason is not None and len(toasts) == 1
+
+
+def test_run_flow_off_ends_a_stale_entry_step_before_the_popup_close(tmp_path: Path, monkeypatch):
+    """Run Flow turned off right after nav's trophy tap, the dialog already up: only its X, and no entry hold or record
+    (Neon, PR #133)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    navigator = collector.navigator
+    navigator._tourney_step, navigator._tourney_tap_at = "trophy", time.monotonic()
+    navigator._tourney_entry_profile = collector._profile_store.snapshot().get("active_id")
+    assert navigator._tourney_entry_profile
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert navigator._tourney_step is None and not navigator.tournament_ticket_pending
+    assert not collector._profile_store.snapshot().get("tournament_entry")
+    assert toasts == []
+
+
+def test_run_flow_off_drops_another_scheduled_tap(tmp_path: Path, monkeypatch):
+    """An EVENT BOOST close Run Flow scheduled is never sent once Run Flow is off, even with the update layout matching
+    and the offer read on the tap frame (Neon, PR #133)."""
+    sim = {"screen": "layout_only"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    monkeypatch.setattr(tapper, "_on_tap", lambda rec: pytest.fail(f"tapped {rec}"))
+    collector.navigator.pending_action = ("event_boost_close", _make_event_boost_offer().targets["close"], 0.0)
+    for _ in range(6):
+        _tick_now(collector)
+    assert tapper.calls == []
+
+
+def test_run_flow_off_drops_another_taps_post_condition(tmp_path: Path, monkeypatch):
+    """A GAME STATS -> HOME post-condition left from Run Flow, two misses already counted, neither fails on the dialog
+    nor spends its budget (Neon, PR #133)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    navigator = collector.navigator
+    navigator._expected_next, navigator._expected_from, navigator._expected_target = ("home",), "game_stats", "home"
+    navigator.step_failures = 2
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert navigator.hold_reason is None and navigator.step_failures == 0 and toasts == []
+
+
+@pytest.mark.parametrize("seen", ["layout_only", "game_stats"])
+def test_run_flow_off_closes_only_the_update_popup(tmp_path: Path, monkeypatch, seen):
+    """With Run Flow off the dialog's X is nav's one tap: an EVENT BOOST read behind a matching layout, and GAME STATS,
+    get none."""
+    sim = {"screen": seen}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    monkeypatch.setattr(tapper, "_on_tap", lambda rec: pytest.fail(f"tapped {rec}"))
+    for _ in range(6):
+        _tick_now(collector)
+    assert tapper.calls == []
+    assert collector.navigator.nav_state == "off"
 
 
 def test_update_popup_unread_frames_between_x_taps_do_not_extend_bound(tmp_path: Path, monkeypatch):
