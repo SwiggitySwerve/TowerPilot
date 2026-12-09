@@ -95,7 +95,7 @@ def test_catalog_shape_is_json_able():
     }
     cards = next(r for r in cat if r["id"] == "cards")
     assert cards["auto_key"] is None and cards["interval_key"] is None and cards["has_home_path"] is True
-    assert next(r for r in cat if r["id"] == "history")["has_home_path"] is False
+    assert next(r for r in cat if r["id"] == "history")["has_home_path"] is True
 
 
 def test_specs_are_immutable():

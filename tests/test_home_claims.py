@@ -11,12 +11,14 @@ import threading
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
 from towerpilot import adb, battle_menu, detectors, loadouts, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
+from towerpilot.routines import geometry
 from towerpilot.routines.constants import _MAX_REWARD_TAPS
 
 from tests.support.fakes import lose_tap_reply
@@ -252,6 +254,39 @@ def _draw_unlocked_chest(frame: np.ndarray, cx: int, cy: int, k: float = 1.0) ->
     frame[cy - r : cy + r, cx - r : cx + r] = _UNLOCKED_CHEST_BGR
 
 
+def _draw_home_history_icon(
+    frame: np.ndarray,
+    *,
+    rect: tuple[int, int, int, int] = screens.REF_HOME_HISTORY,
+    bars: int = 3,
+    hands: bool = True,
+    bright: int = 255,
+) -> None:
+    """Synthetic white-framed clock-with-list glyph (no game art) drawn into `rect` (scaled to `frame.shape`)."""
+    icon = np.zeros((92, 92, 3), dtype=np.uint8)
+    col = (bright, bright, bright)
+    cv2.rectangle(icon, (2, 2), (89, 89), col, 4)
+    cx, cy = 48, 44
+    cv2.ellipse(icon, (cx, cy), (33, 33), 0, 100, 360, col, 5)
+    if hands:
+        cv2.line(icon, (cx, cy - 20), (cx, cy), col, 5)
+        cv2.line(icon, (cx - 16, cy), (cx, cy), col, 5)
+    for i in range(bars):
+        icon[58 + 10 * i : 64 + 10 * i, 52:84] = bright
+    x, y, w, h = detectors.scale_rect(rect, frame.shape)
+    frame[y : y + h, x : x + w] = cv2.resize(icon, (w, h), interpolation=cv2.INTER_AREA)
+
+
+_HISTORY_PAGE = [
+    (327, 184, "Tier 10"),
+    (328, 809, "12/8/2026"),
+    (329, 477, "Wave 8139"),
+    (401, 185, "Coins: 17.72T"),
+    (401, 477, "Coins/Hour: 1.64T"),
+    (401, 909, "Cells: 211.97K"),
+]
+
+
 def _home_routine(
     tmp_path: Path,
     monkeypatch,
@@ -266,6 +301,9 @@ def _home_routine(
     event_pages=None,
     daily_pages=None,
     missions_lines=None,
+    history_icon: bool = False,
+    history_slot_lines=(),
+    history_pages=None,
     chest_checkmark: bool = True,
     chest_art: bool = True,
     popups: list[str] | None = None,
@@ -289,12 +327,16 @@ def _home_routine(
     evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
     guild_page = _scaled(_GUILD_PAGE)  # a claimed chest keeps its label and gains a checkmark (drawn on its tap)
     daily = [_scaled(p) for p in (daily_pages or [_DAILY_PAGE, _DAILY_DONE])]
+    hist_pages = [_scaled(p) for p in (history_pages or [_HISTORY_PAGE])]
     missions = list(_MISSIONS_LINES if missions_lines is None else missions_lines)
     mx, my, mw, _mh = detectors.scale_rect(screens.REF_HOME_MISSIONS_ROI, shape)
+    hx, hy, hw, _hh = detectors.scale_rect(screens.REF_HOME_HISTORY_SLOT, shape)
     rx, ry, rw, _rh = detectors.scale_rect(screens.REF_HOME_LEFT_RAIL, shape)
     bar_w = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, shape)[2]
     hdr_w = detectors.scale_rect(battle_menu.REF_OVERLAY_HEADER, shape)[2]
     frame = np.full(shape, _CARD_BGR, dtype=np.uint8)
+    if history_icon:
+        _draw_home_history_icon(frame)
     for y, x, t in evt_pages[0]:
         if screens.EVENT_CLAIM_LABEL_RE.match(t):
             _draw_event_claim_button(frame, y, k)
@@ -319,10 +361,18 @@ def _home_routine(
             return [[(y - ry, x - rx, t) for y, x, t in rail]] if scr == "home" else [[]]
         if w == mw:  # top-right MISSIONS button crop
             return [[(round(y * k) - my, round(x * k) - mx, t) for y, x, t in missions]] if scr == "home" else [[]]
+        if w == hw:  # right-rail Battle History slot crop
+            return [[(round(y * k) - hy, round(x * k) - hx, t) for y, x, t in history_slot_lines]] if scr == "home" else [[]]
         if w == bar_w:  # return bar crop
             return [[(10, 10, bar)]] if scr != "home" else [[]]
         if w == hdr_w:  # header crop
-            hdr = {"home": "BATTLE", "event": "EVENT - HOWLING WOLF", "guild": "GUILD", "daily": "DAILY MISSIONS"}[scr]
+            hdr = {
+                "home": "BATTLE",
+                "event": "EVENT - HOWLING WOLF",
+                "guild": "GUILD",
+                "daily": "DAILY MISSIONS",
+                "history": "BATTLE HISTORY",
+            }[scr]
             if scr != "home" and header is not None:
                 hdr = header
             return [[(30, 33, hdr)]] if hdr else [[]]
@@ -332,6 +382,8 @@ def _home_routine(
             return [guild_page]
         if scr == "daily":
             return [daily[min(state["daily_page"], len(daily) - 1)]]
+        if scr == "history":
+            return [hist_pages[min(state.get("history_page", 0), len(hist_pages) - 1)]]
         return [[]]
 
     def tap(pt, f, **kw):
@@ -347,9 +399,12 @@ def _home_routine(
         if reason.startswith("battle_menu:home_open_"):
             if refuse_open:
                 return None  # TapRefused inside the collector's dispatcher
-            entry = {"event_missions": "event", "guild_rewards": "guild", "daily_quests": "daily"}[
-                reason.removeprefix("battle_menu:home_open_")
-            ]
+            entry = {
+                "event_missions": "event",
+                "guild_rewards": "guild",
+                "daily_quests": "daily",
+                "history": "history",
+            }[reason.removeprefix("battle_menu:home_open_")]
             state["screen"] = opens.get(entry, entry)
         elif reason == "battle_menu:claim_event_mission":
             state["event_page"] += 1
@@ -988,9 +1043,7 @@ def test_no_tap_when_the_rail_label_is_missing(tmp_path, monkeypatch):
     assert ctrl.active is False and ctrl.phase == "aborted"
 
 
-def test_home_entry_is_only_for_event_guild_daily_and_the_store_gift():
-    import pytest
-
+def test_home_entry_is_only_for_mapped_home_menu_tasks():
     ctrl = battle_menu.BattleMenuRoutine(
         grab_verified_frame=lambda: (np.zeros(_SHAPE, dtype=np.uint8), None),
         check_foreground=lambda d: (True, "ok"),
@@ -1000,12 +1053,12 @@ def test_home_entry_is_only_for_event_guild_daily_and_the_store_gift():
         account_store=loadouts.AccountStore(Path("__unused_a.json")),
         history_store=battle_menu.BattleHistoryStore(Path("__unused_h.json")),
     )
-    for task in ("history", "cards", "modules"):
+    for task in ("cards", "modules"):
         with pytest.raises(ValueError):
             ctrl.start(task, battle_live=False, entry="home")
     with pytest.raises(RuntimeError):
         ctrl.start("event_missions", battle_live=False)  # the battle entry still needs a live battle
-    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards", "daily_quests", "store_gift"}
+    assert set(battle_menu.HOME_ENTRY_TASKS) == {"event_missions", "guild_rewards", "daily_quests", "store_gift", "history"}
 
 
 # --- Sol round 1 regressions ------------------------------------------------
@@ -1406,15 +1459,125 @@ def test_auto_waits_while_the_home_ad_gem_is_mid_tap(monkeypatch, tmp_path):
     assert started == []
 
 
-def test_history_never_fires_from_home(monkeypatch, tmp_path):
+def test_auto_history_fires_from_an_idle_confirmed_home(monkeypatch, tmp_path):
     collector, _state = _home_collector(monkeypatch, tmp_path)
     collector._cfg["routines"].update(auto_claim_event=False, auto_claim_guild=False, auto_sync_history=True)
-    started: list = []
-    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append(task))
+    started: list[tuple] = []
+    monkeypatch.setattr(collector._battle_menu, "start", lambda task, **kw: started.append((task, kw)))
 
     collector.step_once()
 
-    assert started == []
+    assert [(t, kw["entry"], kw["trigger"]) for t, kw in started] == [("history", "home", "auto")]
+
+
+# --- Home right-rail Battle History ----------------------------------------
+
+
+@pytest.mark.parametrize("shift", [(0, 0), (-4, -4), (4, 4), (-4, 4), (4, -4)])
+def test_home_history_icon_seen_matches_clock_glyph_with_drift_and_at_half_res(shift):
+    dx, dy = shift
+    frame = np.zeros(_SHAPE, dtype=np.uint8)
+    bx, by, bw, bh = screens.REF_HOME_HISTORY
+    _draw_home_history_icon(frame, rect=(bx + dx, by + dy, bw, bh))
+    assert geometry.home_history_icon_seen(frame)
+    if shift == (0, 0):
+        half = cv2.resize(frame, (540, 1280), interpolation=cv2.INTER_AREA)
+        assert geometry.home_history_icon_seen(half)
+
+
+@pytest.mark.parametrize("case", ["blank", "dimmed", "no_hands", "two_bars"])
+def test_home_history_icon_seen_fails_closed_when_glyph_missing_dimmed_or_wrong(case):
+    frame = np.zeros(_SHAPE, dtype=np.uint8)
+    if case == "dimmed":
+        _draw_home_history_icon(frame, bright=100)  # popup dim over Home
+    elif case == "no_hands":
+        _draw_home_history_icon(frame, hands=False)
+    elif case == "two_bars":
+        _draw_home_history_icon(frame, bars=2)
+    assert not geometry.home_history_icon_seen(frame)
+
+
+def test_home_history_target_and_overlay_fences():
+    ok = screens.Target("home_history", screens.REF_HOME_HISTORY, "HISTORY", ("history",))
+    assert screens.validate_target("home", ok, _SHAPE)
+    for rect, label, expects in (
+        ((983, 676, 79, 79), "HISTORY", ("history",)),  # Mail slot above
+        ((400, 773, 79, 79), "HISTORY", ("history",)),
+        (screens.REF_HOME_HISTORY, "CLAIM", ("history",)),
+        (screens.REF_HOME_HISTORY, "HISTORY", ("guild",)),
+    ):
+        assert not screens.validate_target("home", screens.Target("home_history", rect, label, expects), _SHAPE)
+    bar = "Tap To Return To Game"
+    assert screens.identify_rail_overlay("BATTLE HISTORY", bar) == "history"
+    assert screens.identify_rail_overlay("HISTORY", bar) is None
+    assert screens.identify_rail_overlay("BATTLE HISTORY", "CLOSE") is None
+    assert screens.validate_target("history", screens.Target("return", screens.REF_BATTLE_RETURN_BAR, bar, ("home",)), _SHAPE)
+    assert not screens.validate_target("history", screens.Target("event_claim", (200, 700, 300, 100), "CLAIM", ("history",)), _SHAPE)
+
+
+def test_home_history_opens_reads_stores_and_returns_to_home(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, history_icon=True)
+    ctrl.start("history", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons == ["battle_menu:home_open_history", "battle_menu:return_history"]
+    open_pt = taps[0][0]
+    hx, hy, hw, hh = screens.REF_HOME_HISTORY
+    assert hx + _MARGIN <= open_pt[0] <= hx + hw - 1 - _MARGIN
+    assert hy + _MARGIN <= open_pt[1] <= hy + hh - 1 - _MARGIN
+    assert state["screen"] == "home"
+    assert ctrl.error is None and ctrl.phase == "done"
+    runs = ctrl._history_store.snapshot()["runs"]
+    assert len(runs) == 1 and runs[0]["tier"] == 10 and runs[0]["wave"] == 8139
+
+
+def test_home_history_refuses_tap_without_icon_or_with_text_in_slot(tmp_path, monkeypatch):
+    for icon, slot_lines in ((False, ()), (True, [(800, 990, "BUY")])):
+        ctrl, _state, taps, _logs, frame = _home_routine(
+            tmp_path, monkeypatch, history_icon=icon, history_slot_lines=slot_lines
+        )
+        ctrl.start("history", battle_live=False, trigger="manual", entry="home")
+        _run(ctrl, frame)
+        assert taps == [], (icon, slot_lines)
+        assert ctrl.active is False and ctrl.phase == "aborted"
+
+
+def test_home_history_wrong_screen_after_open_returns_with_no_runs_stored(tmp_path, monkeypatch):
+    ctrl, state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, history_icon=True, opens={"history": "guild"})
+    ctrl.start("history", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert [r for _pt, r in taps] == ["battle_menu:home_open_history", "battle_menu:return_history"]
+    assert ctrl.phase == "aborted" and "HISTORY" in (ctrl.error or "")
+    assert state["screen"] == "home"
+    assert ctrl._history_store.snapshot()["runs"] == []
+
+
+def test_home_history_safe_tap_gate_rechecks_icon_on_the_tap_frame(tmp_path, monkeypatch):
+    ctrl, _state, taps, _logs, frame = _home_routine(tmp_path, monkeypatch, history_icon=False)
+    ctrl.start("history", battle_live=False, trigger="manual", entry="home")
+    tgt = screens.Target("home_history", screens.REF_HOME_HISTORY, "HISTORY", ("history",))
+    pt = (screens.REF_HOME_HISTORY[0] + 40, screens.REF_HOME_HISTORY[1] + 40)
+    assert ctrl._home_tap_refusal(pt, frame, tgt) == "Battle History icon not confirmed on this frame"
+    assert ctrl._safe_tap(pt, frame, reason="battle_menu:home_open_history", input_display=None, target=tgt) is None
+    assert taps == [] and ctrl.phase == "aborted"
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize(("hdr", "bar"), [("HISTORY", "Tap To Return To Game"), ("BATTLE HISTORY", "")])
+def test_history_swipes_require_verified_battle_history_overlay(tmp_path, monkeypatch, entry, hdr, bar):
+    """Fable item 9: History swipes are gated by identify_rail_overlay(hdr, bar) == 'history' for both entries."""
+    ctrl, state, _taps, _logs, frame = _home_routine(
+        tmp_path, monkeypatch, history_icon=True, header=hdr, bar=bar
+    )
+    swipes: list[str] = []
+    ctrl._swipe = lambda *a, **kw: swipes.append(kw.get("reason", "")) or {"ok": True}
+    ctrl.start("history", battle_live=(entry == "battle"), trigger="manual", entry=entry)
+    state["screen"], ctrl.phase = "history", "work"
+    _run(ctrl, frame)
+    assert swipes == []
+    assert ctrl.phase == "aborted"
 
 
 def test_auto_daily_fires_from_an_idle_confirmed_home(monkeypatch, tmp_path):

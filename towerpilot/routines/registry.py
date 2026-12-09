@@ -60,6 +60,8 @@ ROUTINES: tuple[RoutineSpec, ...] = (
         row_name="Battle History",
         row_hint="Exact timings & Coins/hr",
         battle_path="battle_menu",
+        home_path="home_menu",
+        home_entry=("history", "HISTORY"),
         auto=AutoSpec(flag_key="auto_sync_history", interval_key="history_interval_min", default_interval_min=60, first_delay_sec=60.0),
     ),
     RoutineSpec(
@@ -129,7 +131,7 @@ ROUTINES: tuple[RoutineSpec, ...] = (
 # The collector's _auto_schedule priority order (differs from ROUTINES order only by skipping non-auto routines)
 AUTO_ORDER: tuple[str, ...] = ("history", "daily_quests", "guild_rewards", "event_missions", "store_gift")
 # Order of battle_menu._HOME_RAIL_ENTRY (differs from ROUTINES order)
-_HOME_ENTRY_ORDER: tuple[str, ...] = ("event_missions", "guild_rewards", "daily_quests", "store_gift")
+_HOME_ENTRY_ORDER: tuple[str, ...] = ("event_missions", "guild_rewards", "daily_quests", "store_gift", "history")
 
 RoutineRegistry(routines=ROUTINES)  # fail at import time on a duplicate id or config key
 
