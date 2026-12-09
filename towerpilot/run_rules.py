@@ -8,7 +8,7 @@ import json
 import math
 import re
 import statistics
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -418,18 +418,34 @@ def newest_first(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(runs, key=key, reverse=True)
 
 
+def _end_days(ts: Any) -> tuple[tuple[int, int, int], ...]:
+    """A run's local end day and the day before it, as `date_sort_key` tuples; () without a readable `ts`."""
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+        return ()
+    try:
+        end = datetime.fromtimestamp(ts)
+    except (OverflowError, OSError, ValueError):
+        return ()
+    prev = end - timedelta(days=1)
+    return (end.year, end.month, end.day), (prev.year, prev.month, prev.day)
+
+
 def merge_battle_history_runs(
     live_runs: list[dict[str, Any]],
     history_runs: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Reconcile GAME STATS `run_ended` records with authoritative Battle History rows.
 
-    - When a `run_ended` row matches a Battle History row on (tier, wave) and compatible
-      coins (within 5% when both present), enrich it with the game's true `coins_per_hour`,
+    - When a `run_ended` row matches a Battle History row on (tier, wave), compatible
+      coins (within 5% when both present) and date, enrich it with the game's true `coins_per_hour`,
       exact `duration_sec`, `cells`, and `duration_exact=True` so restart-clipped timings
       are repaired automatically.
     - Non-matching Battle History entries are appended so historical runs & Measured Coins/hr
       populate immediately even for runs completed before TowerPilot was watching.
+
+    The game dates a Battle History row by the run's local end date (M/D/YYYY, no time). A row matches on the
+    day of the run's `ts` (when its GAME STATS was read), or the day before, since that read can come after
+    midnight for a run that ended before it; the run's own day wins. A run without a readable `ts` matches nothing.
     """
     matched_hist_indices: set[int] = set()
     merged: list[dict[str, Any]] = []
@@ -439,11 +455,15 @@ def merge_battle_history_runs(
         r_tier = item.get("tier")
         r_wave = item.get("wave")
         r_coins = item.get("total_coins")
+        r_days = _end_days(item.get("ts"))
         best_idx: int | None = None
         for idx, h in enumerate(history_runs):
             if idx in matched_hist_indices:
                 continue
             if h.get("tier") != r_tier or h.get("wave") != r_wave:
+                continue
+            h_day = date_sort_key(h.get("date"))
+            if h_day not in r_days or (best_idx is not None and h_day != r_days[0]):
                 continue
             h_coins = h.get("total_coins")
             if (
@@ -455,7 +475,8 @@ def merge_battle_history_runs(
                 if abs(float(r_coins) - float(h_coins)) / max(float(r_coins), float(h_coins)) > 0.05:
                     continue
             best_idx = idx
-            break
+            if h_day == r_days[0]:
+                break
 
         if best_idx is not None:
             matched_hist_indices.add(best_idx)

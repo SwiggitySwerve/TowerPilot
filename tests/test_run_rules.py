@@ -656,3 +656,34 @@ def test_summarize_by_tier_computes_median_and_max_cph_and_wave():
     assert row["median_coins_per_hour_fmt"] == "1.72T"
     assert row["max_coins_per_hour"] == pytest.approx(1.80e12)
     assert row["max_coins_per_hour_fmt"] == "1.80T"
+
+
+def _hist_row(date: str, coins: float, raw: str, cells: str) -> dict:
+    return {"source": "battle_history", "date": date, "tier": 10, "tournament": False, "wave": 8186,
+            "total_coins": coins, "total_coins_raw": raw, "coins_verified": True, "cells_raw": cells,
+            "cells": 1.0, "duration_sec": 39000.0, "duration_exact": True, "coins_per_hour": 1.8e12}
+
+
+def test_a_battle_history_row_from_another_date_is_not_merged():
+    """iter-0057 (ended 12/8, 19.62T) took the 11/27 T10 W8186 row (18.94T, within 5%) and its date and cells."""
+    run = {"ts": datetime(2026, 12, 8, 11, 52, 36).timestamp(), "tier": 10, "wave": 8186,
+           "total_coins": 19.62e12, "total_coins_raw": "19.62T", "duration_sec": 39131.5, "duration_exact": True}
+    old = _hist_row("11/27/2026", 18.94e12, "18.94T", "210.45K")
+
+    merged = run_rules.merge_battle_history_runs([run], [old])
+
+    assert merged[0] == run  # left as it was: no date, cells or history repair borrowed
+    assert merged[1] == old  # the other day's row stays its own ledger row
+
+
+def test_a_battle_history_row_merges_on_the_runs_end_date_or_the_day_before():
+    end = datetime(2026, 12, 8, 0, 3).timestamp()  # GAME STATS read just after midnight; the game dated it 12/7
+    run = {"ts": end, "tier": 10, "wave": 8186, "total_coins": 19.62e12, "duration_sec": 39000.0, "duration_exact": True}
+    prev_day = _hist_row("12/7/2026", 19.62e12, "19.62T", "1K")
+    same_day = _hist_row("12/8/2026", 19.60e12, "19.60T", "2K")
+
+    assert run_rules.merge_battle_history_runs([run], [prev_day])[0]["cells_raw"] == "1K"
+    merged = run_rules.merge_battle_history_runs([run], [prev_day, same_day])
+    assert merged[0]["cells_raw"] == "2K"  # the end date wins over the day before
+    assert merged[0]["date"] == "12/8/2026"
+    assert merged[1] == prev_day
