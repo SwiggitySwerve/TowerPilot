@@ -453,3 +453,59 @@ def test_nav_taps_no_double_count_and_legacy_fallback(tmp_path, monkeypatch):
     reloaded = Telemetry(log_file, session_id="nav00002")
     assert reloaded.snapshot()["all_time"]["nav_taps"] == 2
     assert reloaded.snapshot()["session"]["nav_taps"] == 0
+
+
+def _run_ended(tel, **kw):
+    fields = {"tier": 10, "wave": 8000, "total_coins": 18e12, "duration_sec": 3600.0, "duration_exact": True}
+    fields.update(kw)
+    return tel.log("Run ended", event="run_ended", **fields)
+
+
+def test_a_ledger_run_carries_its_iteration_gems_live_and_after_reload(tmp_path, monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file = tmp_path / "events.jsonl"
+    clock = [1_796_000_000.0]
+    tel = Telemetry(log_file, session_id="gems0001", now_fn=lambda: clock[0])
+    tel.log("Home -> BATTLE", event="home_battle_tapped", tier=10)
+    for _ in range(3):
+        tel.log("Ad Gem collected", event="ad_gem_collected")
+    for _ in range(2):
+        tel.log("Floating Gem collected", event="floating_gem_collected")
+    clock[0] += 3600.0
+    ended = _run_ended(tel)
+
+    def check(t):
+        run = t.runs_ledger()["runs"][0]
+        it = next(i for i in t.snapshot()["iterations"] if i["iteration_id"] == ended["iteration_id"])
+        assert run["iteration_id"] == ended["iteration_id"]
+        assert (run["ad_gems"], run["floating_gems"]) == (it["ad_gems"], it["floating_gems"]) == (3, 2)
+        assert run["started_at"] == ended["ts"] - 3600.0
+
+    check(tel)
+    check(Telemetry(log_file, session_id="gems0002"))
+
+
+def test_an_inexact_run_has_no_start_time(tmp_path, monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    tel = Telemetry(tmp_path / "events.jsonl", session_id="gems0003")
+    tel.log("Battle live", event="battle_live")
+    _run_ended(tel, duration_exact=False)
+    run = tel.runs_ledger()["runs"][0]
+    assert run["started_at"] is None
+    assert (run["ad_gems"], run["floating_gems"]) == (0, 0)
+
+
+def test_a_home_ad_gem_never_lands_in_a_run(tmp_path, monkeypatch):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file = tmp_path / "events.jsonl"
+    tel = Telemetry(log_file, session_id="gems0004")
+    tel.log("Home -> BATTLE", event="home_battle_tapped", tier=10)
+    tel.log("Ad Gem collected", event="ad_gem_collected")
+    tel.log("Home Ad Gem collected", event="home_ad_gem_collected")  # mid-run: still outside the run
+    _run_ended(tel)
+    tel.log("Home Ad Gem collected", event="home_ad_gem_collected")
+
+    for t in (tel, Telemetry(log_file, session_id="gems0005")):
+        run = t.runs_ledger()["runs"][0]
+        assert (run["ad_gems"], run["floating_gems"]) == (1, 0)
+        assert t.snapshot()["all_time"]["ad_gems"] == 3  # Home gems still count in the totals

@@ -344,7 +344,11 @@ class MetricsStore:
                     b["cph_coins"] += tc
                     b["cph_sec"] += dur
 
-            self._all_runs.append({**record, "profile": pname or pid or ""})
+            ts = _num(record.get("ts"))
+            started_at = round(ts - dur, 3) if dur_exact and ts is not None and dur is not None else None
+            self._all_runs.append({
+                **record, "profile": pname or pid or "", "ad_gems": ad_g, "floating_gems": fg_g, "started_at": started_at,
+            })
             self._iterations.appendleft({
                 "iteration_id": iter_id, "profile_id": pid, "profile_name": pname, "tier": tier, "wave": wave,
                 "highest_wave": high_w, "killed_by": record.get("killed_by"), "duration_sec": dur,
