@@ -521,3 +521,15 @@ def test_unstick_restarts_the_wave_watch(tmp_path: Path, monkeypatch):
     collector._wave_changed_at = time.monotonic() - 3600
     collector.unstick()
     assert time.monotonic() - collector._wave_changed_at < 5
+
+
+@pytest.mark.parametrize("menu", ["closed", "open"])
+def test_the_battle_back_ends_the_hold_with_the_side_menu_open_or_closed(tmp_path: Path, monkeypatch, menu):
+    """Live 2026-12-09 01:00: back from the Event screen opened through it, the side menu stays open; the battle is back
+    (routines use an open menu as found, gem taps keep out from under it), so the hold ends."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _hold(collector, touch, sim)
+    monkeypatch.setattr(user_hold.detectors, "side_menu_state", lambda _f: menu)
+    _hold(collector, touch, sim, quiet=True)
+    assert collector._user_hold_since is None
