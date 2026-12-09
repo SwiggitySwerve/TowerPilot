@@ -251,6 +251,47 @@ def test_game_stats_read_but_its_buttons_unread_still_goes_home(ocr_down, monkey
     assert [t["reason"] for t in taps] == ["run_flow:end_stats_home"]
 
 
+def test_game_stats_unread_by_ocr_saves_one_reference_frame_per_outage(ocr_down, monkeypatch):
+    """Live 2026-12-08 23:03: GAME STATS by layout that OCR could not read, with no frame kept to say why. The first
+    unread frame of each outage is saved; the rest of that outage saves nothing more."""
+    collector, frames, _taps, _cfg, events = ocr_down
+    saved: list[tuple[np.ndarray, str]] = []
+    monkeypatch.setattr(
+        nav.reference_frames, "save_reference_frame",
+        lambda frame, kind, **_kw: saved.append((frame.copy(), kind)) or Path(f"{kind}.png"),
+    )
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["" for _ in crops])
+    for _ in range(3):
+        _tick(collector)
+    assert [kind for _f, kind in saved] == ["game_stats_unread"]
+    assert np.array_equal(saved[0][0], frames.frame)
+    assert '"game_stats_unread_frame_saved"' in events.read_text(encoding="utf-8")
+    collector.navigator._read_screen(np.zeros((2560, 1080, 3), dtype=np.uint8), time.monotonic())  # a real read
+    _tick(collector)
+    assert len(saved) == 2  # a new outage saves its first frame again
+
+
+def test_run_flow_off_ends_the_outage_so_the_next_saves_its_own_frame(ocr_down, monkeypatch):
+    """Neon (PR #135): Run Flow off ends an outage (nothing is read while off); the next outage after it is turned back
+    on saves its own first unread frame."""
+    collector, _frames, _taps, cfg, _events = ocr_down
+    saved: list[str] = []
+    monkeypatch.setattr(
+        nav.reference_frames, "save_reference_frame", lambda _frame, kind, **_kw: saved.append(kind) or Path(f"{kind}.png"),
+    )
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["" for _ in crops])
+    _tick(collector)
+    assert saved == ["game_stats_unread"]
+    flow = dict(cfg["run_flow"])
+    cfg["run_flow"] = {key: False for key in flow}
+    _tick(collector)
+    cfg["run_flow"] = flow
+    _tick(collector)
+    assert saved == ["game_stats_unread", "game_stats_unread"]
+
+
 def test_no_worker_launches_after_shutdown(monkeypatch):
     """Sol S9 (round 3)."""
     monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("launched")))

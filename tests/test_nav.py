@@ -2214,6 +2214,57 @@ def test_tournament_stats_ok_then_the_leaderboard_return_bar_reach_home(tmp_path
     assert collector.navigator.step_failures == 0
 
 
+def test_the_board_at_the_top_prize_after_ok_is_read_and_left_by_its_return_bar(tmp_path: Path, monkeypatch):
+    """Live 2026-12-08 23:26: after OK the board at rank 1 (no Next Prize column) read as unknown and nav held. The
+    real classifier, fed that board's OCR, now reads it and nav leaves by the return bar alone."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    sim = {"screen": "tournament_stats"}
+    ok = screens.Target("ok", screens.REF_TOURNEY_STATS_OK, "OK", ("home", "tournament_board"))
+    rank_list = "Platinum League Try again to improve your position and win better prizes Rank Name Wave 2 Recure 1750"
+    foot = "BATTLE Time left to join: 17h 32m Tournament ID\x07. RSUFSEVRWVUVSCRS"
+    reads = {  # real OCR of the evidence frames, keyed by crop size (frames are never committed: CLAUDE.md rule 5)
+        (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): "TOURNAMENT",
+        (screens.REF_BATTLE_RETURN_BAR[3], screens.REF_BATTLE_RETURN_BAR[2]): "Tap To Return To Game",
+        (screens.REF_TOURNEY_BOARD_BODY[3], screens.REF_TOURNEY_BOARD_BODY[2]):
+            rank_list + " Current Prize Rank 1 View all Gems 425 rizes A Stones 180 " + foot,
+        (screens.REF_TOURNEY_BOARD_LIST[3], screens.REF_TOURNEY_BOARD_LIST[2]): rank_list,
+        (screens.REF_TOURNEY_BOARD_FOOT[3], screens.REF_TOURNEY_BOARD_FOOT[2]): foot,
+        (screens.REF_TOURNEY_PRIZE_CURRENT[3], screens.REF_TOURNEY_PRIZE_CURRENT[2]): "Current Prize Rank 1 Gems 425 A Stones 180",
+        (screens.REF_TOURNEY_PRIZE_BUTTON[3], screens.REF_TOURNEY_PRIZE_BUTTON[2]): "View all rizes",
+        (screens.REF_TOURNEY_BOARD_BATTLE[3], screens.REF_TOURNEY_BOARD_BATTLE[2]): "BATTLE",
+    }
+    real_identify = screens.identify
+
+    def fake_identify(_frame):
+        if sim["screen"] == "tournament_stats":
+            return screens.Screen("tournament_stats", {}, {"ok": ok})
+        if sim["screen"] == "tournament_board":
+            board = np.zeros((2560, 1080, 3), dtype=np.uint8)
+            return real_identify(board, ocr_fn=lambda crops: [reads.get(c.shape[:2], "") for c in crops])
+        return _make_home_screen()
+
+    def on_tap(rec):
+        if sim["screen"] == "tournament_stats" and _point_in_rect(rec["x"], rec["y"], screens.REF_TOURNEY_STATS_OK):
+            sim["screen"] = "tournament_board"
+        elif sim["screen"] == "tournament_board" and _point_in_rect(rec["x"], rec["y"], screens.REF_BATTLE_RETURN_BAR):
+            sim["screen"] = "home"
+        else:
+            raise AssertionError(f"Unexpected tap {rec}")
+
+    monkeypatch.setattr(screens, "identify", fake_identify)
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store)
+    collector.running = True
+    for _ in range(4):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:tournament_stats_ok", "run_flow:tournament_board_return"]
+    assert sim["screen"] == "home" and collector.navigator.step_failures == 0
+
+
 def test_a_leaderboard_opened_from_home_is_left_alone(tmp_path: Path, monkeypatch):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}

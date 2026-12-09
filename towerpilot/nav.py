@@ -241,6 +241,7 @@ class MenuNavigator:
         self._ocr_fail_since: float | None = None  # first of an unbroken run of failed screen reads
         self._ocr_error_log = ErrorLogThrottle(_OCR_ERROR_LOG_EVERY_SEC)
         self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
+        self._stats_unread_saved = False  # this outage's first GAME STATS frame OCR could not read is saved
         self._update_popup_held = False  # the hold is the UPDATE AVAILABLE dialog's 3-strike hold
         # nav has tapped (or scheduled) the dialog's X and not yet read another screen since: its 3-tap budget is live
         self._update_popup_cycle = False
@@ -308,8 +309,14 @@ class MenuNavigator:
             # and an offer, price or denylisted word read in the dialog keeps it an unknown screen too
             unread = ScreenUnread("GAME STATS by its layout, but OCR could not read it as GAME STATS")
             self._note_identify_error(unread, now)
+            if not self._stats_unread_saved:
+                self._stats_unread_saved = True
+                path = reference_frames.save_reference_frame(frame, "game_stats_unread", keep=_CAPTURE_KEEP)
+                if path is not None:
+                    self._ctx.log(f"Unread GAME STATS frame saved: {path.name}", event="game_stats_unread_frame_saved",
+                                  path=str(path))
             raise unread
-        self._ocr_fail_since, self._pixel_stats_armed = None, False
+        self._ocr_fail_since, self._pixel_stats_armed, self._stats_unread_saved = None, False, False
         self._ocr_error_log.clear()
         return screen
 
@@ -1657,7 +1664,8 @@ class MenuNavigator:
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self.step_failures = 0  # the next dialog, or Run Flow back on, starts with a full 3-tap budget
             self._update_popup_cycle, self._update_popup_gone_since = False, None
-            self._ocr_fail_since, self._pixel_stats_armed = None, False  # nothing is read while off: no outage
+            # nothing is read while off: no outage, and the next one saves its own unread GAME STATS frame
+            self._ocr_fail_since, self._pixel_stats_armed, self._stats_unread_saved = None, False, False
             self._end_entry_episode()
             # nothing is watched while off: a board seen after Run Flow is back is of unknown origin
             self._tourney_ok_tapped, self._home_since_battle = False, None
