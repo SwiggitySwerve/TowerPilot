@@ -130,6 +130,7 @@ class RoutineRefusal(StrEnum):
     NOT_HOME = "not_home"
     NAV_OWNS_SCREEN = "nav_owns_screen"
     HOME_AD_PENDING = "home_ad_pending"
+    USER_ACTIVE = "user_active"  # the person is using the game (runtime/user_hold.py)
     WAITING_FOR_HOME = "waiting_for_home"  # outcome "queued", not a refusal
 
 

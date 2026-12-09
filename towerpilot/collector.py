@@ -37,6 +37,8 @@ from towerpilot.runtime.run_observer import RunObserverMixin
 from towerpilot.runtime.status import StatusMixin, _OFF_BATTLE_SCREENS
 from towerpilot.runtime.stuck_watch import StuckWatchMixin
 from towerpilot.runtime.tap_gates import TapGatesMixin
+from towerpilot.runtime.touch_watch import TouchWatch
+from towerpilot.runtime.user_hold import UserHoldMixin
 from towerpilot.runtime.harvest import _FAILURE_BACKOFF_SEC, _SCAN_ERROR_LOG_EVERY_SEC
 from towerpilot.error_throttle import ErrorLogThrottle
 
@@ -55,7 +57,8 @@ _LEGACY_POLICY_HOLDS = HoldReason.POLICY
 
 
 class GemCollector(
-    TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin, StuckWatchMixin
+    TapGatesMixin, HarvestMixin, PopupEscapeMixin, RoutineSchedulerMixin, RunObserverMixin, StatusMixin, StuckWatchMixin,
+    UserHoldMixin,
 ):
     """Owns the background gem-collection thread, timers, detection state, and telemetry."""
 
@@ -80,6 +83,7 @@ class GemCollector(
         account_store: AccountStore | None = None,
         history_store: BattleHistoryStore | None = None,
         scan_step_delay_sec: tuple[float, float] = (0.6, 1.0),
+        touch_watch: TouchWatch | None = None,
     ) -> None:
         self._frames = frame_source
         self._cfg = cfg
@@ -195,6 +199,7 @@ class GemCollector(
             scan_interval_sec=_FLOW_SCAN_INTERVAL_SEC,
             cooldown_sec=_FLOW_COOLDOWN_SEC,
             failure_backoff_sec=_FAILURE_BACKOFF_SEC,
+            paused=lambda: self._user_touch_blocks_tap(),
         )
         self._nav = MenuNavigator(nav_ctx)
         flow_cfg = cfg.get("run_flow", {})
@@ -252,6 +257,9 @@ class GemCollector(
         self._claim_refused_since: float | None = None  # when the Claim all head was first refused
         self._claim_last_refusal: str | None = None
         self._reset_stuck_watch()
+        # The person's own touches on the game (runtime/touch_watch.py): read only while Harvesting is ON
+        self._touch_watch = touch_watch if touch_watch is not None else TouchWatch(lambda: self._cfg["adb"]["serial"], self.log)
+        self._reset_user_hold()
         self._avail_home: bool = False
         self._avail_home_frame: np.ndarray | None = None
 
@@ -450,6 +458,8 @@ class GemCollector(
             self._wave_changed_at = now_mono
             # A fresh loop: no tick of an earlier loop counts as this one's (the startup check reads these)
             self._tick_started_at, self._tick_done_at = None, None
+            self._reset_user_hold()  # a touch from before this start is not one to wait out
+            self._touch_watch.start()
             self._thread = threading.Thread(target=self._run_loop, name="gem-collector", daemon=True)
             self._thread.start()
             self.log(
@@ -504,6 +514,8 @@ class GemCollector(
             # the popup watch on its own, and no routine's left-open overlay carries over
             self._popup_last_hud = False
             self._battle_menu.left_overlay = None
+            self._touch_watch.stop()
+            self._reset_user_hold()
             if self._scanner.running or self._scanner.queued:
                 self._scanner.cancel(hard=True)
             if self._setup_tester.active:
@@ -537,6 +549,8 @@ class GemCollector(
             return
         self._last_capture_error = None
 
+        if self._step_user_hold(frame, now):  # the person is using the game: no tap of any kind
+            return
         if self._tick_setup_test(frame, now):
             self._unidentified_since = None  # an owner holds the screen
             self._nav.restart_home_wait()

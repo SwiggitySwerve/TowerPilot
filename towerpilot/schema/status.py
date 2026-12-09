@@ -128,7 +128,7 @@ class RoutineAvailability(_Closed):  # GemCollector._routine_decision, keys of _
     available: bool
     reason: Literal[
         "harvesting_off", "setup_test_active", "routine_active", "scan_running", "battle_only", "not_home",
-        "nav_owns_screen", "home_ad_pending",
+        "nav_owns_screen", "home_ad_pending", "user_active",
     ] | None
     message: str | None
 

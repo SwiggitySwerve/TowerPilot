@@ -68,6 +68,8 @@ class VerifiedTapContext:
     cooldown_sec: float = 15.0
     menu_cooldown_sec: float = 1.5
     failure_backoff_sec: float = 5.0
+    # The person is using the game (runtime/user_hold.py): a refused tap is theirs, not a failed step
+    paused: Callable[[], bool] = lambda: False
 
 
 def _flow_any_enabled(flow_cfg: dict[str, Any]) -> bool:
@@ -539,10 +541,12 @@ class MenuNavigator:
         if profile:
             self._last_hold_profile = None
 
-    def reset_verification(
-        self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False, clear_home: bool = False
-    ) -> None:
-        """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
+    def forget_verified(self) -> None:
+        """The person used the game: forget the presets, tier ceiling and Home nav had verified, and keep everything in
+        flight (a pending check, an entry record, a hold) for reset_verification or its own settling."""
+        self._forget(clear_presets=True, clear_tier=True, clear_home=True)
+
+    def _forget(self, *, clear_presets: bool, clear_tier: bool, clear_home: bool) -> None:
         if clear_home:
             self._home_reached_at = None  # Harvesting stopped or started: nothing was watched meanwhile
             self._home_since_battle = None
@@ -555,6 +559,12 @@ class MenuNavigator:
             self.ceiling_tier_reached = False
             self.tier_stall_count = 0
             self._tier_steps_taken = 0
+
+    def reset_verification(
+        self, *, clear_presets: bool = True, clear_tier: bool = True, clear_hold: bool = False, clear_home: bool = False
+    ) -> None:
+        """Clear in-flight expectations and optionally preset/tier/hold/home verification state."""
+        self._forget(clear_presets=clear_presets, clear_tier=clear_tier, clear_home=clear_home)
         if clear_hold:
             self.clear_hold(profile=True)
             # A held ticket is the person's to settle; releasing the hold (Unstick, Harvesting OFF) hands nav back
@@ -1039,7 +1049,7 @@ class MenuNavigator:
         if read is not None:
             self._note_screen(read, fresh, now, verified=True)
             self._verify_post_condition(read, rules)
-        if self._ctx.stop_event.is_set():
+        if self._ctx.stop_event.is_set() or self._ctx.paused():
             self._end_entry_episode()
             return False
         name = read.name if read is not None else "unread"
@@ -1130,7 +1140,7 @@ class MenuNavigator:
             return True
         if activated:
             self._restore_previous(profile_store, active_id, pid)
-        if self._ctx.stop_event.is_set():
+        if self._ctx.stop_event.is_set() or self._ctx.paused():
             self._end_entry_episode()
             return False
         if tap_read is not None and tap_read.name == screen_name == "tournament_join":
