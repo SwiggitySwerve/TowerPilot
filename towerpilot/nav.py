@@ -1664,7 +1664,8 @@ class MenuNavigator:
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self.step_failures = 0  # the next dialog, or Run Flow back on, starts with a full 3-tap budget
             self._update_popup_cycle, self._update_popup_gone_since = False, None
-            self._ocr_fail_since, self._pixel_stats_armed = None, False  # nothing is read while off: no outage
+            # nothing is read while off: no outage, and the next one saves its own unread GAME STATS frame
+            self._ocr_fail_since, self._pixel_stats_armed, self._stats_unread_saved = None, False, False
             self._end_entry_episode()
             # nothing is watched while off: a board seen after Run Flow is back is of unknown origin
             self._tourney_ok_tapped, self._home_since_battle = False, None

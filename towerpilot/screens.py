@@ -86,6 +86,8 @@ _TOURNEY_PRIZE_PATTERNS = (
 )
 _TOURNEY_PRIZE_REGIONS = (REF_TOURNEY_PRIZE_CURRENT, REF_TOURNEY_PRIZE_NEXT, REF_TOURNEY_PRIZE_BUTTON)
 _TOURNEY_TOP_PRIZE_RE = re.compile(r"^CURRENT PRIZE RANK 1 GEMS \d+ STONES \d+$")  # rank 1: no Next Prize column
+# ...and in the raw read "Rank 1" right before "Gems": a split "Rank 1 l" (10 / 11) is not rank 1
+_TOURNEY_TOP_RANK_RAW_RE = re.compile(r"\bRANK\s+1\s+GEMS\b", re.IGNORECASE)
 # A finished tournament's prize screen (Rule 2 carve-out): its free CLAIM button, where the ticket BATTLE sits on the
 # open board (frame measured on the 2026-12-02 reference: x 285-794, y 2085-2249 with its glow). Its label is read in
 # the REF_TOURNEY_BOARD_BATTLE crop, which lies on the button.
@@ -1242,7 +1244,12 @@ def _is_prize_panel(columns: Sequence[str]) -> bool:
     if len(columns) != len(_TOURNEY_PRIZE_PATTERNS):
         return False
     reads = [" ".join(w for w in (t or "").upper().split() if len(w) > 1 or w.isdigit() or w == "-") for t in columns]
-    top_prize = not reads[1] and bool(_TOURNEY_TOP_PRIZE_RE.match(reads[0]))
+    # The missing column must read nothing at all: no icon letters are dropped for that test (a close X, a "$")
+    top_prize = (
+        not (columns[1] or "").strip()
+        and bool(_TOURNEY_TOP_PRIZE_RE.match(reads[0]))
+        and bool(_TOURNEY_TOP_RANK_RAW_RE.search(columns[0] or ""))
+    )
     return all(
         (top_prize and i == 1) or pattern.match(read)
         for i, (read, pattern) in enumerate(zip(reads, _TOURNEY_PRIZE_PATTERNS))

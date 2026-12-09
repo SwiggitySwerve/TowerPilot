@@ -577,6 +577,33 @@ def test_only_the_top_prize_may_have_no_next_prize():
     assert (scr.name, scr.targets) == ("unknown", {})
 
 
+@pytest.mark.parametrize("current", [
+    # Rank 1 lookalikes: a split 10 / 11, or a letter read for a digit (Neon, PR #135)
+    "Current Prize Rank 1 l Gems 425 A Stones 180",
+    "Current Prize Rank 1 I Gems 425 A Stones 180",
+    "Current Prize Rank 1 O Gems 425 A Stones 180",
+    "Current Prize Rank l Gems 425 A Stones 180",
+    "Current Prize Rank 11 Gems 425 A Stones 180",
+    "Current Prize Rank 01 Gems 425 A Stones 180",
+    "Current Prize Rank 2 Gems 425 A Stones 180",
+])
+def test_a_rank_1_lookalike_never_counts_as_the_top_prize(current):
+    scr = screens.identify(_blank_frame(), ocr_fn=_top_board_ocr(
+        _TOP_BODY, _TOP_LIST, _TOP_FOOT, (current, "", _TOP_PRIZES[2]),
+    ))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
+@pytest.mark.parametrize("stray", ["X", "$", "\u20ac", "?", "A B", "X $"])
+def test_the_top_prize_boards_empty_column_must_read_nothing_at_all(stray):
+    """One-letter icon reads are dropped for the prize columns' match, never for the emptiness of the missing one: a
+    close X or a currency sign there is something over the board (Neon, PR #135)."""
+    scr = screens.identify(_blank_frame(), ocr_fn=_top_board_ocr(
+        _TOP_BODY, _TOP_LIST, _TOP_FOOT, (_TOP_PRIZES[0], stray, _TOP_PRIZES[2]),
+    ))
+    assert (scr.name, scr.targets) == ("unknown", {})
+
+
 @pytest.mark.parametrize(
     ("body", "rank_list", "foot", "prizes"),
     [
