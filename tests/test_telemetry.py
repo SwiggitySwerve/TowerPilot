@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 import urllib.request
 
 import pytest
@@ -852,3 +853,16 @@ def test_a_tournament_not_entered_by_nav_has_no_duration(tmp_path):
     ])
     run = Telemetry(log_file, session_id="tour0004").runs_ledger()["runs"][0]
     assert run["tournament"] is True and run["duration_sec"] is None and run["floating_gems"] == 1
+@pytest.mark.parametrize("ended_by", ("run_ended", "setup_test_surrendered", *_RUN_OVER))
+def test_a_run_end_makes_the_battle_history_sync_due(ended_by):
+    """The owner, 2026-12-09: Battle History synced after each run end (its exact duration, cells and coins/hr), on top
+    of the hourly schedule; only while the auto sync is on."""
+    col, _frames = make_collector({"routines": {"auto_sync_history": True}})
+    col._auto_routine_next_at["history"] = float("inf")
+    col.log("Run over", event=ended_by)
+    assert col._auto_routine_next_at["history"] <= time.monotonic()
+
+    off, _frames = make_collector({"routines": {"auto_sync_history": False}})
+    off._auto_routine_next_at["history"] = float("inf")
+    off.log("Run over", event=ended_by)
+    assert off._auto_routine_next_at["history"] == float("inf")
