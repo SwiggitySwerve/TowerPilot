@@ -622,15 +622,50 @@ def test_each_run_the_person_plays_under_one_hold_is_recorded(tmp_path: Path, mo
 
 
 def test_a_battle_start_awaiting_its_settle_is_left_to_it(tmp_path: Path, monkeypatch):
-    """Neon (PR #138): a BATTLE tap ADB could not confirm credits its run from its own settle (fresh frame, its run's
-    profile); read here as well, the same run end would be recorded twice."""
+    """Neon (PR #138): a BATTLE tap ADB could not confirm credits its run from its own settle after the hold (fresh
+    frame, its run's profile); read here as well, the same run end would be recorded twice. Nothing nav verifies on a
+    fresh frame runs during the hold (Neon, round 2: it moves nav's own state, as the wave guard and the board's origin)."""
     sim = {"screen": "unknown"}
     collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
     reads = _game_stats_under_the_hold(collector, monkeypatch)
-    settles: list[float] = []
-    monkeypatch.setattr(collector.navigator, "settle_pending_start", lambda *_a: settles.append(1.0))
+    nav_reads: list[str] = []
+    for name in ("settle_pending_start", "recheck_settled_run"):
+        monkeypatch.setattr(collector.navigator, name, lambda *_a, _n=name: nav_reads.append(_n))
     collector.navigator._pending_start = ("farm-default", None)
     touch.last_touch_at = time.monotonic()
-    _tick_now(collector)
-    assert settles and reads["n"] == 0
+    for on_battle in (False, True):
+        _battle_under_the_hold(monkeypatch, on_battle)
+        _tick_now(collector)
+        collector._user_stats_check_at = 0.0
+    assert nav_reads == [] and reads["n"] == 0
     assert not any(e["event"] == "run_ended" for e in collector.telemetry.recent(200))
+
+
+def test_a_run_the_person_starts_under_the_hold_starts_when_its_battle_is_seen(tmp_path: Path, monkeypatch):
+    """Neon (PR #138, round 2): the next run's start is the first battle seen after the run end the hold read; not
+    exact (the person's RETRY came at some point before it), so no coins per hour from it."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, False)
+    _tick_now(collector)
+    assert collector._run_started_at is None  # recorded: this run is over
+    before = time.time()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    assert collector._run_started_at is not None and collector._run_started_at >= before
+    assert collector._run_start_exact is False
+
+
+def test_a_credited_run_on_the_preview_is_not_taken_for_a_new_one(tmp_path: Path, monkeypatch):
+    """A settle credited the run from fresh GAME STATS: the preview's battle HUD may be that run, stale; only the battle
+    tick's fresh read clears that, after the hold."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._stats_logged_for_run = True
+    collector.navigator.settled_run_credited = True
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    assert collector._stats_logged_for_run is True and collector.navigator.settled_run_credited is True
