@@ -400,6 +400,11 @@ class MetricsStore:
         recovers an open run at: only nav's own battle start, or a run end, separates runs."""
         if event in ("battle_live", "battle_waiting") and session is not None and session != self._state_session:
             self._state_session, self._state_first = session, event
+            if event == "battle_waiting" and self._open_run_session is not None and session != self._open_run_session:
+                # A later session off battle at its first read: the run may have ended while the tray was off, so no
+                # later session joins it either
+                self._open_run, self._open_run_start, self._open_run_session = None, None, None
+                self._open_run_restarted = False
         if event in _BATTLE_START_EVENTS:
             self._open_run, self._open_run_start, self._open_run_session = iter_id, ts, session
             self._open_run_restarted = False
@@ -416,7 +421,7 @@ class MetricsStore:
         if (
             run_id != self._open_run and self._open_run is not None and restarted
             and (event in _ITER_ATTACH_EVENTS or event in RUN_END_EVENTS)
-            and ts is not None and self._open_run_start is not None and ts - self._open_run_start <= OPEN_RUN_MAX_AGE_SEC
+            and ts is not None and self._open_run_start is not None and 0.0 <= ts - self._open_run_start <= OPEN_RUN_MAX_AGE_SEC
         ):
             self._run_ids[iter_id] = run_id = self._open_run
         if run_id == self._open_run:
@@ -437,7 +442,7 @@ class MetricsStore:
         ):
             return record
         full = round(ts - self._open_run_start, 1)
-        return {**record, "duration_sec": full} if dur is None or full > dur else record
+        return {**record, "duration_sec": full} if full > 0 and (dur is None or full > dur) else record
 
     def load_jsonl(self, path: Path | None) -> int:
         """Rehydrate metrics from an existing JSONL file (legacy + OTEL rows)."""

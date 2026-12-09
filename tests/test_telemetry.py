@@ -767,3 +767,32 @@ def test_a_restart_off_battle_starts_no_join(tmp_path):
     ])
     run = Telemetry(log_file, session_id="split007").runs_ledger()["runs"][0]
     assert (run["ad_gems"], run["duration_sec"]) == (1, 4000.0)
+
+
+def test_a_session_off_battle_in_between_ends_the_join(tmp_path):
+    """Neon (PR #139): a session whose first read is off battle, with no battle after it, still means the run may have
+    ended while the tray was off; a later session in a battle never joins across it."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (9000.0, "battle_live", "iter-0040", "s1", {}),
+        (8000.0, "ad_gem_collected", "iter-0040", "s1", {}),
+        (4999.0, "battle_waiting", None, "s2", {"reason": "hud_obscured"}),
+        (3999.0, "battle_live", "iter-0041", "s3", {}),
+        (3000.0, "ad_gem_collected", "iter-0041", "s3", {}),
+        (0.0, "run_ended", "iter-0041", "s3", {"tier": 10, "wave": 900, "duration_sec": 3999.0, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="split008").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["duration_sec"]) == (1, 3999.0)
+
+
+def test_a_clock_stepped_back_across_a_restart_joins_nothing(tmp_path):
+    """Neon (PR #139): a later session timed before the open run's start is no evidence of the same run, and a duration
+    from it would be negative."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (1000.0, "battle_live", "iter-0040", "s1", {}),
+        (1100.0, "battle_live", "iter-0041", "s2", {}),
+        (1050.0, "run_ended", "iter-0041", "s2", {"tier": 10, "wave": 900, "duration_sec": None, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="split009").runs_ledger()["runs"][0]
+    assert run["duration_sec"] is None
