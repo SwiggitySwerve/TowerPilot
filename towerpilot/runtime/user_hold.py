@@ -106,7 +106,14 @@ class UserHoldMixin:
 
     def _read_run_end_under_hold(self, frame: np.ndarray, now: float) -> None:
         """A run end the hold hides from nav (the person may leave GAME STATS by RETRY or HOME before it ends): GAME STATS
-        read as nav reads it with Run Flow off, with no tap, once per run."""
+        read as nav reads it with Run Flow off, with no tap, once per run. The battle (the run, or the person's next one
+        after RETRY) and a BATTLE tap ADB could not confirm get the bookkeeping the battle tick gives them, also no tap."""
+        if detectors.side_menu_state(frame) in ("closed", "open"):
+            self._settle_run_start(now)
+            return
+        if self._nav.pending_start_ids:  # its own settle credits the run, from a fresh frame, to its run's profile
+            self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
+            return
         if self._stats_logged_for_run or now < self._user_stats_check_at:
             return
         self._user_stats_check_at = now + _RESUME_CHECK_SEC

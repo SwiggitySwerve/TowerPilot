@@ -662,6 +662,14 @@ class GemCollector(
             self.current_tier = self._nav.current_tier
         return bool(acted)
 
+    def _settle_run_start(self, now: float) -> None:
+        """The battle HUD on the preview: settle a BATTLE tap ADB could not confirm and clear a credited run's guard, each
+        from a fresh ADB read (no tap); unless this HUD is the stale run, a new run's stats are still unread."""
+        self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
+        self._nav.recheck_settled_run(now)  # a fresh verified battle frame means a real new run
+        if not self._nav.settled_run_credited:  # else this HUD is the stale run credited from fresh GAME STATS
+            self._stats_logged_for_run = False
+
     def _tick_in_battle(self, frame: np.ndarray, now: float) -> None:
         """A live battle: no owner may hold the screen; settle the navigator, then watch the wave and HUD."""
         if self._scanner.running:
@@ -670,13 +678,10 @@ class GemCollector(
         # This tick's frame was captured before any settle/recheck below: if the run was credited then, the frame is
         # the stale preview even when a fresh verified frame clears the guard during this tick.
         stale_preview = self._nav.settled_run_credited
-        self._nav.settle_pending_start(self._profile_store, self._on_battle_started, self._record_run_ended, now)
+        self._settle_run_start(now)
         self._nav.on_enter_battle(flow_enabled=self._flow_any_enabled(flow_cfg))
         if self._nav.pending_start_ids:  # the preview HUD alone cannot confirm it
             self._nav.nav_state = NAV_STATE_CONFIRMING_BATTLE  # "waiting (confirming BATTLE start)"
-        self._nav.recheck_settled_run(now)  # a fresh verified battle frame means a real new run
-        if not self._nav.settled_run_credited:  # else this HUD is the stale run credited from fresh GAME STATS
-            self._stats_logged_for_run = False
         if self._run_started_at is None:
             self._run_started_at = time.time()
             self._run_start_exact = self._saw_non_battle

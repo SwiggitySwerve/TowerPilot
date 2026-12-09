@@ -561,6 +561,8 @@ def test_a_run_end_under_the_hold_is_recorded_with_no_tap(tmp_path: Path, monkey
     assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
     assert collector.telemetry.snapshot()["iterations"][0]["wave"] == 4500
     assert reads["n"] == 1  # read once: the run is recorded, later ticks read nothing
+    store = collector._profile_store
+    assert store.get(store.snapshot()["active_id"])["runtime"]["runs_completed"] == 1  # credited once, to the active one
     assert tapper.calls == [] and collector._user_hold_since is not None
 
 
@@ -583,3 +585,52 @@ def test_the_battle_under_the_hold_reads_no_run_end(tmp_path: Path, monkeypatch)
         _hold(collector, touch, sim)
         collector._user_stats_check_at = 0.0
     assert reads["n"] == 0
+
+
+def _battle_under_the_hold(monkeypatch, on: bool) -> None:
+    monkeypatch.setattr(user_hold.detectors, "side_menu_state", lambda _f: "closed" if on else None)
+    if on:
+        monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: None)
+    else:
+        monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: object())
+
+
+def test_a_battle_read_under_the_hold_does_not_delay_the_run_end_read(tmp_path: Path, monkeypatch):
+    """Neon (PR #138): a battle frame must not start the 3 s wait, or a run end the person leaves within it is lost."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    _battle_under_the_hold(monkeypatch, False)  # the run ends on the very next tick
+    _tick_now(collector)
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+
+
+def test_each_run_the_person_plays_under_one_hold_is_recorded(tmp_path: Path, monkeypatch):
+    """Neon (PR #138): RETRY under the hold starts the next run; its end is a new run end, not the one already read."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    for on_battle in (False, True, False):
+        _battle_under_the_hold(monkeypatch, on_battle)
+        _tick_now(collector)
+        collector._user_stats_check_at = 0.0
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 2
+
+
+def test_a_battle_start_awaiting_its_settle_is_left_to_it(tmp_path: Path, monkeypatch):
+    """Neon (PR #138): a BATTLE tap ADB could not confirm credits its run from its own settle (fresh frame, its run's
+    profile); read here as well, the same run end would be recorded twice."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    reads = _game_stats_under_the_hold(collector, monkeypatch)
+    settles: list[float] = []
+    monkeypatch.setattr(collector.navigator, "settle_pending_start", lambda *_a: settles.append(1.0))
+    collector.navigator._pending_start = ("farm-default", None)
+    touch.last_touch_at = time.monotonic()
+    _tick_now(collector)
+    assert settles and reads["n"] == 0
+    assert not any(e["event"] == "run_ended" for e in collector.telemetry.recent(200))
