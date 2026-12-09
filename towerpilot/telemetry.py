@@ -154,16 +154,22 @@ def _empty_counters() -> dict[str, Any]:
     }
 
 
+# A run is over: its GAME STATS read, a Setup Test surrender, or a run-over screen nav acted on without a run_ended
+# (GAME STATS -> HOME after a failed stats read, a tournament's TOURNAMENT STATS and the leaderboard after it, and Home
+# with BATTLE, which never shows while a run is saved: Home then shows RESUME BATTLE)
+RUN_END_EVENTS = frozenset({
+    "run_ended", "setup_test_surrendered", "end_stats_home_tapped", "tournament_stats_detected",
+    "tournament_board_detected", "home_battle_detected",
+})
 _RUN_LIFECYCLE_EVENTS = frozenset({
     "home_battle_tapped",
     "end_stats_retry_tapped",
     "home_resume_tapped",
-    "run_ended",
-    "setup_test_surrendered",
+    "tournament_entered",
     "battle_live",
+    *RUN_END_EVENTS,
 })
 _RUN_LIFECYCLE_TOKENS = tuple(f'"{ev}"' for ev in _RUN_LIFECYCLE_EVENTS)
-_RUN_END_EVENTS = ("run_ended", "setup_test_surrendered")
 
 
 def recover_open_run(
@@ -175,8 +181,8 @@ def recover_open_run(
     """Recover an in-progress run's exact start timestamp from logs/events.jsonl after restart.
 
     Returns `{started_at, exact, tier, iteration_id}` when a run is open: the most recent battle start
-    (`home_battle_tapped`, `end_stats_retry_tapped`, `home_resume_tapped`) or, for a run started by hand,
-    the first `battle_live` (exact=False), with no subsequent `run_ended` or `setup_test_surrendered`.
+    (`home_battle_tapped`, `end_stats_retry_tapped`, `home_resume_tapped`, `tournament_entered`) or, for a run
+    started by hand, the first `battle_live` (exact=False), with no `RUN_END_EVENTS` event after it.
     """
     if event_log_path is None or not event_log_path.is_file():
         return None
@@ -194,12 +200,12 @@ def recover_open_run(
                 if not isinstance(row, dict) or row.get("event") not in _RUN_LIFECYCLE_EVENTS:
                     continue
                 # battle_live repeats through a run: only the first one after an end opens it, never past a nav start
-                if row.get("event") != "battle_live" or latest is None or latest.get("event") in _RUN_END_EVENTS:
+                if row.get("event") != "battle_live" or latest is None or latest.get("event") in RUN_END_EVENTS:
                     latest = row
     except OSError:
         return None
 
-    if latest is None or latest.get("event") in _RUN_END_EVENTS:
+    if latest is None or latest.get("event") in RUN_END_EVENTS:
         return None
 
     ts = latest.get("ts")
@@ -316,6 +322,11 @@ class MetricsStore:
                 self._ensure_profile(pkey, pid, pname)["ad_gems" if idx == 0 else "floating_gems"] += 1
             else:
                 slot[idx + 2] += 1
+        elif event in RUN_END_EVENTS and event != "run_ended":
+            # A run over without a run record: its gems end with it. Logs from before the live reset below kept its id
+            # for the next run started by hand, and that run starts from none of them.
+            if iter_id:
+                self._iter_gems.pop(iter_id, None)
         elif event == "run_ended":
             if iter_id:
                 ad_g, fg_g, un_ad, un_fg = self._iter_gems.pop(iter_id, [0, 0, 0, 0])
@@ -587,7 +598,9 @@ class EventLogger:
                 except OSError:
                     pass
             self.metrics.ingest(entry, is_session=True)
-            if event == "run_ended" and iteration_id is None:
+            # A run is over: the next one (by nav or by hand) gets its own id. The run-over screens only close an id
+            # that saw a battle, so the id nav_step opened for the next run's setup stays that run's.
+            if iteration_id is None and (event == "run_ended" or (event in RUN_END_EVENTS and self._iter_has_battle)):
                 self._iteration_id, self._iter_has_battle = None, False
         if event not in _FILE_ONLY_EVENTS:
             self._maybe_push_otlp(entry)

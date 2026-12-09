@@ -6,6 +6,9 @@ import re
 import threading
 import urllib.request
 
+import pytest
+
+from tests.support.fakes import make_collector
 from towerpilot import run_rules
 from towerpilot.telemetry import (
     SCHEMA_VERSION,
@@ -13,6 +16,7 @@ from towerpilot.telemetry import (
     Telemetry,
     derive_severity,
     otel_event_name,
+    recover_open_run,
 )
 
 _PROM_NAME_RE = re.compile(r"^[a-zA-Z_:][a-zA-Z0-9_:]*$")
@@ -509,3 +513,89 @@ def test_a_home_ad_gem_never_lands_in_a_run(tmp_path, monkeypatch):
         run = t.runs_ledger()["runs"][0]
         assert (run["ad_gems"], run["floating_gems"]) == (1, 0)
         assert t.snapshot()["all_time"]["ad_gems"] == 3  # Home gems still count in the totals
+
+
+def _write_log(path, now, rows):
+    """rows: (seconds before now, event, iteration_id, extra fields)."""
+    path.write_text("".join(json.dumps({"ts": now - ago, "event": ev, "iteration_id": it, **kw}) + "\n"
+                            for ago, ev, it, kw in rows), encoding="utf-8")
+
+
+# The run-over signals that come without a run_ended: a tournament's end (TOURNAMENT STATS, then its leaderboard),
+# GAME STATS -> HOME when the stats OCR failed, and Home showing BATTLE (never shown while a run is saved: RESUME)
+_RUN_OVER = ("tournament_stats_detected", "tournament_board_detected", "end_stats_home_tapped", "home_battle_detected")
+
+
+@pytest.mark.parametrize("ended_by", _RUN_OVER)
+def test_a_run_over_without_run_ended_is_not_reopened_after_a_restart(tmp_path, ended_by):
+    """iter-0021 (hand-started 12/1 21:25) ended by its tournament's stats and board; after 5 restarts on Home the
+    12/2 01:00 hand-started run inherited its id, gems and a 4 h start."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    rows = [
+        (14400.0, "run_ended", "iter-0019", {"tier": 10}),
+        (14000.0, "battle_live", "iter-0021", {}),
+        (3600.0, ended_by, "iter-0021", {}),
+        (3500.0, "home_ad_gem_collected", None, {}),  # Home rail gems: run over or saved alike, never an end
+    ]
+    _write_log(log_file, now, rows)
+    assert recover_open_run(log_file, now=now) is None
+
+    rows.append((60.0, "battle_live", "iter-0021", {}))  # the next run, started by hand
+    _write_log(log_file, now, rows)
+    rec = recover_open_run(log_file, now=now)
+    assert rec is not None and rec["started_at"] == pytest.approx(now - 60.0) and rec["exact"] is False
+
+
+def test_a_nav_entered_tournament_is_recovered(tmp_path):
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_log(log_file, now, [
+        (7200.0, "battle_live", "iter-0060", {}),  # a run left open: no end logged
+        (1200.0, "tournament_entered", "iter-0061", {"tier": 14}),
+        (1199.0, "battle_live", "iter-0061", {}),
+    ])
+    rec = recover_open_run(log_file, now=now)
+    assert rec == {"started_at": pytest.approx(now - 1200.0), "exact": False, "tier": 14, "iteration_id": "iter-0061"}
+
+
+@pytest.mark.parametrize("ended_by", ("setup_test_surrendered", *_RUN_OVER))
+def test_no_gems_leak_into_the_next_hand_started_run(tmp_path, monkeypatch, ended_by):
+    """iter-0056: a Setup Test surrendered it; a run started by hand in the same process attaches to the open id."""
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file = tmp_path / "events.jsonl"
+    tel = Telemetry(log_file, session_id="leak0001")
+    old = tel.log("Battle live", event="battle_live")["iteration_id"]
+    for _ in range(2):
+        tel.log("Ad Gem collected", event="ad_gem_collected")
+    tel.log("Run over", event=ended_by)
+    new = tel.log("Battle live", event="battle_live")["iteration_id"]
+    tel.log("Ad Gem collected", event="ad_gem_collected")
+    ended = _run_ended(tel)
+
+    assert new != old and ended["iteration_id"] == new
+    for t in (tel, Telemetry(log_file, session_id="leak0002")):
+        assert t.runs_ledger()["runs"][0]["ad_gems"] == 1
+
+
+def test_no_gems_leak_across_a_surrender_on_replay_of_an_older_log(tmp_path):
+    """Logs written before the fix kept the surrendered run's id for the next hand-started run."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_log(log_file, now, [
+        (7200.0, "battle_live", "iter-0056", {}),
+        (7100.0, "ad_gem_collected", "iter-0056", {}),
+        (7000.0, "floating_gem_collected", "iter-0056", {}),
+        (6900.0, "setup_test_surrendered", "iter-0056", {}),
+        (3600.0, "battle_live", "iter-0056", {}),
+        (3500.0, "ad_gem_collected", "iter-0056", {}),
+        (0.0, "run_ended", "iter-0056", {"tier": 10, "wave": 900, "duration_sec": 3600.0, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="leak0003").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["floating_gems"]) == (1, 0)
+
+
+@pytest.mark.parametrize("ended_by", _RUN_OVER)
+def test_a_live_collector_drops_the_open_run_start_on_a_run_over_screen(ended_by):
+    """A recovered (or first-HUD) start must not become the start of the next run started by hand."""
+    col, _frames = make_collector()
+    col._run_started_at, col._run_start_exact = 123.0, True
+    col.log("Run over", event=ended_by)
+    assert col._run_started_at is None and col._run_start_exact is False
