@@ -2900,6 +2900,44 @@ def test_a_run_flow_off_popup_hold_ends_after_the_dialog_is_missing_for_a_while(
     assert len(tapper.calls) == 3
 
 
+def test_run_flow_off_a_frame_without_the_dialog_between_x_taps_keeps_the_budget(tmp_path: Path, monkeypatch):
+    """After a missed X tap and before the next, one frame that misses the layout and reads as nothing does not reset
+    the count: still 3 X taps in all (Neon, PR #133 round 3)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    navigator = collector.navigator
+    for _ in range(12):
+        _tick_now(collector)
+        if tapper.calls:
+            break
+    assert len(tapper.calls) == 1 and navigator._expected_from == "update_available"
+    sim["screen"] = "unknown"  # the X tap's post-condition reads nothing (a miss), then a frame without the dialog
+    _tick_now(collector)
+    assert navigator.step_failures == 1 and navigator._expected_from is None and navigator.pending_action is None
+    _tick_now(collector)
+    sim["screen"] = "update"
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    assert navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+def test_a_third_miss_onto_another_screen_keeps_the_run_flow_hold(tmp_path: Path, monkeypatch):
+    """Run Flow on: an X tap that lands on another recognised screen (an EVENT BOOST offer) as the 3rd miss is an
+    ordinary nav hold, kept until Unstick, and the offer gets no tap (Neon, PR #133 round 3)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=False)
+    monkeypatch.setattr(tapper, "_on_tap", lambda _rec: sim.update(screen="layout_only"))
+    navigator = collector.navigator
+    navigator.step_failures = 2
+    for _ in range(10):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert navigator.hold_reason is not None and len(toasts) == 1
+
+
 def test_run_flow_off_ends_a_stale_entry_step_before_the_popup_close(tmp_path: Path, monkeypatch):
     """Run Flow turned off right after nav's trophy tap, the dialog already up: only its X, and no entry hold or record
     (Neon, PR #133)."""

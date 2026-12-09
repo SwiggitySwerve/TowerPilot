@@ -242,7 +242,9 @@ class MenuNavigator:
         self._ocr_error_log = ErrorLogThrottle(_OCR_ERROR_LOG_EVERY_SEC)
         self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
         self._update_popup_held = False  # the hold is the UPDATE AVAILABLE dialog's 3-strike hold
-        self._update_popup_gone_since: float | None = None  # while held: when its layout was last missing, unbroken
+        # nav has tapped (or scheduled) the dialog's X and not yet read another screen since: its 3-tap budget is live
+        self._update_popup_cycle = False
+        self._update_popup_gone_since: float | None = None  # in a cycle: when its layout was last missing, unbroken
 
     name = "navigator"
 
@@ -509,8 +511,9 @@ class MenuNavigator:
         if screens.update_available_layout(frame):
             self._update_popup_gone_since = None
             return True
-        if not (self._update_popup_held and self.hold_reason is not None):
+        if not (self._update_popup_cycle or (self._update_popup_held and self.hold_reason is not None)):
             return False
+        # Between X taps and in the hold alike, one frame without the dialog never resets its budget
         if self._update_popup_gone_since is None:
             self._update_popup_gone_since = now
         return now - self._update_popup_gone_since < _UPDATE_POPUP_GONE_SEC
@@ -551,6 +554,7 @@ class MenuNavigator:
             self._tourney_ticket_profile = None
             self._tourney_ticket_held = False
         self.step_failures = 0
+        self._update_popup_cycle = False  # its budget went with step_failures
         self.pending_action = None
         self._clear_expectation()
         self._end_entry_episode()
@@ -1652,6 +1656,7 @@ class MenuNavigator:
             self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
             self.step_failures = 0  # the next dialog, or Run Flow back on, starts with a full 3-tap budget
+            self._update_popup_cycle, self._update_popup_gone_since = False, None
             self._ocr_fail_since, self._pixel_stats_armed = None, False  # nothing is read while off: no outage
             self._end_entry_episode()
             # nothing is watched while off: a board seen after Run Flow is back is of unknown origin
@@ -1770,12 +1775,17 @@ class MenuNavigator:
             return False
         held_from = self._expected_from
         if not self._verify_post_condition(screen, rules):
-            self._update_popup_held = held_from == "update_available"
+            # The dialog's own hold only when it stayed up (or nothing was read): a 3rd miss onto another recognised
+            # screen is an ordinary nav hold, kept until Unstick
+            self._update_popup_held = held_from == "update_available" and screen.name in ("update_available", "unknown")
             return False
-        if self._update_popup_held and screen.name not in ("update_available", "unknown"):
-            # The dialog is gone (closed by hand): its hold ends with it, Run Flow on or off
-            self.clear_hold()
-            self.step_failures = 0
+        if screen.name not in ("update_available", "unknown"):
+            self._update_popup_cycle = False
+            if self._update_popup_held:
+                # The dialog is gone (closed by hand): its hold ends with it, Run Flow on or off
+                self.clear_hold()
+                self.step_failures = 0
+                self.nav_state = NAV_STATE_OFF if popup_only else "watching"
         if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
             return False
         if popup_only and screen.name != "update_available":
@@ -1859,6 +1869,7 @@ class MenuNavigator:
                 detect_msg="Event Boost offer over Home -> its X", execute_fn=lambda: _dispatch("event_boost_close"),
             )
         if screen.name == "update_available":
+            self._update_popup_cycle = True
             # Its X, re-identified on the tap frame; the post-condition is Home, and a dialog that stays ends in the
             # 3-strike post-condition hold like every nav tap
             return self._schedule_or_execute(
