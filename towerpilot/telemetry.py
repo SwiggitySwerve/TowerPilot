@@ -168,12 +168,13 @@ _RUN_LIFECYCLE_EVENTS = frozenset({
     *RUN_END_EVENTS,
 })
 _RUN_LIFECYCLE_TOKENS = tuple(f'"{ev}"' for ev in _RUN_LIFECYCLE_EVENTS)
+OPEN_RUN_MAX_AGE_SEC = 48.0 * 3600.0  # a run started longer ago is not taken up again after a restart
 
 
 def recover_open_run(
     event_log_path: Path | None,
     *,
-    max_age_sec: float = 48.0 * 3600.0,
+    max_age_sec: float = OPEN_RUN_MAX_AGE_SEC,
     now: float | None = None,
 ) -> dict[str, Any] | None:
     """Recover an in-progress run's exact start timestamp from logs/events.jsonl after restart.
@@ -242,6 +243,17 @@ class MetricsStore:
         self._legacy_gems: list[int] = [0, 0, 0, 0]
         self._legacy_seq = 0
         self.max_iter_seq = 0
+        # The run open in the log (recover_open_run's rule): its first id, start, latest session and whether a tray
+        # restart came inside it. Logs from before that rule rejoined a run started by hand split it over a new id per
+        # restart; _run_ids maps each such piece to the first id, so the run keeps one row with all its gems.
+        self._open_run: str | None = None
+        self._open_run_start: float | None = None
+        self._open_run_session: str | None = None
+        self._open_run_restarted = False
+        self._run_ids: dict[str, str] = {}
+        # The latest session and its first battle read: a restart in a battle reads battle_live on its first tick
+        self._state_session: str | None = None
+        self._state_first: str | None = None
 
     def _ensure_profile(self, key: str, pid: str | None, pname: str | None) -> dict[str, Any]:
         b = self._profiles.get(key)
@@ -304,6 +316,11 @@ class MetricsStore:
         if iter_id and (m := _ITER_ID_RE.match(iter_id)):
             self.max_iter_seq = max(self.max_iter_seq, int(m.group(1)))
 
+        sid = record.get("session_id") if isinstance(record.get("session_id"), str) else None
+        run_id = self._follow_open_run(event, iter_id, sid, _num(record.get("ts")))
+        if event == "run_ended" and run_id is not None and run_id == self._open_run:
+            record = self._restarted_run_duration(record)
+
         self._apply_counters(self._all_time, event, severity, record)
         if is_session:
             self._apply_counters(self._session, event, severity, record)
@@ -314,7 +331,7 @@ class MetricsStore:
 
         if event in ("ad_gem_collected", "floating_gem_collected"):
             idx = 0 if event == "ad_gem_collected" else 1
-            slot = self._iter_gems.setdefault(iter_id, [0, 0, 0, 0]) if iter_id else self._legacy_gems
+            slot = self._iter_gems.setdefault(run_id, [0, 0, 0, 0]) if run_id else self._legacy_gems
             slot[idx] += 1
             if pkey:
                 self._ensure_profile(pkey, pid, pname)["ad_gems" if idx == 0 else "floating_gems"] += 1
@@ -323,11 +340,11 @@ class MetricsStore:
         elif event in RUN_END_EVENTS and event != "run_ended":
             # A run over without a run record: its gems end with it. Logs from before the live reset below kept its id
             # for the next run started by hand, and that run starts from none of them.
-            if iter_id:
-                self._iter_gems.pop(iter_id, None)
+            if run_id:
+                self._iter_gems.pop(run_id, None)
         elif event == "run_ended":
-            if iter_id:
-                ad_g, fg_g, un_ad, un_fg = self._iter_gems.pop(iter_id, [0, 0, 0, 0])
+            if run_id:
+                ad_g, fg_g, un_ad, un_fg = self._iter_gems.pop(run_id, [0, 0, 0, 0])
             else:
                 self._legacy_seq += 1
                 iter_id = f"legacy-{self._legacy_seq:04d}"
@@ -370,6 +387,62 @@ class MetricsStore:
                 "coins_per_hour": cph, "coins_per_hour_fmt": cph_fmt, "ad_gems": ad_g, "floating_gems": fg_g,
                 "ended_at": record.get("iso"),
             })
+        if event in RUN_END_EVENTS:
+            self._open_run, self._open_run_start, self._open_run_session = None, None, None
+            self._open_run_restarted = False
+
+    def _follow_open_run(self, event: str, iter_id: str | None, session: str | None, ts: float | None) -> str | None:
+        """The id a record's gems and end count under: the first id of the run it belongs to.
+
+        A battle nav starts opens a run; with none open, the first battle_live or gem opens one (a run started by hand).
+        An id first seen in a later session than the open run's, by a battle or gem event or a run end, is that run
+        going on after a tray restart when the session's first battle read was the battle and within the age a restart
+        recovers an open run at: only nav's own battle start, or a run end, separates runs."""
+        if event in ("battle_live", "battle_waiting") and session is not None and session != self._state_session:
+            self._state_session, self._state_first = session, event
+            if event == "battle_waiting" and self._open_run_session is not None and session != self._open_run_session:
+                # A later session off battle at its first read: the run may have ended while the tray was off, so no
+                # later session joins it either
+                self._open_run, self._open_run_start, self._open_run_session = None, None, None
+                self._open_run_restarted = False
+        if event in _BATTLE_START_EVENTS:
+            self._open_run, self._open_run_start, self._open_run_session = iter_id, ts, session
+            self._open_run_restarted = False
+            return iter_id
+        if iter_id is None:
+            return None
+        run_id = self._run_ids.get(iter_id, iter_id)
+        # A later session than the open run's, back in the battle at its first read (off battle, the run may have ended
+        # while the tray was off)
+        restarted = (
+            session is not None and self._open_run_session is not None and session != self._open_run_session
+            and self._state_session == session and self._state_first == "battle_live"
+        )
+        if (
+            run_id != self._open_run and self._open_run is not None and restarted
+            and (event in _ITER_ATTACH_EVENTS or event in RUN_END_EVENTS)
+            and ts is not None and self._open_run_start is not None and 0.0 <= ts - self._open_run_start <= OPEN_RUN_MAX_AGE_SEC
+        ):
+            self._run_ids[iter_id] = run_id = self._open_run
+        if run_id == self._open_run:
+            if restarted:
+                self._open_run_restarted, self._open_run_session = True, session
+        elif event in _ITER_ATTACH_EVENTS and event != "home_resume_tapped":
+            self._open_run, self._open_run_start, self._open_run_session = run_id, ts, session
+            self._open_run_restarted = False
+        return run_id
+
+    def _restarted_run_duration(self, record: dict[str, Any]) -> dict[str, Any]:
+        """A run through a tray restart whose start was lost (an inexact duration counted from the restart): its
+        duration from the run's own start, still inexact."""
+        ts, dur = _num(record.get("ts")), _num(record.get("duration_sec"))
+        if (
+            not self._open_run_restarted or self._open_run_start is None or ts is None
+            or bool(record.get("duration_exact", True))
+        ):
+            return record
+        full = round(ts - self._open_run_start, 1)
+        return {**record, "duration_sec": full} if full > 0 and (dur is None or full > dur) else record
 
     def load_jsonl(self, path: Path | None) -> int:
         """Rehydrate metrics from an existing JSONL file (legacy + OTEL rows)."""

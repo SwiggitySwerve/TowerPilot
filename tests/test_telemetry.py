@@ -632,3 +632,167 @@ def test_a_screen_seen_mid_run_keeps_the_run_its_gems_and_its_start(tmp_path, mo
     col._run_started_at, col._run_start_exact = 123.0, True
     col.log("Seen", event=seen)
     assert (col._run_started_at, col._run_start_exact) == (123.0, True)
+
+
+def _write_sessions(path, now, rows):
+    """rows: (seconds before now, event, iteration_id, session_id, extra fields)."""
+    path.write_text("".join(json.dumps({"ts": now - ago, "event": ev, "iteration_id": it, "session_id": s, **kw}) + "\n"
+                            for ago, ev, it, s, kw in rows), encoding="utf-8")
+
+
+def _split_run(start_row):
+    """The 12/8 run: started at 11:54 after iter-0057's end, through two tray restarts before #134 rejoined a run started
+    by hand; the ledger showed iter-0060 alone, 1 ad gem in 234.6 s."""
+    rows = [
+        (40100.0, "run_ended", "iter-0057", "s1", {"tier": 10, "wave": 8000, "duration_sec": 3600.0, "duration_exact": True}),
+        (40090.0, "end_stats_home_tapped", "iter-0058", "s1", {}),
+        start_row,
+        *[(39000.0 - i, "ad_gem_collected", "iter-0058", "s1", {}) for i in range(9)],
+        *[(38000.0 - i, "floating_gem_collected", "iter-0058", "s1", {}) for i in range(10)],
+        (16000.0, "harvest_started", None, "s2", {}),
+        (15990.0, "battle_live", "iter-0059", "s2", {}),
+        *[(15000.0 - i, "ad_gem_collected", "iter-0059", "s2", {}) for i in range(25)],
+        (300.0, "harvest_started", None, "s3", {}),
+        (290.0, "battle_live", "iter-0060", "s3", {}),
+        (200.0, "ad_gem_collected", "iter-0060", "s3", {}),
+        (0.0, "run_ended", "iter-0060", "s3", {"tier": 10, "wave": 8404, "duration_sec": 234.6, "duration_exact": False}),
+    ]
+    return rows
+
+
+def test_a_run_split_by_tray_restarts_is_one_ledger_row(tmp_path):
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, _split_run((40000.0, "battle_live", "iter-0058", "s1", {})))
+    tel = Telemetry(log_file, session_id="split001")
+    run = tel.runs_ledger()["runs"][0]
+    assert run["iteration_id"] == "iter-0060"
+    assert (run["ad_gems"], run["floating_gems"]) == (35, 10)
+    assert run["duration_sec"] == pytest.approx(40000.0) and run["duration_exact"] is False  # from its first battle_live
+    it = tel.snapshot()["iterations"][0]
+    assert (it["ad_gems"], it["floating_gems"], it["duration_sec"]) == (35, 10, pytest.approx(40000.0))
+    assert tel.snapshot()["all_time"]["total_duration_sec"] == pytest.approx(43600.0)  # metrics agree with the ledger
+
+
+def test_a_nav_started_run_after_a_restart_is_its_own_run(tmp_path):
+    """A run left open (its end missed) and a battle nav starts after a restart: two runs, never one."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (9000.0, "battle_live", "iter-0040", "s1", {}),
+        (8000.0, "ad_gem_collected", "iter-0040", "s1", {}),
+        (4000.0, "home_battle_tapped", "iter-0041", "s2", {"tier": 10}),
+        (3000.0, "ad_gem_collected", "iter-0041", "s2", {}),
+        (0.0, "run_ended", "iter-0041", "s2", {"tier": 10, "wave": 900, "duration_sec": 4000.0, "duration_exact": True}),
+    ])
+    run = Telemetry(log_file, session_id="split002").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["duration_sec"]) == (1, 4000.0)
+
+
+def test_a_run_after_a_recorded_end_and_a_restart_is_its_own_run(tmp_path):
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (9000.0, "battle_live", "iter-0040", "s1", {}),
+        (8000.0, "ad_gem_collected", "iter-0040", "s1", {}),
+        (5000.0, "run_ended", "iter-0040", "s1", {"tier": 10, "wave": 800, "duration_sec": 4000.0, "duration_exact": False}),
+        (4000.0, "battle_live", "iter-0041", "s2", {}),
+        (3000.0, "ad_gem_collected", "iter-0041", "s2", {}),
+        (0.0, "run_ended", "iter-0041", "s2", {"tier": 10, "wave": 900, "duration_sec": 1000.0, "duration_exact": False}),
+    ])
+    runs = Telemetry(log_file, session_id="split003").runs_ledger()["runs"]
+    assert [(r["iteration_id"], r["ad_gems"], r["duration_sec"]) for r in runs] == [
+        ("iter-0041", 1, 1000.0), ("iter-0040", 1, 4000.0),
+    ]
+
+
+def test_a_restart_inside_one_iteration_keeps_the_runs_start(tmp_path):
+    """iter-0009 (11/29): the id rejoined after a restart, the start did not; the duration counted from the restart."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (38000.0, "battle_live", "iter-0009", "s1", {}),
+        (9000.0, "battle_live", "iter-0009", "s2", {}),
+        (0.0, "run_ended", "iter-0009", "s2", {"tier": 10, "wave": 900, "duration_sec": 9000.0, "duration_exact": False}),
+    ])
+    assert Telemetry(log_file, session_id="split004").runs_ledger()["runs"][0]["duration_sec"] == pytest.approx(38000.0)
+
+
+def test_an_exact_duration_is_never_replaced(tmp_path):
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, _split_run((40000.0, "home_battle_tapped", "iter-0058", "s1", {"tier": 10}))[:-1] + [
+        (0.0, "run_ended", "iter-0060", "s3", {"tier": 10, "wave": 8404, "duration_sec": 39999.0, "duration_exact": True}),
+    ])
+    run = Telemetry(log_file, session_id="split005").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["duration_sec"]) == (35, 39999.0)
+
+
+def test_a_live_run_continued_after_a_restart_counts_its_pieces(tmp_path, monkeypatch):
+    """The live store after a restart: the log so far is replayed, then the run goes on under the new session."""
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, _split_run((40000.0, "battle_live", "iter-0058", "s1", {}))[:-1])
+    clock = [now]
+    tel = Telemetry(log_file, session_id="s4", now_fn=lambda: clock[0])
+    tel.log("Battle live", event="battle_live", iteration_id="iter-0061")  # pre-#134: a new id after the restart
+    tel.log("Ad Gem collected", event="ad_gem_collected", iteration_id="iter-0061")
+    tel.log("Run ended", event="run_ended", iteration_id="iter-0061", tier=10, wave=8500, duration_sec=10.0,
+            duration_exact=False)
+    run = tel.runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["floating_gems"]) == (36, 10)
+    assert run["duration_sec"] == pytest.approx(40000.0)
+
+
+def test_a_run_open_longer_than_a_restart_recovers_is_not_joined(tmp_path):
+    """The same 48 h a restart recovers an open run within (recover_open_run): an older open run's end was missed."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (60.0 * 3600.0, "battle_live", "iter-0040", "s1", {}),
+        (59.0 * 3600.0, "ad_gem_collected", "iter-0040", "s1", {}),
+        (4000.0, "battle_live", "iter-0041", "s2", {}),
+        (3000.0, "ad_gem_collected", "iter-0041", "s2", {}),
+        (0.0, "run_ended", "iter-0041", "s2", {"tier": 10, "wave": 900, "duration_sec": 4000.0, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="split006").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["duration_sec"]) == (1, 4000.0)
+
+
+def test_a_restart_off_battle_starts_no_join(tmp_path):
+    """Council 2026-12-09: a tray restart in a battle reads the battle first (battle_live on its first tick); one whose
+    first read is off battle (the run may have ended while the tray was off) never joins the run left open."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (9000.0, "battle_live", "iter-0040", "s1", {}),
+        (8000.0, "ad_gem_collected", "iter-0040", "s1", {}),
+        (4100.0, "battle_waiting", None, "s2", {"reason": "hud_obscured"}),
+        (4000.0, "battle_live", "iter-0041", "s2", {}),
+        (3000.0, "ad_gem_collected", "iter-0041", "s2", {}),
+        (0.0, "run_ended", "iter-0041", "s2", {"tier": 10, "wave": 900, "duration_sec": 4000.0, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="split007").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["duration_sec"]) == (1, 4000.0)
+
+
+def test_a_session_off_battle_in_between_ends_the_join(tmp_path):
+    """Neon (PR #139): a session whose first read is off battle, with no battle after it, still means the run may have
+    ended while the tray was off; a later session in a battle never joins across it."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (9000.0, "battle_live", "iter-0040", "s1", {}),
+        (8000.0, "ad_gem_collected", "iter-0040", "s1", {}),
+        (4999.0, "battle_waiting", None, "s2", {"reason": "hud_obscured"}),
+        (3999.0, "battle_live", "iter-0041", "s3", {}),
+        (3000.0, "ad_gem_collected", "iter-0041", "s3", {}),
+        (0.0, "run_ended", "iter-0041", "s3", {"tier": 10, "wave": 900, "duration_sec": 3999.0, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="split008").runs_ledger()["runs"][0]
+    assert (run["ad_gems"], run["duration_sec"]) == (1, 3999.0)
+
+
+def test_a_clock_stepped_back_across_a_restart_joins_nothing(tmp_path):
+    """Neon (PR #139): a later session timed before the open run's start is no evidence of the same run, and a duration
+    from it would be negative."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (1000.0, "battle_live", "iter-0040", "s1", {}),
+        (1100.0, "battle_live", "iter-0041", "s2", {}),
+        (1050.0, "run_ended", "iter-0041", "s2", {"tier": 10, "wave": 900, "duration_sec": None, "duration_exact": False}),
+    ])
+    run = Telemetry(log_file, session_id="split009").runs_ledger()["runs"][0]
+    assert run["duration_sec"] is None
