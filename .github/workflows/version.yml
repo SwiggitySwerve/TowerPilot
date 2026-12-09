@@ -1,0 +1,65 @@
+name: Version
+# The owner, 2026-12-09: the version moves with every merge, by the merged pull request's conventional-commit title
+# (.github/scripts/version_bump.py: feat -> minor; fix, perf, refactor, revert -> patch; "!" or BREAKING CHANGE ->
+# major; anything else -> none). The bump is committed to master and tagged vX.Y.Z. A pull request that changed
+# VERSION itself chose its version: it is left as it is.
+on:
+  pull_request:
+    types: [closed]
+    branches: [master]
+permissions:
+  contents: write
+  pull-requests: read
+concurrency:
+  group: version-bump
+  cancel-in-progress: false
+jobs:
+  bump:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Did the pull request set the version itself
+        id: own
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only | grep -qx VERSION; then
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Bump, commit and tag
+        if: steps.own.outputs.set != 'true'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin master
+            git reset --hard origin/master
+            new="$(python .github/scripts/version_bump.py)"
+            if [ -z "$new" ]; then
+              echo "No version change for: $PR_TITLE"
+              exit 0
+            fi
+            git commit -am "chore: version $new" -m "From #$PR_NUMBER: $PR_TITLE"
+            git tag -f "v$new"
+            if git push origin HEAD:master "v$new"; then
+              echo "Version $new"
+              exit 0
+            fi
+            git tag -d "v$new"
+            sleep $((attempt * 5))
+          done
+          echo "Could not push the version bump" >&2
+          exit 1
