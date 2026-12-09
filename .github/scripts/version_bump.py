@@ -23,6 +23,7 @@ _PATTERNS = {
     "towerpilot/__init__.py": re.compile(r'^__version__ = "(\d+\.\d+\.\d+)"$', re.MULTILINE),
 }
 VERSION_FILES = tuple(_PATTERNS)
+_TABLE_RE = re.compile(r"^\[[^\]]+\]\s*$", re.MULTILINE)
 _TITLE_RE = re.compile(r"^(?P<type>[a-z]+)(?:\([^)]*\))?(?P<bang>!)?:\s")
 _MINOR = frozenset({"feat"})
 _PATCH = frozenset({"fix", "perf", "refactor", "revert"})
@@ -50,24 +51,32 @@ def bumped(version: str, kind: str) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+def _version_match(rel: str, text: str) -> re.Match[str]:
+    """The version in `text`; in pyproject.toml only the [project] table's (another table may carry a version)."""
+    start, end = 0, len(text)
+    if rel == "pyproject.toml":
+        head = re.search(r"^\[project\]\s*$", text, re.MULTILINE)
+        if head is None:
+            raise ValueError("no [project] table in pyproject.toml")
+        start = head.end()
+        nxt = _TABLE_RE.search(text, start)
+        end = nxt.start() if nxt else len(text)
+    m = _PATTERNS[rel].search(text, start, end)
+    if m is None:
+        raise ValueError(f"no version in {rel}")
+    return m
+
+
 def read_versions(root: Path) -> dict[str, str]:
-    out = {}
-    for rel, pattern in _PATTERNS.items():
-        m = pattern.search((root / rel).read_text(encoding="utf-8"))
-        if m is None:
-            raise ValueError(f"no version in {rel}")
-        out[rel] = m.group(1)
-    return out
+    return {rel: _version_match(rel, (root / rel).read_text(encoding="utf-8")).group(1) for rel in _PATTERNS}
 
 
 def write_version(root: Path, version: str) -> None:
-    for rel, pattern in _PATTERNS.items():
+    for rel in _PATTERNS:
         path = root / rel
         text = path.read_text(encoding="utf-8")
-        new, n = pattern.subn(lambda m: m.group(0).replace(m.group(1), version), text, count=1)
-        if n != 1:
-            raise ValueError(f"no version in {rel}")
-        path.write_text(new, encoding="utf-8", newline="")
+        m = _version_match(rel, text)
+        path.write_text(text[: m.start(1)] + version + text[m.end(1):], encoding="utf-8", newline="")
 
 
 def main(*, root: Path = ROOT, title: str, body: str) -> int:

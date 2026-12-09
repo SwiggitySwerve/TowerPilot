@@ -3,16 +3,18 @@ name: Version
 # (.github/scripts/version_bump.py: feat -> minor; fix, perf, refactor, revert -> patch; "!" or BREAKING CHANGE ->
 # major; anything else -> none). The bump is committed to master and tagged vX.Y.Z. A pull request that changed
 # VERSION itself chose its version: it is left as it is.
+#
+# pull_request_target: a merged pull request from a fork gets a token that can push too. Only master is ever checked
+# out (never the pull request's code), and its title and body reach the script only through the environment.
+# No concurrency group (it keeps one pending run and drops the rest): runs that race retry onto the newest master,
+# and the commit and tag go up together (--atomic), so each merge's bump lands once.
 on:
-  pull_request:
+  pull_request_target:
     types: [closed]
     branches: [master]
 permissions:
   contents: write
   pull-requests: read
-concurrency:
-  group: version-bump
-  cancel-in-progress: false
 jobs:
   bump:
     if: github.event.pull_request.merged == true
@@ -32,7 +34,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only | grep -qx VERSION; then
+          files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')"
+          if printf '%s\n' "$files" | grep -qx VERSION; then
             echo "set=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Bump, commit and tag
@@ -44,8 +47,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for attempt in 1 2 3; do
-            git fetch origin master
+          for attempt in 1 2 3 4 5; do
+            git fetch --tags origin master
             git reset --hard origin/master
             new="$(python .github/scripts/version_bump.py)"
             if [ -z "$new" ]; then
@@ -53,13 +56,13 @@ jobs:
               exit 0
             fi
             git commit -am "chore: version $new" -m "From #$PR_NUMBER: $PR_TITLE"
-            git tag -f "v$new"
-            if git push origin HEAD:master "v$new"; then
+            git tag "v$new"
+            if git push --atomic origin HEAD:master "refs/tags/v$new"; then
               echo "Version $new"
               exit 0
             fi
             git tag -d "v$new"
-            sleep $((attempt * 5))
+            sleep $((attempt * 3 + RANDOM % 5))
           done
           echo "Could not push the version bump" >&2
           exit 1

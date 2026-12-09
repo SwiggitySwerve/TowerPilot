@@ -66,3 +66,30 @@ def test_main_prints_the_new_version_or_nothing(tmp_path, capsys):
     assert version_bump.main(root=tmp_path, title="feat: a thing", body="") == 0
     new = capsys.readouterr().out.strip()
     assert new == version_bump.bumped(old, "minor") == version_bump.read_versions(tmp_path)["VERSION"]
+
+
+def _copy_version_files(dst: Path) -> None:
+    for rel in version_bump.VERSION_FILES:
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / rel, dst / rel)
+
+
+def test_main_refuses_version_files_that_disagree(tmp_path):
+    _copy_version_files(tmp_path)
+    (tmp_path / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        version_bump.main(root=tmp_path, title="fix: a thing", body="")
+    assert (tmp_path / "VERSION").read_text(encoding="utf-8") == "9.9.9\n"
+
+
+def test_only_the_project_tables_version_is_read_and_moved(tmp_path):
+    """Neon (PR #142): a version line in another table, above [project] or below it, is never the package's."""
+    _copy_version_files(tmp_path)
+    path = tmp_path / "pyproject.toml"
+    text = path.read_text(encoding="utf-8")
+    current = version_bump.read_versions(tmp_path)["VERSION"]
+    path.write_text('[tool.before]\nversion = "1.2.3"\n\n' + text + '\n[tool.after]\nversion = "4.5.6"\n', encoding="utf-8")
+    assert version_bump.read_versions(tmp_path)["pyproject.toml"] == current
+    version_bump.write_version(tmp_path, "9.8.7")
+    moved = path.read_text(encoding="utf-8")
+    assert 'version = "1.2.3"' in moved and 'version = "4.5.6"' in moved and moved.count('version = "9.8.7"') == 1
