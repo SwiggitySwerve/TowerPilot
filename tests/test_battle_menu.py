@@ -1223,6 +1223,35 @@ def test_p2_5_battle_history_skips_clipped_coinless_card_and_parses_zero_o():
     assert rows[0]["total_coins"] == 0.0
 
 
+@pytest.mark.parametrize(
+    "metrics",
+    [
+        "Coins/Hour: 455.02B Cells: 5.21K",  # live 12/4: Coins did not read; stored apart from the full read
+        "Coins: 1817T Coins/Hour: 1.65T Cells: 207.33K",  # live 12/7: 18.17T without its point, 1101 h of play
+        "Coins: 18.17T Cells: 207.33K",
+        "Coins: 18.17 Coins/Hour: 1.65T Cells: 207.33K",  # its suffix dropped: a run of 40 ns
+        "Coins: O Coins/Hour: 1.65T Cells: 207.33K",  # icon noise for a number missed
+        "Coins: 18.17T Coins/Hour: 0 Cells: 207.33K",
+    ],
+)
+def test_a_card_whose_coins_did_not_read_in_full_is_not_a_run(metrics: str):
+    # The store keys a run by its coins: a partial read of a card is stored as a second run and shows in the ledger
+    from towerpilot.routines import history as history_mod
+
+    lines = _HEADER + _card(1, "12/7/2026", 8066, coins=False) + [(330 + 195 + 73, 185, metrics)]
+    lines += _card(2, "12/7/2026", 8186)
+    assert [r["wave"] for r in battle_menu.parse_battle_history_page(lines, frame_height=2560)] == [8186]
+    assert history_mod.history_page_unreadable(lines)[0] == 1  # re-read, and a re-sync falls back to a merge
+
+
+def test_short_and_coinless_runs_still_read():
+    # Live 12/1: wave 1 in 3.5 s (87.23K at 90.15M/h); 11/23: a run with no coins at all
+    lines = _HEADER + _card(0, "12/1/2026", 1, coins=False) + [(330 + 73, 185, "Coins: 87.23K Coins/Hour: 90.15M")]
+    lines += _card(1, "11/23/2026", 60, coins=False) + [(330 + 195 + 73, 185, "Coins: 0 Coins/Hour: 0 Cells: 0")]
+    rows = battle_menu.parse_battle_history_page(lines, frame_height=2560)
+    assert [(r["wave"], r["total_coins"], r["coins_per_hour"]) for r in rows] == [(1, 87230.0, 90150000.0), (60, 0.0, 0.0)]
+
+
 def test_p2_7_merged_chest_lines_map_distinct_rects_and_unverified_claims_not_counted(tmp_path: Path, monkeypatch):
     """P2-7: Merged '100 250 500 750' line maps to 4 distinct x rects, and persistent claim isn't counted."""
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
