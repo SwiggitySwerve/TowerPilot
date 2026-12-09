@@ -108,19 +108,14 @@ class UserHoldMixin:
         """A run end the hold hides from nav (the person may leave GAME STATS by RETRY or HOME before it ends): GAME STATS
         read as nav reads it with Run Flow off, with no tap, once per run. Nothing nav verifies on a fresh frame runs here
         (it moves nav's own state): a BATTLE tap ADB could not confirm, or a run its settle credited, is left to nav
-        after the hold; that settle reads the run end itself, to its run's profile."""
-        if self._nav.pending_start_ids or self._nav.settled_run_credited:
+        after the hold; that settle reads the run end itself, to its run's profile. Neither is a run's battle on the
+        preview over a tournament ticket's wait. The battle tick's own bookkeeping is never copied here: after a run end
+        read here, the tick meets the next run as one it first sees (logged live, started not exactly)."""
+        if self._nav.pending_start_ids or self._nav.settled_run_credited or self._nav.tournament_ticket_pending:
             return
-        menu = detectors.side_menu_state(frame)
-        if menu in ("closed", "open"):
-            # The battle: the run, or the person's next one after RETRY (a later frame than its run end's). Its stats
-            # are unread; started under the hold, it starts here, not exactly (the RETRY came some time before), and is
-            # logged live here: the battle tick's own change of state never sees it (its run end closed the iteration)
+        if detectors.side_menu_state(frame) in ("closed", "open"):
+            # The battle: the run, or the person's next one after RETRY (a later frame than its run end's): unread
             self._stats_logged_for_run = False
-            if self._run_started_at is None:
-                self._run_started_at, self._run_start_exact = time.time(), False
-                self._last_battle_state = (True, "ok")
-                self.log(f"Battle live (menu {menu})", event="battle_live", menu_state=menu)
             return
         if self._stats_logged_for_run or now < self._user_stats_check_at:
             return
@@ -129,8 +124,9 @@ class UserHoldMixin:
             on_stats = detectors.detect_end_stats_home(frame) is not None
         except Exception:
             on_stats = False
-        if on_stats:
-            self._nav.record_run_end(frame, self._profile_store, self._record_run_ended)
+        if on_stats and self._nav.record_run_end(frame, self._profile_store, self._record_run_ended) is not None:
+            # The tick saw neither this end nor the next start: no battle state to carry on from, no watched start
+            self._last_battle_state, self._saw_non_battle = None, False
 
     def _user_screen_resumable(self, frame: np.ndarray, now: float) -> bool:
         if detectors.side_menu_state(frame) in ("closed", "open"):  # the battle HUD

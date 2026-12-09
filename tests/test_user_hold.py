@@ -641,23 +641,6 @@ def test_a_battle_start_awaiting_its_settle_is_left_to_it(tmp_path: Path, monkey
     assert not any(e["event"] == "run_ended" for e in collector.telemetry.recent(200))
 
 
-def test_a_run_the_person_starts_under_the_hold_starts_when_its_battle_is_seen(tmp_path: Path, monkeypatch):
-    """Neon (PR #138, round 2): the next run's start is the first battle seen after the run end the hold read; not
-    exact (the person's RETRY came at some point before it), so no coins per hour from it."""
-    sim = {"screen": "unknown"}
-    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
-    _game_stats_under_the_hold(collector, monkeypatch)
-    touch.last_touch_at = time.monotonic()
-    _battle_under_the_hold(monkeypatch, False)
-    _tick_now(collector)
-    assert collector._run_started_at is None  # recorded: this run is over
-    before = time.time()
-    _battle_under_the_hold(monkeypatch, True)
-    _tick_now(collector)
-    assert collector._run_started_at is not None and collector._run_started_at >= before
-    assert collector._run_start_exact is False
-
-
 def test_a_credited_run_on_the_preview_is_not_taken_for_a_new_one(tmp_path: Path, monkeypatch):
     """A settle credited the run from fresh GAME STATS: the preview's battle HUD may be that run, stale; only the battle
     tick's fresh read clears that, after the hold."""
@@ -671,18 +654,37 @@ def test_a_credited_run_on_the_preview_is_not_taken_for_a_new_one(tmp_path: Path
     assert collector._stats_logged_for_run is True and collector.navigator.settled_run_credited is True
 
 
-def test_a_run_the_person_starts_under_the_hold_is_logged_live(tmp_path: Path, monkeypatch):
-    """Neon (PR #138, round 3): its run end closed the old iteration; the next battle seen under the hold logs
-    battle_live (the battle tick's own transition never fires for it), so the run gets its iteration and a restart
-    recovers its start."""
+def test_a_run_the_person_starts_under_the_hold_is_met_by_the_battle_tick(tmp_path: Path, monkeypatch):
+    """Neon (PR #138, rounds 3-4): the battle tick saw neither the run end read under the hold nor the next run's start.
+    The hold logs no battle itself (its copies of the tick's checks went wrong: a tournament ticket, the guard's
+    state, a cancelled Setup Test); after the hold, the tick logs that run live and starts it, not exactly."""
     sim = {"screen": "unknown"}
     collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
     _game_stats_under_the_hold(collector, monkeypatch)
+    collector._last_battle_state, collector._saw_non_battle = (True, "ok"), True  # run 1 was live, after Home
     touch.last_touch_at = time.monotonic()
     for on_battle in (False, True, True):
         _battle_under_the_hold(monkeypatch, on_battle)
         _tick_now(collector)
     events = [e["event"] for e in reversed(collector.telemetry.recent(200))]
-    after = events[events.index("run_ended") + 1:]
-    assert after.count("battle_live") == 1
-    assert collector.telemetry.snapshot()["current_iteration_id"] is not None
+    assert "battle_live" not in events[events.index("run_ended") + 1:]  # nothing logged by the hold
+    assert collector._run_started_at is None
+    _hold(collector, touch, sim, quiet=True)  # released on the battle
+    _tick_now(collector)
+    events = [e["event"] for e in reversed(collector.telemetry.recent(200))]
+    assert events[events.index("run_ended") + 1:].count("battle_live") == 1
+    assert collector._run_started_at is not None and collector._run_start_exact is False
+
+
+def test_a_tournament_entry_awaiting_its_ticket_settle_is_left_to_it(tmp_path: Path, monkeypatch):
+    """Neon (PR #138, round 4): a battle on the preview over a tournament ticket's wait is not a run's battle yet."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    collector._stats_logged_for_run = True
+    collector.navigator._tourney_ticket_profile = "tournament"  # nav's ticket tap, its battle not yet settled
+    assert collector.navigator.tournament_ticket_pending
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    assert collector._stats_logged_for_run is True
