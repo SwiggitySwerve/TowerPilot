@@ -183,3 +183,16 @@ Get-ChildItem towerpilot -Recurse -Filter *.py | ForEach-Object { .\.venv\Script
 .\.venv\Scripts\python.exe -m pytest -m "not ui"
 .\.venv\Scripts\python.exe -m pytest -m ui   # when the dashboard changes
 ```
+
+## Versioning
+
+The version (`VERSION`, `pyproject.toml`, `towerpilot/__init__.py`) moves on every merge to master. `.github/workflows/version.yml` reads the merged pull request's conventional-commit title:
+
+| Title | Bump |
+|---|---|
+| `feat` | minor |
+| `fix`, `perf`, `refactor`, `revert` | patch |
+| `!` after the type, or `BREAKING CHANGE` in the body | major |
+| `chore`, `docs`, `test`, `ci`, `build`, `style` | none |
+
+It then commits `chore: version X` to master and tags `vX`. Don't bump by hand: a pull request that edits `VERSION` itself keeps the version it set.
