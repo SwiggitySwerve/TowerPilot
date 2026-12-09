@@ -444,23 +444,36 @@ def _closest_history_row(
     run: dict[str, Any], history_runs: list[dict[str, Any]], taken: set[int], day: tuple[int, int, int],
 ) -> int | None:
     """The free Battle History row on `day` with the run's tier and wave whose coins are closest to the run's (within
-    5%); a row whose coins either side cannot compare ranks behind every numeric match."""
-    r_coins = run.get("total_coins")
+    5%); a row whose coins either side cannot compare ranks behind every numeric match, closest duration first.
+
+    A live tournament row (TOURNAMENT STATS is not read: no tier, wave or coins) takes only a tournament row, on its
+    tier and wave where it has them: among the day's tournaments, the closest duration."""
+    r_coins, r_dur = run.get("total_coins"), run.get("duration_sec")
+    tournament = bool(run.get("tournament"))
     best_idx: int | None = None
     best_key: tuple[int, float] | None = None
     for idx, h in enumerate(history_runs):
-        if idx in taken or h.get("tier") != run.get("tier") or h.get("wave") != run.get("wave"):
+        if idx in taken:
+            continue
+        if tournament:
+            if not h.get("tournament") or any(
+                run.get(k) is not None and h.get(k) != run.get(k) for k in ("tier", "wave")
+            ):
+                continue
+        elif h.get("tier") != run.get("tier") or h.get("wave") != run.get("wave"):
             continue
         if date_sort_key(h.get("date")) != day:
             continue
-        h_coins = h.get("total_coins")
+        h_coins, h_dur = h.get("total_coins"), h.get("duration_sec")
         if isinstance(r_coins, (int, float)) and isinstance(h_coins, (int, float)) and r_coins > 0 and h_coins > 0:
             diff = abs(float(r_coins) - float(h_coins)) / max(float(r_coins), float(h_coins))
             if diff > 0.05:
                 continue
             key = (0, diff)
+        elif isinstance(r_dur, (int, float)) and isinstance(h_dur, (int, float)) and h_dur > 0:
+            key = (1, abs(float(r_dur) - float(h_dur)) / float(h_dur))
         else:
-            key = (1, 0.0)
+            key = (2, 0.0)
         if best_key is None or key < best_key:
             best_idx, best_key = idx, key
     return best_idx
@@ -508,6 +521,9 @@ def merge_battle_history_runs(
                 item["cells"] = h.get("cells")
             if h.get("date") and not item.get("date"):
                 item["date"] = h["date"]
+            for key in ("tier", "wave"):  # a live tournament row has neither
+                if item.get(key) is None and h.get(key) is not None:
+                    item[key] = h[key]
             # GAME STATS coin read missed: take the coins from the matched Battle History row
             if item.get("total_coins") is None and isinstance(h.get("total_coins"), (int, float)):
                 item["total_coins"] = h["total_coins"]

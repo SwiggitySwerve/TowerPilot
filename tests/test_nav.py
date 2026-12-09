@@ -2176,8 +2176,11 @@ def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monke
 
 
 @pytest.mark.parametrize("auto_home", [True, False])
-def test_tournament_stats_ok_then_the_leaderboard_return_bar_reach_home(tmp_path: Path, monkeypatch, auto_home):
-    """A finished tournament: TOURNAMENT STATS' OK opens the leaderboard, whose return bar goes Home (End Stats -> Home)."""
+def test_tournament_stats_ok_then_the_leaderboard_return_bar_reach_home(
+    tmp_path: Path, monkeypatch, auto_home, tournament_capture_dir,
+):
+    """A finished tournament: TOURNAMENT STATS' OK opens the leaderboard, whose return bar goes Home (End Stats -> Home).
+    Its frame is kept once (its tier, wave and coins are not read yet)."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["run_flow"] = {"auto_home": auto_home, "auto_battle": False, "auto_retry": False, "auto_resume": False}
     store = ProfileStore(tmp_path / "profiles.json")
@@ -2212,6 +2215,8 @@ def test_tournament_stats_ok_then_the_leaderboard_return_bar_reach_home(tmp_path
     assert [c["reason"] for c in tapper.calls] == expected
     assert sim["screen"] == ("home" if auto_home else "tournament_stats")
     assert collector.navigator.step_failures == 0
+    if os.name == "nt":  # the handle-verified reference writer is Windows-only; with Run Flow off nav reads no screen
+        assert len(list(tournament_capture_dir.glob("*.png"))) == (1 if auto_home else 0)
 
 
 def test_the_board_at_the_top_prize_after_ok_is_read_and_left_by_its_return_bar(tmp_path: Path, monkeypatch):

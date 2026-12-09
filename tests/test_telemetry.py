@@ -796,3 +796,59 @@ def test_a_clock_stepped_back_across_a_restart_joins_nothing(tmp_path):
     ])
     run = Telemetry(log_file, session_id="split009").runs_ledger()["runs"][0]
     assert run["duration_sec"] is None
+
+
+def _tournament():
+    """iter-0061 (12/8): nav's ticket tap verified 23:04:52, 2 ad and 1 floating gem, TOURNAMENT STATS 23:26:16."""
+    return [
+        (1284.0, "tournament_entered", "iter-0061", "s1", {"tier": 14}),
+        (1280.0, "battle_live", "iter-0061", "s1", {}),
+        (900.0, "ad_gem_collected", "iter-0061", "s1", {}),
+        (600.0, "ad_gem_collected", "iter-0061", "s1", {}),
+        (300.0, "floating_gem_collected", "iter-0061", "s1", {}),
+        (0.0, "tournament_stats_detected", "iter-0061", "s1", {}),
+    ]
+
+
+def test_a_tournament_gets_a_ledger_row_with_its_gems(tmp_path):
+    """The owner, 2026-12-09: a tournament's gems were dropped at TOURNAMENT STATS; it gets its own live row (no tier,
+    wave or coins: TOURNAMENT STATS is not read; the entry's Home tier is not the tournament's), which its Battle
+    History row completes."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, _tournament())
+    run = Telemetry(log_file, session_id="tour0001").runs_ledger()["runs"][0]
+    assert run["iteration_id"] == "iter-0061" and run["tournament"] is True
+    assert (run["ad_gems"], run["floating_gems"]) == (2, 1)
+    assert run["duration_sec"] == pytest.approx(1284.0) and run["duration_exact"] is False
+    assert (run["tier"], run["wave"], run["total_coins"]) == (None, None, None)
+
+
+def test_a_repeated_tournament_stats_read_adds_no_second_row(tmp_path):
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, _tournament() + [(-5.0, "tournament_stats_detected", "iter-0061", "s1", {})])
+    runs = Telemetry(log_file, session_id="tour0002").runs_ledger()["runs"]
+    assert len(runs) == 1
+
+
+def test_tournament_stats_after_a_run_end_add_no_row(tmp_path):
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (900.0, "battle_live", "iter-0060", "s1", {}),
+        (600.0, "run_ended", "iter-0060", "s1", {"tier": 10, "wave": 900, "duration_sec": 300.0, "duration_exact": False}),
+        (0.0, "tournament_stats_detected", "iter-0061", "s1", {}),
+    ])
+    assert len(Telemetry(log_file, session_id="tour0003").runs_ledger()["runs"]) == 1
+
+
+def test_a_tournament_not_entered_by_nav_has_no_duration(tmp_path):
+    """iter-0049 (12/5): a farming run nav started at 13:08 ended unlogged and a tournament was entered by hand at 14:42;
+    the open run's start is not the tournament's, so its duration is left to its Battle History row."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(log_file, now, [
+        (6910.0, "home_battle_tapped", "iter-0049", "s1", {"tier": 10}),
+        (6909.0, "battle_live", "iter-0049", "s1", {}),
+        (600.0, "floating_gem_collected", "iter-0049", "s1", {}),
+        (0.0, "tournament_stats_detected", "iter-0049", "s1", {}),
+    ])
+    run = Telemetry(log_file, session_id="tour0004").runs_ledger()["runs"][0]
+    assert run["tournament"] is True and run["duration_sec"] is None and run["floating_gems"] == 1
