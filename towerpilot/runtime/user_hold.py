@@ -8,7 +8,8 @@ return taps would fight them) and taken up again on release; a Setup Test is can
 (presets, the tier ceiling, Home): the person may have changed any of it.
 
 The hold ends once there has been no touch for USER_QUIET_SEC and the screen is back where the bot carries on by itself:
-the battle HUD with the side menu closed, or a screen nav handles off battle (Home, GAME STATS, TOURNAMENT STATS, the
+the battle HUD (its side menu open or closed: back from a screen opened through it, it stays open; routines use it as
+found and gem taps keep out from under it), or a screen nav handles off battle (Home, GAME STATS, TOURNAMENT STATS, the
 popups nav closes; with a prize CLAIM's result still unread, the Tournament screens it is read from). Every touch
 restarts the quiet time. A long wait is notified once; Unstick ends the hold at once.
 """
@@ -26,7 +27,7 @@ _RESUME_CHECK_SEC = 3.0  # off battle, how often the screen is read while waitin
 _RESUME_SCREENS = frozenset({"home", "game_stats", "tournament_stats", "update_available", "event_boost_offer"})
 _PRIZE_RESUME_SCREENS = frozenset({"tournament_board", "tournament_prize"})  # nav only reads a sent CLAIM's result there
 # The dashboard's Unstick banner after a long wait (the stuck watch itself is quiet during the hold)
-_LONG_WAIT_REASON = "paused for your touches: waiting for the battle (side menu closed) or Home"
+_LONG_WAIT_REASON = "paused for your touches: waiting for the battle or Home"
 
 
 class UserHoldMixin:
@@ -86,14 +87,13 @@ class UserHoldMixin:
             if self._user_waiting_since is None:
                 self._user_waiting_since = now
                 self.log(
-                    f"No touch for {int(USER_QUIET_SEC)}s; Tower Pilot carries on once the battle (side menu closed) "
-                    "or Home is back",
+                    f"No touch for {int(USER_QUIET_SEC)}s; Tower Pilot carries on once the battle or Home is back",
                     event="user_hold_waiting",
                 )
             elif not self._user_wait_notified and now - self._user_waiting_since >= USER_WAIT_NOTIFY_SEC:
                 self._user_wait_notified = True
                 self.stuck_reason = _LONG_WAIT_REASON  # shows the dashboard's banner with its Unstick button
-                self._notify("Tower Pilot is paused until the battle (side menu closed) or Home is back, or Unstick.")
+                self._notify("Tower Pilot is paused until the battle or Home is back, or Unstick.")
             return True
         latest = self._touch_watch.last_touch_at
         if latest is not None and latest > touched:
@@ -102,11 +102,8 @@ class UserHoldMixin:
         return False
 
     def _user_screen_resumable(self, frame: np.ndarray, now: float) -> bool:
-        state = detectors.side_menu_state(frame)
-        if state == "closed":
+        if detectors.side_menu_state(frame) in ("closed", "open"):  # the battle HUD
             return True
-        if state == "open":
-            return False
         if now < self._user_resume_check_at:
             return False
         self._user_resume_check_at = now + _RESUME_CHECK_SEC
