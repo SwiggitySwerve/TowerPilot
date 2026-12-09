@@ -44,6 +44,7 @@ idea / finding -> task file (Open) -> queued in FOCUS.md -> branch + PR (In Prog
 4. Moved recorded fixtures are regenerated through their writers, every moved value explained.
 5. One independent review of the final diff; changes to the live collection path or safety rules get a second.
 6. Merged with CI green, deployed as in step 5 above if runtime files changed, and checked on the live Dashboard.
+7. A conventional-commit PR title, because it sets the version: on merge, `.github/workflows/version.yml` bumps `feat` to minor, `fix`/`perf`/`refactor`/`revert` to patch and `!` or `BREAKING CHANGE` to major, then commits `chore: version X` to master and tags `vX` (the owner, 2026-12-09). Other types bump nothing. Don't bump by hand; a PR that edits `VERSION` itself keeps the version it set. Pull master after a merge before the next branch.
 
 At most two PRs in flight, and only when they touch different files.
 
