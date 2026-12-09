@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from towerpilot import adb, screens
+from towerpilot import adb, detectors, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import ProfileStore
@@ -533,3 +533,53 @@ def test_the_battle_back_ends_the_hold_with_the_side_menu_open_or_closed(tmp_pat
     monkeypatch.setattr(user_hold.detectors, "side_menu_state", lambda _f: menu)
     _hold(collector, touch, sim, quiet=True)
     assert collector._user_hold_since is None
+
+
+def _game_stats_under_the_hold(collector, monkeypatch) -> dict[str, int]:
+    """GAME STATS on the frame: its HOME read by OCR and its stats readable."""
+    reads = {"n": 0}
+
+    def read(_f, **_kw):
+        reads["n"] += 1
+        return run_rules.parse_end_stats("GAME STATS Wave 4500 Tier 12 Killed By Boss", "2.00T + 1.00T = 3.00T")
+
+    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: object())
+    monkeypatch.setattr(detectors, "read_end_stats", read)
+    return reads
+
+
+def test_a_run_end_under_the_hold_is_recorded_with_no_tap(tmp_path: Path, monkeypatch):
+    """Council 2026-12-09: the person leaves GAME STATS (RETRY or HOME) inside the quiet time, so nav never sees it; the
+    run end is read there, passively, or the next run joins this one's id (RETRY) or this one is left with no row (HOME)."""
+    sim = {"screen": "unknown"}
+    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    reads = _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    for _ in range(3):
+        _tick_now(collector)
+        collector._user_stats_check_at = 0.0
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+    assert collector.telemetry.snapshot()["iterations"][0]["wave"] == 4500
+    assert reads["n"] == 1  # read once: the run is recorded, later ticks read nothing
+    assert tapper.calls == [] and collector._user_hold_since is not None
+
+
+def test_a_run_end_read_under_the_hold_is_not_read_again_after(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    _hold(collector, touch, sim)
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+    collector._record_run_ended(None)  # nav's own read of the same GAME STATS after the hold: already recorded
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+
+
+def test_the_battle_under_the_hold_reads_no_run_end(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    reads = _game_stats_under_the_hold(collector, monkeypatch)
+    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: None)  # what a battle frame reads as
+    for _ in range(3):
+        _hold(collector, touch, sim)
+        collector._user_stats_check_at = 0.0
+    assert reads["n"] == 0

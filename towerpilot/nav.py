@@ -1298,6 +1298,13 @@ class MenuNavigator:
             self._record_profile_run(profile_store, profile_id, rec)
         return rec
 
+    def record_run_end(
+        self, frame: np.ndarray, profile_store: ProfileStore,
+        on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None],
+    ) -> dict[str, Any] | None:
+        """GAME STATS read with no tap (Run Flow off, or the person's touch hold): the run's record, to the active profile."""
+        return self._scrape_and_record(frame, profile_store, profile_store.snapshot().get("active_id"), on_run_ended_fn)
+
     def _refresh_closed_home(self, profile_store: ProfileStore, now: float) -> None:
         fresh_home, home = self._fresh_verified_screen()
         if home is not None:
@@ -1688,7 +1695,7 @@ class MenuNavigator:
                 try:
                     if detectors.detect_end_stats_home(frame) is not None:
                         self.current_screen = "game_stats"
-                        self._scrape_and_record(frame, profile_store, profile_store.snapshot().get("active_id"), on_run_ended_fn)
+                        self.record_run_end(frame, profile_store, on_run_ended_fn)
                 except Exception:
                     pass
             return False
