@@ -754,7 +754,7 @@ def test_a_live_tournament_row_takes_its_days_tournament_row_by_the_closest_dura
     early = _tourney_row("12/5/2026", 1.6e9, 1192.5, "6.77K")
     late = _tourney_row("12/5/2026", 1.5e9, 1200.0, "6.86K")
 
-    merged = run_rules.merge_battle_history_runs([live], [farm, late, early])
+    merged = run_rules.merge_battle_history_runs([live], [farm, early, late])  # the closer one listed last
 
     assert len(merged) == 3
     row = merged[0]
@@ -769,3 +769,27 @@ def test_a_live_tournament_row_never_takes_a_farming_row():
     farm = {**_hist_row("12/5/2026", 1.5e9, "1.50B", "9K"), "tier": None, "wave": None, "duration_sec": 1250.0}
     merged = run_rules.merge_battle_history_runs([live], [farm])
     assert merged == [live, farm]
+
+
+def test_tournament_durations_compare_in_seconds():
+    """Neon (PR #141): 100 s off beats 110 s off, whichever side."""
+    live = _tourney_live(datetime(2026, 12, 5, 15, 3), 1200.0)
+    shorter = _tourney_row("12/5/2026", 1.5e9, 1100.0, "1K")
+    longer = _tourney_row("12/5/2026", 1.6e9, 1310.0, "2K")
+    assert run_rules.merge_battle_history_runs([live], [longer, shorter])[0]["cells_raw"] == "1K"
+
+
+def test_a_tournament_far_from_every_rows_duration_takes_none():
+    live = _tourney_live(datetime(2026, 12, 5, 15, 3), 300.0)
+    row = _tourney_row("12/5/2026", 1.5e9, 1200.0, "1K")
+    assert run_rules.merge_battle_history_runs([live], [row]) == [live, row]
+
+
+def test_a_later_unsynced_tournament_never_takes_an_earlier_ones_row():
+    """Neon (PR #141): live rows come newest first; with the day's later tournament not synced yet, the earlier one
+    keeps its own row (tournaments match oldest first, the day's oldest free row when durations cannot tell)."""
+    later = {**_tourney_live(datetime(2026, 12, 5, 15, 3), 0.0), "duration_sec": None}
+    earlier = {**_tourney_live(datetime(2026, 12, 5, 2, 17), 0.0), "duration_sec": None}
+    synced = _tourney_row("12/5/2026", 1.6e9, 1192.5, "1K")
+    merged = run_rules.merge_battle_history_runs([later, earlier], [synced])
+    assert "cells_raw" not in merged[0] and merged[1]["cells_raw"] == "1K" and len(merged) == 2

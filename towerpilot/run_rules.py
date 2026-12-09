@@ -440,6 +440,11 @@ def _end_days(ts: Any) -> tuple[tuple[int, int, int] | None, tuple[int, int, int
     return (end.year, end.month, end.day), (prev.year, prev.month, prev.day)
 
 
+# A live tournament row's duration runs from nav's verified entry to TOURNAMENT STATS (12/8: 1284 s against the game's
+# 1200 s); further off than this it is another tournament
+_TOURNAMENT_DURATION_TOLERANCE = 0.25
+
+
 def _closest_history_row(
     run: dict[str, Any], history_runs: list[dict[str, Any]], taken: set[int], day: tuple[int, int, int],
 ) -> int | None:
@@ -447,7 +452,9 @@ def _closest_history_row(
     5%); a row whose coins either side cannot compare ranks behind every numeric match, closest duration first.
 
     A live tournament row (TOURNAMENT STATS is not read: no tier, wave or coins) takes only a tournament row, on its
-    tier and wave where it has them: among the day's tournaments, the closest duration."""
+    tier and wave where it has them: among the day's tournaments, the closest duration within
+    `_TOURNAMENT_DURATION_TOLERANCE`, else (no duration) the day's oldest free row: tournaments match oldest first, so
+    a later one not synced yet never takes an earlier one's row."""
     r_coins, r_dur = run.get("total_coins"), run.get("duration_sec")
     tournament = bool(run.get("tournament"))
     best_idx: int | None = None
@@ -471,9 +478,12 @@ def _closest_history_row(
                 continue
             key = (0, diff)
         elif isinstance(r_dur, (int, float)) and isinstance(h_dur, (int, float)) and h_dur > 0:
-            key = (1, abs(float(r_dur) - float(h_dur)) / float(h_dur))
+            off = abs(float(r_dur) - float(h_dur))
+            if tournament and off > _TOURNAMENT_DURATION_TOLERANCE * float(h_dur):
+                continue
+            key = (1, off)
         else:
-            key = (2, 0.0)
+            key = (2, -float(idx) if tournament else 0.0)  # rows come newest first: a tournament's oldest free row
         if best_key is None or key < best_key:
             best_idx, best_key = idx, key
     return best_idx
@@ -500,8 +510,12 @@ def merge_battle_history_runs(
     """
     days = [_end_days(run.get("ts")) for run in live_runs]
     matches: dict[int, int] = {}
+    # Runs come newest first; tournaments match oldest first (see _closest_history_row)
+    order = [i for i, r in enumerate(live_runs) if not r.get("tournament")]
+    order += [i for i, r in reversed(list(enumerate(live_runs))) if r.get("tournament")]
     for pass_idx in (0, 1):
-        for i, run in enumerate(live_runs):
+        for i in order:
+            run = live_runs[i]
             day = days[i][pass_idx]
             if i in matches or day is None:
                 continue

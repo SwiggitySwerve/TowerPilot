@@ -801,13 +801,14 @@ def test_a_clock_stepped_back_across_a_restart_joins_nothing(tmp_path):
 
 def _tournament():
     """iter-0061 (12/8): nav's ticket tap verified 23:04:52, 2 ad and 1 floating gem, TOURNAMENT STATS 23:26:16."""
+    farm = {"profile_id": "farm-default", "profile_name": "Farming"}
     return [
-        (1284.0, "tournament_entered", "iter-0061", "s1", {"tier": 14}),
-        (1280.0, "battle_live", "iter-0061", "s1", {}),
-        (900.0, "ad_gem_collected", "iter-0061", "s1", {}),
-        (600.0, "ad_gem_collected", "iter-0061", "s1", {}),
-        (300.0, "floating_gem_collected", "iter-0061", "s1", {}),
-        (0.0, "tournament_stats_detected", "iter-0061", "s1", {}),
+        (1284.0, "tournament_entered", "iter-0061", "s1", {"tier": 14, **farm}),
+        (1280.0, "battle_live", "iter-0061", "s1", farm),
+        (900.0, "ad_gem_collected", "iter-0061", "s1", farm),
+        (600.0, "ad_gem_collected", "iter-0061", "s1", farm),
+        (300.0, "floating_gem_collected", "iter-0061", "s1", farm),
+        (0.0, "tournament_stats_detected", "iter-0061", "s1", farm),
     ]
 
 
@@ -822,6 +823,9 @@ def test_a_tournament_gets_a_ledger_row_with_its_gems(tmp_path):
     assert (run["ad_gems"], run["floating_gems"]) == (2, 1)
     assert run["duration_sec"] == pytest.approx(1284.0) and run["duration_exact"] is False
     assert (run["tier"], run["wave"], run["total_coins"]) == (None, None, None)
+    # Neon (PR #141): the events carry the farming profile's stamp (nav activates the tournament profile without it);
+    # the row is the Tournament's, as its Battle History row is
+    assert run["profile"] == "Tournament" and "profile_name" not in run and "profile_id" not in run
 
 
 def test_a_repeated_tournament_stats_read_adds_no_second_row(tmp_path):
@@ -866,3 +870,16 @@ def test_a_run_end_makes_the_battle_history_sync_due(ended_by):
     off._auto_routine_next_at["history"] = float("inf")
     off.log("Run over", event=ended_by)
     assert off._auto_routine_next_at["history"] == float("inf")
+
+
+def test_a_restart_onto_tournament_stats_keeps_the_tournaments_row(tmp_path):
+    """Neon (PR #141): restarted onto TOURNAMENT STATS, the new session's first read is off battle (that closes the open
+    run for joins); the tournament it read is still over, and its gems get their row."""
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    rows = _tournament()
+    _write_sessions(log_file, now, rows[:-1] + [
+        (5.0, "battle_waiting", "iter-0061", "s2", {"reason": "hud_obscured"}),
+        (0.0, "tournament_stats_detected", "iter-0061", "s2", {}),
+    ])
+    run = Telemetry(log_file, session_id="tour0005").runs_ledger()["runs"][0]
+    assert run["tournament"] is True and (run["ad_gems"], run["floating_gems"]) == (2, 1)

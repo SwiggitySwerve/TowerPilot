@@ -252,6 +252,7 @@ class MetricsStore:
         self._open_run_restarted = False
         self._open_run_by: str | None = None  # the event that opened it: a tournament's start only from its entry
         self._run_ids: dict[str, str] = {}
+        self._battle_runs: set[str] = set()  # runs with a battle and no run end yet: a TOURNAMENT STATS rows one of them
         # The latest session and its first battle read: a restart in a battle reads battle_live on its first tick
         self._state_session: str | None = None
         self._state_first: str | None = None
@@ -319,6 +320,8 @@ class MetricsStore:
 
         sid = record.get("session_id") if isinstance(record.get("session_id"), str) else None
         run_id = self._follow_open_run(event, iter_id, sid, _num(record.get("ts")))
+        if run_id and (event in _BATTLE_START_EVENTS or event in _ITER_ATTACH_EVENTS):
+            self._battle_runs.add(run_id)
         if event == "run_ended" and run_id is not None and run_id == self._open_run:
             record = self._restarted_run_duration(record)
 
@@ -343,8 +346,8 @@ class MetricsStore:
             # for the next run started by hand, and that run starts from none of them.
             if run_id:
                 ad_g, fg_g, _un_ad, _un_fg = self._iter_gems.pop(run_id, [0, 0, 0, 0])
-                if event == "tournament_stats_detected" and run_id == self._open_run:
-                    self._all_runs.append(self._tournament_row(record, pname or pid or "", ad_g, fg_g))
+                if event == "tournament_stats_detected" and run_id in self._battle_runs:
+                    self._all_runs.append(self._tournament_row(record, run_id, ad_g, fg_g))
         elif event == "run_ended":
             if run_id:
                 ad_g, fg_g, un_ad, un_fg = self._iter_gems.pop(run_id, [0, 0, 0, 0])
@@ -391,18 +394,23 @@ class MetricsStore:
                 "ended_at": record.get("iso"),
             })
         if event in RUN_END_EVENTS:
+            self._battle_runs.discard(run_id)
             self._open_run, self._open_run_start, self._open_run_session = None, None, None
             self._open_run_restarted = False
 
-    def _tournament_row(self, record: dict[str, Any], profile: str, ad_g: int, fg_g: int) -> dict[str, Any]:
+    def _tournament_row(self, record: dict[str, Any], run_id: str, ad_g: int, fg_g: int) -> dict[str, Any]:
         """The owner, 2026-12-09: a tournament's own ledger row, with its gems. TOURNAMENT STATS is not read (no tier,
         wave or coins; the entry's Home tier is not the tournament's). Its start is known only from nav's verified entry
         (an inexact duration: the ticket tap came a little before); a tournament entered otherwise follows a run whose
-        end was not logged, so it has none. Its Battle History row completes it (run_rules)."""
+        end was not logged, so it has none; nor has one whose open run a restart closed. Labelled as its Battle History
+        row is ("Tournament"): the events carry the farming profile's stamp (nav activates the tournament profile
+        without it). Its Battle History row completes it (run_rules)."""
         ts, start = _num(record.get("ts")), self._open_run_start
-        dur = round(ts - start, 1) if self._open_run_by == "tournament_entered" and ts is not None and start is not None else None
+        entered = run_id == self._open_run and self._open_run_by == "tournament_entered"
+        dur = round(ts - start, 1) if entered and ts is not None and start is not None else None
+        stamp = {k: v for k, v in record.items() if k not in ("profile_id", "profile_name")}
         return {
-            **record, "tournament": True, "profile": profile, "tier": None, "wave": None, "total_coins": None,
+            **stamp, "tournament": True, "profile": "Tournament", "tier": None, "wave": None, "total_coins": None,
             "duration_sec": dur if dur is not None and dur > 0 else None, "duration_exact": False,
             "ad_gems": ad_g, "floating_gems": fg_g, "started_at": None,
         }
