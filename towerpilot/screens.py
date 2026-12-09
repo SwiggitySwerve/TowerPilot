@@ -589,6 +589,101 @@ def _identify_event_boost_offer(frame: np.ndarray, reader: Callable[[list[np.nda
     return Screen("event_boost_offer", {"title": title, "panel": panel}, {"close": close})
 
 
+# The "UPDATE AVAILABLE" dialog the game opens over Home (live 2026-12-07: it held Run Flow after End Stats -> HOME
+# until closed by hand). Its one target is the dialog's white X, top right; never PLAY STORE (which leaves the game)
+# or anything else on it. Home's dimmed "BATTLE" header behind it reads only after a contrast stretch.
+REF_UPDATE_AVAILABLE_TITLE = (140, 1030, 725, 90)  # "UPDATE AVAILABLE", left of the X
+REF_UPDATE_AVAILABLE_BODY = (140, 1125, 800, 155)  # "A new version of the game is available!"
+REF_UPDATE_AVAILABLE_BUTTON = (352, 1355, 376, 131)  # the cyan "PLAY STORE" button (never a target)
+REF_UPDATE_AVAILABLE_DIALOG = (125, 1005, 830, 550)  # dialog interior, inside its white frame (excludes dimmed Home)
+REF_UPDATE_AVAILABLE_X = (866, 1007, 80, 80)  # the X button (the tap rect); its glyph spans 878-933 x 1019-1074
+_UPDATE_AVAILABLE_X_CENTRE = (906, 1047)
+_UPDATE_AVAILABLE_X_ARM_PX = 18  # centre to each arm's sample, along the diagonals
+_UPDATE_AVAILABLE_X_GAP_PX = 22  # centre to the empty gap between two arms, straight up / down / left / right
+_UPDATE_AVAILABLE_FRAME_TOP = (180, 989, 720, 12)  # the dialog's white top border (y 993-996)
+_UPDATE_AVAILABLE_FRAME_BOTTOM = (180, 1559, 720, 12)  # its white bottom border (y 1563-1566)
+_UPDATE_AVAILABLE_FRAME_LEFT = (112, 1060, 13, 440)  # its white left border (x 117-119)
+_UPDATE_AVAILABLE_FRAME_RIGHT = (955, 1085, 13, 415)  # its white right border, below the X (x 960-962)
+_UPDATE_AVAILABLE_TITLE_RE = re.compile(r"^\s*UPDATE\s+AVAILABLE\s*$", re.IGNORECASE)
+_UPDATE_AVAILABLE_BODY_RE = re.compile(r"^\s*A\s+NEW\s+VERSION\s+OF\s+THE\s+GAME\s+IS\s+AVAILABLE\s*!?\s*$", re.IGNORECASE)
+_UPDATE_AVAILABLE_BUTTON_RE = re.compile(r"^\s*PLAY\s+STORE\s*$", re.IGNORECASE)
+_UPDATE_AVAILABLE_DIALOG_RE = re.compile(
+    r"^\s*(?:X\s+)?UPDATE\s+AVAILABLE(?:\s+X)?\s+A\s+NEW\s+VERSION\s+OF\s+THE\s+GAME\s+IS\s+AVAILABLE\s*!?\s+PLAY\s+STORE(?:\s+X)?\s*$",
+    re.IGNORECASE,
+)
+_UPDATE_AVAILABLE_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|TICKET|GEMS?)\b", re.IGNORECASE)
+
+
+def update_available_layout(frame: np.ndarray) -> bool:
+    """The update dialog's frame by pixels alone: a white X (four arms, empty between them) at the dialog's top right,
+    inside its white four-sided frame. A forced-update variant without an X fails here and stays unknown."""
+    if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
+        return False
+    sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
+    white = frame.min(axis=2) > 200
+    r = max(2, int(round(4 * min(sx, sy))))
+
+    def share(dx: int, dy: int) -> float:
+        x = int(round((_UPDATE_AVAILABLE_X_CENTRE[0] + dx) * sx))
+        y = int(round((_UPDATE_AVAILABLE_X_CENTRE[1] + dy) * sy))
+        return float(white[max(0, y - r) : y + r + 1, max(0, x - r) : x + r + 1].mean())
+
+    arm, gap = _UPDATE_AVAILABLE_X_ARM_PX, _UPDATE_AVAILABLE_X_GAP_PX
+    arms = [share(0, 0)] + [share(dx, dy) for dx in (-arm, arm) for dy in (-arm, arm)]
+    gaps = [share(0, -gap), share(0, gap), share(-gap, 0), share(gap, 0)]
+    if min(arms) < 0.6 or max(gaps) > 0.15:
+        return False
+    sr = detectors.scale_rect
+    tx, ty, tw, th = sr(_UPDATE_AVAILABLE_FRAME_TOP, frame.shape)
+    bx, by, bw, bh = sr(_UPDATE_AVAILABLE_FRAME_BOTTOM, frame.shape)
+    lx, ly, lw, lh = sr(_UPDATE_AVAILABLE_FRAME_LEFT, frame.shape)
+    rx, ry, rw, rh = sr(_UPDATE_AVAILABLE_FRAME_RIGHT, frame.shape)
+    borders = (
+        white[ty : ty + th, tx : tx + tw].any(axis=0),
+        white[by : by + bh, bx : bx + bw].any(axis=0),
+        white[ly : ly + lh, lx : lx + lw].any(axis=1),
+        white[ry : ry + rh, rx : rx + rw].any(axis=1),
+    )
+    return all(b.size > 0 and float(b.mean()) >= 0.9 for b in borders)
+
+
+def _identify_update_popup(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The UPDATE AVAILABLE dialog over Home: its layout (white X + dialog borders), exact title, exact body, PLAY STORE
+    inside its own button rect, Home's dimmed BATTLE header (contrast-stretched), and no price/BUY/offer text anywhere in
+    the dialog crops (restricted to the dialog so dimmed Home Ad Gem CLAIM behind it never interferes). Its one target is
+    the X; any other dialog stays unknown."""
+    if not update_available_layout(frame):
+        return None
+    sr = detectors.scale_rect
+    hdr = cv2.cvtColor(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)), cv2.COLOR_BGR2GRAY)
+    hdr = cv2.cvtColor(cv2.normalize(hdr, None, 0, 255, cv2.NORM_MINMAX), cv2.COLOR_GRAY2BGR)
+    crops = [
+        hdr,
+        _crop(frame, sr(REF_UPDATE_AVAILABLE_TITLE, frame.shape)),
+        _crop(frame, sr(REF_UPDATE_AVAILABLE_BODY, frame.shape)),
+        _crop(frame, sr(REF_UPDATE_AVAILABLE_BUTTON, frame.shape)),
+        _crop(frame, sr(REF_UPDATE_AVAILABLE_DIALOG, frame.shape)),
+    ]
+    texts = reader(crops)
+    if len(texts) < 5:
+        return None
+    header, title, body, button, dialog = (" ".join(str(t or "").split()) for t in texts[:5])
+    if any(_has_price(t) or is_refusal_text(t) or _UPDATE_AVAILABLE_REFUSED_RE.search(t) for t in (header, title, body, button, dialog)):
+        return None
+    if not (
+        _HOME_HEADER_RE.match(header)
+        and _UPDATE_AVAILABLE_TITLE_RE.match(title)
+        and _UPDATE_AVAILABLE_BODY_RE.match(body)
+        and _UPDATE_AVAILABLE_BUTTON_RE.match(button)
+        and _UPDATE_AVAILABLE_DIALOG_RE.match(dialog)
+    ):
+        return None
+    close = Target("close", sr(REF_UPDATE_AVAILABLE_X, frame.shape), "X", ("home",))
+    if not validate_target("update_available", close, frame.shape):
+        return None
+    return Screen("update_available", {"title": title, "body": body, "button": button}, {"close": close})
+
+
 # Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
 # "All Coins Bonuses", an Ultimate Weapon card opens that weapon's info. They carry no price, reward or button,
 # and one tap on empty battlefield above the dialog closes either (live, 2026-11-30). Never their X: the open
@@ -765,6 +860,12 @@ def validate_target(
         return (
             target.name == "close" and target.label == "X" and target.expects == ("home",) and target.inset_px == 16
             and target.rect == detectors.scale_rect(REF_EVENT_BOOST_X, frame_shape)
+        )
+    if screen_name == "update_available":
+        # Rule 2/3 exception: the UPDATE AVAILABLE dialog's X at its fixed place, never PLAY STORE or anything else
+        return (
+            target.name == "close" and target.label == "X" and target.expects == ("home",) and target.inset_px == 16
+            and target.rect == detectors.scale_rect(REF_UPDATE_AVAILABLE_X, frame_shape)
         )
     if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
@@ -1427,6 +1528,9 @@ def identify(
     offer = _identify_event_boost_offer(frame, reader)
     if offer is not None:
         return offer
+    update = _identify_update_popup(frame, reader)
+    if update is not None:
+        return update
     if _is_offer_text(hdr):
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:

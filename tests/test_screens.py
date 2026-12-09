@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from towerpilot import detectors, screens
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "screens_ocr.json"
 
@@ -837,3 +838,125 @@ def test_the_event_boost_offer_needs_its_x_and_frame_by_pixels(frame_kw):
 )
 def test_the_event_boost_offer_refuses_any_other_target(target):
     assert not screens.validate_target("event_boost_offer", target)
+
+
+def _update_popup_frame(*, x: str = "x", missing_border: str | None = None) -> np.ndarray:
+    """A synthetic UPDATE AVAILABLE dialog: its white frame and X (or filled square, or no X for forced-update)."""
+    frame = _blank_frame()
+    if missing_border != "all":
+        if missing_border != "top":
+            cv2.line(frame, (118, 995), (961, 995), (255, 255, 255), 4)
+        if missing_border != "bottom":
+            cv2.line(frame, (118, 1565), (961, 1565), (255, 255, 255), 4)
+        if missing_border != "left":
+            cv2.line(frame, (118, 995), (118, 1565), (255, 255, 255), 4)
+        if missing_border != "right":
+            cv2.line(frame, (961, 995), (961, 1565), (255, 255, 255), 4)
+    if x == "x":
+        cv2.line(frame, (880, 1021), (932, 1073), (255, 255, 255), 12)
+        cv2.line(frame, (932, 1021), (880, 1073), (255, 255, 255), 12)
+    elif x == "square":
+        cv2.rectangle(frame, (878, 1019), (933, 1074), (255, 255, 255), -1)
+    return frame
+
+
+def _update_popup_ocr(
+    hdr: str = "BATTLE",
+    title: str = "UPDATE AVAILABLE",
+    body: str = "A new version of the game is available!",
+    button: str = "PLAY STORE",
+    dialog: str | None = None,
+):
+    """OCR fake keyed by crop size: contrast-stretched Home header and the dialog's four interior crops."""
+    full_dialog = f"{title} {body} {button}" if dialog is None else dialog
+    sizes = {
+        (screens.REF_SCREEN_HEADER[3], screens.REF_SCREEN_HEADER[2]): hdr,
+        (screens.REF_UPDATE_AVAILABLE_TITLE[3], screens.REF_UPDATE_AVAILABLE_TITLE[2]): title,
+        (screens.REF_UPDATE_AVAILABLE_BODY[3], screens.REF_UPDATE_AVAILABLE_BODY[2]): body,
+        (screens.REF_UPDATE_AVAILABLE_BUTTON[3], screens.REF_UPDATE_AVAILABLE_BUTTON[2]): button,
+        (screens.REF_UPDATE_AVAILABLE_DIALOG[3], screens.REF_UPDATE_AVAILABLE_DIALOG[2]): full_dialog,
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_update_popup_over_home_offers_only_its_x():
+    scr = screens.identify(_update_popup_frame(), ocr_fn=_update_popup_ocr())
+    assert scr.name == "update_available"
+    assert list(scr.targets) == ["close"]
+    close = scr.targets["close"]
+    assert close.rect == screens.REF_UPDATE_AVAILABLE_X and close.label == "X"
+    assert close.expects == ("home",) and close.inset_px == 16
+    # The X rect even grown by jitter + drift cannot reach the PLAY STORE button
+    reach = TAP_JITTER_PX + TAP_DRIFT_PX
+    xx, xy, xw, xh = close.rect
+    bx, by, bw, bh = screens.REF_UPDATE_AVAILABLE_BUTTON
+    assert xx - reach > bx + bw and xy + xh + reach < by
+    # Only nav's own handler leaves it: the shared graph has no edge out
+    assert screens.plan_path("update_available", "home") is None
+
+
+@pytest.mark.parametrize(
+    "ocr",
+    [
+        {"title": "SPECIAL OFFER"},
+        {"title": "UPDATE AVAILABLE!"},
+        {"title": "UPDATE AVAILABLE $4.99"},
+        {"title": ""},
+        {"body": "Buy a starter pack!"},
+        {"body": "A new version is available for $4.99"},
+        {"body": ""},
+        {"button": ""},
+        {"button": "UPDATE"},
+        {"button": "BUY"},
+        {"button": "PLAY STORE $0.99"},
+        {"hdr": ""},  # Home not read behind the dialog
+        {"hdr": "TOURNAMENT"},
+        {"hdr": "CARDS"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE $4.99"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE EUR 5"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE 0.99"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE BUY"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE SPECIAL OFFER"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE 50 GEMS"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE CLAIM"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! .99 PLAY STORE"},
+        {"dialog": "UPDATE AVAILABLE A new version of the game is available! PLAY STORE LATER"},
+        {"dialog": ""},
+    ],
+)
+def test_update_popup_refuses_wrong_text_missing_play_store_or_prices(ocr):
+    assert screens.identify(_update_popup_frame(), ocr_fn=_update_popup_ocr(**ocr)).name != "update_available"
+
+
+@pytest.mark.parametrize(
+    "frame_kw",
+    [
+        {"x": "none"},  # forced-update variant without an X stays unknown
+        {"x": "square"},
+        {"missing_border": "all"},
+        {"missing_border": "top"},
+        {"missing_border": "bottom"},
+        {"missing_border": "left"},
+        {"missing_border": "right"},
+    ],
+)
+def test_update_popup_needs_its_x_and_frame_by_pixels(frame_kw):
+    frame = _update_popup_frame(**frame_kw)
+    assert not screens.update_available_layout(frame)
+    assert screens.identify(frame, ocr_fn=_update_popup_ocr()).name == "unknown"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        screens.Target("close", screens.REF_UPDATE_AVAILABLE_BUTTON, "X", ("home",)),  # PLAY STORE button
+        screens.Target("close", (866, 1080, 80, 80), "X", ("home",)),
+        screens.Target("play_store", screens.REF_UPDATE_AVAILABLE_X, "X", ("home",)),
+        screens.Target("close", screens.REF_UPDATE_AVAILABLE_X, "PLAY STORE", ("home",)),
+        screens.Target("close", screens.REF_UPDATE_AVAILABLE_X, "$4.99", ("home",)),
+        screens.Target("close", screens.REF_UPDATE_AVAILABLE_X, "X", ("battle",)),
+        screens.Target("close", screens.REF_UPDATE_AVAILABLE_X, "X", ("home",), inset_px=0),
+    ],
+)
+def test_update_popup_refuses_any_other_target(target):
+    assert not screens.validate_target("update_available", target)

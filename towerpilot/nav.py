@@ -687,6 +687,12 @@ class MenuNavigator:
                     return False
             return True
 
+        if exp_from == "update_available" and exp_target == "close":
+            self._ctx.log(
+                "Update Available dialog over Home closed (Home back)",
+                event="update_available_closed",
+                actual=screen.name,
+            )
         self.step_failures = 0
         return True
 
@@ -1298,6 +1304,13 @@ class MenuNavigator:
             )
             return ok
 
+        if action_key == "update_available_close":
+            ok, _, _ = self._execute_verified_tap(
+                expected_screen="update_available", target_name="close", reason="run_flow:update_available_close",
+                profile_id=eff_pid, dst_screen="home",
+            )
+            return ok
+
         if action_key == "tournament_board_return":
             if not (self._tourney_ok_tapped or self._home_since_battle is False):
                 self.pending_action = None  # the board's origin changed since it was scheduled: it is the person's
@@ -1793,6 +1806,14 @@ class MenuNavigator:
                 action_key="event_boost_close", target=screen.targets["close"], now=now,
                 status_prefix="closing the Event Boost offer", detect_event="event_boost_offer_detected",
                 detect_msg="Event Boost offer over Home -> its X", execute_fn=lambda: _dispatch("event_boost_close"),
+            )
+        if screen.name == "update_available":
+            # Its X, re-identified on the tap frame; the post-condition is Home, and a dialog that stays ends in the
+            # 3-strike post-condition hold like every nav tap
+            return self._schedule_or_execute(
+                action_key="update_available_close", target=screen.targets["close"], now=now,
+                status_prefix="closing the Update Available dialog", detect_event="update_available_detected",
+                detect_msg="Update Available dialog over Home -> its X", execute_fn=lambda: _dispatch("update_available_close"),
             )
 
         if screen.name == "unknown":
