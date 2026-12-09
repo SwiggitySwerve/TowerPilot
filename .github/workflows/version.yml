@@ -1,23 +1,22 @@
 name: Version
 # The owner, 2026-12-09: the version moves with every merge, by the merged pull request's conventional-commit title
 # (.github/scripts/version_bump.py: feat -> minor; fix, perf, refactor, revert -> patch; "!" or BREAKING CHANGE ->
-# major; anything else -> none). The bump is committed to master and tagged vX.Y.Z. A pull request that changed
-# VERSION itself chose its version: it is left as it is.
+# major; anything else -> none). The bump is committed to master and tagged vX.Y.Z. A change that edited VERSION
+# itself chose its version: it is left as it is.
 #
-# pull_request_target: a merged pull request from a fork gets a token that can push too. Only master is ever checked
-# out (never the pull request's code), and its title and body reach the script only through the environment.
-# No concurrency group (it keeps one pending run and drops the rest): runs that race retry onto the newest master,
-# and the commit and tag go up together (--atomic), so each merge's bump lands once.
+# On the push to master, not pull_request_target (GitHub restricts that on public repositories by default, and
+# pull_request gives a fork's merge a read-only token): the merged pull request is looked up from the pushed commit
+# (a direct push uses its own commit message). The bump's own push uses GITHUB_TOKEN, which starts no workflow.
+# No concurrency group (it keeps one pending run and drops the rest): racing runs retry onto the newest master, and
+# the commit and tag go up together (--atomic), so each merge's bump lands once.
 on:
-  pull_request_target:
-    types: [closed]
+  push:
     branches: [master]
 permissions:
   contents: write
   pull-requests: read
 jobs:
   bump:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,23 +27,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Did the pull request set the version itself
-        id: own
+      - name: Bump, commit and tag
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
         run: |
-          files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')"
-          case $'\n'"$files"$'\n' in  # matched in the shell: no pipe to break under pipefail
-            *$'\n'VERSION$'\n'*) echo "set=true" >> "$GITHUB_OUTPUT" ;;
+          changed="$(git diff --name-only "$BEFORE" "$GITHUB_SHA")"
+          case $'\n'"$changed"$'\n' in  # matched in the shell: no pipe to break under pipefail
+            *$'\n'VERSION$'\n'*) echo "This push set the version itself"; exit 0 ;;
           esac
-      - name: Bump, commit and tag
-        if: steps.own.outputs.set != 'true'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0] // empty')"
+          if [ -n "$pr" ]; then
+            PR_NUMBER="$(jq -r '.number' <<<"$pr")"
+            PR_TITLE="$(jq -r '.title' <<<"$pr")"
+            PR_BODY="$(jq -r '.body // ""' <<<"$pr")"
+          else
+            PR_NUMBER=""
+            PR_TITLE="$(git log -1 --format=%s "$GITHUB_SHA")"
+            PR_BODY="$(git log -1 --format=%b "$GITHUB_SHA")"
+          fi
+          export PR_TITLE PR_BODY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for attempt in 1 2 3 4 5; do
@@ -55,7 +57,7 @@ jobs:
               echo "No version change for: $PR_TITLE"
               exit 0
             fi
-            git commit -am "chore: version $new" -m "From #$PR_NUMBER: $PR_TITLE"
+            git commit -am "chore: version $new" -m "From ${PR_NUMBER:+#$PR_NUMBER: }$PR_TITLE"
             git tag "v$new"
             if git push --atomic origin HEAD:master "refs/tags/v$new"; then
               echo "Version $new"
