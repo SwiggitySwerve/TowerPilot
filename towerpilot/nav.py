@@ -494,6 +494,13 @@ class MenuNavigator:
             self._tourney_ok_tapped = False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
+    def _update_popup_in_play(self, frame: np.ndarray) -> bool:
+        """With Run Flow off: the UPDATE AVAILABLE dialog's pixel layout on this frame (a held dialog stays held while
+        it is up), or its X tap scheduled or awaiting its post-condition."""
+        if self.pending_action is not None and self.pending_action[0] == "update_available_close":
+            return True
+        return self._expected_from == "update_available" or screens.update_available_layout(frame)
+
     def _clear_expectation(self) -> None:
         self._expected_next = self._expected_from = self._expected_target = None
         self._expected_tier_step = None
@@ -1620,7 +1627,11 @@ class MenuNavigator:
             self.last_scan = now
             return self._verify_prize_claim(now, rules)
 
-        if not (_flow_any_enabled(flow_cfg) or must_go_home):
+        # With Run Flow off, nav's one job is the UPDATE AVAILABLE dialog's X: while it is on the frame, or its close
+        # is in flight, the steps below run for it alone (popup_only), with the same tap frame re-read, post-condition
+        # and 3-strike hold as with Run Flow on
+        popup_only = not (_flow_any_enabled(flow_cfg) or must_go_home)
+        if popup_only and not self._update_popup_in_play(frame):
             self.pending_action = None
             self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
@@ -1684,7 +1695,7 @@ class MenuNavigator:
             return _dispatch(key)
 
         if now - self.last_scan < self._ctx.scan_interval_sec:
-            if self.nav_state in ("off", "stopped", "in battle"):
+            if self.nav_state in ("off", "stopped", "in battle") and not popup_only:
                 self.nav_state = "watching"
             return False
         self.last_scan = now
@@ -1724,11 +1735,14 @@ class MenuNavigator:
             # The ticket limit clears only on a fresh, in-front ADB Home (never a cached preview frame)
             self._refresh_closed_home(profile_store, now)
         if screen.name == "battle":
-            self.on_enter_battle(flow_enabled=True)
+            self.on_enter_battle(flow_enabled=not popup_only)
             return False
         if not self._verify_post_condition(screen, rules):
             return False
         if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
+            return False
+        if popup_only and screen.name != "update_available":
+            self.nav_state = NAV_STATE_OFF
             return False
 
         # Off-battle Cards/Modules require positive proof of Home since startup/battle (never trust a lone

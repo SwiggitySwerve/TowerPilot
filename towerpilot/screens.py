@@ -620,13 +620,16 @@ def update_available_layout(frame: np.ndarray) -> bool:
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
         return False
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
-    white = frame.min(axis=2) > 200
     r = max(2, int(round(4 * min(sx, sy))))
+
+    def white(x: int, y: int, w: int, h: int) -> np.ndarray:
+        # Only the sampled patches: nav checks this on every off-battle tick with Run Flow off
+        return frame[max(0, y) : y + h, max(0, x) : x + w].min(axis=2) > 200
 
     def share(dx: int, dy: int) -> float:
         x = int(round((_UPDATE_AVAILABLE_X_CENTRE[0] + dx) * sx))
         y = int(round((_UPDATE_AVAILABLE_X_CENTRE[1] + dy) * sy))
-        return float(white[max(0, y - r) : y + r + 1, max(0, x - r) : x + r + 1].mean())
+        return float(white(x - r, y - r, 2 * r + 1, 2 * r + 1).mean())
 
     arm, gap = _UPDATE_AVAILABLE_X_ARM_PX, _UPDATE_AVAILABLE_X_GAP_PX
     arms = [share(0, 0)] + [share(dx, dy) for dx in (-arm, arm) for dy in (-arm, arm)]
@@ -634,15 +637,11 @@ def update_available_layout(frame: np.ndarray) -> bool:
     if min(arms) < 0.6 or max(gaps) > 0.15:
         return False
     sr = detectors.scale_rect
-    tx, ty, tw, th = sr(_UPDATE_AVAILABLE_FRAME_TOP, frame.shape)
-    bx, by, bw, bh = sr(_UPDATE_AVAILABLE_FRAME_BOTTOM, frame.shape)
-    lx, ly, lw, lh = sr(_UPDATE_AVAILABLE_FRAME_LEFT, frame.shape)
-    rx, ry, rw, rh = sr(_UPDATE_AVAILABLE_FRAME_RIGHT, frame.shape)
     borders = (
-        white[ty : ty + th, tx : tx + tw].any(axis=0),
-        white[by : by + bh, bx : bx + bw].any(axis=0),
-        white[ly : ly + lh, lx : lx + lw].any(axis=1),
-        white[ry : ry + rh, rx : rx + rw].any(axis=1),
+        white(*sr(_UPDATE_AVAILABLE_FRAME_TOP, frame.shape)).any(axis=0),
+        white(*sr(_UPDATE_AVAILABLE_FRAME_BOTTOM, frame.shape)).any(axis=0),
+        white(*sr(_UPDATE_AVAILABLE_FRAME_LEFT, frame.shape)).any(axis=1),
+        white(*sr(_UPDATE_AVAILABLE_FRAME_RIGHT, frame.shape)).any(axis=1),
     )
     return all(b.size > 0 and float(b.mean()) >= 0.9 for b in borders)
 
