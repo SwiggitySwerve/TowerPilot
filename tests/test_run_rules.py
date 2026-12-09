@@ -732,3 +732,64 @@ def test_a_repaired_duration_moves_the_start_with_it():
     merged = run_rules.merge_battle_history_runs([run], [_hist_row("12/8/2026", 19.62e12, "19.62T", "1K")])[0]
     assert merged["reconciled_from_history"] is True
     assert merged["started_at"] == pytest.approx(end - 39000.0, abs=0.01)
+
+
+def _tourney_row(date: str, coins: float, duration: float, cells: str) -> dict:
+    return {"source": "battle_history", "date": date, "tier": 8, "tournament": True, "wave": 1642,
+            "total_coins": coins, "total_coins_raw": f"{coins / 1e9:.2f}B", "coins_verified": True, "cells_raw": cells,
+            "cells": 1.0, "duration_sec": duration, "duration_exact": True, "coins_per_hour": coins / duration * 3600,
+            "profile": "Tournament"}
+
+
+def _tourney_live(ts: datetime, duration: float) -> dict:
+    """A tournament's live ledger row (TOURNAMENT STATS read nothing): no tier, wave or coins; an inexact duration."""
+    return {"ts": ts.timestamp(), "tournament": True, "tier": None, "wave": None, "total_coins": None,
+            "duration_sec": duration, "duration_exact": False, "ad_gems": 2, "floating_gems": 1, "profile": "Tournament"}
+
+
+def test_a_live_tournament_row_takes_its_days_tournament_row_by_the_closest_duration():
+    """The owner, 2026-12-09: a tournament's gems in a live row that merges with its Battle History row, never twice."""
+    live = _tourney_live(datetime(2026, 12, 5, 15, 3), 1250.0)
+    farm = _hist_row("12/5/2026", 19.6e12, "19.60T", "9K")
+    early = _tourney_row("12/5/2026", 1.6e9, 1192.5, "6.77K")
+    late = _tourney_row("12/5/2026", 1.5e9, 1200.0, "6.86K")
+
+    merged = run_rules.merge_battle_history_runs([live], [farm, early, late])  # the closer one listed last
+
+    assert len(merged) == 3
+    row = merged[0]
+    assert (row["ad_gems"], row["floating_gems"], row["tournament"]) == (2, 1, True)
+    assert (row["tier"], row["wave"], row["cells_raw"], row["duration_sec"]) == (8, 1642, "6.86K", 1200.0)
+    assert row["total_coins"] == 1.5e9 and row["duration_exact"] is True and row["date"] == "12/5/2026"
+    assert farm in merged and early in merged and late not in merged
+
+
+def test_a_live_tournament_row_never_takes_a_farming_row():
+    live = _tourney_live(datetime(2026, 12, 5, 15, 3), 1250.0)
+    farm = {**_hist_row("12/5/2026", 1.5e9, "1.50B", "9K"), "tier": None, "wave": None, "duration_sec": 1250.0}
+    merged = run_rules.merge_battle_history_runs([live], [farm])
+    assert merged == [live, farm]
+
+
+def test_tournament_durations_compare_in_seconds():
+    """Neon (PR #141): 100 s off beats 110 s off, whichever side."""
+    live = _tourney_live(datetime(2026, 12, 5, 15, 3), 1200.0)
+    shorter = _tourney_row("12/5/2026", 1.5e9, 1100.0, "1K")
+    longer = _tourney_row("12/5/2026", 1.6e9, 1310.0, "2K")
+    assert run_rules.merge_battle_history_runs([live], [longer, shorter])[0]["cells_raw"] == "1K"
+
+
+def test_a_tournament_far_from_every_rows_duration_takes_none():
+    live = _tourney_live(datetime(2026, 12, 5, 15, 3), 300.0)
+    row = _tourney_row("12/5/2026", 1.5e9, 1200.0, "1K")
+    assert run_rules.merge_battle_history_runs([live], [row]) == [live, row]
+
+
+def test_a_later_unsynced_tournament_never_takes_an_earlier_ones_row():
+    """Neon (PR #141): live rows come newest first; with the day's later tournament not synced yet, the earlier one
+    keeps its own row (tournaments match oldest first, the day's oldest free row when durations cannot tell)."""
+    later = {**_tourney_live(datetime(2026, 12, 5, 15, 3), 0.0), "duration_sec": None}
+    earlier = {**_tourney_live(datetime(2026, 12, 5, 2, 17), 0.0), "duration_sec": None}
+    synced = _tourney_row("12/5/2026", 1.6e9, 1192.5, "1K")
+    merged = run_rules.merge_battle_history_runs([later, earlier], [synced])
+    assert "cells_raw" not in merged[0] and merged[1]["cells_raw"] == "1K" and len(merged) == 2

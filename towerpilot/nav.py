@@ -1864,6 +1864,8 @@ class MenuNavigator:
             self.nav_state = "watching (tournament)"  # only nav's own entry episode taps these (and only in its tick)
             return False
         if screen.name == "tournament_stats":
+            # Its tier, wave and coins are not read yet: its frame kept to build that read (the ledger's exact match)
+            self._capture_tournament_reference(frame, now)
             if not (auto_home or must_go_home) or "ok" not in screen.targets:
                 self.nav_state = "watching (tournament stats)"
                 return False
