@@ -669,3 +669,20 @@ def test_a_credited_run_on_the_preview_is_not_taken_for_a_new_one(tmp_path: Path
     _battle_under_the_hold(monkeypatch, True)
     _tick_now(collector)
     assert collector._stats_logged_for_run is True and collector.navigator.settled_run_credited is True
+
+
+def test_a_run_the_person_starts_under_the_hold_is_logged_live(tmp_path: Path, monkeypatch):
+    """Neon (PR #138, round 3): its run end closed the old iteration; the next battle seen under the hold logs
+    battle_live (the battle tick's own transition never fires for it), so the run gets its iteration and a restart
+    recovers its start."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    for on_battle in (False, True, True):
+        _battle_under_the_hold(monkeypatch, on_battle)
+        _tick_now(collector)
+    events = [e["event"] for e in reversed(collector.telemetry.recent(200))]
+    after = events[events.index("run_ended") + 1:]
+    assert after.count("battle_live") == 1
+    assert collector.telemetry.snapshot()["current_iteration_id"] is not None

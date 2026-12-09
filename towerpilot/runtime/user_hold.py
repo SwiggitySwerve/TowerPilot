@@ -111,12 +111,16 @@ class UserHoldMixin:
         after the hold; that settle reads the run end itself, to its run's profile."""
         if self._nav.pending_start_ids or self._nav.settled_run_credited:
             return
-        if detectors.side_menu_state(frame) in ("closed", "open"):
+        menu = detectors.side_menu_state(frame)
+        if menu in ("closed", "open"):
             # The battle: the run, or the person's next one after RETRY (a later frame than its run end's). Its stats
-            # are unread; started under the hold, it starts here, not exactly (the RETRY came some time before).
+            # are unread; started under the hold, it starts here, not exactly (the RETRY came some time before), and is
+            # logged live here: the battle tick's own change of state never sees it (its run end closed the iteration)
             self._stats_logged_for_run = False
             if self._run_started_at is None:
                 self._run_started_at, self._run_start_exact = time.time(), False
+                self._last_battle_state = (True, "ok")
+                self.log(f"Battle live (menu {menu})", event="battle_live", menu_state=menu)
             return
         if self._stats_logged_for_run or now < self._user_stats_check_at:
             return
