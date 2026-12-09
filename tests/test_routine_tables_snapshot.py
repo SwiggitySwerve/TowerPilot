@@ -70,6 +70,7 @@ EXPECTED = {
         "not_home": "{label} runs off-battle only from the Home screen; open Home and try again",
         "nav_owns_screen": "Cannot start {label} while Run Flow is navigating; try again in a moment",
         "home_ad_pending": "Cannot start {label} while the Home Ad Gem is being collected; try again in a moment",
+        "user_active": "Paused while you are using the game; {label} can run once the battle or Home is back",
     },
     "refusal_messages": {
         "history": {

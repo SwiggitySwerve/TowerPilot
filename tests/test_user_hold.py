@@ -13,10 +13,12 @@ from towerpilot import adb, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import ProfileStore
-from towerpilot.runtime import touch_watch as tw
+from towerpilot.runtime import touch_watch as tw, user_hold
 from towerpilot.runtime.user_hold import USER_QUIET_SEC
 
 from tests.test_nav import SpyFrames, SpyTapper, _make_home_screen, _point_in_rect, _tick_now
+
+_REAL_START = tw.TouchWatch.start  # tests/conftest.py stubs it per test; captured at import, before that
 
 # Real `getevent -pl` shape from the MuMu emulator (2026-12-08), trimmed
 _GETEVENT_PL = """add device 1: /dev/input/event7
@@ -255,22 +257,210 @@ def test_every_dispatcher_refuses_while_the_person_touches(tmp_path: Path, monke
     assert tapper.calls == [] and getattr(tapper, "swipes", []) == []
 
 
-def test_a_touch_stops_a_running_routine_with_no_tap_and_asks_for_it_again(tmp_path: Path, monkeypatch):
-    sim = {"screen": "unknown"}
-    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
-    collector._battle_menu.start("daily_quests", battle_live=True, trigger="manual")
-    touch.last_touch_at = time.monotonic()
+def _hold(collector, touch, sim, *, quiet: bool = False) -> None:
+    touch.last_touch_at = time.monotonic() - (USER_QUIET_SEC + 1 if quiet else 0)
     _tick_now(collector)
-    assert not collector._battle_menu.active
-    assert collector._user_interrupted == ("routine", "daily_quests", "manual", False)
-    assert collector.stuck_reason is None and collector._progress_key() is None
+    collector._user_resume_check_at = 0.0
+
+
+def _spy_request_routine(monkeypatch, collector) -> list[tuple]:
     asked: list[tuple] = []
     monkeypatch.setattr(
         collector, "request_routine",
         lambda task, *, trigger="manual", resync=False: asked.append((task, trigger, resync)) or {"outcome": "started", "message": "ok"},
     )
-    touch.last_touch_at = time.monotonic() - USER_QUIET_SEC - 1
-    sim["screen"] = "home"
-    _tick_now(collector)
-    assert asked == [("daily_quests", "manual", False)]
+    return asked
+
+
+def test_a_touch_stops_a_running_routine_with_no_tap(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._battle_menu.start("daily_quests", battle_live=True, trigger="manual")
+    _hold(collector, touch, sim)
+    assert not collector._battle_menu.active
+    assert collector._user_routine == ("daily_quests", "manual", False, True)
+    assert collector.stuck_reason is None and collector._progress_key() is None
     assert tapper.calls == []
+
+
+def test_a_manual_battle_run_is_not_turned_into_a_home_run_after(tmp_path: Path, monkeypatch):
+    """Neon (PR #136): released on Home, a manual run started in battle is not asked for again (off battle it would
+    become a Home run or a Home scan)."""
+    sim = {"screen": "unknown"}
+    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._battle_menu.start("cards", battle_live=True, trigger="manual")
+    _hold(collector, touch, sim)
+    asked = _spy_request_routine(monkeypatch, collector)
+    sim["screen"] = "home"
+    _hold(collector, touch, sim, quiet=True)
+    assert collector._user_hold_since is None and asked == [] and not collector._scanner.queued
+
+
+def test_a_manual_battle_run_is_asked_for_again_back_in_battle(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._battle_menu.start("daily_quests", battle_live=True, trigger="manual")
+    _hold(collector, touch, sim)
+    asked = _spy_request_routine(monkeypatch, collector)
+    monkeypatch.setattr(user_hold.detectors, "side_menu_state", lambda _f: "closed")
+    monkeypatch.setattr(user_hold.detectors, "menu_toggle_visible", lambda _f: True)
+    _hold(collector, touch, sim, quiet=True)
+    assert asked == [("daily_quests", "manual", False)]
+
+
+def test_an_auto_run_is_due_again_through_its_own_guards(tmp_path: Path, monkeypatch):
+    """Neon (PR #136): an auto run is not forced back through request_routine (which skips the auto guards)."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._battle_menu.start("guild_rewards", battle_live=True, trigger="auto")
+    collector._auto_routine_next_at["guild_rewards"] = time.monotonic() + 3600
+    _hold(collector, touch, sim)
+    asked = _spy_request_routine(monkeypatch, collector)
+    sim["screen"] = "home"
+    before = time.monotonic()
+    _hold(collector, touch, sim, quiet=True)
+    assert asked == [] and collector._auto_routine_next_at["guild_rewards"] <= time.monotonic()
+    assert collector._auto_routine_next_at["guild_rewards"] >= before - 1
+
+
+def test_a_claim_all_run_goes_back_to_the_head_of_its_batch(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._battle_menu.start("daily_quests", battle_live=True, trigger="claim_all")
+    collector._claim_queue = ["guild_rewards"]
+    _hold(collector, touch, sim)
+    monkeypatch.setattr(collector, "_step_claim_queue", lambda _now: None)
+    sim["screen"] = "home"
+    _hold(collector, touch, sim, quiet=True)
+    assert collector._claim_queue == ["daily_quests", "guild_rewards"]
+
+
+def test_a_queued_scan_stays_queued_and_a_running_one_keeps_its_options(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._scanner.queued, collector._scanner.scope = True, "cards"
+    _hold(collector, touch, sim)
+    assert collector._scanner.queued and collector._user_scan is None
+    collector._scanner.queued = False
+    collector._user_hold_since = None
+    collector._scanner.running, collector._scanner.scope, collector._scanner.allow_paused_run = True, "modules", True
+    touch.last_touch_at = time.monotonic() + 1
+    _tick_now(collector)
+    assert collector._user_scan == ("modules", True) and not collector._scanner.running
+
+
+def test_the_dashboard_cannot_start_an_owner_while_the_person_plays(tmp_path: Path, monkeypatch):
+    sim = {"screen": "home"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    touch.last_touch_at = time.monotonic()
+    res = collector.request_routine("daily_quests")
+    assert res["outcome"] == "refused" and res["reason"] == "user_active"
+    with pytest.raises(RuntimeError, match="using the game"):
+        collector.request_scan(scope="cards")
+    with pytest.raises(RuntimeError, match="using the game"):
+        collector.request_setup_test(action="start", max_wave=50)
+
+
+def test_unstick_ends_the_hold_at_once(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _hold(collector, touch, sim)
+    res = collector.unstick()
+    assert "pause for your touches ended" in res["actions"]
+    assert not collector._user_touch_blocks_tap()
+
+
+def test_a_touch_while_the_screen_is_read_keeps_the_hold(tmp_path: Path, monkeypatch):
+    """Neon (PR #136): a touch that lands during the release check's OCR is still the person's."""
+    sim = {"screen": "home"}
+    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _hold(collector, touch, sim)
+    touch.last_touch_at = time.monotonic() - USER_QUIET_SEC - 1
+    real = screens.identify
+
+    def identify_with_a_touch(frame):
+        touch.last_touch_at = time.monotonic()
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", identify_with_a_touch)
+    collector._user_resume_check_at = 0.0
+    _tick_now(collector)
+    assert collector._user_hold_since is not None
+
+
+def test_a_prize_claim_check_is_kept_and_read_from_the_tournament_screens(tmp_path: Path, monkeypatch):
+    """Neon (PR #136): with a sent prize CLAIM unread, the hold keeps its check (presets are still forgotten) and may
+    end on the Tournament board it is read from."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    nav = collector.navigator
+    nav._expected_next, nav._expected_from, nav._expected_target = ("tournament_board", "home"), "tournament_prize", "claim"
+    nav.verified_cards_preset, nav.ceiling_tier_reached = "Preset 2", True
+    _hold(collector, touch, sim)
+    assert nav.prize_claim_pending and nav.verified_cards_preset is None and not nav.ceiling_tier_reached
+    monkeypatch.setattr(screens, "identify", lambda _f: screens.Screen("tournament_board", {}, {}))
+    _hold(collector, touch, sim, quiet=True)
+    assert collector._user_hold_since is None
+
+
+def test_a_hold_nav_had_shows_again_after(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    nav = collector.navigator
+    nav.hold_reason, nav.nav_state = "nav_verify_failed", "holding (nav failed 3x on home)"
+    _hold(collector, touch, sim)
+    assert nav.nav_state == "paused: you are using the game"
+    sim["screen"] = "home"
+    _hold(collector, touch, sim, quiet=True)
+    assert nav.nav_state == "holding (nav failed 3x on home)"
+
+
+def test_a_long_wait_is_notified_once(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    notes: list[str] = []
+    monkeypatch.setattr(collector, "_notify", lambda msg, *_a: notes.append(msg))
+    _hold(collector, touch, sim, quiet=True)
+    collector._user_waiting_since -= user_hold.USER_WAIT_NOTIFY_SEC
+    for _ in range(3):
+        _hold(collector, touch, sim, quiet=True)
+    assert len(notes) == 1 and "paused" in notes[0]
+
+
+def test_game_stats_by_its_layout_ends_the_hold_when_screen_reading_is_down(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _hold(collector, touch, sim)
+    monkeypatch.setattr(screens, "identify", lambda _f: (_ for _ in ()).throw(RuntimeError("OCR down")))
+    monkeypatch.setattr(user_hold.detectors, "game_stats_layout", lambda _f: object())
+    _hold(collector, touch, sim, quiet=True)
+    assert collector._user_hold_since is None
+
+
+def test_a_reader_stopped_but_still_winding_down_does_not_block_a_restart():
+    """Neon (PR #136): Harvesting OFF then ON within a second: a new reader starts, and the old one records nothing."""
+    entered = threading.Event()
+
+    def stream(_serial, _command, stop):
+        entered.set()
+        while not stop.wait(0.05):
+            pass
+        time.sleep(0.3)  # still inside a recv when its stop is seen
+        return
+        yield  # pragma: no cover
+
+    watch = tw.TouchWatch(lambda: "s", lambda *_a, **_kw: None,
+                          shell=lambda *_a, **_kw: _GETEVENT_PL.encode(), stream=stream)
+    _REAL_START(watch)
+    assert entered.wait(2)
+    old_thread, old_stop = watch._thread, watch._stop
+    watch.stop()
+    _REAL_START(watch)
+    assert watch._thread is not old_thread and watch._thread.is_alive() and not watch._stop.is_set()
+    watch._touched(old_stop)
+    assert watch.last_touch_at is None
+    watch._touched(watch._stop)
+    assert watch.last_touch_at is not None
+    watch.stop()
+    old_thread.join(2)
+    watch._thread.join(2)

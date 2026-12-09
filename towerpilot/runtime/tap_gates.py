@@ -175,7 +175,7 @@ class TapGatesMixin:
         if not ok:
             self.log(f"Skipped {reason}: {why}", event="tap_skipped", reason=reason, why=why, point=list(pt))
             return None
-        if self._stop_event.is_set():
+        if self._stop_event.is_set() or self._user_refuses(reason):  # a touch while the input display was read
             return None
         try:
             res = self._tapper.tap(

@@ -117,6 +117,8 @@ def stream_lines(
     the command on the device."""
     if not serial:
         raise ConnectionError("No ADB serial configured")
+    if stop_event.is_set():
+        return
     with socket.create_connection(HOST, timeout=timeout) as sock:
         sock.settimeout(timeout)
         _send(sock, f"host:transport:{serial}")
@@ -135,6 +137,8 @@ def stream_lines(
                 break
             *lines, pending = (pending + chunk).split(b"\n")
             for line in lines:
+                if stop_event.is_set():
+                    return
                 yield line.decode("utf-8", errors="replace").rstrip("\r")
 
 

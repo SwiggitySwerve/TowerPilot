@@ -199,6 +199,7 @@ class GemCollector(
             scan_interval_sec=_FLOW_SCAN_INTERVAL_SEC,
             cooldown_sec=_FLOW_COOLDOWN_SEC,
             failure_backoff_sec=_FAILURE_BACKOFF_SEC,
+            paused=lambda: self._user_touch_blocks_tap(),
         )
         self._nav = MenuNavigator(nav_ctx)
         flow_cfg = cfg.get("run_flow", {})

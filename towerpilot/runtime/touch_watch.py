@@ -56,48 +56,64 @@ class TouchWatch:
         self._stream = stream
         self._clock = clock
         self.last_touch_at: float | None = None
+        self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._error_logged: str | None = None
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, args=(self._stop,), name="touch-watch", daemon=True)
-        self._thread.start()
+        """Start a reader unless one is running. A reader still winding down after stop() (it notices within a second,
+        or once a slow ADB call returns) is not running: a new one starts, with its own stop event."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive() and not self._stop.is_set():
+                return
+            self._stop = threading.Event()
+            self._thread = threading.Thread(target=self._run, args=(self._stop,), name="touch-watch", daemon=True)
+            self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()  # the reader checks it at least every second and closes its socket
+        with self._lock:
+            self._stop.set()  # the reader checks it at least every second and closes its socket
+
+    def _touched(self, stop: threading.Event) -> None:
+        """A touchscreen event: only a running reader records it, and the time only moves forward."""
+        with self._lock:
+            if stop.is_set():
+                return
+            now = self._clock()
+            if self.last_touch_at is None or now > self.last_touch_at:
+                self.last_touch_at = now
 
     def _run(self, stop: threading.Event) -> None:
         wait = _RETRY_SEC[0]
+        error: str | None = "starting"  # this reader's last logged problem (each reader logs its own)
+
+        def note(why: str) -> None:
+            nonlocal error
+            if why != error and not stop.is_set():
+                self._log(f"Touch watch unavailable ({why}); retrying", event="touch_watch_error", error=why)
+            error = why
+
         while not stop.is_set():
             try:
                 serial = self._serial_fn()
                 devices = touch_devices(self._shell(serial, "getevent -pl", timeout=10.0).decode("utf-8", "replace"))
                 if not devices:
-                    self._note_error("no touchscreen input device found")
+                    note("no touchscreen input device found")
                 else:
-                    if self._error_logged is not None or wait == _RETRY_SEC[0]:
+                    if error is not None:
                         self._log(
                             f"Watching your touches on the game ({', '.join(sorted(devices))})",
                             event="touch_watch_ready", devices=sorted(devices),
                         )
-                    self._error_logged = None
+                    error = None
                     wait = _RETRY_SEC[0]
                     for line in self._stream(serial, "getevent -l", stop):
                         if touch_event_device(line, devices):
-                            self.last_touch_at = self._clock()
+                            self._touched(stop)
                     if stop.is_set():
                         return
-                    self._note_error("touch stream ended")
+                    note("touch stream ended")
             except Exception as exc:  # the emulator restarting, ADB down: retry with backoff, never crash the app
-                self._note_error(f"{type(exc).__name__}: {exc}")
+                note(f"{type(exc).__name__}: {exc}")
             stop.wait(wait)
             wait = min(wait * 2, _RETRY_SEC[1])
-
-    def _note_error(self, why: str) -> None:
-        if why != self._error_logged:
-            self._error_logged = why
-            self._log(f"Touch watch unavailable ({why}); retrying", event="touch_watch_error", error=why)

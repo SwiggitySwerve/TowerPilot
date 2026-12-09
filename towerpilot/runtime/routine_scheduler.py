@@ -39,6 +39,7 @@ _ROUTINE_REFUSALS: dict[str, str] = {
     "not_home": "{label} runs off-battle only from the Home screen; open Home and try again",
     "nav_owns_screen": "Cannot start {label} while Run Flow is navigating; try again in a moment",
     "home_ad_pending": "Cannot start {label} while the Home Ad Gem is being collected; try again in a moment",
+    "user_active": "Paused while you are using the game; {label} can run once the battle or Home is back",
 }
 
 
@@ -103,7 +104,7 @@ class RoutineSchedulerMixin:
         # A Home-menu routine off-battle also waits for the navigator and the Home Ad Gem (one owner at a time)
         request = "manual_routine_home" if via == "home_menu" and context == "off_battle" else "manual_routine"
         # Every owner refusal is a key of _ROUTINE_REFUSALS (tests/test_owner_wiring.py checks it against the table)
-        reason = owners.screen_free(self._owner_snapshot(), request)
+        reason = "user_active" if self._user_touch_blocks_tap() else owners.screen_free(self._owner_snapshot(), request)
         if reason is None:
             if via is None:
                 reason = "battle_only"
@@ -192,6 +193,8 @@ class RoutineSchedulerMixin:
     def _expire_claim_queue(self, now: float) -> None:
         """Drop the batch once its head has been refused for _CLAIM_GIVE_UP_SEC; checked on every collector tick."""
         since = self._claim_refused_since
+        if self._user_hold_since is not None:
+            return  # the person is using the game: the batch waits, and its clock starts again after
         if not self._claim_queue or since is None or now - since < _CLAIM_GIVE_UP_SEC:
             return
         head, waited = self._claim_queue[0], int(now - since)
@@ -262,6 +265,8 @@ class RoutineSchedulerMixin:
     ) -> dict[str, Any]:
         """`allow_paused_run`: the user opted in to scanning while Home shows RESUME (run left via Go Home)."""
         with self._lock:
+            if self._user_touch_blocks_tap():
+                raise RuntimeError("Paused while you are using the game; start the scan once the battle or Home is back")
             snap = self._owner_snapshot()
             if not require_running:
                 snap = dataclasses.replace(snap, running=True)
@@ -308,6 +313,8 @@ class RoutineSchedulerMixin:
                 raise ValueError("action must be 'start', 'surrender', or 'cancel'")
             # Validate max_wave & profile_id BEFORE mutating any profile or state
             self._setup_tester.validate_max_wave(max_wave)
+            if self._user_touch_blocks_tap():
+                raise RuntimeError("Paused while you are using the game; run the setup test once the battle is back")
             snap = self._owner_snapshot()
             if not require_running:
                 snap = dataclasses.replace(snap, running=True)
