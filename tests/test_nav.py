@@ -2708,6 +2708,8 @@ def _update_popup_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], *,
             return screens.Screen("unknown", {}, {})
         if sim["screen"] == "layout_only":  # the layout matched, but the read is another dialog
             return _make_event_boost_offer()
+        if sim["screen"] == "ocr_fail":
+            raise RuntimeError("OCR down")
         return _make_home_screen()
 
     monkeypatch.setattr(screens, "identify", fake_identify)
@@ -2815,9 +2817,7 @@ def test_update_popup_that_stays_with_run_flow_off_holds_until_it_is_gone(tmp_pa
     assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"] * 3
     assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
     assert len(toasts) == 1
-    sim["screen"] = "home"  # the person closes it: a read of Home ends the hold, and nav is off from the next tick
-    _tick_now(collector)
-    assert collector.navigator.current_screen == "home"
+    sim["screen"] = "home"  # the person closes it: the read of Home ends the hold
     _tick_now(collector)
     assert collector.navigator.nav_state == "off" and collector.navigator.hold_reason is None
     assert collector.navigator.step_failures == 0
@@ -2845,6 +2845,59 @@ def test_run_flow_off_popup_hold_outlasts_a_frame_without_the_dialog(tmp_path: P
         _tick_now(collector)
     assert len(tapper.calls) == 3 and len(toasts) == 1
     assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+def test_a_run_flow_on_popup_hold_survives_run_flow_off(tmp_path: Path, monkeypatch):
+    """3 X taps with Run Flow on, then Run Flow off with the dialog still up: no 4th tap, no second notice (Neon, PR #133
+    round 2)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(tmp_path, monkeypatch, sim, closes=False)
+    for _ in range(10):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    collector._cfg["run_flow"]["auto_home"] = False
+    for _ in range(10):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+@pytest.mark.parametrize("flow_on_after", [False, True])
+def test_a_popup_hold_ends_when_the_dialog_is_closed_by_hand(tmp_path: Path, monkeypatch, flow_on_after):
+    """The dialog closed by hand ends its hold on the first read of Home, also when Run Flow is turned on meanwhile:
+    Run Flow is never left holding on Home (Neon, PR #133 round 2)."""
+    sim = {"screen": "update"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    assert collector.navigator.hold_reason is not None
+    sim["screen"] = "home"
+    collector._cfg["run_flow"]["auto_home"] = flow_on_after
+    _tick_now(collector)
+    assert collector.navigator.hold_reason is None and collector.navigator.step_failures == 0
+    assert len(tapper.calls) == 3
+
+
+def test_a_run_flow_off_popup_hold_ends_after_the_dialog_is_missing_for_a_while(tmp_path: Path, monkeypatch):
+    """Dialog gone and the screen never read (OCR down): the hold keeps its label, then ends once the layout has been
+    missing for _UPDATE_POPUP_GONE_SEC, so it cannot wedge nav with Run Flow off (Neon, PR #133 round 2)."""
+    sim = {"screen": "update"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    navigator = collector.navigator
+    sim["screen"] = "ocr_fail"
+    for _ in range(3):
+        _tick_now(collector)
+    assert navigator.nav_state == "holding (nav failed 3x on update_available)"  # not "ocr error"
+    navigator._update_popup_gone_since -= nav._UPDATE_POPUP_GONE_SEC
+    _tick_now(collector)
+    assert navigator.hold_reason is None and navigator.nav_state == "off"
+    assert len(tapper.calls) == 3
 
 
 def test_run_flow_off_ends_a_stale_entry_step_before_the_popup_close(tmp_path: Path, monkeypatch):

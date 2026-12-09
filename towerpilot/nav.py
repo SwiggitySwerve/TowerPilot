@@ -31,6 +31,9 @@ _MAX_STEP_FAILURES = 3
 _MAX_TIER_STEPS = 25
 _CEILING_STALL_THRESHOLD = 2
 _HARD_NAV_HOLDS = HoldReason.HARD
+# The UPDATE AVAILABLE dialog's 3-strike hold ends when another screen is read, or once the dialog's layout has been
+# missing from the frame this long (an OCR outage or a screen nothing recognises never wedges it)
+_UPDATE_POPUP_GONE_SEC = 30.0
 _TOURNEY_CLOSED_CHECK_SEC = 60.0  # with Run Flow off: how often a fresh read looks for the entered tournament's close
 # Screen OCR failing this long makes GAME STATS recognisable by its layout alone, for its HOME tap only (the run is
 # over; CLAUDE.md rule 3). RETRY, and every other screen, still need their text read.
@@ -238,7 +241,8 @@ class MenuNavigator:
         self._ocr_fail_since: float | None = None  # first of an unbroken run of failed screen reads
         self._ocr_error_log = ErrorLogThrottle(_OCR_ERROR_LOG_EVERY_SEC)
         self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
-        self._update_popup_held = False  # the hold is the UPDATE AVAILABLE dialog's 3-strike hold with Run Flow off
+        self._update_popup_held = False  # the hold is the UPDATE AVAILABLE dialog's 3-strike hold
+        self._update_popup_gone_since: float | None = None  # while held: when its layout was last missing, unbroken
 
     name = "navigator"
 
@@ -495,14 +499,21 @@ class MenuNavigator:
             self._tourney_ok_tapped = False
         self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
 
-    def _update_popup_in_play(self, frame: np.ndarray) -> bool:
-        """With Run Flow off: the UPDATE AVAILABLE dialog's pixel layout on this frame (a held dialog stays held while
-        it is up), or its X tap scheduled or awaiting its post-condition."""
+    def _update_popup_in_play(self, frame: np.ndarray, now: float) -> bool:
+        """With Run Flow off: the UPDATE AVAILABLE dialog's X tap scheduled or awaiting its post-condition, its pixel
+        layout on this frame, or its 3-strike hold, which one preview frame without the layout never ends."""
         if self.pending_action is not None and self.pending_action[0] == "update_available_close":
             return True
-        if self._update_popup_held and self.hold_reason is not None and self.current_screen in ("update_available", "unknown"):
-            return True  # its 3-strike hold ends only on a read of another screen, never on one preview frame
-        return self._expected_from == "update_available" or screens.update_available_layout(frame)
+        if self._expected_from == "update_available":
+            return True
+        if screens.update_available_layout(frame):
+            self._update_popup_gone_since = None
+            return True
+        if not (self._update_popup_held and self.hold_reason is not None):
+            return False
+        if self._update_popup_gone_since is None:
+            self._update_popup_gone_since = now
+        return now - self._update_popup_gone_since < _UPDATE_POPUP_GONE_SEC
 
     def _clear_expectation(self) -> None:
         self._expected_next = self._expected_from = self._expected_target = None
@@ -514,6 +525,7 @@ class MenuNavigator:
         self.hold_reason = None
         self._last_hold_reason = None
         self._update_popup_held = False
+        self._update_popup_gone_since = None
         if profile:
             self._last_hold_profile = None
 
@@ -1635,7 +1647,7 @@ class MenuNavigator:
         # is in flight, the steps below run for it alone (popup_only), with the same tap frame re-read, post-condition
         # and 3-strike hold as with Run Flow on
         popup_only = not (_flow_any_enabled(flow_cfg) or must_go_home)
-        if popup_only and not self._update_popup_in_play(frame):
+        if popup_only and not self._update_popup_in_play(frame, now):
             self.pending_action = None
             self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
@@ -1668,6 +1680,7 @@ class MenuNavigator:
                 self.step_failures = 0
             if self.hold_reason is not None and not self._update_popup_held:
                 self.clear_hold()
+                self.step_failures = 0
 
         if now < self.cooldown_until:
             self.nav_state = f"cooldown ({int(self.cooldown_until - now)}s)"
@@ -1725,7 +1738,8 @@ class MenuNavigator:
         except Exception as exc:
             pixel = self._pixel_game_stats(frame) if (auto_home or must_go_home) and self._pixel_ready(now) else None
             if pixel is None:
-                self.nav_state = "ocr error"
+                if self.hold_reason not in _HARD_NAV_HOLDS:  # a hold keeps its label through a failed read
+                    self.nav_state = "ocr error"
                 return False
             if not self._pixel_stats_armed:
                 self._pixel_stats_armed = True
@@ -1754,9 +1768,14 @@ class MenuNavigator:
         if screen.name == "battle":
             self.on_enter_battle(flow_enabled=not popup_only)
             return False
+        held_from = self._expected_from
         if not self._verify_post_condition(screen, rules):
-            self._update_popup_held = popup_only  # with Run Flow off only the dialog's X has a post-condition here
+            self._update_popup_held = held_from == "update_available"
             return False
+        if self._update_popup_held and screen.name not in ("update_available", "unknown"):
+            # The dialog is gone (closed by hand): its hold ends with it, Run Flow on or off
+            self.clear_hold()
+            self.step_failures = 0
         if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
             return False
         if popup_only and screen.name != "update_available":
