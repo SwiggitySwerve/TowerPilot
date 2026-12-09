@@ -464,3 +464,60 @@ def test_a_reader_stopped_but_still_winding_down_does_not_block_a_restart():
     watch.stop()
     old_thread.join(2)
     watch._thread.join(2)
+
+
+def test_status_during_a_hold_matches_the_status_contract(tmp_path: Path, monkeypatch):
+    """Neon (PR #136 round 2): every routine reads `user_active` while held; the status model allows it."""
+    from towerpilot import __version__
+    from towerpilot.schema.status import StatusModel
+
+    sim = {"screen": "home"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    touch.last_touch_at = time.monotonic()
+    payload = collector.status()
+    assert {a["reason"] for a in payload["routines"]["availability"].values()} == {"user_active"}
+    StatusModel.model_validate({"version": __version__, **payload})
+
+
+def test_a_long_wait_shows_the_unstick_banner_and_it_clears_after(tmp_path: Path, monkeypatch):
+    """Neon (PR #136 round 2): the 10-minute notice names Unstick, so the dashboard's banner (and its Unstick button)
+    shows it; the banner goes with the hold."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    monkeypatch.setattr(collector, "_notify", lambda *_a: None)
+    _hold(collector, touch, sim, quiet=True)
+    assert collector.stuck_reason is None
+    collector._user_waiting_since -= user_hold.USER_WAIT_NOTIFY_SEC
+    _hold(collector, touch, sim, quiet=True)
+    assert collector.stuck_reason and "your touches" in collector.stuck_reason
+    _hold(collector, touch, sim, quiet=True)
+    assert collector.stuck_reason and "your touches" in collector.stuck_reason  # the stuck watch keeps it
+    collector.unstick()
+    assert collector.stuck_reason is None
+
+
+def test_claim_all_is_refused_during_a_hold_and_counts_a_stopped_member(tmp_path: Path, monkeypatch):
+    """Neon (PR #136 round 2): no Claim all while the person plays; a Claim all member the hold stopped keeps the
+    batch active, and is never queued twice."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._battle_menu.start("store_gift", battle_live=True, trigger="claim_all")
+    _hold(collector, touch, sim)
+    assert collector.claim_all_active()
+    res = collector.request_claim_all()
+    assert res["outcome"] == "refused" and res["reason"] == "user_active"
+    collector._claim_queue = ["store_gift"]
+    monkeypatch.setattr(collector, "_step_claim_queue", lambda _now: None)
+    sim["screen"] = "home"
+    _hold(collector, touch, sim, quiet=True)
+    assert collector._claim_queue == ["store_gift"]
+
+
+def test_unstick_restarts_the_wave_watch(tmp_path: Path, monkeypatch):
+    """Neon (PR #136 round 2): no freeze alert from the time held when Unstick ends the hold."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _hold(collector, touch, sim)
+    collector._wave_changed_at = time.monotonic() - 3600
+    collector.unstick()
+    assert time.monotonic() - collector._wave_changed_at < 5

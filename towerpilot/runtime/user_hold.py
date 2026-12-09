@@ -14,6 +14,8 @@ restarts the quiet time. A long wait is notified once; Unstick ends the hold at 
 """
 from __future__ import annotations
 
+import time
+
 import numpy as np
 
 from towerpilot import detectors, screens
@@ -23,6 +25,8 @@ USER_WAIT_NOTIFY_SEC = 600.0  # quiet but on a screen to wait at this long: one 
 _RESUME_CHECK_SEC = 3.0  # off battle, how often the screen is read while waiting for one to carry on from
 _RESUME_SCREENS = frozenset({"home", "game_stats", "tournament_stats", "update_available", "event_boost_offer"})
 _PRIZE_RESUME_SCREENS = frozenset({"tournament_board", "tournament_prize"})  # nav only reads a sent CLAIM's result there
+# The dashboard's Unstick banner after a long wait (the stuck watch itself is quiet during the hold)
+_LONG_WAIT_REASON = "paused for your touches: waiting for the battle (side menu closed) or Home"
 
 
 class UserHoldMixin:
@@ -57,7 +61,13 @@ class UserHoldMixin:
         self._user_hold_since = None
         self._user_routine = self._user_scan = None
         self._user_waiting_since, self._user_wait_notified = None, False
+        self._wave_changed_at = time.monotonic()  # the wave watch was not stepped: no freeze from the time held
+        self._clear_long_wait_banner()
         return True
+
+    def _clear_long_wait_banner(self) -> None:
+        if self.stuck_reason == _LONG_WAIT_REASON:
+            self.stuck_reason = None
 
     def _step_user_hold(self, frame: np.ndarray, now: float) -> bool:
         """True while the hold owns this tick (nothing else steps); False once released or with no touch."""
@@ -82,6 +92,7 @@ class UserHoldMixin:
                 )
             elif not self._user_wait_notified and now - self._user_waiting_since >= USER_WAIT_NOTIFY_SEC:
                 self._user_wait_notified = True
+                self.stuck_reason = _LONG_WAIT_REASON  # shows the dashboard's banner with its Unstick button
                 self._notify("Tower Pilot is paused until the battle (side menu closed) or Home is back, or Unstick.")
             return True
         latest = self._touch_watch.last_touch_at
@@ -151,6 +162,7 @@ class UserHoldMixin:
         self._user_released_touch = touched
         self._user_hold_since = None
         self._user_waiting_since, self._user_wait_notified = None, False
+        self._clear_long_wait_banner()
         self._wave_changed_at = now  # the wave watch was not stepped: no freeze from the time held
         self._claim_refused_since = None  # a Claim all head's give-up clock starts again
         self._nav.restart_home_wait()
@@ -180,7 +192,8 @@ class UserHoldMixin:
                 self._auto_routine_next_at[task] = now
             outcome = "due again"
         elif trigger == "claim_all":
-            self._claim_queue.insert(0, task)
+            if task not in self._claim_queue:  # never twice in one batch
+                self._claim_queue.insert(0, task)
             self._claim_next_try_at = 0.0
             outcome = "back in Claim all"
         elif from_battle != detectors.menu_toggle_visible(frame):

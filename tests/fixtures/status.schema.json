@@ -565,7 +565,8 @@
                 "battle_only",
                 "not_home",
                 "nav_owns_screen",
-                "home_ad_pending"
+                "home_ad_pending",
+                "user_active"
               ],
               "type": "string"
             },

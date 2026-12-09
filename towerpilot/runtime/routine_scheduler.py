@@ -153,6 +153,11 @@ class RoutineSchedulerMixin:
                     "outcome": "refused", "tasks": tasks, "reason": "harvesting_off",
                     "message": _ROUTINE_REFUSALS["harvesting_off"],
                 }
+            if self._user_touch_blocks_tap():
+                return {
+                    "outcome": "refused", "tasks": tasks, "reason": "user_active",
+                    "message": "Paused while you are using the game; Claim all can run once the battle or Home is back",
+                }
             if self.claim_all_active():
                 return {
                     "outcome": "refused", "tasks": tasks, "reason": "claim_all_active",
@@ -166,7 +171,11 @@ class RoutineSchedulerMixin:
 
     def claim_all_active(self) -> bool:
         """A Claim all batch runs until its queue is empty and the routine it started last has finished."""
-        return bool(self._claim_queue) or (self._battle_menu.owns_screen() and self._battle_menu.trigger == "claim_all")
+        stopped = self._user_routine is not None and self._user_routine[1] == "claim_all"  # by the person's touch
+        return (
+            bool(self._claim_queue) or stopped
+            or (self._battle_menu.owns_screen() and self._battle_menu.trigger == "claim_all")
+        )
 
     def _step_claim_queue(self, now: float) -> None:
         """Press Run for the head of the claim-all queue; a transient refusal keeps it and retries later, for up to
