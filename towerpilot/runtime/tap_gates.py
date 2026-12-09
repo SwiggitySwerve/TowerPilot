@@ -140,6 +140,13 @@ class TapGatesMixin:
         self.battle_live = True
         return True, "ok"
 
+    def _user_refuses(self, reason: str) -> bool:
+        """The person touched the game (runtime/user_hold.py): no input, also from a tick that began before it."""
+        if not self._user_touch_blocks_tap():
+            return False
+        self.log(f"Skipped {reason}: you are using the game", event="tap_skipped", reason=reason, why="user_active")
+        return True
+
     def _safe_tap_point(self, pt: tuple[int, int], frame: np.ndarray) -> tuple[bool, str]:
         if detectors.in_ability_row(pt, frame.shape):
             return False, "in_ability_row"
@@ -157,7 +164,7 @@ class TapGatesMixin:
         input_display: int | None = None,
         display_resolved: bool = False,
     ) -> dict[str, Any] | None:
-        if self._stop_event.is_set():
+        if self._stop_event.is_set() or self._user_refuses(reason):
             return None
         if not display_resolved:
             disp_ok, input_display, disp_why = self._resolve_input_display()
@@ -204,7 +211,7 @@ class TapGatesMixin:
 
         `jitter_px` caps this tap's jitter (a small verified target); it never raises the configured jitter.
         """
-        if self._stop_event.is_set():
+        if self._stop_event.is_set() or self._user_refuses(reason):
             return None
         tap_cfg = self._tap_cfg()
         if jitter_px is not None:
@@ -240,7 +247,7 @@ class TapGatesMixin:
         input_display: int | None = None,
     ) -> dict[str, Any] | None:
         """Dispatch a scanner-validated off-battle swipe through Tapper."""
-        if self._stop_event.is_set():
+        if self._stop_event.is_set() or self._user_refuses(reason):
             return None
         try:
             res = self._tapper.swipe(

@@ -11,6 +11,7 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 HOST = ("127.0.0.1", 5037)
@@ -106,6 +107,35 @@ def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> byt
         except OSError as exc:
             raise AdbCommandUnconfirmed(f"reading the output failed after the command was sent: {exc}") from exc
         return b"".join(chunks)
+
+
+def stream_lines(
+    serial: str, command: str, stop_event: threading.Event, *, timeout: float = DEFAULT_TIMEOUT, poll_sec: float = 1.0
+) -> Iterator[str]:
+    """Run a long-lived command on `serial` over the ADB server socket and yield its output line by line as it arrives,
+    until it exits or `stop_event` is set (checked every `poll_sec` while the output is quiet). Closing the socket ends
+    the command on the device."""
+    if not serial:
+        raise ConnectionError("No ADB serial configured")
+    with socket.create_connection(HOST, timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        _send(sock, f"host:transport:{serial}")
+        _status(sock, "transport")
+        _send(sock, f"exec:{command}")
+        _status(sock, "exec")
+        _offline_since.pop((HOST, serial), None)
+        sock.settimeout(poll_sec)
+        pending = b""
+        while not stop_event.is_set():
+            try:
+                chunk = sock.recv(1 << 16)
+            except TimeoutError:
+                continue
+            if not chunk:
+                break
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                yield line.decode("utf-8", errors="replace").rstrip("\r")
 
 
 def shell(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:

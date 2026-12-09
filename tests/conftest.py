@@ -7,6 +7,7 @@ import pytest
 
 from tests.support.sharding import parse_shard, shard_items
 from towerpilot import collector, ocr, reference_frames
+from towerpilot.runtime import touch_watch
 
 
 @pytest.hookimpl(trylast=True)
@@ -41,3 +42,10 @@ def _healthy_ocr(monkeypatch: pytest.MonkeyPatch) -> None:
     ocr._health["ok_at"] = None
     monkeypatch.setattr(ocr, "probe", lambda: None)
     monkeypatch.setattr(ocr, "_shut_down", False)  # an app shutdown in an earlier test ends OCR for the process
+
+
+@pytest.fixture(autouse=True)
+def _no_live_touch_watch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A collector's start() never reads the real emulator's touchscreen in tests (tests/test_user_hold.py drives the
+    reader and the hold with fakes)."""
+    monkeypatch.setattr(touch_watch.TouchWatch, "start", lambda self: None)
