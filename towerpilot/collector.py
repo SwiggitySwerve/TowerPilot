@@ -28,7 +28,7 @@ from towerpilot.profiles import ProfileStore
 from towerpilot.routines import registry as routine_registry
 from towerpilot.scanner import InventoryScanner
 from towerpilot.setup_test import SetupTester
-from towerpilot.telemetry import Telemetry, recover_open_run
+from towerpilot.telemetry import RUN_END_EVENTS, Telemetry, recover_open_run
 from towerpilot.runtime.harvest import HarvestMixin
 from towerpilot.runtime.popup_escape import PopupEscapeMixin
 from towerpilot.runtime.memory_stores import _MemoryAccountStore, _MemoryBattleHistoryStore, _MemoryProfileStore
@@ -321,6 +321,8 @@ class GemCollector(
 
     def log(self, msg: str, *, event: str = "info", **data: Any) -> None:
         self._telemetry.log(msg, event=event, **data)
+        if event in RUN_END_EVENTS:  # a run is over: its start (recovered or first HUD) is never the next run's
+            self._run_started_at, self._run_start_exact = None, False
 
     def reconfigure(self, cfg: dict[str, Any]) -> None:
         with self._lock:

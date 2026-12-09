@@ -8,7 +8,7 @@ import json
 import math
 import re
 import statistics
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -418,47 +418,90 @@ def newest_first(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(runs, key=key, reverse=True)
 
 
+# A run read this soon after local midnight may carry the day before's date. A watched GAME STATS is read within about
+# a minute of the run's end (30 of 30 runs in the real log: 0.1-60.5 s after the battle HUD went), so a read later in
+# the day is that day's run; the hour leaves room for a tray restart onto the stats.
+_PREV_DAY_WINDOW_SEC = 3600.0
+
+
+def _end_days(ts: Any) -> tuple[tuple[int, int, int] | None, tuple[int, int, int] | None]:
+    """A run's local end day, and the day before it when the run was read within `_PREV_DAY_WINDOW_SEC` after
+    midnight, as `date_sort_key` tuples; None for a day it cannot match (both without a readable `ts`)."""
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts <= 0:
+        return None, None
+    try:
+        end = datetime.fromtimestamp(ts)
+    except (OverflowError, OSError, ValueError):
+        return None, None
+    midnight = end.replace(hour=0, minute=0, second=0, microsecond=0)
+    if (end - midnight).total_seconds() >= _PREV_DAY_WINDOW_SEC:
+        return (end.year, end.month, end.day), None
+    prev = end - timedelta(days=1)
+    return (end.year, end.month, end.day), (prev.year, prev.month, prev.day)
+
+
+def _closest_history_row(
+    run: dict[str, Any], history_runs: list[dict[str, Any]], taken: set[int], day: tuple[int, int, int],
+) -> int | None:
+    """The free Battle History row on `day` with the run's tier and wave whose coins are closest to the run's (within
+    5%); a row whose coins either side cannot compare ranks behind every numeric match."""
+    r_coins = run.get("total_coins")
+    best_idx: int | None = None
+    best_key: tuple[int, float] | None = None
+    for idx, h in enumerate(history_runs):
+        if idx in taken or h.get("tier") != run.get("tier") or h.get("wave") != run.get("wave"):
+            continue
+        if date_sort_key(h.get("date")) != day:
+            continue
+        h_coins = h.get("total_coins")
+        if isinstance(r_coins, (int, float)) and isinstance(h_coins, (int, float)) and r_coins > 0 and h_coins > 0:
+            diff = abs(float(r_coins) - float(h_coins)) / max(float(r_coins), float(h_coins))
+            if diff > 0.05:
+                continue
+            key = (0, diff)
+        else:
+            key = (1, 0.0)
+        if best_key is None or key < best_key:
+            best_idx, best_key = idx, key
+    return best_idx
+
+
 def merge_battle_history_runs(
     live_runs: list[dict[str, Any]],
     history_runs: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Reconcile GAME STATS `run_ended` records with authoritative Battle History rows.
 
-    - When a `run_ended` row matches a Battle History row on (tier, wave) and compatible
-      coins (within 5% when both present), enrich it with the game's true `coins_per_hour`,
+    - When a `run_ended` row matches a Battle History row on (tier, wave), compatible
+      coins (within 5% when both present) and date, enrich it with the game's true `coins_per_hour`,
       exact `duration_sec`, `cells`, and `duration_exact=True` so restart-clipped timings
       are repaired automatically.
     - Non-matching Battle History entries are appended so historical runs & Measured Coins/hr
       populate immediately even for runs completed before TowerPilot was watching.
+
+    The game dates a Battle History row by the run's local end date (M/D/YYYY, no time). Every run first matches
+    on the day of its `ts` (when its GAME STATS was read); only then may a run still unmatched take a row from the
+    day before, and only when it was read shortly after midnight (`_PREV_DAY_WINDOW_SEC`), so a run never takes
+    another day's row from that day's own run. Among a day's rows the closest coins win. A run without a readable
+    `ts` matches nothing.
     """
-    matched_hist_indices: set[int] = set()
+    days = [_end_days(run.get("ts")) for run in live_runs]
+    matches: dict[int, int] = {}
+    for pass_idx in (0, 1):
+        for i, run in enumerate(live_runs):
+            day = days[i][pass_idx]
+            if i in matches or day is None:
+                continue
+            idx = _closest_history_row(run, history_runs, set(matches.values()), day)
+            if idx is not None:
+                matches[i] = idx
+    matched_hist_indices = set(matches.values())
     merged: list[dict[str, Any]] = []
 
-    for run in live_runs:
+    for i, run in enumerate(live_runs):
         item = dict(run)
-        r_tier = item.get("tier")
-        r_wave = item.get("wave")
-        r_coins = item.get("total_coins")
-        best_idx: int | None = None
-        for idx, h in enumerate(history_runs):
-            if idx in matched_hist_indices:
-                continue
-            if h.get("tier") != r_tier or h.get("wave") != r_wave:
-                continue
-            h_coins = h.get("total_coins")
-            if (
-                isinstance(r_coins, (int, float))
-                and isinstance(h_coins, (int, float))
-                and r_coins > 0
-                and h_coins > 0
-            ):
-                if abs(float(r_coins) - float(h_coins)) / max(float(r_coins), float(h_coins)) > 0.05:
-                    continue
-            best_idx = idx
-            break
-
+        best_idx = matches.get(i)
         if best_idx is not None:
-            matched_hist_indices.add(best_idx)
             h = history_runs[best_idx]
             if h.get("cells_raw") is not None:
                 item["cells_raw"] = h["cells_raw"]
@@ -487,6 +530,9 @@ def merge_battle_history_runs(
                 if h.get("coins_per_hour") is not None:
                     item["coins_per_hour"] = h["coins_per_hour"]
                     item["coins_per_hour_fmt"] = h.get("coins_per_hour_fmt") or format_coins(h["coins_per_hour"])
+                ts = item.get("ts")
+                if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+                    item["started_at"] = round(float(ts) - float(hist_dur), 3)
                 item["reconciled_from_history"] = True
         merged.append(item)
 

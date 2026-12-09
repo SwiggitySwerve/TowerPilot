@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +107,7 @@ def test_reconcile_inexact_ledger_run_from_battle_history():
     live_runs = [
         {
             "event": "run_ended",
+            "ts": datetime(2026, 11, 27, 4, 42).timestamp(),  # the day its Battle History row carries
             "tier": 10,
             "wave": 8186,
             "total_coins_raw": "18.94T",
@@ -2233,7 +2235,7 @@ def test_r1_s1_text_in_the_chest_box_refuses_a_battle_entry_chest_tap(tmp_path: 
 def test_merge_fills_missing_coins_from_battle_history():
     """A run_ended whose GAME STATS coin read failed takes the coins from its Battle History match (T10 W265, 12/1)."""
     live_runs = [
-        {"event": "run_ended", "tier": 10, "wave": 265, "total_coins": None, "total_coins_raw": None,
+        {"event": "run_ended", "ts": datetime(2026, 12, 1, 10, 6).timestamp(), "tier": 10, "wave": 265, "total_coins": None, "total_coins_raw": None,
          "coins_verified": False, "duration_sec": 1524.9, "duration_exact": True, "coins_per_hour": None},
     ]
     hist_runs = [
