@@ -35,9 +35,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           files="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')"
-          if printf '%s\n' "$files" | grep -qx VERSION; then
-            echo "set=true" >> "$GITHUB_OUTPUT"
-          fi
+          case $'\n'"$files"$'\n' in  # matched in the shell: no pipe to break under pipefail
+            *$'\n'VERSION$'\n'*) echo "set=true" >> "$GITHUB_OUTPUT" ;;
+          esac
       - name: Bump, commit and tag
         if: steps.own.outputs.set != 'true'
         env:
