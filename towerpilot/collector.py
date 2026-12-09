@@ -323,6 +323,11 @@ class GemCollector(
         self._telemetry.log(msg, event=event, **data)
         if event in RUN_END_EVENTS:  # a run is over: its start (recovered or first HUD) is never the next run's
             self._run_started_at, self._run_start_exact = None, False
+            if self._cfg.get("routines", {}).get("auto_sync_history"):
+                # The owner, 2026-12-09: Battle History synced after each run end too (its exact duration, cells and
+                # coins/hr for the ledger), through the auto run's own admission
+                self._auto_routine_next_at["history"] = time.monotonic()
+                self._auto_routine_anchor["history"] = None
 
     def reconfigure(self, cfg: dict[str, Any]) -> None:
         with self._lock:
