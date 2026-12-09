@@ -154,13 +154,11 @@ def _empty_counters() -> dict[str, Any]:
     }
 
 
-# A run is over: its GAME STATS read, a Setup Test surrender, or a run-over screen nav acted on without a run_ended
-# (GAME STATS -> HOME after a failed stats read, a tournament's TOURNAMENT STATS and the leaderboard after it, and Home
-# with BATTLE, which never shows while a run is saved: Home then shows RESUME BATTLE)
-RUN_END_EVENTS = frozenset({
-    "run_ended", "setup_test_surrendered", "end_stats_home_tapped", "tournament_stats_detected",
-    "tournament_board_detected", "home_battle_detected",
-})
+# A run is over: its GAME STATS read, a Setup Test surrender, or a run-over screen nav acted on, read on a fresh ADB frame,
+# without a run_ended (GAME STATS -> HOME after a failed stats read, a tournament's TOURNAMENT STATS). Not the Tournament
+# leaderboard (it also opens from the battle side menu over a live run) nor Home's BATTLE (read on the preview first,
+# where a stale frame or a misread RESUME BATTLE could close a run still live or saved)
+RUN_END_EVENTS = frozenset({"run_ended", "setup_test_surrendered", "end_stats_home_tapped", "tournament_stats_detected"})
 _RUN_LIFECYCLE_EVENTS = frozenset({
     "home_battle_tapped",
     "end_stats_retry_tapped",

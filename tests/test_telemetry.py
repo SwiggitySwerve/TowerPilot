@@ -521,14 +521,14 @@ def _write_log(path, now, rows):
                             for ago, ev, it, kw in rows), encoding="utf-8")
 
 
-# The run-over signals that come without a run_ended: a tournament's end (TOURNAMENT STATS, then its leaderboard),
-# GAME STATS -> HOME when the stats OCR failed, and Home showing BATTLE (never shown while a run is saved: RESUME)
-_RUN_OVER = ("tournament_stats_detected", "tournament_board_detected", "end_stats_home_tapped", "home_battle_detected")
+# The run-over signals that come without a run_ended: a tournament's end (TOURNAMENT STATS) and GAME STATS -> HOME when
+# the stats OCR failed
+_RUN_OVER = ("tournament_stats_detected", "end_stats_home_tapped")
 
 
 @pytest.mark.parametrize("ended_by", _RUN_OVER)
 def test_a_run_over_without_run_ended_is_not_reopened_after_a_restart(tmp_path, ended_by):
-    """iter-0021 (hand-started 12/1 21:25) ended by its tournament's stats and board; after 5 restarts on Home the
+    """iter-0021 (hand-started 12/1 21:25) ended by its tournament's stats; after 5 restarts on Home the
     12/2 01:00 hand-started run inherited its id, gems and a 4 h start."""
     log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
     rows = [
@@ -599,3 +599,36 @@ def test_a_live_collector_drops_the_open_run_start_on_a_run_over_screen(ended_by
     col._run_started_at, col._run_start_exact = 123.0, True
     col.log("Run over", event=ended_by)
     assert col._run_started_at is None and col._run_start_exact is False
+
+
+# Seen while a run can still be live or saved, so never a run end (Neon, PR #134 round 2): the Tournament leaderboard
+# also opens from the battle side menu over a live run, and Home's BATTLE is read on the preview before any check (a
+# stale preview, or RESUME BATTLE misread)
+_NOT_AN_END = ("tournament_board_detected", "home_battle_detected")
+
+
+@pytest.mark.parametrize("seen", _NOT_AN_END)
+def test_a_screen_seen_mid_run_keeps_the_run_its_gems_and_its_start(tmp_path, monkeypatch, seen):
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_file, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_log(log_file, now, [
+        (7200.0, "battle_live", "iter-0062", {}),
+        (3600.0, seen, "iter-0062", {}),
+    ])
+    rec = recover_open_run(log_file, now=now)
+    assert rec is not None and rec["iteration_id"] == "iter-0062" and rec["started_at"] == pytest.approx(now - 7200.0)
+
+    tel = Telemetry(tmp_path / "live.jsonl", session_id="mid00001")
+    first = tel.log("Battle live", event="battle_live")["iteration_id"]
+    tel.log("Ad Gem collected", event="ad_gem_collected")
+    tel.log("Seen", event=seen)
+    again = tel.log("Battle live", event="battle_live")["iteration_id"]
+    tel.log("Ad Gem collected", event="ad_gem_collected")
+    ended = _run_ended(tel)
+    assert again == first == ended["iteration_id"]
+    assert tel.runs_ledger()["runs"][0]["ad_gems"] == 2
+
+    col, _frames = make_collector()
+    col._run_started_at, col._run_start_exact = 123.0, True
+    col.log("Seen", event=seen)
+    assert (col._run_started_at, col._run_start_exact) == (123.0, True)
