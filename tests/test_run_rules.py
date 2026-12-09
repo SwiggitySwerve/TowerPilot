@@ -687,3 +687,48 @@ def test_a_battle_history_row_merges_on_the_runs_end_date_or_the_day_before():
     assert merged[0]["cells_raw"] == "2K"  # the end date wins over the day before
     assert merged[0]["date"] == "12/8/2026"
     assert merged[1] == prev_day
+
+
+def _live(ts: datetime, coins: float, **kw) -> dict:
+    return {"ts": ts.timestamp(), "tier": 10, "wave": 8186, "total_coins": coins, "duration_sec": 39000.0,
+            "duration_exact": True, **kw}
+
+
+def test_a_run_never_takes_the_day_befores_row_from_that_days_own_run():
+    """Runs come newest first: an unsynced run on 12/8 must not take 12/7's row from the 12/7 run."""
+    newer = _live(datetime(2026, 12, 8, 0, 20), 19.62e12)  # its own 12/8 row is not synced yet
+    older = _live(datetime(2026, 12, 7, 11, 0), 19.60e12)
+    row = _hist_row("12/7/2026", 19.60e12, "19.60T", "1K")
+
+    merged = run_rules.merge_battle_history_runs([newer, older], [row])
+
+    assert "cells_raw" not in merged[0]
+    assert merged[1]["cells_raw"] == "1K"
+    assert len(merged) == 2
+
+
+def test_the_day_before_is_allowed_only_shortly_after_midnight():
+    """Watched GAME STATS reads come within about a minute of the run's end, so a read later in the day is that day's run."""
+    row = _hist_row("12/7/2026", 19.62e12, "19.62T", "1K")
+    assert run_rules.merge_battle_history_runs([_live(datetime(2026, 12, 8, 0, 59), 19.62e12)], [row])[0]["cells_raw"] == "1K"
+    assert "cells_raw" not in run_rules.merge_battle_history_runs([_live(datetime(2026, 12, 8, 1, 0), 19.62e12)], [row])[0]
+
+
+def test_the_closest_same_day_row_by_coins_wins():
+    run = _live(datetime(2026, 12, 8, 11, 52), 19.62e12)
+    far = _hist_row("12/8/2026", 19.00e12, "19.00T", "far")
+    unknown = {**_hist_row("12/8/2026", 0.0, None, "unknown"), "total_coins": None}
+    near = _hist_row("12/8/2026", 19.60e12, "19.60T", "near")
+
+    assert run_rules.merge_battle_history_runs([run], [far, unknown, near])[0]["cells_raw"] == "near"
+    assert run_rules.merge_battle_history_runs([run], [unknown, far])[0]["cells_raw"] == "far"
+    assert run_rules.merge_battle_history_runs([run], [unknown])[0]["cells_raw"] == "unknown"
+
+
+def test_a_repaired_duration_moves_the_start_with_it():
+    end = datetime(2026, 12, 8, 11, 52, 36).timestamp()
+    run = {"ts": end, "tier": 10, "wave": 8186, "total_coins": 19.62e12, "duration_sec": 15622.4,
+           "duration_exact": False, "started_at": None}
+    merged = run_rules.merge_battle_history_runs([run], [_hist_row("12/8/2026", 19.62e12, "19.62T", "1K")])[0]
+    assert merged["reconciled_from_history"] is True
+    assert merged["started_at"] == pytest.approx(end - 39000.0, abs=0.01)
