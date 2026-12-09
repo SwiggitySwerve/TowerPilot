@@ -27,7 +27,10 @@ DEFAULT_HISTORY_PATH = ROOT / "data" / "battle_history.json"
 _MAX_HISTORY_PAGES = 20
 _MAX_PAGE_REREADS = 2  # extra reads of a page with a card that did not read in full
 _CONFIRM_SCALES = (2.0, 1.5)  # OCR scales a re-sync tries, in turn, to confirm the 1.0 pass of a page
-_MAX_RUN_SEC = 72.0 * 3600.0  # longer than any run: a card's Coins / Coins/Hour implying more did not read right
+# A card's Coins / Coins/Hour implying a run outside these did not read right: the shortest stored run is 3.5 s (wave 1)
+# and the longest about 11 h; a dropped suffix or point is off by a factor of 1000 or 100
+_MIN_RUN_SEC = 1.0
+_MAX_RUN_SEC = 72.0 * 3600.0
 
 _DATE_RE = re.compile(r"\b(\d{1,2}/\d{1,2}/\d{2,4})\b")
 
@@ -117,13 +120,13 @@ def _parse_card(joined: str) -> dict[str, Any] | None:
     coins_val = run_rules.parse_coins(coins_raw)
     cph_val = run_rules.parse_coins(cph_raw)
     cells_val = run_rules.parse_coins(cells_raw)
-    if coins_val is None or cph_val is None:
-        return None
+    if coins_val is None or cph_val is None or (coins_val == 0) != (cph_val == 0):
+        return None  # a run with coins earns them at some rate, and one without earns none
 
     duration_sec: float | None = None
     if coins_val > 0 and cph_val > 0:
         dur = (coins_val / cph_val) * 3600.0
-        if dur > _MAX_RUN_SEC:
+        if not _MIN_RUN_SEC <= dur <= _MAX_RUN_SEC:
             return None  # a misread amount (live 12/7: "18.17T" read without its point, 1101 h of play)
         if dur >= 10.0:
             duration_sec = round(dur, 1)

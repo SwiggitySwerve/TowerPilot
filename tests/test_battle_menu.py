@@ -1229,6 +1229,9 @@ def test_p2_5_battle_history_skips_clipped_coinless_card_and_parses_zero_o():
         "Coins/Hour: 455.02B Cells: 5.21K",  # live 12/4: Coins did not read; stored apart from the full read
         "Coins: 1817T Coins/Hour: 1.65T Cells: 207.33K",  # live 12/7: 18.17T without its point, 1101 h of play
         "Coins: 18.17T Cells: 207.33K",
+        "Coins: 18.17 Coins/Hour: 1.65T Cells: 207.33K",  # its suffix dropped: a run of 40 ns
+        "Coins: O Coins/Hour: 1.65T Cells: 207.33K",  # icon noise for a number missed
+        "Coins: 18.17T Coins/Hour: 0 Cells: 207.33K",
     ],
 )
 def test_a_card_whose_coins_did_not_read_in_full_is_not_a_run(metrics: str):
