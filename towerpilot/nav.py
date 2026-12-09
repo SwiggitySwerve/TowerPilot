@@ -238,6 +238,7 @@ class MenuNavigator:
         self._ocr_fail_since: float | None = None  # first of an unbroken run of failed screen reads
         self._ocr_error_log = ErrorLogThrottle(_OCR_ERROR_LOG_EVERY_SEC)
         self._pixel_stats_armed = False  # GAME STATS was recognised by layout in this OCR outage
+        self._update_popup_held = False  # the hold is the UPDATE AVAILABLE dialog's 3-strike hold with Run Flow off
 
     name = "navigator"
 
@@ -499,6 +500,8 @@ class MenuNavigator:
         it is up), or its X tap scheduled or awaiting its post-condition."""
         if self.pending_action is not None and self.pending_action[0] == "update_available_close":
             return True
+        if self._update_popup_held and self.hold_reason is not None and self.current_screen in ("update_available", "unknown"):
+            return True  # its 3-strike hold ends only on a read of another screen, never on one preview frame
         return self._expected_from == "update_available" or screens.update_available_layout(frame)
 
     def _clear_expectation(self) -> None:
@@ -510,6 +513,7 @@ class MenuNavigator:
         """Drop the hold and its last-logged copy; `profile` also forgets the profile it was logged for."""
         self.hold_reason = None
         self._last_hold_reason = None
+        self._update_popup_held = False
         if profile:
             self._last_hold_profile = None
 
@@ -1635,6 +1639,8 @@ class MenuNavigator:
             self.pending_action = None
             self.clear_hold()
             self._clear_expectation()  # nothing verifies taps while nav is off; never leave one owning the screen
+            self.step_failures = 0  # the next dialog, or Run Flow back on, starts with a full 3-tap budget
+            self._ocr_fail_since, self._pixel_stats_armed = None, False  # nothing is read while off: no outage
             self._end_entry_episode()
             # nothing is watched while off: a board seen after Run Flow is back is of unknown origin
             self._tourney_ok_tapped, self._home_since_battle = False, None
@@ -1651,6 +1657,17 @@ class MenuNavigator:
                 except Exception:
                     pass
             return False
+        if popup_only:
+            # Even on the first tick after Run Flow went off, nothing Run Flow left behind may act or count here: no
+            # entry step, no other scheduled tap, no other tap's post-condition, no hold but the dialog's own
+            self._end_entry_episode()
+            if self.pending_action is not None and self.pending_action[0] != "update_available_close":
+                self.pending_action = None
+            if self._expected_from is not None and self._expected_from != "update_available":
+                self._clear_expectation()
+                self.step_failures = 0
+            if self.hold_reason is not None and not self._update_popup_held:
+                self.clear_hold()
 
         if now < self.cooldown_until:
             self.nav_state = f"cooldown ({int(self.cooldown_until - now)}s)"
@@ -1738,6 +1755,7 @@ class MenuNavigator:
             self.on_enter_battle(flow_enabled=not popup_only)
             return False
         if not self._verify_post_condition(screen, rules):
+            self._update_popup_held = popup_only  # with Run Flow off only the dialog's X has a post-condition here
             return False
         if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
             return False

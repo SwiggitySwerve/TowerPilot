@@ -2815,13 +2815,85 @@ def test_update_popup_that_stays_with_run_flow_off_holds_until_it_is_gone(tmp_pa
     assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"] * 3
     assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
     assert len(toasts) == 1
-    sim["screen"] = "home"  # the person closes it: the hold ends with the dialog
+    sim["screen"] = "home"  # the person closes it: a read of Home ends the hold, and nav is off from the next tick
+    _tick_now(collector)
+    assert collector.navigator.current_screen == "home"
     _tick_now(collector)
     assert collector.navigator.nav_state == "off" and collector.navigator.hold_reason is None
+    assert collector.navigator.step_failures == 0
     sim["screen"] = "update"  # a later dialog gets a fresh 3-tap budget
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 6 and len(toasts) == 2
+
+
+def test_run_flow_off_popup_hold_outlasts_a_frame_without_the_dialog(tmp_path: Path, monkeypatch):
+    """After the 3rd X tap, a preview frame that misses the layout (a glitch, a transition) and reads as nothing does
+    not end the hold: no 4th tap, no second notice."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=False, flow_on=False,
+    )
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    sim["screen"] = "unknown"
     for _ in range(3):
         _tick_now(collector)
-    assert len(tapper.calls) == 4
+    sim["screen"] = "update"
+    for _ in range(12):
+        _tick_now(collector)
+    assert len(tapper.calls) == 3 and len(toasts) == 1
+    assert collector.navigator.nav_state == "holding (nav failed 3x on update_available)"
+
+
+def test_run_flow_off_ends_a_stale_entry_step_before_the_popup_close(tmp_path: Path, monkeypatch):
+    """Run Flow turned off right after nav's trophy tap, the dialog already up: only its X, and no entry hold or record
+    (Neon, PR #133)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    navigator = collector.navigator
+    navigator._tourney_step, navigator._tourney_tap_at = "trophy", time.monotonic()
+    navigator._tourney_entry_profile = collector._profile_store.snapshot().get("active_id")
+    assert navigator._tourney_entry_profile
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert navigator._tourney_step is None and not navigator.tournament_ticket_pending
+    assert not collector._profile_store.snapshot().get("tournament_entry")
+    assert toasts == []
+
+
+def test_run_flow_off_drops_another_scheduled_tap(tmp_path: Path, monkeypatch):
+    """An EVENT BOOST close Run Flow scheduled is never sent once Run Flow is off, even with the update layout matching
+    and the offer read on the tap frame (Neon, PR #133)."""
+    sim = {"screen": "layout_only"}
+    collector, tapper, _toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    monkeypatch.setattr(tapper, "_on_tap", lambda rec: pytest.fail(f"tapped {rec}"))
+    collector.navigator.pending_action = ("event_boost_close", _make_event_boost_offer().targets["close"], 0.0)
+    for _ in range(6):
+        _tick_now(collector)
+    assert tapper.calls == []
+
+
+def test_run_flow_off_drops_another_taps_post_condition(tmp_path: Path, monkeypatch):
+    """A GAME STATS -> HOME post-condition left from Run Flow, two misses already counted, neither fails on the dialog
+    nor spends its budget (Neon, PR #133)."""
+    sim = {"screen": "update"}
+    collector, tapper, toasts, _log_path = _update_popup_collector(
+        tmp_path, monkeypatch, sim, closes=True, flow_on=False,
+    )
+    navigator = collector.navigator
+    navigator._expected_next, navigator._expected_from, navigator._expected_target = ("home",), "game_stats", "home"
+    navigator.step_failures = 2
+    for _ in range(6):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert navigator.hold_reason is None and navigator.step_failures == 0 and toasts == []
 
 
 @pytest.mark.parametrize("seen", ["layout_only", "game_stats"])
