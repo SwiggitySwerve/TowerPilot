@@ -5,7 +5,8 @@ the collector sends nothing: no battle start, Run Flow step, routine, scan, Setu
 (each dispatcher also refuses, for a touch that lands mid-tick), and the dashboard refuses to start a routine, scan or
 Setup Test. A routine or running scan it interrupts is cancelled with no tap (the person has the screen; a soft cancel's
 return taps would fight them) and taken up again on release; a Setup Test is cancelled. Nav forgets what it had verified
-(presets, the tier ceiling, Home): the person may have changed any of it.
+(presets, the tier ceiling, Home): the person may have changed any of it. A run end on the screen meanwhile is still read
+(GAME STATS, as nav reads it with Run Flow off, no tap): the person may leave it before the hold ends.
 
 The hold ends once there has been no touch for USER_QUIET_SEC and the screen is back where the bot carries on by itself:
 the battle HUD (its side menu open or closed: back from a screen opened through it, it stays open; routines use it as
@@ -40,6 +41,7 @@ class UserHoldMixin:
         self._user_routine: tuple | None = None  # (task, trigger, resync, from battle) of the routine it stopped
         self._user_scan: tuple | None = None  # (scope, allow_paused_run) of the scan it stopped
         self._user_resume_check_at = 0.0
+        self._user_stats_check_at = 0.0
         self._user_waiting_since: float | None = None
         self._user_wait_notified = False
         self._user_nav_state: str | None = None  # nav's status line before the hold, for a hold nav still has after
@@ -77,6 +79,7 @@ class UserHoldMixin:
             return False
         if self._user_hold_since is None:
             self._begin_user_hold(now)
+        self._read_run_end_under_hold(frame, now)
         if now - touched < USER_QUIET_SEC:
             self._user_resume_check_at = 0.0
             self._user_waiting_since, self._user_wait_notified = None, False
@@ -100,6 +103,30 @@ class UserHoldMixin:
             return True  # a touch came while the screen was read: still the person's
         self._end_user_hold(touched, frame, now)
         return False
+
+    def _read_run_end_under_hold(self, frame: np.ndarray, now: float) -> None:
+        """A run end the hold hides from nav (the person may leave GAME STATS by RETRY or HOME before it ends): GAME STATS
+        read as nav reads it with Run Flow off, with no tap, once per run. Nothing nav verifies on a fresh frame runs here
+        (it moves nav's own state): a BATTLE tap ADB could not confirm, or a run its settle credited, is left to nav
+        after the hold; that settle reads the run end itself, to its run's profile. Neither is a run's battle on the
+        preview over a tournament ticket's wait. The battle tick's own bookkeeping is never copied here: after a run end
+        read here, the tick meets the next run as one it first sees (logged live, started not exactly)."""
+        if self._nav.pending_start_ids or self._nav.settled_run_credited or self._nav.tournament_ticket_pending:
+            return
+        if detectors.side_menu_state(frame) in ("closed", "open"):
+            # The battle: the run, or the person's next one after RETRY (a later frame than its run end's): unread
+            self._stats_logged_for_run = False
+            return
+        if self._stats_logged_for_run or now < self._user_stats_check_at:
+            return
+        self._user_stats_check_at = now + _RESUME_CHECK_SEC
+        try:
+            on_stats = detectors.detect_end_stats_home(frame) is not None
+        except Exception:
+            on_stats = False
+        if on_stats and self._nav.record_run_end(frame, self._profile_store, self._record_run_ended) is not None:
+            # The tick saw neither this end nor the next start: no battle state to carry on from, no watched start
+            self._last_battle_state, self._saw_non_battle = None, False
 
     def _user_screen_resumable(self, frame: np.ndarray, now: float) -> bool:
         if detectors.side_menu_state(frame) in ("closed", "open"):  # the battle HUD

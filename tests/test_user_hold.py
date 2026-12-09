@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from towerpilot import adb, screens
+from towerpilot import adb, detectors, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.profiles import ProfileStore
@@ -533,3 +533,158 @@ def test_the_battle_back_ends_the_hold_with_the_side_menu_open_or_closed(tmp_pat
     monkeypatch.setattr(user_hold.detectors, "side_menu_state", lambda _f: menu)
     _hold(collector, touch, sim, quiet=True)
     assert collector._user_hold_since is None
+
+
+def _game_stats_under_the_hold(collector, monkeypatch) -> dict[str, int]:
+    """GAME STATS on the frame: its HOME read by OCR and its stats readable."""
+    reads = {"n": 0}
+
+    def read(_f, **_kw):
+        reads["n"] += 1
+        return run_rules.parse_end_stats("GAME STATS Wave 4500 Tier 12 Killed By Boss", "2.00T + 1.00T = 3.00T")
+
+    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: object())
+    monkeypatch.setattr(detectors, "read_end_stats", read)
+    return reads
+
+
+def test_a_run_end_under_the_hold_is_recorded_with_no_tap(tmp_path: Path, monkeypatch):
+    """Council 2026-12-09: the person leaves GAME STATS (RETRY or HOME) inside the quiet time, so nav never sees it; the
+    run end is read there, passively, or the next run joins this one's id (RETRY) or this one is left with no row (HOME)."""
+    sim = {"screen": "unknown"}
+    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    reads = _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    for _ in range(3):
+        _tick_now(collector)
+        collector._user_stats_check_at = 0.0
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+    assert collector.telemetry.snapshot()["iterations"][0]["wave"] == 4500
+    assert reads["n"] == 1  # read once: the run is recorded, later ticks read nothing
+    store = collector._profile_store
+    assert store.get(store.snapshot()["active_id"])["runtime"]["runs_completed"] == 1  # credited once, to the active one
+    assert tapper.calls == [] and collector._user_hold_since is not None
+
+
+def test_a_run_end_read_under_the_hold_is_not_read_again_after(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    _hold(collector, touch, sim)
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+    collector._record_run_ended(None)  # nav's own read of the same GAME STATS after the hold: already recorded
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+
+
+def test_the_battle_under_the_hold_reads_no_run_end(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    reads = _game_stats_under_the_hold(collector, monkeypatch)
+    monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: None)  # what a battle frame reads as
+    for _ in range(3):
+        _hold(collector, touch, sim)
+        collector._user_stats_check_at = 0.0
+    assert reads["n"] == 0
+
+
+def _battle_under_the_hold(monkeypatch, on: bool) -> None:
+    monkeypatch.setattr(user_hold.detectors, "side_menu_state", lambda _f: "closed" if on else None)
+    if on:
+        monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: None)
+    else:
+        monkeypatch.setattr(detectors, "detect_end_stats_home", lambda _f, **_kw: object())
+
+
+def test_a_battle_read_under_the_hold_does_not_delay_the_run_end_read(tmp_path: Path, monkeypatch):
+    """Neon (PR #138): a battle frame must not start the 3 s wait, or a run end the person leaves within it is lost."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    _battle_under_the_hold(monkeypatch, False)  # the run ends on the very next tick
+    _tick_now(collector)
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 1
+
+
+def test_each_run_the_person_plays_under_one_hold_is_recorded(tmp_path: Path, monkeypatch):
+    """Neon (PR #138): RETRY under the hold starts the next run; its end is a new run end, not the one already read."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    touch.last_touch_at = time.monotonic()
+    for on_battle in (False, True, False):
+        _battle_under_the_hold(monkeypatch, on_battle)
+        _tick_now(collector)
+        collector._user_stats_check_at = 0.0
+    assert sum(e["event"] == "run_ended" for e in collector.telemetry.recent(200)) == 2
+
+
+def test_a_battle_start_awaiting_its_settle_is_left_to_it(tmp_path: Path, monkeypatch):
+    """Neon (PR #138): a BATTLE tap ADB could not confirm credits its run from its own settle after the hold (fresh
+    frame, its run's profile); read here as well, the same run end would be recorded twice. Nothing nav verifies on a
+    fresh frame runs during the hold (Neon, round 2: it moves nav's own state, as the wave guard and the board's origin)."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    reads = _game_stats_under_the_hold(collector, monkeypatch)
+    nav_reads: list[str] = []
+    for name in ("settle_pending_start", "recheck_settled_run"):
+        monkeypatch.setattr(collector.navigator, name, lambda *_a, _n=name: nav_reads.append(_n))
+    collector.navigator._pending_start = ("farm-default", None)
+    touch.last_touch_at = time.monotonic()
+    for on_battle in (False, True):
+        _battle_under_the_hold(monkeypatch, on_battle)
+        _tick_now(collector)
+        collector._user_stats_check_at = 0.0
+    assert nav_reads == [] and reads["n"] == 0
+    assert not any(e["event"] == "run_ended" for e in collector.telemetry.recent(200))
+
+
+def test_a_credited_run_on_the_preview_is_not_taken_for_a_new_one(tmp_path: Path, monkeypatch):
+    """A settle credited the run from fresh GAME STATS: the preview's battle HUD may be that run, stale; only the battle
+    tick's fresh read clears that, after the hold."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    collector._stats_logged_for_run = True
+    collector.navigator.settled_run_credited = True
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    assert collector._stats_logged_for_run is True and collector.navigator.settled_run_credited is True
+
+
+def test_a_run_the_person_starts_under_the_hold_is_met_by_the_battle_tick(tmp_path: Path, monkeypatch):
+    """Neon (PR #138, rounds 3-4): the battle tick saw neither the run end read under the hold nor the next run's start.
+    The hold logs no battle itself (its copies of the tick's checks went wrong: a tournament ticket, the guard's
+    state, a cancelled Setup Test); after the hold, the tick logs that run live and starts it, not exactly."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    collector._last_battle_state, collector._saw_non_battle = (True, "ok"), True  # run 1 was live, after Home
+    touch.last_touch_at = time.monotonic()
+    for on_battle in (False, True, True):
+        _battle_under_the_hold(monkeypatch, on_battle)
+        _tick_now(collector)
+    events = [e["event"] for e in reversed(collector.telemetry.recent(200))]
+    assert "battle_live" not in events[events.index("run_ended") + 1:]  # nothing logged by the hold
+    assert collector._run_started_at is None
+    _hold(collector, touch, sim, quiet=True)  # released on the battle
+    _tick_now(collector)
+    events = [e["event"] for e in reversed(collector.telemetry.recent(200))]
+    assert events[events.index("run_ended") + 1:].count("battle_live") == 1
+    assert collector._run_started_at is not None and collector._run_start_exact is False
+
+
+def test_a_tournament_entry_awaiting_its_ticket_settle_is_left_to_it(tmp_path: Path, monkeypatch):
+    """Neon (PR #138, round 4): a battle on the preview over a tournament ticket's wait is not a run's battle yet."""
+    sim = {"screen": "unknown"}
+    collector, _tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    _game_stats_under_the_hold(collector, monkeypatch)
+    collector._stats_logged_for_run = True
+    collector.navigator._tourney_ticket_profile = "tournament"  # nav's ticket tap, its battle not yet settled
+    assert collector.navigator.tournament_ticket_pending
+    touch.last_touch_at = time.monotonic()
+    _battle_under_the_hold(monkeypatch, True)
+    _tick_now(collector)
+    assert collector._stats_logged_for_run is True
