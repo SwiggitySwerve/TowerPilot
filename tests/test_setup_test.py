@@ -1243,3 +1243,49 @@ def test_a_dialog_still_up_after_the_confirm_tap_is_never_tapped_again(monkeypat
     assert tester.active is False
     assert tester.phase == SetupPhase.ABORTED
     assert len(notes) == 1
+
+
+def test_recover_open_run_rejoins_a_hand_started_run_after_battle_live(tmp_path: Path, monkeypatch):
+    """A run started by hand has no nav start: its battle_live after the last run_ended opens it, so a restarted
+    tray keeps its iteration_id instead of splitting the run."""
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    log_path = tmp_path / "events.jsonl"
+    clock = [time.time() - 7200.0]
+    tel = telemetry.Telemetry(log_path, session_id="before01", now_fn=lambda: clock[0])
+    tel.log("Home -> BATTLE", event="home_battle_tapped", tier=10)
+    tel.log("Run ended", event="run_ended", tier=10, wave=8186)
+    clock[0] += 60.0
+    first_live = tel.log("Battle live", event="battle_live")
+    tel.log("Ad Gem collected", event="ad_gem_collected")
+    clock[0] += 600.0
+    tel.log("Battle live", event="battle_live")  # the menu closed again: not a new run
+
+    rec = telemetry.recover_open_run(log_path)
+    assert rec is not None
+    assert rec["iteration_id"] == first_live["iteration_id"]
+    assert rec["started_at"] == pytest.approx(first_live["ts"])
+    assert rec["exact"] is False
+
+    # The restarted tray (collector.__init__ does exactly this) keeps logging into the same run
+    tel2 = telemetry.Telemetry(log_path, session_id="after001")
+    tel2.resume_iteration(rec["iteration_id"])
+    assert tel2.log("Battle live", event="battle_live")["iteration_id"] == first_live["iteration_id"]
+    assert tel2.log("Ad Gem collected", event="ad_gem_collected")["iteration_id"] == first_live["iteration_id"]
+    tel2.log("Floating Gem collected", event="floating_gem_collected")
+    tel2.log("Run ended", event="run_ended", tier=10, wave=8300)
+    run = tel2.runs_ledger()["runs"][0]
+    assert run["iteration_id"] == first_live["iteration_id"]
+    assert (run["ad_gems"], run["floating_gems"]) == (2, 1)
+
+
+def test_recover_open_run_keeps_the_exact_nav_start_past_later_battle_live(tmp_path: Path):
+    log_path = tmp_path / "events.jsonl"
+    now = time.time()
+    entries = [
+        {"ts": now - 7200.0, "event": "home_battle_tapped", "tier": 10, "iteration_id": "iter-0003"},
+        {"ts": now - 7199.0, "event": "battle_live", "iteration_id": "iter-0003"},
+        {"ts": now - 600.0, "event": "battle_live", "iteration_id": "iter-0003"},
+    ]
+    log_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+    rec = telemetry.recover_open_run(log_path, now=now)
+    assert rec == {"started_at": pytest.approx(now - 7200.0), "exact": True, "tier": 10, "iteration_id": "iter-0003"}

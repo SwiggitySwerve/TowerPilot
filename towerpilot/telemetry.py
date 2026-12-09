@@ -160,8 +160,10 @@ _RUN_LIFECYCLE_EVENTS = frozenset({
     "home_resume_tapped",
     "run_ended",
     "setup_test_surrendered",
+    "battle_live",
 })
 _RUN_LIFECYCLE_TOKENS = tuple(f'"{ev}"' for ev in _RUN_LIFECYCLE_EVENTS)
+_RUN_END_EVENTS = ("run_ended", "setup_test_surrendered")
 
 
 def recover_open_run(
@@ -172,13 +174,13 @@ def recover_open_run(
 ) -> dict[str, Any] | None:
     """Recover an in-progress run's exact start timestamp from logs/events.jsonl after restart.
 
-    Returns `{started_at, exact, tier, iteration_id}` when the most recent run lifecycle
-    event is a battle start (`home_battle_tapped`, `end_stats_retry_tapped`, `home_resume_tapped`)
-    with no subsequent `run_ended` or `setup_test_surrendered`.
+    Returns `{started_at, exact, tier, iteration_id}` when a run is open: the most recent battle start
+    (`home_battle_tapped`, `end_stats_retry_tapped`, `home_resume_tapped`) or, for a run started by hand,
+    the first `battle_live` (exact=False), with no subsequent `run_ended` or `setup_test_surrendered`.
     """
     if event_log_path is None or not event_log_path.is_file():
         return None
-    latest: dict[str, Any] | None = None
+    latest: dict[str, Any] | None = None  # the event that opened the run, or the last end
     try:
         with open(event_log_path, "r", encoding="utf-8") as fh:
             for line in fh:
@@ -189,12 +191,15 @@ def recover_open_run(
                     row = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if isinstance(row, dict) and row.get("event") in _RUN_LIFECYCLE_EVENTS:
+                if not isinstance(row, dict) or row.get("event") not in _RUN_LIFECYCLE_EVENTS:
+                    continue
+                # battle_live repeats through a run: only the first one after an end opens it, never past a nav start
+                if row.get("event") != "battle_live" or latest is None or latest.get("event") in _RUN_END_EVENTS:
                     latest = row
     except OSError:
         return None
 
-    if latest is None or latest.get("event") in ("run_ended", "setup_test_surrendered"):
+    if latest is None or latest.get("event") in _RUN_END_EVENTS:
         return None
 
     ts = latest.get("ts")
