@@ -95,6 +95,7 @@ _MATRIX_PROBES = [
 _MATRIX_LABELS = {
     "home_missions": "MISSIONS 3/8", "return": "Tap to return to game", "event_claim": "CLAIM",
     "daily_claim": "CLAIM", "daily_chest": "5", "missions_tab": "MISSIONS", "guild_chest": "100",
+    "members_tab": "Members",
 }
 _MATRIX_SCREENS = (
     "battle", "unknown", "home", "modules", "cards", "game_stats", "event", "guild", "daily", "tournament_modal", "settings",
@@ -102,7 +103,7 @@ _MATRIX_SCREENS = (
 _MATRIX_NAMES = (
     "battle", "resume", "tier_prev", "tier_next", "tournament", "rail_event", "rail_guild", "home_missions",
     "nav_home", "nav_cards", "nav_modules", "preset_1", "home", "retry", "return", "event_claim", "daily_claim",
-    "daily_chest", "missions_tab", "guild_chest",
+    "daily_chest", "missions_tab", "guild_chest", "members_tab",
     # invented names: must never validate on any screen
     "settings", "store", "buy_button", "exit_battle", "surrender", "reroll",
 )
@@ -115,7 +116,7 @@ _VALIDATE_TARGET_TRUE_CELLS: dict[str, tuple[str, ...]] = {
     "cards": ("nav_home", "nav_modules", "preset_1"),
     "game_stats": ("home", "retry"),
     "event": ("event_claim", "missions_tab", "return"),
-    "guild": ("guild_chest", "return"),
+    "guild": ("guild_chest", "members_tab", "return"),
     "daily": ("daily_chest", "daily_claim", "return"),
     "tournament_modal": (),
     "settings": (),

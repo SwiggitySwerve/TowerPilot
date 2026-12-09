@@ -90,6 +90,7 @@ WORKER_CURSORS = {
     "history": history.new_cursor,
     "modules": modules.new_cursor,
     "event_missions": event.new_cursor,
+    "guild_rewards": guild.new_cursor,
     "daily_quests": daily.new_cursor,
     store.TASK: store.new_cursor,
 }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -31,6 +32,22 @@ _GUILD_CHEST_X_BY_THRESHOLD: dict[int, int] = {
 }
 
 _CONTRIB_RE = re.compile(r"Total\s+Contribution\s*[:#-]?\s*([\d,]+)", re.IGNORECASE)
+
+# The Members / Guardian / Store / Chat tab row (ref px). The screen reopens on the tab it was left on (live 2026-12-09:
+# Chat, where no contribution or chest shows); the chests are on Members, whose label starts at x 57.
+_REF_TAB_ROW_Y = (240, 340)
+_REF_MEMBERS_TAB_MAX_X = 330
+
+
+@dataclass
+class GuildCursor:
+    """Guild Rewards state; engine.start() gives each run a fresh one."""
+
+    tab_taps: int = 0
+
+
+def new_cursor() -> GuildCursor:
+    return GuildCursor()
 
 
 
@@ -110,6 +127,39 @@ def _tap_chest(rt: WorkerContext, fresh: np.ndarray, disp: int | None, thr: int,
     return rt._tap_maybe_sent
 
 
+def _open_members_tab(rt: WorkerContext, fresh: np.ndarray, disp: int | None, lines: list[tuple[int, int, str]], now: float) -> bool:
+    """No contribution on the page: switch to the Members tab once, by its label re-read on this frame in the tab
+    row. A page that still shows none leaves with an error rather than a "0 claimed" that checked nothing."""
+    sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
+    tab = next(
+        (
+            ly
+            for ly, lx, t in lines
+            if t.strip().upper() == "MEMBERS"
+            and lx < _REF_MEMBERS_TAB_MAX_X * sx
+            and _REF_TAB_ROW_Y[0] * sy <= ly <= _REF_TAB_ROW_Y[1] * sy
+        ),
+        None,
+    )
+    if tab is not None and rt.cursor.tab_taps < 1:
+        rt.cursor.tab_taps += 1
+        tab_rect = (int(round(60 * sx)), int(tab - round(15 * sy)), int(round(180 * sx)), int(round(70 * sy)))
+        pt = rt._tap_point(tab_rect, 16)
+        if pt is None:
+            return rt._abort_via_return("Guild Members tab too small for an inset tap")
+        target = screens.Target("members_tab", tab_rect, "MEMBERS", ("guild",))
+        if rt._safe_tap(pt, fresh, reason="battle_menu:guild_members_tab", input_display=disp, guild_guard=True, target=target) is None:
+            return rt.active
+        rt.detail = "Opening Guild Members tab"
+        rt._next_step_at = now + rt._step_delay_sec
+        return True
+    rt._failures += 1
+    if rt._failures >= _MAX_FAILURES:
+        return rt._abort_via_return("Guild contribution not found")
+    rt._next_step_at = now + rt._step_delay_sec
+    return True
+
+
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     if "GUILD" not in hdr:
@@ -165,6 +215,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         rt._unrevealed_claim = dict(pending)
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
+
+    if found["total_contribution"] is None and rt._pending_claim is None:
+        return _open_members_tab(rt, fresh, disp, lines, now)
 
     claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]
     if rt._unrevealed_claim is not None:

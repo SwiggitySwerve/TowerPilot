@@ -191,6 +191,15 @@ _GUILD_PAGE = [
     (834, 727, "Total Contribution: 180"),
 ]
 
+# Live 2026-12-09: the Guild screen reopens on the tab it was left on; on Chat there are no chests or contribution
+_GUILD_TABS = [(290, 57, "Members"), (290, 377, "Guardian"), (290, 735, "Store")]
+_GUILD_CHAT = [
+    (114, 33, "GUILD"),
+    (750, 157, "Korinth"),
+    (820, 157, "yeah looks like im finally going up to"),
+    (2330, 40, "Type a message..."),
+]
+
 # Live Daily Missions page opened from the Home MISSIONS button (d1_missions capture, 2026-11-30)
 _MISSIONS_LINES = [(210, 930, "MISSIONS")]
 _DAILY_PAGE = [
@@ -308,6 +317,7 @@ def _home_routine(
     chest_art: bool = True,
     popups: list[str] | None = None,
     battle: bool = False,
+    guild_page=None,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
@@ -316,7 +326,8 @@ def _home_routine(
     the rail tap. Event / Guild page lines are given at 1080x2560 and scaled to `shape`. Each tap's keyword
     arguments are kept in `state["tap_kw"]`. `popups` names the screens (keys of `_POPUP_LINES`) shown over the
     overlay on the frames after each claim tap, one per frame, the last one staying until a SKIP tap. `battle`
-    fakes the battle HUD instead of Home once the overlay is left.
+    fakes the battle HUD instead of Home once the overlay is left. `guild_page` is the Guild tab it opens on, until a
+    Members tab tap shows the Members page.
     """
     rail = list(_RAIL_LINES if rail_lines is None else rail_lines)
     k = shape[1] / 1080
@@ -325,7 +336,8 @@ def _home_routine(
         return [(round(y * k), round(x * k), t) for y, x, t in lines]
 
     evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
-    guild_page = _scaled(_GUILD_PAGE)  # a claimed chest keeps its label and gains a checkmark (drawn on its tap)
+    members_page = _scaled(_GUILD_PAGE)  # a claimed chest keeps its label and gains a checkmark (drawn on its tap)
+    opened_page = members_page if guild_page is None else _scaled(guild_page)
     daily = [_scaled(p) for p in (daily_pages or [_DAILY_PAGE, _DAILY_DONE])]
     hist_pages = [_scaled(p) for p in (history_pages or [_HISTORY_PAGE])]
     missions = list(_MISSIONS_LINES if missions_lines is None else missions_lines)
@@ -379,7 +391,7 @@ def _home_routine(
         if scr == "event":
             return [evt_pages[min(state["event_page"], len(evt_pages) - 1)]]
         if scr == "guild":
-            return [guild_page]
+            return [members_page if state.get("members_tab") else opened_page]
         if scr == "daily":
             return [daily[min(state["daily_page"], len(daily) - 1)]]
         if scr == "history":
@@ -408,6 +420,8 @@ def _home_routine(
             state["screen"] = opens.get(entry, entry)
         elif reason == "battle_menu:claim_event_mission":
             state["event_page"] += 1
+        elif reason == "battle_menu:guild_members_tab":
+            state["members_tab"] = True
         elif reason.startswith("battle_menu:claim_guild_"):
             f[max(0, pt[1] - 30) : pt[1] + 30, max(0, pt[0] - 30) : pt[0] + 30] = (0, 255, 0)  # claimed checkmark
         elif reason == "battle_menu:claim_daily_quest" or reason.startswith("battle_menu:claim_weekly_"):
@@ -494,6 +508,37 @@ def test_home_guild_opens_via_rail_label_claims_chest_and_returns_home(tmp_path,
     assert reasons[-1] == "battle_menu:return_guild_rewards"
     assert state["screen"] == "home"
     assert any(e.get("event") == "guild_reward_claimed" for e in logs)
+
+
+def test_home_guild_opened_on_its_chat_tab_switches_to_members_then_claims(tmp_path, monkeypatch):
+    # Live 2026-12-09: Guild reopened on Chat; every check read no contribution and finished "0 claimed"
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, guild_page=_GUILD_TABS + _GUILD_CHAT)
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False and ctrl.error is None
+    reasons = [r for _pt, r in taps]
+    assert reasons == [
+        "battle_menu:home_open_guild_rewards",
+        "battle_menu:guild_members_tab",
+        "battle_menu:claim_guild_100",
+        "battle_menu:return_guild_rewards",
+    ]
+    (tx, ty), _r = taps[1]
+    store_x = detectors.scale_rect(battle_menu.REF_FORBIDDEN_GUILD_STORE, frame.shape)[0]
+    assert tx < 330 and tx < store_x and 275 + _MARGIN <= ty <= 345 - _MARGIN, "inside the Members tab, clear of Store"
+    assert ctrl.last_result["claimed"] == 1
+
+
+def test_home_guild_with_no_members_tab_to_read_stops_with_an_error_not_zero_claimed(tmp_path, monkeypatch):
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, guild_page=_GUILD_CHAT)
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert ctrl.active is False
+    assert "Guild contribution not found" in (ctrl.error or "")
+    assert [r for _pt, r in taps] == ["battle_menu:home_open_guild_rewards", "battle_menu:return_guild_rewards"]
+    assert state["screen"] == "home"
 
 
 def test_home_daily_opens_via_missions_button_claims_and_returns_home(tmp_path, monkeypatch):

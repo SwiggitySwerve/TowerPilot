@@ -813,6 +813,10 @@ def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tup
         return label in _DAILY_CHEST_LABELS and int(round(280 * sy)) <= y and y + h <= int(round(520 * sy))
     if overlay == "event" and name == "missions_tab":
         return label.upper() == "MISSIONS" and x + w <= int(round(330 * sx)) and int(round(230 * sy)) <= y and y + h <= int(round(400 * sy))
+    if overlay == "guild" and name == "members_tab":
+        # The tab whose page holds the chests (Guild reopens on the tab it was left on: Chat, live 2026-12-09), far
+        # left of the Store tab's fence
+        return label.upper() == "MEMBERS" and x + w <= int(round(330 * sx)) and int(round(230 * sy)) <= y and y + h <= int(round(400 * sy))
     if overlay == "guild" and name == "guild_chest":
         # Milestone chest row: below the Leave button and the Members / Guardian / Store tabs
         return label in _GUILD_CHEST_LABELS and int(round(600 * sy)) <= y and y + h <= int(round(880 * sy))
