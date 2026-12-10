@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from towerpilot import loadouts
-from towerpilot.routines import daily, engine, event, history, modules, store
+from towerpilot.routines import daily, engine, event, guild, history, modules, store
 from towerpilot.routines.context import WorkerContext
 
 ROUTINES = Path(__file__).resolve().parents[1] / "towerpilot" / "routines"
@@ -85,7 +85,7 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     tree = ast.parse((ROUTINES / "engine.py").read_text(encoding="utf-8"))
     names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     assert not [n for n in names if n.startswith(("_mod_", "_evt_", "_chest_"))]
-    assert set(engine.WORKER_CURSORS) == {"history", "modules", "event_missions", "daily_quests", "store_gift"}
+    assert set(engine.WORKER_CURSORS) == {"history", "modules", "event_missions", "guild_rewards", "daily_quests", "store_gift"}
     assert dataclasses.is_dataclass(history.HistoryCursor)
     assert dataclasses.asdict(history.new_cursor()) == {
         "resync": False, "prev_rows": {}, "stalls": 0, "complete": False, "gap": False, "swipe_refused": False,
@@ -119,6 +119,8 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
         "prev_medals": None,
         "settle_waits": 0,
     }
+    assert dataclasses.is_dataclass(guild.GuildCursor)
+    assert dataclasses.asdict(guild.new_cursor()) == {"tab_taps": 0, "contribution_seen": False}
     assert dataclasses.is_dataclass(daily.DailyCursor)
     assert dataclasses.asdict(daily.new_cursor()) == {"chest_swipes": 0, "chest_seen": set(), "chest_last_visible": None}
     assert dataclasses.is_dataclass(store.StoreCursor)

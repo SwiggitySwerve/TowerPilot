@@ -95,6 +95,7 @@ _MATRIX_PROBES = [
 _MATRIX_LABELS = {
     "home_missions": "MISSIONS 3/8", "return": "Tap to return to game", "event_claim": "CLAIM",
     "daily_claim": "CLAIM", "daily_chest": "5", "missions_tab": "MISSIONS", "guild_chest": "100",
+    "members_tab": "Members",
 }
 _MATRIX_SCREENS = (
     "battle", "unknown", "home", "modules", "cards", "game_stats", "event", "guild", "daily", "tournament_modal", "settings",
@@ -102,7 +103,7 @@ _MATRIX_SCREENS = (
 _MATRIX_NAMES = (
     "battle", "resume", "tier_prev", "tier_next", "tournament", "rail_event", "rail_guild", "home_missions",
     "nav_home", "nav_cards", "nav_modules", "preset_1", "home", "retry", "return", "event_claim", "daily_claim",
-    "daily_chest", "missions_tab", "guild_chest",
+    "daily_chest", "missions_tab", "guild_chest", "members_tab",
     # invented names: must never validate on any screen
     "settings", "store", "buy_button", "exit_battle", "surrender", "reroll",
 )
@@ -115,7 +116,7 @@ _VALIDATE_TARGET_TRUE_CELLS: dict[str, tuple[str, ...]] = {
     "cards": ("nav_home", "nav_modules", "preset_1"),
     "game_stats": ("home", "retry"),
     "event": ("event_claim", "missions_tab", "return"),
-    "guild": ("guild_chest", "return"),
+    "guild": ("guild_chest", "members_tab", "return"),
     "daily": ("daily_chest", "daily_claim", "return"),
     "tournament_modal": (),
     "settings": (),
@@ -135,6 +136,20 @@ def test_validate_target_allowlist_matrix():
                 hits.append(name)
         got[scr] = tuple(sorted(hits))
     assert got == {k: tuple(sorted(v)) for k, v in _VALIDATE_TARGET_TRUE_CELLS.items()}
+
+
+
+def test_members_tab_validates_only_as_the_guild_members_tab_left_of_the_store_fence():
+    def ok(rect, label="Members", screen="guild"):
+        return screens.validate_target(screen, screens.Target("members_tab", rect, label, ("guild",)), SHAPE)
+
+    assert ok((60, 275, 180, 70))  # live: the label at y 290
+    assert not ok((60, 275, 280, 70))  # right edge past x 330, toward the Store tab
+    assert not ok((60, 225, 180, 70))  # above the tab row
+    assert not ok((60, 340, 180, 70))  # below it
+    for label in ("Store", "Guardian", "Leave", "Members 5"):
+        assert not ok((60, 275, 180, 70), label)
+    assert not ok((60, 275, 180, 70), screen="event")
 
 
 # --- (b) collector battle-tap gates ----------------------------------------------------------------------------

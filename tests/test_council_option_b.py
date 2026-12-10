@@ -223,6 +223,7 @@ def test_guild_chest_aborts_and_saves_frame_after_three_unverified_attempts(tmp_
     ctrl.active = True
     ctrl.task = "guild_rewards"
     ctrl.phase = "work"
+    ctrl.cursor = guild.new_cursor()  # what start() gives the run
 
     now = 100.0
     for _ in range(160):  # each claim retaps every _RETAP_SEC, then waits _REVEAL_WAIT_SEC from its last tap
@@ -358,6 +359,7 @@ def _run_guild_chest_with_slow_reveal(
         lines_fn=fake_lines,
     )
     ctrl.active, ctrl.task, ctrl.phase = True, "guild_rewards", "work"
+    ctrl.cursor = guild.new_cursor()  # what start() gives the run
     read_lines = ctrl._read_lines
 
     def flaky_read_lines(img, *, scale=1.0):
@@ -939,6 +941,7 @@ def test_alternating_unverified_guild_chests_still_hit_three_strike_cap(tmp_path
         history_store=battle_menu.BattleHistoryStore(tmp_path / "history.json"),
     )
     ctrl.active, ctrl.task, ctrl.phase = True, "guild_rewards", "work"
+    ctrl.cursor = guild.new_cursor()  # what start() gives the run
     for key in (250, 500, 250):
         ctrl._pending_claim = {"kind": "guild_chest", "key": key}
         aborted = ctrl._confirm_pending_claim(kind="guild_chest", still_present=True, frame=_blank())
