@@ -11,7 +11,7 @@ import numpy as np
 
 from towerpilot import adb, detectors
 from towerpilot.capture import CaptureError
-from towerpilot.input import TAP_JITTER_PX, TapRefused
+from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX, TapRefused
 
 # Built-in humanization & geometry defaults (kept out of config bloat)
 _TAP_JITTER_PX = TAP_JITTER_PX
@@ -203,19 +203,23 @@ class TapGatesMixin:
         reason: str,
         input_display: int | None = None,
         jitter_px: int | None = None,
+        drift_px: int | None = None,
         raise_if_sent: bool = False,
     ) -> dict[str, Any] | None:
         """Dispatch a MenuNavigator-validated off-battle tap through Tapper. None means the tap was refused;
         with `raise_if_sent`, re-raise a refusal that may have reached the game, including an unconfirmed send
         or a transport error.
 
-        `jitter_px` caps this tap's jitter (a small verified target); it never raises the configured jitter.
+        `jitter_px` caps this tap's jitter (a small verified target) and `drift_px` the press's move between down
+        and up; neither ever raises the default.
         """
         if self._stop_event.is_set() or self._user_refuses(reason):
             return None
         tap_cfg = self._tap_cfg()
         if jitter_px is not None:
             tap_cfg["safety"]["jitter_px"] = max(0, min(int(tap_cfg["safety"]["jitter_px"]), int(jitter_px)))
+        if drift_px is not None:
+            tap_cfg["safety"]["drift_px"] = max(0, min(TAP_DRIFT_PX, int(drift_px)))
         try:
             res = self._tapper.tap(
                 self._cfg["adb"]["serial"],
@@ -293,13 +297,19 @@ class TapGatesMixin:
         if kind == "swipe":
             self._log_send(reason, gate, (res.get("x1"), res.get("y1")), (res.get("x2"), res.get("y2")))
         else:
-            self._log_send(reason, gate, (res.get("x"), res.get("y")))
+            press = {k: res[k] for k in ("duration_ms", "drift") if k in res}
+            self._log_send(reason, gate, (res.get("x"), res.get("y")), press=press)
 
-    def _log_send(self, reason: str, gate: str, start: tuple, end: tuple | None = None, *, unconfirmed: str = "") -> None:
-        """The one `tap_sent` line: `[tap|swipe][reason] (x,y)[->(x,y)] -> sent`, plus the error when unconfirmed."""
+    def _log_send(
+        self, reason: str, gate: str, start: tuple, end: tuple | None = None, *, unconfirmed: str = "",
+        press: dict[str, Any] | None = None,
+    ) -> None:
+        """The one `tap_sent` line: `[tap|swipe][reason] (x,y)[->(x,y)] -> sent`, plus the error when unconfirmed.
+        A tap's fields carry its press (`duration_ms`, `drift`) when the Tapper reported it."""
         kind = "swipe" if end is not None else "tap"
         where = f"({start[0]},{start[1]})" + (f"->({end[0]},{end[1]})" if end is not None else "")
         fields: dict[str, Any] = {"start": list(start), "end": list(end)} if end is not None else {"x": start[0], "y": start[1]}
+        fields.update(press or {})
         if unconfirmed:
             fields["delivery"] = "unconfirmed"
         note = f" (unconfirmed: {unconfirmed})" if unconfirmed else ""

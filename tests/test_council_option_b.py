@@ -201,7 +201,7 @@ def test_guild_chest_aborts_and_saves_frame_after_three_unverified_attempts(tmp_
             return [[(2440, 300, "Tap To Return To Game")]]
         return [[(550, 120, "Total Contribution: 580"), (755, 680, "500")]]
 
-    def fake_tap(pt, f, *, reason="", input_display=None):
+    def fake_tap(pt, f, *, reason="", input_display=None, drift_px=None):
         taps.append(reason)
         if reason.startswith("battle_menu:return_"):
             state["returned"] = True
@@ -310,8 +310,10 @@ def _run_guild_chest_with_slow_reveal(
             return [(odd_reads or {})[elapsed]]
         return [[*_GUILD_BODY, *also] if state["skipped"] else [*_GUILD_BODY, _GUILD_500, *also]]
 
-    def fake_tap(pt, f, *, reason="", input_display=None):
+    def fake_tap(pt, f, *, reason="", input_display=None, drift_px=None):
         claim = reason.startswith("battle_menu:claim_guild_")
+        if claim and drift_px != 0:  # every chest press, first tap and retaps alike, starts and ends on one pixel
+            raise AssertionError(f"chest tap not stationary: drift_px={drift_px!r}")
         if claim:
             state["claim_calls"] += 1
         if claim and state["claim_calls"] - 1 in refused_claims:

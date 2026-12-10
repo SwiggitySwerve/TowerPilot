@@ -281,6 +281,28 @@ def test_dispatch_menu_tap_jitter_cap_only_ever_lowers_jitter():
     assert collector._tap_cfg()["safety"]["jitter_px"] == 5
 
 
+
+def test_dispatch_menu_tap_drift_cap_only_ever_lowers_drift():
+    spy = _CfgSpy()
+    collector = _collector_with(spy)
+    collector._dispatch_menu_tap(SAFE_PT, battle_frame(), reason="m")
+    assert "drift_px" not in spy.taps[-1]["cfg"]["safety"]  # no argument: the Tapper's own drift
+    for requested, expected in ((0, 0), (1, 1), (99, 2), (-4, 0)):
+        collector._dispatch_menu_tap(SAFE_PT, battle_frame(), reason="m", drift_px=requested)
+        assert spy.taps[-1]["cfg"]["safety"]["drift_px"] == expected
+    assert "drift_px" not in collector._tap_cfg()["safety"]
+
+
+def test_dispatch_menu_tap_logs_the_press_duration_and_drift_on_tap_sent(monkeypatch):
+    record_adb_taps(monkeypatch)
+    collector, _ = make_collector()
+    logged: list[dict] = []
+    monkeypatch.setattr(collector, "log", lambda msg, **kw: logged.append({"msg": msg, **kw}))
+    res = collector._dispatch_menu_tap(SAFE_PT, battle_frame(), reason="battle_menu:claim_guild_500", drift_px=0)
+    (sent,) = [e for e in logged if e.get("event") == "tap_sent"]
+    assert sent["duration_ms"] == res["duration_ms"] and 65 <= sent["duration_ms"] <= 130
+    assert sent["drift"] == [0, 0]
+
 def test_dispatch_menu_tap_real_tapper_dispatches_even_inside_the_ability_row(monkeypatch):
     # Pins the real behaviour: the ability-row / side-menu fence is the BATTLE tap class only.
     sent = record_adb_taps(monkeypatch)
@@ -436,6 +458,38 @@ def test_tapper_non_empty_adb_output_is_an_error_and_transport_error_keeps_its_c
     assert isinstance(ei.value.__cause__, adb.AdbError)
 
 
+
+def test_tapper_drift_px_zero_presses_and_lifts_on_the_same_pixel(shell_log):
+    # Fable (12/9): Guild chests open on about 9% of presses; a press that moves at all may be taken as a drag
+    for seed in range(40):
+        res = Tapper(rng=random.Random(seed)).tap("s", 300, 700, cfg=_tap_cfg(drift_px=0))
+        x1, y1, x2, y2, dur = (int(v) for v in shell_log[-1].split()[-5:])
+        assert (x1, y1) == (x2, y2) == (300, 700)
+        assert 65 <= dur <= 130 and res["duration_ms"] == dur and res["drift"] == [0, 0]
+
+
+def test_tapper_default_drift_stays_within_two_px_and_a_larger_drift_px_cannot_raise_it(shell_log):
+    moved = set()
+    for seed in range(40):
+        for cfg in (_tap_cfg(), _tap_cfg(drift_px=9)):
+            res = Tapper(rng=random.Random(seed)).tap("s", 300, 700, cfg=cfg)
+            x1, y1, x2, y2, _dur = (int(v) for v in shell_log[-1].split()[-5:])
+            assert abs(x2 - x1) <= 2 and abs(y2 - y1) <= 2 and res["drift"] == [x2 - x1, y2 - y1]
+            moved.add((x2 - x1, y2 - y1))
+    assert len(moved) > 1  # the default still varies
+
+
+def test_tapper_drift_px_none_is_the_default_and_edges_stay_on_screen(shell_log):
+    res = Tapper(rng=random.Random(1)).tap("s", 300, 700, cfg=_tap_cfg(drift_px=None))
+    assert max(abs(d) for d in res["drift"]) <= 2
+    for pt in ((0, 0), (1079, 2559)):
+        for cfg in (_tap_cfg(drift_px=0), _tap_cfg()):
+            res = Tapper(rng=random.Random(3)).tap("s", *pt, cfg=cfg)
+            x1, y1, x2, y2, _dur = (int(v) for v in shell_log[-1].split()[-5:])
+            assert 0 <= x2 < 1080 and 0 <= y2 < 2560 and res["drift"] == [x2 - x1, y2 - y1]
+            if cfg["safety"].get("drift_px") == 0:
+                assert (x2, y2) == pt
+
 def test_tapper_dispatch_uses_the_input_display_and_adb_shell(shell_log):
     res = _tapper().tap("s", 100, 200, cfg=_tap_cfg(), input_display=2)
     assert res["dispatched"] is True and res["x"] == 100 and res["y"] == 200
@@ -476,8 +530,8 @@ def test_tap_cfg_is_exactly_the_permissive_dict_with_guards_enforced_elsewhere()
 def _routine(taps: list[dict[str, Any]], tmp_path) -> battle_menu.BattleMenuRoutine:
     from towerpilot import loadouts
 
-    def tap(pt, frame, *, reason, input_display, jitter_px=None):
-        taps.append({"pt": pt, "reason": reason, "jitter_px": jitter_px})
+    def tap(pt, frame, *, reason, input_display, jitter_px=None, drift_px=None):
+        taps.append({"pt": pt, "reason": reason, "jitter_px": jitter_px, "drift_px": drift_px})
         return {"dispatched": True}
 
     routine = battle_menu.BattleMenuRoutine(
@@ -550,7 +604,7 @@ def test_safe_tap_battle_entry_taps_a_clear_point_untouched(tmp_path):
     taps: list[dict[str, Any]] = []
     routine = _routine(taps, tmp_path)
     assert routine._safe_tap(SAFE_PT, battle_frame(), reason="battle_menu:open", input_display=None) is not None
-    assert taps == [{"pt": SAFE_PT, "reason": "battle_menu:open", "jitter_px": None}]
+    assert taps == [{"pt": SAFE_PT, "reason": "battle_menu:open", "jitter_px": None, "drift_px": None}]
 
 
 def test_safe_tap_home_entry_without_a_validated_target_is_refused(tmp_path):

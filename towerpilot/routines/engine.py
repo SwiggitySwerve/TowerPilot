@@ -590,6 +590,10 @@ class BattleMenuRoutine:
             # Jitter capped to the room inside the verified target (target is set: the gate passed)
             fit = _home_tap_fit(target.rect) if target is not None else None
             jitter["jitter_px"] = fit[1] if fit else 0
+        if target is not None and target.name == "guild_chest":
+            # Fable (12/9): a chest dims on the press but opens on about 9% of taps; any move between down and up
+            # may cancel its click, so its press starts and ends on one pixel
+            jitter["drift_px"] = 0
         self._tap_gate_passed = True
         try:
             res = self._tap(pt, frame, reason=reason, input_display=input_display, **jitter)
