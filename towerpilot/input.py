@@ -84,7 +84,8 @@ class Tapper:
             pmin, pmax = safety["press_ms"]
             dur = self._rng.randint(int(pmin), int(pmax))
             # drift_px only lowers the drift (0: press and lift on one pixel, for a control that takes any move as a drag)
-            drift = max(0, min(TAP_DRIFT_PX, int(safety.get("drift_px", TAP_DRIFT_PX))))
+            raw_drift = safety.get("drift_px")
+            drift = TAP_DRIFT_PX if raw_drift is None else max(0, min(TAP_DRIFT_PX, int(raw_drift)))
             dx = self._rng.randint(-drift, drift) if drift else 0
             dy = self._rng.randint(-drift, drift) if drift else 0
             ex = max(0, min(w - 1, jx + dx))
