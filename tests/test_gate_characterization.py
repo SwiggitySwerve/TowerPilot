@@ -138,6 +138,20 @@ def test_validate_target_allowlist_matrix():
     assert got == {k: tuple(sorted(v)) for k, v in _VALIDATE_TARGET_TRUE_CELLS.items()}
 
 
+
+def test_members_tab_validates_only_as_the_guild_members_tab_left_of_the_store_fence():
+    def ok(rect, label="Members", screen="guild"):
+        return screens.validate_target(screen, screens.Target("members_tab", rect, label, ("guild",)), SHAPE)
+
+    assert ok((60, 275, 180, 70))  # live: the label at y 290
+    assert not ok((60, 275, 280, 70))  # right edge past x 330, toward the Store tab
+    assert not ok((60, 225, 180, 70))  # above the tab row
+    assert not ok((60, 340, 180, 70))  # below it
+    for label in ("Store", "Guardian", "Leave", "Members 5"):
+        assert not ok((60, 275, 180, 70), label)
+    assert not ok((60, 275, 180, 70), screen="event")
+
+
 # --- (b) collector battle-tap gates ----------------------------------------------------------------------------
 
 def test_dispatch_tap_refuses_ability_row_and_open_side_menu_and_sends_nothing(monkeypatch):

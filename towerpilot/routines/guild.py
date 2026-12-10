@@ -31,11 +31,12 @@ _GUILD_CHEST_X_BY_THRESHOLD: dict[int, int] = {
     750: 1015,
 }
 
-_CONTRIB_RE = re.compile(r"Total\s+Contribution\s*[:#-]?\s*([\d,]+)", re.IGNORECASE)
+_CONTRIB_RE = re.compile(r"Total\s+Contribution\s*[:#-]?\s*([\d,]*\d|[Oo]\b)", re.IGNORECASE)  # "O": a 0 read as a letter
 
 # The Members / Guardian / Store / Chat tab row (ref px). The screen reopens on the tab it was left on (live 2026-12-09:
-# Chat, where no contribution or chest shows); the chests are on Members, whose label starts at x 57.
-_REF_TAB_ROW_Y = (240, 340)
+# Chat, where no contribution or chest shows); the chests are on Members, whose label starts at x 57. The row's top
+# keeps the tab's tap rect (15 px above the label) inside the members_tab target's y >= 230 fence.
+_REF_TAB_ROW_Y = (246, 340)
 _REF_MEMBERS_TAB_MAX_X = 330
 
 
@@ -44,6 +45,7 @@ class GuildCursor:
     """Guild Rewards state; engine.start() gives each run a fresh one."""
 
     tab_taps: int = 0
+    contribution_seen: bool = False  # read once this run: the page is Members, so a later miss is OCR, not the tab
 
 
 def new_cursor() -> GuildCursor:
@@ -67,7 +69,8 @@ def detect_guild_claimables(
     for _y, _x, text in lines:
         m = _CONTRIB_RE.search(text)
         if m:
-            total_contribution = int(m.group(1).replace(",", ""))
+            raw = m.group(1).replace(",", "")
+            total_contribution = 0 if raw in ("O", "o") else int(raw)
             break
 
     forbidden_leave = detectors.scale_rect(REF_FORBIDDEN_GUILD_LEAVE, frame.shape)
@@ -148,8 +151,11 @@ def _open_members_tab(rt: WorkerContext, fresh: np.ndarray, disp: int | None, li
         if pt is None:
             return rt._abort_via_return("Guild Members tab too small for an inset tap")
         target = screens.Target("members_tab", tab_rect, "MEMBERS", ("guild",))
-        if rt._safe_tap(pt, fresh, reason="battle_menu:guild_members_tab", input_display=disp, guild_guard=True, target=target) is None:
+        rt._safe_tap(pt, fresh, reason="battle_menu:guild_members_tab", input_display=disp, guild_guard=True, target=target)
+        if not rt._tap_maybe_sent:  # refused before ADB (a gate refusal has already left)
             return rt.active
+        # Sent, or its reply lost (tapping Members again is harmless): the new tab gets the full read budget
+        rt._failures = 0
         rt.detail = "Opening Guild Members tab"
         rt._next_step_at = now + rt._step_delay_sec
         return True
@@ -167,6 +173,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
 
     lines = rt._read_lines(fresh, scale=1.5)
     found = detect_guild_claimables(fresh, lines)
+    if found["total_contribution"] is not None:
+        rt.cursor.contribution_seen = True
 
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "guild_chest":
         pending = rt._pending_claim
@@ -216,7 +224,13 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         if rt._confirm_pending_claim(kind="guild_chest", still_present=not proven, frame=fresh):
             return True
 
-    if found["total_contribution"] is None and rt._pending_claim is None:
+    if (
+        found["total_contribution"] is None
+        and not rt.cursor.contribution_seen
+        and rt._pending_claim is None
+        and rt._unrevealed_claim is None
+    ):
+        # Never on Members yet; once it was read, a miss is OCR (a chest claim may still owe its reveal) and ends below
         return _open_members_tab(rt, fresh, disp, lines, now)
 
     claims = [c for c in found["chest_claims"] if ("guild_chest", c[0]) not in rt._seen_keys]

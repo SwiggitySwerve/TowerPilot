@@ -318,6 +318,8 @@ def _home_routine(
     popups: list[str] | None = None,
     battle: bool = False,
     guild_page=None,
+    members_tab_works: bool = True,
+    guild_after_claim=None,
 ):
     """A routine whose fake game is Home until a rail tap opens a screen, and Home again after a return tap.
 
@@ -327,7 +329,8 @@ def _home_routine(
     arguments are kept in `state["tap_kw"]`. `popups` names the screens (keys of `_POPUP_LINES`) shown over the
     overlay on the frames after each claim tap, one per frame, the last one staying until a SKIP tap. `battle`
     fakes the battle HUD instead of Home once the overlay is left. `guild_page` is the Guild tab it opens on, until a
-    Members tab tap shows the Members page.
+    Members tab tap shows the Members page (`members_tab_works=False`: the tap changes nothing);
+    `guild_after_claim` is the Guild page read after the first chest tap.
     """
     rail = list(_RAIL_LINES if rail_lines is None else rail_lines)
     k = shape[1] / 1080
@@ -338,6 +341,7 @@ def _home_routine(
     evt_pages = [_scaled(p) for p in (event_pages or [_EVENT_PAGE, _EVENT_DONE])]
     members_page = _scaled(_GUILD_PAGE)  # a claimed chest keeps its label and gains a checkmark (drawn on its tap)
     opened_page = members_page if guild_page is None else _scaled(guild_page)
+    after_claim = None if guild_after_claim is None else _scaled(guild_after_claim)
     daily = [_scaled(p) for p in (daily_pages or [_DAILY_PAGE, _DAILY_DONE])]
     hist_pages = [_scaled(p) for p in (history_pages or [_HISTORY_PAGE])]
     missions = list(_MISSIONS_LINES if missions_lines is None else missions_lines)
@@ -391,6 +395,8 @@ def _home_routine(
         if scr == "event":
             return [evt_pages[min(state["event_page"], len(evt_pages) - 1)]]
         if scr == "guild":
+            if after_claim is not None and state.get("guild_claimed"):
+                return [after_claim]
             return [members_page if state.get("members_tab") else opened_page]
         if scr == "daily":
             return [daily[min(state["daily_page"], len(daily) - 1)]]
@@ -421,8 +427,9 @@ def _home_routine(
         elif reason == "battle_menu:claim_event_mission":
             state["event_page"] += 1
         elif reason == "battle_menu:guild_members_tab":
-            state["members_tab"] = True
+            state["members_tab"] = members_tab_works
         elif reason.startswith("battle_menu:claim_guild_"):
+            state["guild_claimed"] = True
             f[max(0, pt[1] - 30) : pt[1] + 30, max(0, pt[0] - 30) : pt[0] + 30] = (0, 255, 0)  # claimed checkmark
         elif reason == "battle_menu:claim_daily_quest" or reason.startswith("battle_menu:claim_weekly_"):
             state["daily_page"] += 1
@@ -539,6 +546,37 @@ def test_home_guild_with_no_members_tab_to_read_stops_with_an_error_not_zero_cla
     assert "Guild contribution not found" in (ctrl.error or "")
     assert [r for _pt, r in taps] == ["battle_menu:home_open_guild_rewards", "battle_menu:return_guild_rewards"]
     assert state["screen"] == "home"
+
+
+def test_home_guild_taps_the_members_tab_once_when_the_page_does_not_change(tmp_path, monkeypatch):
+    ctrl, state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, guild_page=_GUILD_TABS + _GUILD_CHAT, members_tab_works=False
+    )
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    assert "Guild contribution not found" in (ctrl.error or "")
+    assert [r for _pt, r in taps] == [
+        "battle_menu:home_open_guild_rewards",
+        "battle_menu:guild_members_tab",
+        "battle_menu:return_guild_rewards",
+    ]
+
+
+def test_home_guild_never_taps_the_tab_once_its_contribution_was_read(tmp_path, monkeypatch):
+    # Neon r1 (PR #146): after a chest tap the contribution line drops out of OCR while Members still reads; that is
+    # OCR, not the tab, and the chest may still owe its reveal, so no tab tap and the old "read: None" ending
+    ctrl, state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, guild_after_claim=_GUILD_TABS + [(114, 33, "GUILD")]
+    )
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame, steps=80)
+
+    reasons = [r for _pt, r in taps]
+    assert "battle_menu:claim_guild_100" in reasons
+    assert "battle_menu:guild_members_tab" not in reasons
+    assert reasons[-1] == "battle_menu:return_guild_rewards"
+    assert "Guild contribution not found" not in (ctrl.error or "")
 
 
 def test_home_daily_opens_via_missions_button_claims_and_returns_home(tmp_path, monkeypatch):
