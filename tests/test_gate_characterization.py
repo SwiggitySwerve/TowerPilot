@@ -604,7 +604,7 @@ def test_safe_tap_battle_entry_taps_a_clear_point_untouched(tmp_path):
     taps: list[dict[str, Any]] = []
     routine = _routine(taps, tmp_path)
     assert routine._safe_tap(SAFE_PT, battle_frame(), reason="battle_menu:open", input_display=None) is not None
-    assert taps == [{"pt": SAFE_PT, "reason": "battle_menu:open", "jitter_px": None}]
+    assert taps == [{"pt": SAFE_PT, "reason": "battle_menu:open", "jitter_px": None, "drift_px": None}]
 
 
 def test_safe_tap_home_entry_without_a_validated_target_is_refused(tmp_path):
