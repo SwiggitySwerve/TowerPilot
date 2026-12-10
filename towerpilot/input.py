@@ -83,8 +83,10 @@ class Tapper:
 
             pmin, pmax = safety["press_ms"]
             dur = self._rng.randint(int(pmin), int(pmax))
-            dx = self._rng.randint(-TAP_DRIFT_PX, TAP_DRIFT_PX)
-            dy = self._rng.randint(-TAP_DRIFT_PX, TAP_DRIFT_PX)
+            # drift_px only lowers the drift (0: press and lift on one pixel, for a control that takes any move as a drag)
+            drift = max(0, min(TAP_DRIFT_PX, int(safety.get("drift_px", TAP_DRIFT_PX))))
+            dx = self._rng.randint(-drift, drift) if drift else 0
+            dy = self._rng.randint(-drift, drift) if drift else 0
             ex = max(0, min(w - 1, jx + dx))
             ey = max(0, min(h - 1, jy + dy))
 
@@ -101,6 +103,7 @@ class Tapper:
 
         result["dispatched"] = True
         result["duration_ms"] = dur
+        result["drift"] = [ex - jx, ey - jy]
         return result
 
     def swipe(

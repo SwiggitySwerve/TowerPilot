@@ -537,6 +537,18 @@ def test_home_guild_opened_on_its_chat_tab_switches_to_members_then_claims(tmp_p
     assert ctrl.last_result["claimed"] == 1
 
 
+
+def test_guild_chest_taps_alone_are_stationary_presses(tmp_path, monkeypatch):
+    # Fable (12/9): the chest dims on the press but rarely opens; its taps press and lift on one pixel
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, guild_page=_GUILD_TABS + _GUILD_CHAT)
+    ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
+    _run(ctrl, frame)
+
+    drift = {reason: kw.get("drift_px") for reason, kw in state["tap_kw"]}
+    assert drift["battle_menu:claim_guild_100"] == 0
+    for other in ("battle_menu:home_open_guild_rewards", "battle_menu:guild_members_tab", "battle_menu:return_guild_rewards"):
+        assert drift[other] is None
+
 def test_home_guild_with_no_members_tab_to_read_stops_with_an_error_not_zero_claimed(tmp_path, monkeypatch):
     ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, guild_page=_GUILD_CHAT)
     ctrl.start("guild_rewards", battle_live=False, trigger="manual", entry="home")
