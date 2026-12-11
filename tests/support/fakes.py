@@ -159,3 +159,23 @@ def fake_identify(monkeypatch, sim: dict[str, Any]) -> None:
         return screens.Screen("battle", {"menu_state": "closed"}, {})
 
     monkeypatch.setattr(screens, "identify", identify)
+
+
+# Event CLAIM button, measured on the live h1_event capture (1080x2560; label "CLAIM 20 A" OCR top-left (395,1944)):
+# dark fill (19,6,6) with dark-magenta stripe rows (~(35,7,25)) spanning (166,1955,728,42), i.e. 11px below the label
+# top; a magenta glow border (~(169,39,113)) with a white core ~22px outside the fill; mission card behind (83,32,33).
+_CARD_BGR = (83, 32, 33)
+
+
+def _draw_event_claim_button(frame: np.ndarray, label_y: int, k: float = 1.0) -> None:
+    s = lambda v: int(round(v * k))  # noqa: E731
+    x0, x1 = s(166), s(166 + 728)
+    y0 = label_y + s(11)
+    y1 = y0 + s(42)
+    frame[y0 - s(22) : y1 + s(22), x0 - s(22) : x1 + s(22)] = (255, 255, 255)  # white core
+    frame[y0 - s(18) : y1 + s(18), x0 - s(18) : x1 + s(18)] = (169, 39, 113)  # magenta glow
+    frame[y0:y1, x0:x1] = (19, 6, 6)
+    for yy in range(y0 + 3, y1, 8):
+        frame[yy : min(yy + 4, y1), x0:x1] = (35, 7, 25)
+    for gx in range(s(400), s(650), s(28)):  # label glyphs cut the fill into pieces
+        frame[label_y : label_y + s(36), gx : gx + s(20)] = (255, 255, 255)

@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 
 from app import create_app
-from towerpilot import battle_menu, detectors, loadouts, run_rules
+from tests.support.fakes import _CARD_BGR, _draw_event_claim_button
+from towerpilot import battle_menu, detectors, loadouts, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.enums import RoutinePhase
@@ -1675,6 +1676,43 @@ _EVENT_CLAIM_LINES = [
 ]
 
 
+# Live 2026-12-10 20:08 (EVENT - TOWER'S WORKSHOP, Missions tab at its top): the FREE RELICS track's own small CLAIM
+# under Hot Chocolate, with no mission card or stage around it (OCR lines at 1080x2560)
+_EVENT_RELIC_LINES = [
+    (105, 866, "a 2807"),
+    (114, 33, "EVENT - TOWER'S WORKSHOP"),
+    (206, 765, "Ends in 10d 20h"),
+    (289, 57, "Missions"),
+    (290, 395, "Event Shop"),
+    (290, 850, "Bots"),
+    (398, 160, "Hot Chocolate"),
+    (398, 537, "Polar Village"),
+    (455, 43, "FREE"),
+    (455, 371, "CLAIM"),
+    (452, 768, "700"),
+    (502, 43, "RELICS"),
+    (597, 604, "350"),
+    (685, 43, "EVENT"),
+    (690, 457, "550"),
+    (690, 826, "1100"),
+    (730, 43, "BOOST"),
+    (775, 43, "RELICS"),
+    (812, 224, "Knitted Socks"),
+    (812, 655, "Warm Light"),
+]
+
+
+def test_the_relic_tracks_claim_is_not_a_mission_claim():
+    # The routine took it for a mission CLAIM and, in battle, tapped a lane centred on the screen: the Polar Village
+    # relic beside it, whose info box then held the Event screen open
+    res = battle_menu.detect_event_mission_claims(_EVENT_RELIC_LINES, (2560, 1080, 3))
+    assert res["claims"] == [] and res["at_top"] is True
+    # The same page scrolled to a mission card whose stage sits above its CLAIM: that one is a mission claim
+    with_card = _EVENT_RELIC_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM 20 a")]
+    res = battle_menu.detect_event_mission_claims(with_card, (2560, 1080, 3))
+    assert [lbl for _y, _x, lbl in res["claim_labels"]] == ["CLAIM 20 A"]
+
+
 def test_detect_event_mission_claims_finds_claim_buttons_and_stop_markers():
     shape = (2560, 1080, 3)
     res = battle_menu.detect_event_mission_claims(_EVENT_CLAIM_LINES, shape)
@@ -1723,11 +1761,17 @@ def _event_routine(
     swipes: list,
     *,
     auto_advance: frozenset[int] = frozenset(),
+    buttons: bool = True,
 ):
-    """`auto_advance`: page indexes that move on to the next page after being read once (time passing)."""
+    """`auto_advance`: page indexes that move on to the next page after being read once (time passing). Every
+    mission CLAIM label gets its real button drawn under it unless `buttons` is False."""
     import threading
 
-    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    frame = np.full((2560, 1080, 3), _CARD_BGR, dtype=np.uint8)
+    for page in pages if buttons else ():  # a mission CLAIM sits on its real button (dark fill, magenta border)
+        for y, x, t in page:
+            if screens.EVENT_CLAIM_LABEL_RE.match(t) and x > 300:
+                _draw_event_claim_button(frame, y)
     state = {"i": 0, "closed": False}
 
     def fake_lines(imgs):
@@ -1801,6 +1845,44 @@ def test_event_missions_routine_claims_verifies_by_medals_and_stops_at_completed
     assert all(150 < x < 911 for x, _y in claim_taps)
     # Scrolled exactly once (top page had nothing), and never past COMPLETED
     assert len(swipes) == 1
+    assert any(r.startswith("battle_menu:return_event_missions") for _pt, r in taps)
+
+
+def test_event_missions_in_battle_never_taps_the_relic_tracks_claim(tmp_path: Path, monkeypatch):
+    taps: list = []
+    swipes: list = []
+    pages = [_EVENT_RELIC_LINES + [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]]
+    ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    now = 100.0
+    for _ in range(30):
+        now += 2.0
+        if not ctrl.step(frame, now):
+            break
+
+    assert ctrl.error is None
+    assert not [r for _pt, r in taps if r.startswith("battle_menu:claim_event")]
+
+
+def test_event_missions_in_battle_never_tap_a_claim_label_with_no_button_under_it(tmp_path: Path, monkeypatch):
+    # In battle the routine tapped a lane guessed from the label; now, as from Home, only the detected button
+    taps: list = []
+    swipes: list = []
+    ctrl, state, frame = _event_routine(tmp_path, [_EVENT_CLAIM_LINES], taps, swipes, buttons=False)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    ctrl.cursor.substate = "scan"
+    now = 100.0
+    for _ in range(30):
+        now += 2.0
+        if not ctrl.step(frame, now):
+            break
+
+    assert not [r for _pt, r in taps if r.startswith("battle_menu:claim_event")]
+    assert "CLAIM button not found" in (ctrl.error or "")
     assert any(r.startswith("battle_menu:return_event_missions") for _pt, r in taps)
 
 
