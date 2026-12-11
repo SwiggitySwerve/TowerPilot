@@ -382,6 +382,12 @@ RAIL_OVERLAY_HEADERS: dict[str, str] = {
     "history": r"BATTLE\s+HISTORY",
     "store": "STORE",
 }
+# The Cards / Modules routines' in-battle screens (live 2026-12-10 headers "CARDS" / "MODULES"): only their return bar
+# is ever a target. Named apart from nav's Home Cards / Modules tabs, which screens.identify and validate_target own.
+BATTLE_OVERLAY_HEADERS: dict[str, str] = {
+    "battle_cards": "CARDS",
+    "battle_modules": "MODULES",
+}
 _DAILY_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM\s*$", re.IGNORECASE)
 _DAILY_CHEST_LABELS = frozenset({"5", "10", "15", "20", "25", "30", "35"})
 _REF_DAILY_CHEST_ROW_Y = (390, 500)  # milestone number band (battle_menu.detect_daily_missions_claimables)
@@ -470,10 +476,12 @@ def is_return_bar_label(text: str) -> bool:
 
 
 def identify_rail_overlay(header_text: str, bar_text: str) -> str | None:
-    """'event' / 'guild' / 'daily' / 'history' / 'store' when the header names exactly one and the bar reads the full return label."""
+    """'event' / 'guild' / 'daily' / 'history' / 'store' / 'battle_cards' / 'battle_modules' when the header names exactly
+    one and the bar reads the full return label."""
     if not is_return_bar_label(bar_text) or is_forbidden_label(header_text) or _has_promo_text(header_text):
         return None
-    hits = [name for name, tok in RAIL_OVERLAY_HEADERS.items() if re.search(rf"\b{tok}\b", header_text or "", re.IGNORECASE)]
+    headers = {**RAIL_OVERLAY_HEADERS, **BATTLE_OVERLAY_HEADERS}
+    hits = [name for name, tok in headers.items() if re.search(rf"\b{tok}\b", header_text or "", re.IGNORECASE)]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -868,7 +876,7 @@ def validate_target(
         return False
     if screen_name == "store_reveal" or target.name.startswith("store_"):
         return _validate_store_target(screen_name, target, frame_shape)
-    if screen_name in RAIL_OVERLAY_HEADERS:
+    if screen_name in RAIL_OVERLAY_HEADERS or screen_name in BATTLE_OVERLAY_HEADERS:
         return _validate_rail_overlay_target(screen_name, target, frame_shape)
     if screen_name in BATTLE_INFO_POPUPS:
         # The one close target: exactly the empty-battlefield spot above the dialog

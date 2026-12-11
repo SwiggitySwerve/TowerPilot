@@ -61,6 +61,8 @@ _REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNO
 # top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar
 # Store tab): task -> (Home entry / overlay name, header token on the opened screen)
 _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = registry.home_entry_map()
+# Battle-only routines' screens the popup escape can leave by their return bar when the routine aborts over them
+_BATTLE_ONLY_OVERLAY: dict[str, str] = {"cards": "battle_cards", "modules": "battle_modules"}
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
@@ -377,7 +379,7 @@ class BattleMenuRoutine:
         # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape; the other Home
         # screens only once their header was verified.
         opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
-        rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else None
+        rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else _BATTLE_ONLY_OVERLAY.get(task or "")
         escapable = self.entry == RoutineEntry.BATTLE or (rail != "store" and self._home_overlay_verified)
         self.left_overlay = rail if rail is not None and escapable and opened and not self._stop_event.is_set() else None
         self.active = False

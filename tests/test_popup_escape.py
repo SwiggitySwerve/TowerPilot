@@ -1466,3 +1466,32 @@ def test_a_gem_prize_in_the_middle_does_not_block_a_reveal():
 )
 def test_no_reveal_with_anything_to_spend_claim_or_decide(extra):
     assert reveal_dismiss(RELIC_REVEAL_LINES + extra, _SHAPE) is None
+
+
+@pytest.mark.parametrize("task", ["cards", "modules"])
+def test_a_cards_or_modules_routine_aborting_on_its_screen_leaves_it_for_the_escape(col, task):
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start(task, battle_live=True)
+    eng.phase = RoutinePhase.WORK
+    eng._abort("return bar not verified (saw '')")
+    assert eng.left_overlay == f"battle_{task}"
+
+
+# Live 2026-12-10 21:5x (real OCR of the header and bar crops): the in-battle Cards and Modules screens
+@pytest.mark.parametrize("header,name", [("CARDS", "overlay_battle_cards"), ("MODULES", "overlay_battle_modules")])
+def test_unstick_leaves_the_cards_or_modules_screen_by_its_return_bar(relic, header, name):
+    relic._battle_menu.left_overlay = None
+    relic._texts["header"], relic._reads["lines"] = header, []
+    relic.unstick()
+    relic._frames_obj.set_frame(blank_frame())
+    relic._tick_info_popup(blank_frame(), time.monotonic() + popup_escape._POPUP_SETTLE_SEC)
+    (tap,) = relic._tapper.calls
+    assert tap["reason"] == f"popup_escape:{name}"
+    x, y, w, h = screens.REF_BATTLE_RETURN_BAR
+    assert x <= tap["x"] <= x + w and y <= tap["y"] <= y + h
+
+
+def test_the_modules_header_with_merge_or_shatter_read_into_it_is_never_identified():
+    assert screens.identify_rail_overlay("INVENTORY MERGE SHATTER", "Tap To Return To Game") is None
