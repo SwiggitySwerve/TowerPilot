@@ -241,10 +241,17 @@ def relic_dialog(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
     The Missions tab's FREE RELICS track must read behind the dim (so the box is over that tab, never the Event Shop's
     priced dialogs); its title must read as one of the relic names on the track, centred; one OK label inside the OK
     button; no offer text anywhere on the frame; and nothing touching the box that spends, offers, is denylisted,
-    names a currency or another button, or is a bare number (a price). The header does not read through the box's
-    dim, so the caller checks the return bar."""
+    names a currency or another button, or is a bare number (a price); and the Event return bar read under it in these
+    same lines, with nothing else across it. The header does not read through the box's dim, and a crop of the dimmed
+    bar misreads (live 2026-12-10 21:11: "Tap To neturn To Game") where this full-frame read does not."""
     sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
     if _free_relics_row(lines, frame_shape) is None:
+        return None
+    # Exactly one line starts inside the bar and it is the bar's label (the mission text just above it may run into
+    # the bar's estimated reach, so the Store's return_bar_clear would refuse a clean Event bar)
+    bx, by, bw, bh = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, frame_shape)
+    in_bar = [t for ly, lx, t in lines if t.strip() and bx <= lx <= bx + bw and by <= ly <= by + bh]
+    if len(in_bar) != 1 or not screens.is_return_bar_label(in_bar[0]):
         return None
     if screens.has_modal_offer_text([t for _y, _x, t in lines]):
         return None
@@ -286,8 +293,6 @@ def relic_dialog(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
 
 def relic_dialog_over_event(rt: WorkerContext, frame: np.ndarray) -> RelicDialog | None:
     """A relic info box over the Event screen, read on this frame: the box itself and the Event return bar under it."""
-    if not screens.is_return_bar_label(rt._read_return_bar(frame)):
-        return None
     return relic_dialog(rt._read_lines(frame, scale=1.0), frame.shape)
 
 
