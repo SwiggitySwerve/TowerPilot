@@ -260,13 +260,16 @@ EXPECTED_GATED_INVENTORY = {
     ("_step_open_home_target", "_safe_tap"): 1,
     # was _step_work (reward_dismiss 2, safe_tap 3, tap_point 2) + _step_modules_work (safe_tap 6)
     # + _step_event_work (tap_point 2, safe_tap 2), now all named step_work in routines/*
-    ("step_work", "_safe_tap"): 10,
-    ("step_work", "_tap_point"): 3,
+    ("step_work", "_safe_tap"): 11,
+    ("step_work", "_tap_point"): 4,  # + the Event free relic CLAIM
     # Guild (routines/guild.py): its one chest tap, shared by the first tap and the retaps of a pending claim
     ("_tap_chest", "_tap_point"): 1,
     ("_tap_chest", "_safe_tap"): 1,
     ("_open_members_tab", "_tap_point"): 1,  # the Members tab, when Guild reopens on another tab
     ("_open_members_tab", "_safe_tap"): 1,
+    # Event (routines/event.py): a relic info box over the Event screen, closed by its OK alone
+    ("close_relic_dialog", "_tap_point"): 1,
+    ("close_relic_dialog", "_safe_tap"): 1,
     ("_tap_home_daily_claim", "_tap_point"): 1,
     ("_tap_home_daily_claim", "_safe_tap"): 1,
     # Store Gift (routines/store.py): the gift tile, the reveal CLAIM, and the verified way back off the Store
@@ -281,7 +284,7 @@ def test_gated_tap_call_inventory():
         {"_safe_tap", "_tap_verified_return_to_game", "_step_reward_screen", "_tap_point"}
     )
     assert inventory == EXPECTED_GATED_INVENTORY
-    assert sum(inventory.values()) == 33
+    assert sum(inventory.values()) == 37
 
 
 # A new routine adds its module's entry here.
@@ -290,7 +293,7 @@ EXPECTED_WORKER_INVENTORY = {
     "history": {"_swipe": 2},  # scroll to the top, then read down
     "daily": {"_safe_tap": 3, "_tap_point": 2, "_swipe": 1},
     "guild": {"_safe_tap": 2, "_tap_point": 2},
-    "event": {"_safe_tap": 2, "_tap_point": 2, "_swipe": 2},
+    "event": {"_safe_tap": 4, "_tap_point": 4, "_swipe": 2},
     "modules": {"_safe_tap": 6, "_swipe": 2},
     "store": {"_safe_tap": 3},
 }

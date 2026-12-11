@@ -27,6 +27,7 @@ from towerpilot import detectors, frame_compare, gates, ocr, screens
 from towerpilot.enums import RoutineEntry
 from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+from towerpilot.routines.event import relic_dialog
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
@@ -71,6 +72,14 @@ class PopupEscapeMixin:
             self._popup_verify_only = False
         if clear_overlay:
             self._battle_menu.left_overlay = None
+            self._unstick_escape = False
+
+    def arm_unstick_escape(self, now: float) -> None:
+        """The person's Unstick: start the bounded episode for whichever Event / Guild / Daily Missions / Battle
+        History / Store screen, or relic info box over the Event screen, is over the game, as if a routine had left it.
+        The episode's own checks and budget hold; nothing is tapped here."""
+        self._unstick_escape = True
+        self._reset_popup_episode(watch_from=now)
 
     def _left_from_home(self) -> bool:
         """A routine opened the overlay it left open from Home: the way back ends on Home, not the battle HUD."""
@@ -95,6 +104,7 @@ class PopupEscapeMixin:
         """Close a known info popup over the battle with one verified menu tap; True when it tapped."""
         _ = frame  # the decision is made on fresh ADB frames, never on the preview
         left = self._battle_menu.left_overlay
+        any_overlay = self._unstick_escape and left is None  # Unstick: whichever overlay is up, not one routine's
         from_home = self._left_from_home()
         where = "Home" if from_home else "the battle"
         if left is not None and self._popup_watch_from is None:
@@ -120,6 +130,7 @@ class PopupEscapeMixin:
             return False
         if now - start > _POPUP_WATCH_SEC:
             self._battle_menu.left_overlay = None  # the episode is over: no later screen inherits the routine's overlay
+            self._unstick_escape = False
             return False
         self._popup_next_check_at = now + _POPUP_CHECK_SEC
         got = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
@@ -153,10 +164,13 @@ class PopupEscapeMixin:
         except ocr.ERRORS:
             return False
         popup = None if from_home else self._read_info_popup(fresh, lines)  # info popups belong to the battle
-        if popup is None and left is not None:
-            # Only the very overlay the routine opened and aborted over
+        if popup is None and (left == "event" or any_overlay):
+            # A relic info box over the Event screen dims its header out of reading: closed by its OK first
+            popup = self._read_relic_box(fresh, lines)
+        if popup is None and (left is not None or any_overlay):
+            # Only the very overlay the routine opened and aborted over (any, when the person's Unstick armed it)
             found = self._read_battle_overlay(fresh, lines)
-            popup = found if found is not None and found.name == f"overlay_{left}" else None
+            popup = found if found is not None and (any_overlay or found.name == f"overlay_{left}") else None
         self._popup_seen = popup is not None
         if popup is None or self._popup_notified:
             return False  # nothing known, or already reported stuck: keep only the read-only recognition going
@@ -225,6 +239,29 @@ class PopupEscapeMixin:
         if target is None or not screens.validate_target(popup.name, target, fresh.shape):
             return None
         return _Found(popup.name, popup.facts["title"], popup.facts["title_box"], target, "empty battlefield")
+
+    def _read_relic_box(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
+        """An Event relic's info box (routines/event.relic_dialog) over the Event screen, its return bar read under it,
+        with its one validated OK."""
+        if screens.has_modal_offer_text([t for _y, _x, t in lines]):
+            return None
+        found = relic_dialog(lines, fresh.shape)
+        if found is None:
+            return None
+        ok_rect, label, title = found
+        bar_rect = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, fresh.shape)
+        x, y, w, h = bar_rect
+        try:
+            texts = ocr.read_texts([fresh[y : y + h, x : x + w]], scale=1.5, timeout=8.0)
+        except ocr.ERRORS:
+            return None
+        if len(texts) != 1 or not screens.is_return_bar_label(texts[0]):
+            return None
+        target = screens.Target("relic_ok", ok_rect, label, ("event",))
+        if not screens.validate_target("event", target, fresh.shape):
+            return None
+        ty, tx = next((ly, lx) for ly, lx, t in lines if t.strip() == title)  # relic_dialog read it from these lines
+        return _Found("relic_box", title, screens.ocr_label_box(ty, tx, title, fresh.shape), target, "its OK")
 
     def _read_battle_overlay(self, fresh: np.ndarray, lines: list[tuple[int, int, str]] | None) -> _Found | None:
         """An Event / Guild / Daily Missions / Battle History / Store screen with its validated return bar, from the header and bar crops.

@@ -49,6 +49,21 @@ _EVT_PURCHASE_RE = re.compile(r"(\$\s*\d|\bEVENT\s+BOOST\b|\bPURCHASE)", re.IGNO
 
 _EVT_STAGE_RE = re.compile(r"^\s*\d\s*/\s*\d\s*$")
 
+# The relic track at the top of the Missions tab (live 2026-12-10, ref px): FREE / RELICS labels at x 46 beside the free
+# relics, each claimable one with a small CLAIM box in that row; the EVENT BOOST relics (bought) below, their heading at
+# least ~230 px under it. Relic names sit above the free icons and under the Event Boost ones.
+_REF_RELIC_LABEL_MAX_X = 150
+_REF_RELIC_RELICS_BELOW_FREE = (20, 90)
+_REF_RELIC_CLAIM_ROW_DY = 40         # the CLAIM label's y within this of the FREE label's
+_REF_RELIC_BOOST_BELOW_CLAIM = 150   # the EVENT BOOST heading, when read, at least this far below the CLAIM
+_REF_RELIC_NAME_BANDS = ((360, 440), (790, 860))
+# Tapping a relic icon (or, maybe, a claim) opens its info box over the tab: its name as the title, a line of what it
+# does and one OK button (live 2026-12-10: "Polar Village", "Increase lab speed by 4%", "0K" read for OK)
+_REF_RELIC_TITLE_Y = (860, 990)
+_REF_RELIC_TITLE_MAX_OFF_CENTRE = 200
+_REF_RELIC_DIALOG = (100, 840, 880, 820)  # the box's own area: nothing in it may spend
+_MAX_RELIC_OK_TAPS = 3
+
 
 
 def detect_event_mission_claims(
@@ -148,6 +163,112 @@ def detect_event_mission_claims(
     }
 
 
+def _norm(text: str) -> str:
+    return " ".join((text or "").upper().split())
+
+
+def free_relic_claim(
+    lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
+) -> tuple[tuple[int, int, str], tuple[int, int, int, int]] | None:
+    """The FREE RELICS track's leftmost CLAIM as (its OCR line, the tap rect on its box), or None.
+
+    Only exactly `CLAIM`, in the FREE RELICS row: one FREE label at the left with RELICS just under it, the CLAIM
+    level with FREE inside the row's columns, any EVENT BOOST heading well below it (those relics are bought, never
+    claimed), and no price or purchase text within the buy guard."""
+    sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
+    row_lo, row_hi = screens.REF_EVT_RELIC_ROW_Y
+    left = _REF_RELIC_LABEL_MAX_X * sx
+    free = [ly for ly, lx, t in lines if _norm(t) == "FREE" and lx < left and row_lo * sy <= ly <= row_hi * sy]
+    if len(free) != 1:
+        return None
+    fy = free[0]
+    lo, hi = _REF_RELIC_RELICS_BELOW_FREE
+    if not any(_norm(t) == "RELICS" and lx < left and lo * sy <= ly - fy <= hi * sy for ly, lx, t in lines):
+        return None
+    cx_lo, cx_hi = screens.REF_EVT_RELIC_CLAIM_X
+    claims = sorted(
+        (lx, ly, t)
+        for ly, lx, t in lines
+        if _norm(t) == "CLAIM" and cx_lo * sx <= lx <= cx_hi * sx and abs(ly - fy) <= _REF_RELIC_CLAIM_ROW_DY * sy
+    )
+    if not claims:
+        return None
+    lx, ly, text = claims[0]
+    boost = [y for y, x, t in lines if _norm(t) in ("EVENT", "BOOST") and x < left]
+    if any(y - ly < _REF_RELIC_BOOST_BELOW_CLAIM * sy for y in boost):
+        return None
+    guard = _REF_EVT_BUY_GUARD_PX * sy
+    if any(_EVT_PURCHASE_RE.search(t) and abs(y - ly) < guard for y, _x, t in lines):
+        return None
+    rect = screens.event_relic_claim_rect(ly, lx, frame_shape)
+    return (ly, lx, text), rect
+
+
+def relic_dialog(
+    lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
+) -> tuple[tuple[int, int, int, int], str, str] | None:
+    """An Event relic's info box over the Missions tab as (its OK tap rect, the OK label read, its title), or None.
+
+    Its title must read as one of the relic names on the track behind it, centred; one OK label inside the OK button;
+    and nothing in the box that spends, offers or is denylisted. The header does not read through the box's dim, so
+    the caller checks the return bar."""
+    sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
+    names = {
+        _norm(t)
+        for ly, _lx, t in lines
+        if any(lo * sy <= ly <= hi * sy for lo, hi in _REF_RELIC_NAME_BANDS) and len(_norm(t)) >= 4
+    }
+    t_lo, t_hi = _REF_RELIC_TITLE_Y
+    titles = [(ly, lx, t) for ly, lx, t in lines if t_lo * sy <= ly <= t_hi * sy and _norm(t) in names]
+    if len(titles) != 1:
+        return None
+    ty, tx, title = titles[0]
+    tb = screens.ocr_label_box(ty, tx, title.strip(), frame_shape)
+    if abs(tb[0] + tb[2] / 2 - frame_shape[1] / 2) > _REF_RELIC_TITLE_MAX_OFF_CENTRE * sx:
+        return None
+    ok_rect = detectors.scale_rect(screens.REF_EVT_RELIC_OK, frame_shape)
+    oks = [
+        (ly, lx, t)
+        for ly, lx, t in lines
+        if screens.EVENT_RELIC_OK_RE.match(t or "") and screens.box_inside(screens.ocr_label_box(ly, lx, t.strip(), frame_shape), ok_rect)
+    ]
+    if len(oks) != 1:
+        return None
+    dx, dy, dw, dh = detectors.scale_rect(_REF_RELIC_DIALOG, frame_shape)
+    for ly, lx, t in lines:
+        if dx <= lx <= dx + dw and dy <= ly <= dy + dh and (
+            screens.is_forbidden_label(t) or _has_dangerous_overlay_text(t) or _EVT_PURCHASE_RE.search(t or "")
+        ):
+            return None
+    return ok_rect, oks[0][2].strip(), title.strip()
+
+
+def relic_dialog_over_event(rt: WorkerContext, frame: np.ndarray) -> tuple[tuple[int, int, int, int], str, str] | None:
+    """A relic info box over the Event screen, read on this frame: the box itself and the Event return bar under it."""
+    if not screens.is_return_bar_label(rt._read_return_bar(frame)):
+        return None
+    return relic_dialog(rt._read_lines(frame, scale=1.0), frame.shape)
+
+
+def close_relic_dialog(
+    rt: WorkerContext, frame: np.ndarray, disp: int | None, now: float, dialog: tuple[tuple[int, int, int, int], str, str]
+) -> bool:
+    """Close a relic info box over the Event screen by its OK alone, at most `_MAX_RELIC_OK_TAPS` per run, so the
+    routine never leaves the screen held under it (live 2026-12-10)."""
+    ok_rect, label, title = dialog
+    if rt.cursor.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
+        return rt._abort(f"relic info box ({title}) still open after {rt.cursor.relic_ok_taps} OK taps — refusing more")
+    rt.cursor.relic_ok_taps += 1
+    pt = rt._tap_point(ok_rect, 16)
+    if pt is None:
+        return rt._abort("relic info box OK too small for an inset tap")
+    target = screens.Target("relic_ok", ok_rect, label, ("event",))
+    rt._safe_tap(pt, frame, reason="battle_menu:event_relic_ok", input_display=disp, target=target)
+    rt.detail = f"Closing the {title} relic box"
+    rt._next_step_at = now + rt._step_delay_sec
+    return rt.active
+
+
 
 # Event CLAIM button, calibrated on a live 1080x2560 capture: a dark fill (19,6,6) striped with ~(35,7,25) rows,
 # 728x42 at (166,1955) under a label read at (395,1944), inside a white-cored magenta border ~24px out.
@@ -244,6 +365,8 @@ class EventCursor:
     last_sig: tuple[str, ...] | None = None
     prev_medals: int | None = None
     settle_waits: int = 0
+    relic_taps: int = 0      # FREE RELICS CLAIM taps this run (one)
+    relic_ok_taps: int = 0   # relic info box OK taps this run
 
 
 def new_cursor() -> EventCursor:
@@ -259,6 +382,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     """
     hdr = rt._read_header(fresh)
     if "EVENT" not in hdr:
+        # A relic info box dims the header out of reading (live 2026-12-10): close it by its OK, never leave it up
+        dialog = relic_dialog_over_event(rt, fresh)
+        if dialog is not None:
+            return close_relic_dialog(rt, fresh, disp, now, dialog)
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
             return rt._abort_wrong_screen("EVENT screen", hdr)
@@ -269,6 +396,17 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     found = detect_event_mission_claims(lines, fresh.shape)
     sx = fresh.shape[1] / float(detectors.REF_W)
     sy = fresh.shape[0] / float(detectors.REF_H)
+
+    if rt._pending_claim is not None and rt._pending_claim.get("kind") == "event_relic":
+        # Claimed once the FREE RELICS row shows no CLAIM where it was tapped (it reads "Claimed"); re-read a few times
+        still = free_relic_claim(lines, fresh.shape) is not None
+        checks = int(rt._pending_claim.get("checks", 0))
+        if still and checks < _EVT_VERIFY_CHECKS:
+            rt._pending_claim["checks"] = checks + 1
+            rt._next_step_at = now + 0.8
+            return True
+        if rt._confirm_pending_claim(kind="event_relic", still_present=still, frame=fresh):
+            return True
 
     medals = found["medals"]
     prev_medals, rt.cursor.prev_medals = rt.cursor.prev_medals, medals
@@ -315,6 +453,28 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         rt._next_step_at = now + rt._step_delay_sec
         return True
     rt._failures = 0
+    relic = free_relic_claim(lines, fresh.shape)
+    if (
+        relic is not None
+        and rt._pending_claim is None
+        and rt.cursor.relic_taps < 1
+        and rt._claim_attempts < _MAX_CLAIMS_PER_RUN
+    ):
+        # A free relic earned on the track (Rule 2 carve-out): its CLAIM box, once per run, verified by the row
+        (ly, lx, text), rect = relic
+        rt.cursor.relic_taps += 1
+        pt = rt._tap_point(rect, 12)
+        if pt is None:
+            return rt._abort_via_return("free relic CLAIM too small for an inset tap")
+        target = screens.Target("relic_claim", rect, text.strip(), ("event",))
+        rt._safe_tap(pt, fresh, reason="battle_menu:claim_event_relic", input_display=disp, target=target)
+        if rt._tap_maybe_sent:
+            rt._claim_attempts += 1
+            rt._pending_claim = {"kind": "event_relic", "key": (ly, lx)}
+            rt._waiting_dismiss = True  # its result (a relic box, a reveal) is owned by the post-claim step
+            rt.detail = "Claiming the free relic"
+            rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
+        return rt.active
     lane = int(round(_REF_EVT_SWIPE_X * sx))
     grab_dy = int(round(12 * sy))
     drag_px = int(round(900 * sy))
