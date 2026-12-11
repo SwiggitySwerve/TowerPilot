@@ -1858,7 +1858,7 @@ def _event_routine(
     def tap(pt, f, **kw):
         reason = kw.get("reason", "")
         taps.append((pt, reason))
-        if reason.startswith("battle_menu:claim_event") or reason == "battle_menu:event_relic_ok":
+        if reason.startswith(("battle_menu:claim_event", "battle_menu:dismiss_reveal_")) or reason == "battle_menu:event_relic_ok":
             state["i"] += 1
         if reason.startswith("battle_menu:return_"):
             state["closed"] = True
@@ -1973,6 +1973,30 @@ def test_event_missions_claims_the_free_relic_and_closes_its_box(tmp_path: Path,
     assert 352 <= cx <= 486 and 439 <= cy <= 499  # inside the live CLAIM box
     okx, oky, okw, okh = screens.REF_EVT_RELIC_OK
     assert okx <= ox <= okx + okw and oky <= oy <= oky + okh
+
+
+# Live 2026-12-10 21:21 (real OCR): the free relic's claim opened this reveal, no header, no return bar
+_RELIC_REVEAL_LINES = [(358, 850, "SKIP"), (1439, 224, "New Rare Relic"), (1629, 334, "Hot Chocolate"), (1945, 495, "0K")]
+
+
+def test_the_free_relic_claims_reveal_is_left_by_its_ok(tmp_path: Path, monkeypatch):
+    # The routine waited it out and aborted, leaving the reveal over the game (live 2026-12-10 21:21)
+    taps: list = []
+    swipes: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    claimed = [(y, x, "Claimed" if t == "CLAIM" else t) for y, x, t in _EVENT_RELIC_LINES] + end
+    pages = [_EVENT_RELIC_LINES + end, _RELIC_REVEAL_LINES, claimed]
+    ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes, dimmed=frozenset({1}))
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons[:2] == ["battle_menu:claim_event_relic", "battle_menu:dismiss_reveal_event_missions"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    ox, oy = taps[1][0]
+    assert 441 + 16 <= ox <= 441 + 160 - 16 and 1925 + 16 <= oy <= 1925 + 80 - 16  # on the OK label, inside its button
 
 
 def test_a_relic_box_found_over_the_event_screen_is_closed_by_its_ok(tmp_path: Path, monkeypatch):
