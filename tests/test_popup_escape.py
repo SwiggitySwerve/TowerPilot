@@ -1348,13 +1348,19 @@ def test_unstick_leaves_the_relic_box_though_nav_last_read_home(relic):
     assert tap["reason"] == "popup_escape:relic_box"
 
 
-def test_unstick_arms_nothing_with_harvesting_off_or_the_battle_hud_up(relic):
+def test_unstick_arms_nothing_with_harvesting_off(relic):
     relic._battle_menu.left_overlay = None
     relic.running = False
     assert relic.arm_unstick_escape(time.monotonic()) is False
-    relic.running, relic._popup_last_hud = True, True
-    assert relic.arm_unstick_escape(time.monotonic()) is False
     assert relic._unstick_escape is False
+
+
+def test_an_unstick_over_the_battle_hud_ends_untapped(relic):
+    relic._battle_menu.left_overlay = None
+    relic._popup_last_hud = True  # stale from before a touch hold: must not block arming
+    assert relic.arm_unstick_escape(time.monotonic()) is True
+    relic._track_popup_watch(True, time.monotonic())
+    assert relic._unstick_escape is False and relic._tapper.calls == []
 
 
 def test_an_unstick_episode_ends_when_a_routine_or_a_restart_takes_over(relic):

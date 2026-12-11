@@ -78,9 +78,10 @@ class PopupEscapeMixin:
     def arm_unstick_escape(self, now: float) -> bool:
         """The person's Unstick: start the bounded episode for whichever Event / Guild / Daily Missions / Battle
         History / Store screen, or relic info box over the Event screen, is over the game, as if a routine had left it.
-        The episode's own checks and budget hold; nothing is tapped here. Not while harvesting is off or the battle
-        HUD is up. True when armed."""
-        if not self.running or self._popup_last_hud:
+        The episode's own checks and budget hold; nothing is tapped here. Not while harvesting is off; over the battle
+        HUD the next tick ends it untapped (`_popup_last_hud` is not read: owner and user-hold ticks leave it stale).
+        True when armed."""
+        if not self.running:
             return False
         self._reset_popup_episode(watch_from=now)
         self._unstick_escape = True
