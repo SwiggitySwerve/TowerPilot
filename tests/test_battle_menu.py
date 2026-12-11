@@ -1707,8 +1707,11 @@ def test_the_relic_tracks_claim_is_not_a_mission_claim():
     # relic beside it, whose info box then held the Event screen open
     res = battle_menu.detect_event_mission_claims(_EVENT_RELIC_LINES, (2560, 1080, 3))
     assert res["claims"] == [] and res["at_top"] is True
-    # The same page scrolled to a mission card whose stage sits above its CLAIM: that one is a mission claim
-    with_card = _EVENT_RELIC_LINES + [(1500, 987, "3/3"), (1604, 399, "CLAIM 20 a")]
+    # An Event Boost relic's CLAIM, in the track's lower row, is not one either
+    boost = _EVENT_RELIC_LINES + [(700, 380, "CLAIM")]
+    assert battle_menu.detect_event_mission_claims(boost, (2560, 1080, 3))["claims"] == []
+    # A mission card below the track is, even with its stage misread or dropped by OCR (Neon r1, PR #148)
+    with_card = _EVENT_RELIC_LINES + [(1500, 987, "l/3"), (1604, 399, "CLAIM 20 a")]
     res = battle_menu.detect_event_mission_claims(with_card, (2560, 1080, 3))
     assert [lbl for _y, _x, lbl in res["claim_labels"]] == ["CLAIM 20 A"]
 
@@ -1849,9 +1852,11 @@ def test_event_missions_routine_claims_verifies_by_medals_and_stops_at_completed
 
 
 def test_event_missions_in_battle_never_taps_the_relic_tracks_claim(tmp_path: Path, monkeypatch):
+    # The relic page first, then the list scrolled to a claimable mission (Neon r1, PR #148): only that one is claimed
     taps: list = []
     swipes: list = []
-    pages = [_EVENT_RELIC_LINES + [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]]
+    after = [(y, x, ("a 2005" if t == "a 1995" else t)) for y, x, t in _EVENT_CLAIM_LINES if y not in (1127, 1393)]
+    pages = [_EVENT_RELIC_LINES + [(1500, 987, "1/3"), (1540, 43, "Login for 7 days")], _EVENT_CLAIM_LINES, after]
     ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes)
     monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
     ctrl.start("event_missions", battle_live=True)
@@ -1863,7 +1868,8 @@ def test_event_missions_in_battle_never_taps_the_relic_tracks_claim(tmp_path: Pa
             break
 
     assert ctrl.error is None
-    assert not [r for _pt, r in taps if r.startswith("battle_menu:claim_event")]
+    claims = [pt for pt, r in taps if r.startswith("battle_menu:claim_event")]
+    assert claims and all(pt[1] > 1000 for pt in claims)  # mission buttons only, never the track (y < 840)
 
 
 def test_event_missions_in_battle_never_tap_a_claim_label_with_no_button_under_it(tmp_path: Path, monkeypatch):
@@ -1885,6 +1891,26 @@ def test_event_missions_in_battle_never_tap_a_claim_label_with_no_button_under_i
     assert "CLAIM button not found" in (ctrl.error or "")
     assert any(r.startswith("battle_menu:return_event_missions") for _pt, r in taps)
 
+
+
+def test_a_claim_whose_button_runs_off_the_list_bottom_is_scrolled_into_view_not_aborted(tmp_path: Path, monkeypatch):
+    # Neon r1 (PR #148): the list ends at y 2389 (the return bar's black band); a CLAIM read at 2340 has its button cut
+    # there, so the button check would fail and abort; it is scrolled up instead
+    taps: list = []
+    swipes: list = []
+    low = [(105, 866, "a 1995"), (114, 33, "EVENT - HOWLING WOLF"), (2210, 987, "1/3"), (2240, 43, "Kill 750 enemies"),
+           (2340, 399, "CLAIM 100")]
+    ctrl, state, frame = _event_routine(tmp_path, [low, low + [(2243, 268, "New missions in 15h")]], taps, swipes)
+    frame[2389:, :] = (0, 0, 0)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    ctrl.cursor.substate = "scan"
+    ctrl.step(frame, 102.0)
+
+    assert ctrl.error is None
+    assert not [r for _pt, r in taps if r.startswith("battle_menu:claim_event")]
+    assert len(swipes) == 1
 
 def test_event_missions_routine_does_not_count_claim_when_medals_do_not_rise(tmp_path: Path, monkeypatch):
     taps: list = []

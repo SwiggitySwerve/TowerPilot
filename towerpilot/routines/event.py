@@ -24,11 +24,14 @@ _REF_EVT_MEDALS_BOX = (760, 60, 320, 100)  # top-right medal counter (x, y, w, h
 
 _REF_EVT_BUY_GUARD_PX = 200         # never tap within this many px (vertically) of purchase text
 
-# A mission CLAIM sits on its mission card, whose "n/3" stage is read at the card's top right this far above the
-# CLAIM label (fixtures and live: 104-127 px). The FREE RELICS track above the list has a small CLAIM of its own with
-# no card or stage (live 2026-12-10: tapped as a mission claim, it opened the Polar Village relic's info box).
-_REF_EVT_STAGE_MIN_X = 800
-_REF_EVT_STAGE_ABOVE_CLAIM = (40, 300)
+# The relic track above the mission list (FREE / RELICS / EVENT / BOOST row labels at its left) has CLAIMs of its own
+# (live 2026-12-10: the FREE RELICS CLAIM, taken for a mission claim, opened the Polar Village relic's info box). No
+# CLAIM above its lowest label (plus this margin) is a mission claim; the mission button check refuses the rest.
+_REF_EVT_RELIC_LABEL_MAX_X = 150
+_REF_EVT_RELIC_TRACK_MARGIN = 60
+
+# Where the mission list's view ends: the return bar's black band starts here (live 2026-12-10)
+_REF_EVT_LIST_VIEW_BOTTOM = 2389
 
 _REF_EVT_SWIPE_X = 540              # scroll lane (same as other menus), left of the $ Event Boost button (x >= 790)
 
@@ -71,7 +74,7 @@ def detect_event_mission_claims(
 
     medals: int | None = None
     purchase_ys: list[int] = []
-    stage_ys: list[int] = []  # a mission card's "n/3" stage, top right of the card
+    relic_ys: list[int] = []  # the relic track's row labels
     raw_claims: list[tuple[int, int, str]] = []
     stage_seen = completed_seen = end_seen = at_top = False
     for ly, lx, text in lines:
@@ -86,6 +89,8 @@ def detect_event_mission_claims(
             purchase_ys.append(ly)
         if "RELICS" in up:
             at_top = True
+        if up in ("FREE", "RELICS", "EVENT", "BOOST") and lx < _REF_EVT_RELIC_LABEL_MAX_X * sx:
+            relic_ys.append(ly)
         if not (list_lo <= ly <= list_hi):
             continue
         if up == "COMPLETED":
@@ -94,8 +99,6 @@ def detect_event_mission_claims(
             end_seen = True
         elif _EVT_STAGE_RE.match(up):
             stage_seen = True
-            if lx >= _REF_EVT_STAGE_MIN_X * sx:
-                stage_ys.append(ly)
         elif (
             _EVT_CLAIM_RE.match(up)
             and lx_lo <= lx <= lx_hi
@@ -109,12 +112,12 @@ def detect_event_mission_claims(
     claim_labels: list[tuple[int, int, str]] = []  # the OCR line (y, x, text) each claim rect came from
     rw, rh = int(round(360 * sx)), int(round(60 * sy))
     cx = int(round(540 * sx))
-    card_lo, card_hi = _REF_EVT_STAGE_ABOVE_CLAIM[0] * sy, _REF_EVT_STAGE_ABOVE_CLAIM[1] * sy
+    track_bottom = max(relic_ys) + _REF_EVT_RELIC_TRACK_MARGIN * sy if relic_ys else None
     for ly, lx, up in sorted(raw_claims):
         if any(abs(ly - py) < guard for py in purchase_ys):
             continue
-        if not any(card_lo <= ly - st <= card_hi for st in stage_ys):
-            continue  # not on a mission card: the relic track's own CLAIM (live 2026-12-10), or a card read in part
+        if track_bottom is not None and ly <= track_bottom:
+            continue  # the relic track's own CLAIM, never a mission's
         cy = ly + int(round(25 * sy))
         claims.append((cx - rw // 2, cy - rh // 2, rw, rh))
         claim_labels.append((ly, lx, up))
@@ -165,6 +168,9 @@ _EVT_BTN_MIN_SOLIDITY = 0.85  # live: 0.97 of the bounding box is fill
 _EVT_BTN_GLOW_HSV = ((125, 120, 90), (160, 255, 255))
 
 _EVT_BTN_MIN_GLOW_COLS = 0.6
+
+# A CLAIM button's bottom border below its label's top (fill 11 px down, 42 tall, then the 24 px border)
+_REF_EVT_BTN_BELOW_LABEL = 11 + 42 + _EVT_BTN_BORDER_PX
 
 
 
@@ -343,22 +349,25 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         ly, lx, text = found["claim_labels"][0]
         claim_lane = found["claims"][0]
         label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
-        # From either entry, tap the real CLAIM button under this label, only when the label is its only text (in
-        # battle it was a lane guessed from the label: live 2026-12-10 it hit the relic beside a non-mission CLAIM)
-        tap_rect, reason = resolve_claim_button_rect(fresh, lines, (ly, lx, text), label_box, claim_lane, "Event")
-        if reason is not None:
-            return rt._abort_via_return(reason)
-        assert tap_rect is not None
-        # Never past the mission list's top or bottom edge
         list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
-        top, bottom = max(tap_rect[1], list_lo), min(tap_rect[1] + tap_rect[3], list_hi)
-        tap_rect = (tap_rect[0], top, tap_rect[2], bottom - top) if bottom > top else None
-        if (
-            tap_rect is None
-            or not screens.box_inside(label_box, tap_rect)
-            or (rt.entry == "home" and _home_tap_fit(tap_rect) is None)
-        ):
-            tap_rect = None  # too near the list edge for a safe inset tap: scroll it into view below
+        tap_rect = None
+        if ly + int(round(_REF_EVT_BTN_BELOW_LABEL * sy)) <= int(round(_REF_EVT_LIST_VIEW_BOTTOM * sy)):
+            # From either entry, tap the real CLAIM button under this label, only when the label is its only text (in
+            # battle it was a lane guessed from the label: live 2026-12-10 it hit the relic beside a non-mission
+            # CLAIM). A button that would reach past the list's view is cut off there: scrolled into view below
+            tap_rect, reason = resolve_claim_button_rect(fresh, lines, (ly, lx, text), label_box, claim_lane, "Event")
+            if reason is not None:
+                return rt._abort_via_return(reason)
+            assert tap_rect is not None
+            # Never past the mission list's top or bottom edge
+            top, bottom = max(tap_rect[1], list_lo), min(tap_rect[1] + tap_rect[3], list_hi)
+            tap_rect = (tap_rect[0], top, tap_rect[2], bottom - top) if bottom > top else None
+            if (
+                tap_rect is None
+                or not screens.box_inside(label_box, tap_rect)
+                or (rt.entry == "home" and _home_tap_fit(tap_rect) is None)
+            ):
+                tap_rect = None  # too near the list edge for a safe inset tap: scroll it into view below
         if tap_rect is not None:
             pt = rt._tap_point(tap_rect, 16)
             if pt is None:
