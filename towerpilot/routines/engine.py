@@ -630,6 +630,16 @@ class BattleMenuRoutine:
                 return "Battle History icon not confirmed on this frame"
             # Home identified and the entry label (or, for the Store tab, the allowlisted rect) checked by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
+        if target.name == "relic_ok":
+            # The box dims the Event header out of reading: the box itself and the Event return bar, on this frame
+            try:
+                lines = self._read_lines(frame)
+            except ocr.ERRORS as exc:
+                return f"relic info box unread ({exc})"
+            dialog = event.relic_dialog(lines, frame.shape)
+            if dialog is None or dialog[0] != target.rect or not screens.is_return_bar_label(self._read_return_bar(frame)):
+                return "relic info box not confirmed on this frame"
+            return None if screens.validate_target("event", target, frame.shape) else "target relic_ok not allowed"
         # Inside an overlay: name the actual screen on this frame, then validate the target against it
         overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
         actual = screens.identify_rail_overlay(self._read_header(frame), self._read_return_bar(frame))
@@ -735,6 +745,13 @@ class BattleMenuRoutine:
             if not self._waiting_dismiss:
                 self._failures = 0  # else the worker resets it once its own reads succeed: failing reads still abort
             return False
+        if self.task == "event_missions" and screens.is_return_bar_label(bar):
+            # A relic's info box over the Event screen (a relic claim's result, or its icon tapped): its OK closes it,
+            # never left holding the screen (live 2026-12-10)
+            dialog = event.relic_dialog(lines, frame.shape)
+            if dialog is not None:
+                event.close_relic_dialog(self, frame, disp, now, dialog)
+                return True
         seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
         return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
 
@@ -1197,6 +1214,9 @@ class BattleMenuRoutine:
                 medals=pending.get("medals_after"),
                 count=self._claims_done,
             )
+        elif kind == "event_relic":
+            self.detail = "Claimed the free relic"
+            self._log("Event free relic claimed", event="event_relic_claimed", count=self._claims_done)
         elif kind == "guild_chest":
             thr = pending.get("key")
             self._seen_keys.add(("guild_chest", thr))  # claimed this run: never tapped again, even while it reads stale

@@ -1713,6 +1713,71 @@ def test_the_relic_tracks_claim_is_not_a_mission_claim():
     assert [lbl for _y, _x, lbl in res["claim_labels"]] == ["CLAIM 20 A"]
 
 
+
+# Live 2026-12-10 20:10 (real OCR of the frame): the Polar Village relic's info box over the Missions tab, the header
+# dimmed out of reading, OK read as "0K"
+_EVENT_RELIC_BOX_LINES = [
+    (207, 767, "Ends in IOd 20h"),
+    (387, 162, "Hot Chocolate"),
+    (387, 539, "Polar Village"),
+    (455, 768, "700"),
+    (457, 46, "FREE"),
+    (458, 374, "CLAIM"),
+    (503, 46, "RELICS"),
+    (689, 45, "EVENT"),
+    (695, 872, "1100"),
+    (733, 45, "BOOST"),
+    (776, 45, "RELICS"),
+    (815, 655, "Warm Li2ht"),
+    (816, 225, "Knitted Socks"),
+    (918, 364, "Polar Village"),
+    (1345, 285, "Increase lab speed by 4%"),
+    (1543, 510, "0K"),
+    (1828, 43, "Have a total lab research time of 89d 19h"),
+    (1873, 42, "(rushed labs count)"),
+    (2117, 43, "Participate in 2 tournaments"),
+    (2359, 42, "Stun 50.00K enemies using land mine stun"),
+    (2439, 235, "Tap To Return To Game"),
+]
+_SHAPE_1080 = (2560, 1080, 3)
+
+
+def test_free_relic_claim_is_the_free_rows_claim_box_only():
+    from towerpilot.routines import event
+
+    (line, rect) = event.free_relic_claim(_EVENT_RELIC_LINES, _SHAPE_1080)
+    assert line == (455, 371, "CLAIM")
+    x, y, w, h = rect
+    assert 340 <= x <= 371 and x + w <= 500 and 430 <= y <= 455 and y + h <= 510  # the box, left of Polar Village (x 544)
+    assert screens.validate_target("event", screens.Target("relic_claim", rect, "CLAIM", ("event",)), _SHAPE_1080)
+    assert not screens.validate_target("guild", screens.Target("relic_claim", rect, "CLAIM", ("event",)), _SHAPE_1080)
+
+    claimed = [(y, x, "Claimed" if t == "CLAIM" else t) for y, x, t in _EVENT_RELIC_LINES]
+    assert event.free_relic_claim(claimed, _SHAPE_1080) is None
+    # an Event Boost relic (bought) is never claimed: a CLAIM in its row, by the EVENT BOOST heading
+    boost_row = [ln for ln in _EVENT_RELIC_LINES if ln[2] != "CLAIM"] + [(690, 380, "CLAIM")]
+    assert event.free_relic_claim(boost_row, _SHAPE_1080) is None
+    # nor with price or purchase text near it
+    assert event.free_relic_claim(_EVENT_RELIC_LINES + [(520, 700, "$4.99")], _SHAPE_1080) is None
+    # nor with no FREE / RELICS labels beside it
+    assert event.free_relic_claim([ln for ln in _EVENT_RELIC_LINES if ln[2] != "FREE"], _SHAPE_1080) is None
+
+
+def test_the_live_relic_box_is_read_and_only_its_ok_is_its_target():
+    from towerpilot.routines import event
+
+    ok_rect, label, title = event.relic_dialog(_EVENT_RELIC_BOX_LINES, _SHAPE_1080)
+    assert (label, title) == ("0K", "Polar Village")
+    assert ok_rect == detectors.scale_rect(screens.REF_EVT_RELIC_OK, _SHAPE_1080)
+    assert screens.validate_target("event", screens.Target("relic_ok", ok_rect, label, ("event",)), _SHAPE_1080)
+    moved = (ok_rect[0] + 40, *ok_rect[1:])
+    assert not screens.validate_target("event", screens.Target("relic_ok", moved, label, ("event",)), _SHAPE_1080)
+    # a title that is no relic on the track, or anything that spends inside the box, is not this box
+    assert event.relic_dialog([ln for ln in _EVENT_RELIC_BOX_LINES if ln[0] != 387], _SHAPE_1080) is None
+    for extra in ((1200, 400, "BUY"), (1250, 450, "$4.99"), (1400, 300, "Event Boost")):
+        assert event.relic_dialog(_EVENT_RELIC_BOX_LINES + [extra], _SHAPE_1080) is None
+    assert event.relic_dialog([ln for ln in _EVENT_RELIC_BOX_LINES if ln[2] != "0K"], _SHAPE_1080) is None
+
 def test_detect_event_mission_claims_finds_claim_buttons_and_stop_markers():
     shape = (2560, 1080, 3)
     res = battle_menu.detect_event_mission_claims(_EVENT_CLAIM_LINES, shape)
@@ -1762,9 +1827,11 @@ def _event_routine(
     *,
     auto_advance: frozenset[int] = frozenset(),
     buttons: bool = True,
+    dimmed: frozenset[int] = frozenset(),
 ):
     """`auto_advance`: page indexes that move on to the next page after being read once (time passing). Every
-    mission CLAIM label gets its real button drawn under it unless `buttons` is False."""
+    mission CLAIM label gets its real button drawn under it unless `buttons` is False. On `dimmed` pages a relic
+    info box dims the header out of reading."""
     import threading
 
     frame = np.full((2560, 1080, 3), _CARD_BGR, dtype=np.uint8)
@@ -1779,7 +1846,7 @@ def _event_routine(
         if w == 740:  # return bar crop
             return [[(10, 10, "Tap To Return To Game")]]
         if w == 820:  # header crop
-            return [[(30, 33, "EVENT - HOWLING WOLF")]]
+            return [[]] if min(state["i"], len(pages) - 1) in dimmed else [[(30, 33, "EVENT - HOWLING WOLF")]]
         idx = min(state["i"], len(pages) - 1)
         if idx in auto_advance:
             state["i"] += 1
@@ -1788,7 +1855,7 @@ def _event_routine(
     def tap(pt, f, **kw):
         reason = kw.get("reason", "")
         taps.append((pt, reason))
-        if reason.startswith("battle_menu:claim_event"):
+        if reason.startswith("battle_menu:claim_event") or reason == "battle_menu:event_relic_ok":
             state["i"] += 1
         if reason.startswith("battle_menu:return_"):
             state["closed"] = True
@@ -1863,8 +1930,74 @@ def test_event_missions_in_battle_never_taps_the_relic_tracks_claim(tmp_path: Pa
             break
 
     assert ctrl.error is None
-    assert not [r for _pt, r in taps if r.startswith("battle_menu:claim_event")]
+    assert "battle_menu:claim_event_mission" not in [r for _pt, r in taps]
+    # the relic's own claim goes on its CLAIM box (x 352-486), never on the Polar Village relic beside it (x 544+)
+    assert all(352 <= pt[0] <= 486 for pt, r in taps if r == "battle_menu:claim_event_relic")
 
+
+
+def _run_event(ctrl, frame, steps: int = 30) -> None:
+    now = 100.0
+    for _ in range(steps):
+        now += 2.0
+        if not ctrl.step(frame, now):
+            break
+
+
+def test_event_missions_claims_the_free_relic_and_closes_its_box(tmp_path: Path, monkeypatch):
+    taps: list = []
+    swipes: list = []
+    logs: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    claimed = [(y, x, "Claimed" if t == "CLAIM" else t) for y, x, t in _EVENT_RELIC_LINES] + end
+    pages = [_EVENT_RELIC_LINES + end, _EVENT_RELIC_BOX_LINES, claimed]
+    ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes, dimmed=frozenset({1}))
+    ctrl._log_fn = lambda msg, **kw: logs.append({"msg": msg, **kw})
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons[:2] == ["battle_menu:claim_event_relic", "battle_menu:event_relic_ok"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+    (cx, cy), (ox, oy) = taps[0][0], taps[1][0]
+    assert 352 <= cx <= 486 and 439 <= cy <= 499  # inside the live CLAIM box
+    okx, oky, okw, okh = screens.REF_EVT_RELIC_OK
+    assert okx <= ox <= okx + okw and oky <= oy <= oky + okh
+
+
+def test_a_relic_box_found_over_the_event_screen_is_closed_by_its_ok(tmp_path: Path, monkeypatch):
+    # Opened by a stray tap, or left from before the run: the box never holds the Event screen
+    taps: list = []
+    swipes: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    no_claim = [ln for ln in _EVENT_RELIC_LINES if ln[2] != "CLAIM"] + end
+    ctrl, state, frame = _event_routine(tmp_path, [_EVENT_RELIC_BOX_LINES, no_claim], taps, swipes, dimmed=frozenset({0}))
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons[0] == "battle_menu:event_relic_ok"
+    assert reasons.count("battle_menu:event_relic_ok") == 1
+    assert ctrl.error is None
+    assert reasons[-1] == "battle_menu:return_event_missions"
+
+
+def test_a_relic_box_that_stays_gets_three_ok_taps_then_the_routine_stops(tmp_path: Path, monkeypatch):
+    taps: list = []
+    swipes: list = []
+    box = _EVENT_RELIC_BOX_LINES
+    ctrl, state, frame = _event_routine(tmp_path, [box, box, box, box, box], taps, swipes, dimmed=frozenset({0, 1, 2, 3, 4}))
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    assert [r for _pt, r in taps].count("battle_menu:event_relic_ok") == 3
+    assert "still open after 3 OK taps" in (ctrl.error or "")
 
 def test_event_missions_in_battle_never_tap_a_claim_label_with_no_button_under_it(tmp_path: Path, monkeypatch):
     # In battle the routine tapped a lane guessed from the label; now, as from Home, only the detected button

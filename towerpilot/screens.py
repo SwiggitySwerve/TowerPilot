@@ -412,6 +412,20 @@ _RETURN_BAR_LABEL_RE = re.compile(r"^\s*TAP\s+TO\s+RETURN\s+TO\s+GAME\s*$", re.I
 EVENT_CLAIM_LABEL_RE = re.compile(r"^\s*CLAIM(?:\s*\d{1,4}(?:\s+[A-Z]{1,2}|\s*\W{1,2})?)?\s*$", re.IGNORECASE)
 _GUILD_CHEST_LABELS = frozenset({"100", "250", "500", "750"})
 
+# The Event screen's FREE RELICS track (ref px, live 2026-12-10): a claimable free relic's small CLAIM box in its row
+# (label read at (374, 458), box x 352-486, y 439-499), left of nothing but relic art; the relic info box's OK button
+# (label read at (510, 1543), "0K"), the box's one button
+REF_EVT_RELIC_ROW_Y = (400, 560)
+REF_EVT_RELIC_CLAIM_X = (300, 900)
+REF_EVT_RELIC_OK = (370, 1500, 340, 110)
+EVENT_RELIC_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
+
+
+def event_relic_claim_rect(ly: int, lx: int, frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
+    """The free relic's CLAIM box around its label read at (lx, ly): 20 px left of it, 18 above, 130 x 58."""
+    sx, sy = frame_shape[1] / REF_W, frame_shape[0] / REF_H
+    return (int(round(lx - 20 * sx)), int(round(ly - 18 * sy)), int(round(130 * sx)), int(round(58 * sy)))
+
 
 def ocr_label_box(ly: int, lx: int, text: str, frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
     """Box of a positioned OCR line: OCR gives its top-left; width and height are estimated from the text.
@@ -796,6 +810,21 @@ def _validate_rail_overlay_target(overlay: str, target: Target, frame_shape: tup
             and int(round(150 * sx)) <= x
             and x + w <= int(round(790 * sx))
         )
+    if overlay == "event" and name == "relic_claim":
+        # Rule 2 carve-out: a FREE RELICS track CLAIM (event.free_relic_claim re-reads its row, labels and the Event
+        # Boost heading below it on the tap frame), its box inside the row's columns
+        row_lo, row_hi = REF_EVT_RELIC_ROW_Y
+        col_lo, col_hi = REF_EVT_RELIC_CLAIM_X
+        return (
+            label.upper() == "CLAIM"
+            and int(round((col_lo - 20) * sx)) <= x
+            and x + w <= int(round((col_hi + 110) * sx))
+            and int(round((row_lo - 18) * sy)) <= y
+            and y + h <= int(round((row_hi + 40) * sy))
+        )
+    if overlay == "event" and name == "relic_ok":
+        # A relic info box's one OK at its fixed place (event.relic_dialog re-reads the box on the tap frame)
+        return bool(EVENT_RELIC_OK_RE.match(label)) and target.rect == detectors.scale_rect(REF_EVT_RELIC_OK, frame_shape)
     if overlay == "daily" and name == "daily_claim":
         # Rule 2 carve-out: an OCR-verified Daily Mission CLAIM on its mission card, left of the reroll icons
         return (
