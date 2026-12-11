@@ -55,7 +55,6 @@ from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fi
 
 
 VALID_TASKS = registry.task_ids()
-# A gem prize as a reveal shows it ("50 GEMS", "+1,000 Gems"): a number and the word alone, nothing else on the line
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar

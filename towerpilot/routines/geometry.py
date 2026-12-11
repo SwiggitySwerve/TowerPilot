@@ -248,6 +248,7 @@ def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
 # (or SKIP), tapped on the label read, never on a screen that shows anything to spend, claim or decide.
 _REVEAL_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
 _REVEAL_SKIP_RE = re.compile(r"^\s*SKIP\s*$", re.IGNORECASE)
+# A gem prize as a reveal shows it ("50 GEMS", "+1,000 Gems"): a number and the word alone, nothing else on the line
 _REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNORECASE)
 # Another button, a decision, a currency or an end-of-run screen: never a reveal's to dismiss
 _REVEAL_REFUSE_RE = re.compile(
