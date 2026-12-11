@@ -372,7 +372,7 @@ class BattleMenuRoutine:
         self._unknown_side_menu_notified = True
         self._abort(reason, notify=notify)
 
-    def _abort(self, reason: str, *, notify: bool = True) -> bool:
+    def _abort(self, reason: str, *, notify: bool = True, hand_off: bool = True) -> bool:
         task = self.task
         # Only phases entered after the overlay was verified open (OPEN_TARGET can abort before its tap is sent). From
         # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape; the other Home
@@ -380,7 +380,8 @@ class BattleMenuRoutine:
         opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
         rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else _BATTLE_ONLY_OVERLAY.get(task or "")
         escapable = self.entry == RoutineEntry.BATTLE or (rail != "store" and self._home_overlay_verified)
-        self.left_overlay = rail if rail is not None and escapable and opened and not self._stop_event.is_set() else None
+        hand = hand_off and rail is not None and escapable and opened and not self._stop_event.is_set()
+        self.left_overlay = rail if hand else None
         self.active = False
         self.phase = RoutinePhase.ABORTED
         self.detail = reason
@@ -655,7 +656,10 @@ class BattleMenuRoutine:
             return None if screens.validate_target("event", target, frame.shape) else "target relic_ok not allowed"
         # Inside an overlay: name the actual screen on this frame, then validate the target against it
         overlay = _HOME_RAIL_ENTRY[self.task or ""][0]
-        actual = screens.identify_rail_overlay(self._read_header(frame), self._read_return_bar(frame))
+        try:
+            actual = screens.identify_rail_overlay(self._read_header(frame), self._read_return_bar(frame))
+        except ocr.ERRORS as exc:
+            return f"overlay unread ({exc})"
         if actual is None:
             return "screen not identified as an Event, Guild, Daily Missions or Battle History overlay"
         if target.name != "return" and actual != overlay:
@@ -746,6 +750,14 @@ class BattleMenuRoutine:
                 self._abort("forbidden or purchase text on a reward reveal — refusing tap")
                 return True
             return self._tap_reward_skip(frame, disp, now, overlay)
+        if self.task == "event_missions":
+            # A relic's info box over the Event screen (a relic claim's result, or its icon tapped): its OK closes it,
+            # never left holding the screen (live 2026-12-10). Checked before the overlay counts as back: "EVENT" can
+            # read through the box's dim. relic_dialog reads the return bar under it in these lines.
+            dialog = event.relic_dialog(lines, frame.shape)
+            if dialog is not None:
+                event.close_relic_dialog(self, frame, disp, now, dialog)
+                return True
         if self.entry == RoutineEntry.HOME:
             back = screens.identify_rail_overlay(hdr, bar) == overlay
         else:
@@ -758,13 +770,6 @@ class BattleMenuRoutine:
             if not self._waiting_dismiss:
                 self._failures = 0  # else the worker resets it once its own reads succeed: failing reads still abort
             return False
-        if self.task == "event_missions":
-            # A relic's info box over the Event screen (a relic claim's result, or its icon tapped): its OK closes it,
-            # never left holding the screen (live 2026-12-10); relic_dialog reads the return bar under it in these lines
-            dialog = event.relic_dialog(lines, frame.shape)
-            if dialog is not None:
-                event.close_relic_dialog(self, frame, disp, now, dialog)
-                return True
         reveal = reveal_dismiss(lines, frame.shape)
         if reveal is not None and reveal.label.upper().replace("0", "O") == "OK":
             # Any other sparse reveal a claim opened (live 2026-12-10: "New Rare Relic" after the free relic, SKIP and
@@ -1028,6 +1033,16 @@ class BattleMenuRoutine:
                     return True
                 if self.task == store.TASK:
                     return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
+                if self.task == "event_missions":
+                    # A relic box that opened as leaving began: its OK first, never the return bar under its dim. A failed
+                    # full read skips this (the bar's own verified read still refuses a bar the box dims)
+                    try:
+                        dialog = event.relic_dialog_over_event(self, fresh)
+                    except ocr.ERRORS:
+                        dialog = None
+                    if dialog is not None:
+                        event.close_relic_dialog(self, fresh, disp, now, dialog)
+                        return self.active
                 if self.task == "guild_rewards" and self._claim_attempts and self._step_reward_screen(fresh, disp, now):
                     # A claim's reveal can open after its claim settled or once leaving began: the post-claim step owns
                     # the tick (its SKIP checks and cap, its bounded wait) until the overlay reads back, so the return

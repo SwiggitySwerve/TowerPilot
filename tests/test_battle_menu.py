@@ -2030,6 +2030,63 @@ def test_a_relic_box_that_stays_gets_three_ok_taps_then_the_routine_stops(tmp_pa
 
     assert [r for _pt, r in taps].count("battle_menu:event_relic_ok") == 3
     assert "still open after 3 OK taps" in (ctrl.error or "")
+    assert ctrl.left_overlay is None  # its OK budget spent: not handed to the popup escape for 3 more (Neon M4, #149)
+
+
+def test_a_relic_box_is_closed_though_event_reads_through_its_dim(tmp_path: Path, monkeypatch):
+    # Neon M5 (#149): the header read "EVENT" through the box's dim, so the box check was skipped
+    taps: list = []
+    swipes: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    no_claim = [ln for ln in _EVENT_RELIC_LINES if ln[2] != "CLAIM"] + end
+    ctrl, state, frame = _event_routine(tmp_path, [_EVENT_RELIC_BOX_LINES, no_claim], taps, swipes)  # header reads
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    reasons = [r for _pt, r in taps]
+    assert reasons[0] == "battle_menu:event_relic_ok" and ctrl.error is None
+
+
+def test_a_relic_box_up_as_leaving_begins_is_closed_before_the_return_bar(tmp_path: Path, monkeypatch):
+    # Neon M4 (#149): the return phase had no relic box branch
+    taps: list = []
+    swipes: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    no_claim = [ln for ln in _EVENT_RELIC_LINES if ln[2] != "CLAIM"] + end
+    ctrl, state, frame = _event_routine(tmp_path, [_EVENT_RELIC_BOX_LINES, no_claim], taps, swipes, dimmed=frozenset({0}))
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "return_to_game"
+    _run_event(ctrl, frame)
+
+    assert [r for _pt, r in taps] == ["battle_menu:event_relic_ok", "battle_menu:return_event_missions"]
+    assert ctrl.error is None
+
+
+@pytest.mark.parametrize(
+    "after,claimed",
+    [
+        # the tapped CLAIM gone, another relic's CLAIM along the row: this one is claimed
+        ([(y, x, "Claimed" if t == "CLAIM" else t) for y, x, t in _EVENT_RELIC_LINES] + [(455, 760, "CLAIM")], 1),
+        # FREE dropped by OCR: the track was not read, so nothing proves the claim (Neon M6, #149)
+        ([(y, x, "Claimed" if t == "CLAIM" else t) for y, x, t in _EVENT_RELIC_LINES if t != "FREE"], 0),
+    ],
+)
+def test_the_free_relic_claim_is_verified_at_its_own_key_on_a_read_track(tmp_path: Path, monkeypatch, after, claimed):
+    taps: list = []
+    swipes: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    pages = [_EVENT_RELIC_LINES + end] + [after + end] * 8
+    ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    assert [r for _pt, r in taps].count("battle_menu:claim_event_relic") == 1
+    assert ctrl.last_result["claimed"] == claimed
 
 def test_event_missions_in_battle_never_tap_a_claim_label_with_no_button_under_it(tmp_path: Path, monkeypatch):
     # In battle the routine tapped a lane guessed from the label; now, as from Home, only the detected button

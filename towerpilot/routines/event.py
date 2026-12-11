@@ -55,6 +55,7 @@ _EVT_STAGE_RE = re.compile(r"^\s*\d\s*/\s*\d\s*$")
 _REF_RELIC_LABEL_MAX_X = 150
 _REF_RELIC_RELICS_BELOW_FREE = (20, 90)
 _REF_RELIC_CLAIM_ROW_DY = 40         # the CLAIM label's y within this of the FREE label's
+_REF_RELIC_KEY_DX = 60               # a tapped CLAIM read again this close (x) is the same relic's (relics ~380 apart)
 _REF_RELIC_BOOST_BELOW_CLAIM = 150   # the EVENT BOOST heading, when read, at least this far below the CLAIM
 _REF_RELIC_NAME_BANDS = ((360, 440), (790, 860))
 # Tapping a relic icon (or, maybe, a claim) opens its info box over the tab: its name as the title, a line of what it
@@ -301,15 +302,19 @@ def close_relic_dialog(rt: WorkerContext, frame: np.ndarray, disp: int | None, n
     routine never leaves the screen held under it (live 2026-12-10)."""
     ok_rect, label, title = dialog.ok_rect, dialog.ok_label, dialog.title
     if rt.cursor.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
-        return rt._abort(f"relic info box ({title}) still open after {rt.cursor.relic_ok_taps} OK taps — refusing more")
+        # The box's OK budget is spent: not handed to the popup escape for more OK taps (the person's Unstick can)
+        return rt._abort(
+            f"relic info box ({title}) still open after {rt.cursor.relic_ok_taps} OK taps — refusing more", hand_off=False
+        )
     rt.cursor.relic_ok_taps += 1
     pt = rt._tap_point(ok_rect, 16)
     if pt is None:
-        return rt._abort("relic info box OK too small for an inset tap")
+        return rt._abort("relic info box OK too small for an inset tap", hand_off=False)
     target = screens.Target("relic_ok", ok_rect, label, ("event",))
     rt._safe_tap(pt, frame, reason="battle_menu:event_relic_ok", input_display=disp, target=target)
-    rt.detail = f"Closing the {title} relic box"
-    rt._next_step_at = now + rt._step_delay_sec
+    if rt.active:  # a refused tap aborted: keep its reason
+        rt.detail = f"Closing the {title} relic box"
+        rt._next_step_at = now + rt._step_delay_sec
     return rt.active
 
 
@@ -437,13 +442,21 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         return True
 
     lines = rt._read_lines(fresh, scale=1.0)
+    dialog = relic_dialog(lines, fresh.shape)
+    if dialog is not None:
+        # "EVENT" can read through the box's dim: the box is still up, and its OK comes before anything under it
+        return close_relic_dialog(rt, fresh, disp, now, dialog)
     found = detect_event_mission_claims(lines, fresh.shape)
     sx = fresh.shape[1] / float(detectors.REF_W)
     sy = fresh.shape[0] / float(detectors.REF_H)
 
     if rt._pending_claim is not None and rt._pending_claim.get("kind") == "event_relic":
-        # Claimed once the FREE RELICS row shows no CLAIM where it was tapped (it reads "Claimed"); re-read a few times
-        still = free_relic_claim(lines, fresh.shape) is not None
+        # Claimed once the FREE RELICS row (read: its FREE / RELICS labels) shows no CLAIM where it was tapped (it reads
+        # "Claimed"); another relic's CLAIM beside it is not this one, and a track not read proves nothing
+        ky, kx = rt._pending_claim["key"]
+        near_y, near_x = _REF_RELIC_CLAIM_ROW_DY * sy, _REF_RELIC_KEY_DX * sx
+        at_key = any(_norm(t) == "CLAIM" and abs(y - ky) <= near_y and abs(x - kx) <= near_x for y, x, t in lines)
+        still = at_key or _free_relics_row(lines, fresh.shape) is None
         checks = int(rt._pending_claim.get("checks", 0))
         if still and checks < _EVT_VERIFY_CHECKS:
             rt._pending_claim["checks"] = checks + 1
