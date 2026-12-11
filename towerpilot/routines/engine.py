@@ -637,7 +637,7 @@ class BattleMenuRoutine:
             except ocr.ERRORS as exc:
                 return f"relic info box unread ({exc})"
             dialog = event.relic_dialog(lines, frame.shape)
-            if dialog is None or dialog[0] != target.rect or not screens.is_return_bar_label(self._read_return_bar(frame)):
+            if dialog is None or dialog.ok_rect != target.rect:  # relic_dialog reads the return bar in these lines
                 return "relic info box not confirmed on this frame"
             return None if screens.validate_target("event", target, frame.shape) else "target relic_ok not allowed"
         # Inside an overlay: name the actual screen on this frame, then validate the target against it
@@ -745,9 +745,9 @@ class BattleMenuRoutine:
             if not self._waiting_dismiss:
                 self._failures = 0  # else the worker resets it once its own reads succeed: failing reads still abort
             return False
-        if self.task == "event_missions" and screens.is_return_bar_label(bar):
+        if self.task == "event_missions":
             # A relic's info box over the Event screen (a relic claim's result, or its icon tapped): its OK closes it,
-            # never left holding the screen (live 2026-12-10)
+            # never left holding the screen (live 2026-12-10); relic_dialog reads the return bar under it in these lines
             dialog = event.relic_dialog(lines, frame.shape)
             if dialog is not None:
                 event.close_relic_dialog(self, frame, disp, now, dialog)

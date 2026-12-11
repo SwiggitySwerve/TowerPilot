@@ -1275,7 +1275,7 @@ def test_no_relic_box_tap_with_spend_text_in_it_or_no_return_bar(relic):
     _obscure(relic)
     for i in range(4):
         _tick(relic, i)
-    relic._reads["lines"], relic._texts["bar"] = RELIC_BOX_LINES, ""
+    relic._reads["lines"] = [ln for ln in RELIC_BOX_LINES if ln[2] != LIVE_BAR]  # no return bar under the box
     for i in range(4, 8):
         _tick(relic, i)
     assert relic._tapper.calls == []
@@ -1381,3 +1381,17 @@ def test_an_unstick_tap_from_an_overlay_over_home_ends_on_home_identified(relic,
     relic._tick_info_popup(blank_frame(), t0 + popup_escape._POPUP_CHECK_SEC)
     assert any(kw.get("event") == "info_popup_closed" and kw.get("where") == "home" for _m, kw in relic._events)
     assert relic._unstick_escape is False and len(relic._tapper.calls) == 1
+
+
+def test_the_relic_box_is_left_though_a_crop_of_the_dimmed_bar_misreads(relic):
+    # Live 2026-12-10 21:11: the bar crop read "Tap To neturn To Game" under the box's dim, so nothing was tapped;
+    # the full-frame read of the same frame reads the bar exactly
+    relic._texts["bar"] = "Tap To neturn To Game"
+    _obscure(relic)
+    assert _tick(relic) is True
+    assert relic._tapper.calls[-1]["reason"] == "popup_escape:relic_box"
+
+
+def test_no_relic_box_with_anything_else_starting_inside_the_return_bar():
+    lines = RELIC_BOX_LINES + [(2470, 600, "$4.99")]
+    assert event.relic_dialog(lines, (detectors.REF_H, detectors.REF_W, 3)) is None

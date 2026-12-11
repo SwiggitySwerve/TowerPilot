@@ -254,16 +254,8 @@ class PopupEscapeMixin:
     def _read_relic_box(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
         """An Event relic's info box (routines/event.relic_dialog) over the Event screen, its return bar read under it,
         with its one validated OK."""
-        found = relic_dialog(lines, fresh.shape)
+        found = relic_dialog(lines, fresh.shape)  # the return bar too, read in these same lines
         if found is None:
-            return None
-        bar_rect = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, fresh.shape)
-        x, y, w, h = bar_rect
-        try:
-            texts = ocr.read_texts([fresh[y : y + h, x : x + w]], scale=1.5, timeout=8.0)
-        except ocr.ERRORS:
-            return None
-        if len(texts) != 1 or not screens.is_return_bar_label(texts[0]):
             return None
         target = screens.Target("relic_ok", found.ok_rect, found.ok_label, ("event",))
         if not screens.validate_target("event", target, fresh.shape):
