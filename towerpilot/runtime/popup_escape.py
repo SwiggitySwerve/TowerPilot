@@ -7,7 +7,7 @@ second fresh frame (game still in front, HUD still dimmed, the popup's title unc
 16px inset. The post-condition is the battle HUD coming back; a popup still showing gets another bounded try, and
 one still showing after the last try is reported once.
 
-The same episode also returns from an Event / Guild / Daily Missions / Battle History / Store screen a Side Menu routine opened from the
+The same episode also returns from an Event / Guild / Daily Missions / Battle History / Store / Cards / Modules screen a Side Menu routine opened from the
 battle left open when it aborted (only while the routine engine's `left_overlay` says so): its header and bottom bar crops identified by
 screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To Game" bar is tapped, never anything
 else on that screen. An Event / Guild / Daily Missions / Battle History screen a routine opened from Home gets the same episode; its
@@ -28,7 +28,7 @@ from towerpilot.enums import RoutineEntry
 from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.event import relic_dialog
-from towerpilot.routines.geometry import REF_OVERLAY_HEADER
+from towerpilot.routines.geometry import REF_OVERLAY_HEADER, reveal_dismiss
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
@@ -179,6 +179,9 @@ class PopupEscapeMixin:
             # A relic info box over the Event screen dims its header out of reading: closed by its OK first
             popup = self._read_relic_box(fresh, lines)
         if popup is None and (left is not None or any_overlay):
+            # A reveal a claim opened over the overlay (a relic's "New Rare Relic", SKIP and OK): its own OK or SKIP
+            popup = self._read_reveal(fresh, lines)
+        if popup is None and (left is not None or any_overlay):
             # Only the very overlay the routine opened and aborted over (any, when the person's Unstick armed it)
             found = self._read_battle_overlay(fresh, lines)
             popup = found if found is not None and (any_overlay or found.name == f"overlay_{left}") else None
@@ -262,8 +265,17 @@ class PopupEscapeMixin:
             return None
         return _Found("relic_box", found.title, found.title_box, target, "its OK")
 
+    @staticmethod
+    def _read_reveal(fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
+        """A sparse full-screen reveal (routines/geometry.reveal_dismiss) with its own OK or SKIP."""
+        found = reveal_dismiss(lines, fresh.shape)
+        if found is None:
+            return None
+        target = screens.Target("reveal_dismiss", found.rect, found.label, ("reveal",))
+        return _Found("reveal", found.title, found.title_box, target, f"its {found.label.upper().replace('0', 'O')}")
+
     def _read_battle_overlay(self, fresh: np.ndarray, lines: list[tuple[int, int, str]] | None) -> _Found | None:
-        """An Event / Guild / Daily Missions / Battle History / Store screen with its validated return bar, from the header and bar crops.
+        """An Event / Guild / Daily Missions / Battle History / Store / Cards / Modules screen with its validated return bar, from the header and bar crops.
 
         `lines` (the full-frame read, when there is one) must show no promo or offer dialog over the screen.
         """

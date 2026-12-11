@@ -41,9 +41,12 @@ from towerpilot.routines.geometry import (
     REF_REWARD_PRIZE_BAND,
     REF_REWARD_SKIP_BUTTON,
     REF_UNVERIFIED_MENU_ROWS,
+    RevealDismiss,
     SideMenuLayout,
     _pt_in_rect,
+    _REVEAL_GEM_PRIZE_RE,
     home_history_icon_seen,
+    reveal_dismiss,
     read_side_menu_layout,
     tournament_history_slot_seen,
 )
@@ -52,13 +55,13 @@ from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fi
 
 
 VALID_TASKS = registry.task_ids()
-# A gem prize as a reveal shows it ("50 GEMS", "+1,000 Gems"): a number and the word alone, nothing else on the line
-_REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNORECASE)
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar
 # Store tab): task -> (Home entry / overlay name, header token on the opened screen)
 _HOME_RAIL_ENTRY: dict[str, tuple[str, str]] = registry.home_entry_map()
+# Battle-only routines' screens the popup escape can leave by their return bar when the routine aborts over them
+_BATTLE_ONLY_OVERLAY: dict[str, str] = {"cards": "battle_cards", "modules": "battle_modules"}
 HOME_ENTRY_TASKS = tuple(_HOME_RAIL_ENTRY)
 # Home-entry taps are menu taps: a 16px inset that still holds after the tapper's jitter and press drift
 _HOME_TAP_MARGIN_PX = 16 + TAP_JITTER_PX + TAP_DRIFT_PX
@@ -375,7 +378,7 @@ class BattleMenuRoutine:
         # Home the Store is a bottom-bar tab with no return bar, so it is never left for the escape; the other Home
         # screens only once their header was verified.
         opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
-        rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else None
+        rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else _BATTLE_ONLY_OVERLAY.get(task or "")
         escapable = self.entry == RoutineEntry.BATTLE or (rail != "store" and self._home_overlay_verified)
         self.left_overlay = rail if rail is not None and escapable and opened and not self._stop_event.is_set() else None
         self.active = False
@@ -630,6 +633,16 @@ class BattleMenuRoutine:
                 return "Battle History icon not confirmed on this frame"
             # Home identified and the entry label (or, for the Store tab, the allowlisted rect) checked by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
+        if target.name == "reveal_dismiss":
+            # A sparse reveal's own OK: the reveal re-read on this frame, the target exactly its OK label's rect
+            try:
+                lines = self._read_lines(frame)
+            except ocr.ERRORS as exc:
+                return f"reveal unread ({exc})"
+            found = reveal_dismiss(lines, frame.shape)
+            if found is None or found.rect != target.rect or found.label.upper().replace("0", "O") != "OK":
+                return "reveal OK not confirmed on this frame"
+            return None
         if target.name == "relic_ok":
             # The box dims the Event header out of reading: the box itself and the Event return bar, on this frame
             try:
@@ -752,6 +765,12 @@ class BattleMenuRoutine:
             if dialog is not None:
                 event.close_relic_dialog(self, frame, disp, now, dialog)
                 return True
+        reveal = reveal_dismiss(lines, frame.shape)
+        if reveal is not None and reveal.label.upper().replace("0", "O") == "OK":
+            # Any other sparse reveal a claim opened (live 2026-12-10: "New Rare Relic" after the free relic, SKIP and
+            # OK, no return bar): its own OK, never left holding the screen. A SKIP alone stays the chest reveal's
+            # (SKIP with NEXT, above), which waits for NEXT to read
+            return self._tap_reveal_dismiss(frame, disp, now, overlay, reveal)
         seen = "; ".join(t.strip() for _, _, t in lines[:4] if t.strip()) or "no text"
         return self._wait_reward_screen(now, f"saw '{seen[:80]}'")
 
@@ -794,6 +813,23 @@ class BattleMenuRoutine:
             self._credit_reveal(frame)  # the gate passed this reveal (sent or not): it is proof of its claim
         elif self._tap_gate_passed is False:
             self._unrevealed_claim = None  # refused on what the gate saw: no later reveal proves that claim
+        self._next_step_at = now + self._step_delay_sec
+        return True
+
+    def _tap_reveal_dismiss(self, frame: np.ndarray, disp: int | None, now: float, overlay: str, reveal: RevealDismiss) -> bool:
+        """One verified OK tap on a sparse reveal (geometry.reveal_dismiss), counted against the reveal cap."""
+        if self._reward_taps >= _MAX_REWARD_TAPS:
+            self._abort(f"reveal ({reveal.title}) still showing after {self._reward_taps} taps — refusing more taps")
+            return True
+        pt = self._tap_point(reveal.rect, 16)
+        if pt is None:
+            self._abort(f"reveal {reveal.label} too small for an inset tap")
+            return True
+        target = screens.Target("reveal_dismiss", reveal.rect, reveal.label, (overlay,))
+        self._reward_taps += 1
+        self._reward_waits = 0
+        reason = f"battle_menu:dismiss_reveal_{self.task}"
+        self._safe_tap(pt, frame, reason=reason, input_display=disp, guild_guard=(self.task == "guild_rewards"), target=target)
         self._next_step_at = now + self._step_delay_sec
         return True
 

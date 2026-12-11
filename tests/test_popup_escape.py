@@ -12,6 +12,7 @@ import pytest
 from tests.support.fakes import SpyTapper, battle_frame, blank_frame, make_collector, record_adb_taps
 from towerpilot import detectors, ocr, screens
 from towerpilot.routines import event
+from towerpilot.routines.geometry import reveal_dismiss
 from towerpilot.runtime import popup_escape
 
 SHAPE = (2560, 1080, 3)
@@ -1395,3 +1396,143 @@ def test_the_relic_box_is_left_though_a_crop_of_the_dimmed_bar_misreads(relic):
 def test_no_relic_box_with_anything_else_starting_inside_the_return_bar():
     lines = RELIC_BOX_LINES + [(2470, 600, "$4.99")]
     assert event.relic_dialog(lines, (detectors.REF_H, detectors.REF_W, 3)) is None
+
+
+# Live 2026-12-10 21:21 (real OCR): the free relic's reveal, left over the game when the routine aborted
+RELIC_REVEAL_LINES = [(358, 850, "SKIP"), (1439, 224, "New Rare Relic"), (1629, 334, "Hot Chocolate"), (1945, 495, "0K")]
+
+
+def test_a_reveal_a_routine_left_is_left_by_its_ok(relic):
+    relic._reads["lines"], relic._texts["bar"] = RELIC_REVEAL_LINES, ""
+    _obscure(relic)
+    assert _tick(relic) is True
+    (tap,) = relic._tapper.calls
+    assert tap["reason"] == "popup_escape:reveal"
+    assert 441 + 16 <= tap["x"] <= 441 + 160 - 16 and 1925 + 16 <= tap["y"] <= 1925 + 80 - 16
+    # the Event screen back under it: its return bar, same episode
+    relic._reads["lines"], relic._texts["header"], relic._texts["bar"] = [], LIVE_EVENT_HEADER, LIVE_BAR
+    assert _tick(relic, 1) is True
+    assert relic._tapper.calls[-1]["reason"] == "popup_escape:overlay_event"
+
+
+def test_unstick_leaves_a_reveal(relic):
+    relic._battle_menu.left_overlay = None
+    relic._reads["lines"], relic._texts["bar"] = RELIC_REVEAL_LINES, ""
+    relic.unstick()
+    relic._frames_obj.set_frame(blank_frame())
+    relic._tick_info_popup(blank_frame(), time.monotonic() + popup_escape._POPUP_SETTLE_SEC)
+    (tap,) = relic._tapper.calls
+    assert tap["reason"] == "popup_escape:reveal"
+
+
+def test_no_reveal_is_tapped_unless_left_or_unstuck(relic):
+    relic._battle_menu.left_overlay = None
+    relic._reads["lines"], relic._texts["bar"] = RELIC_REVEAL_LINES, ""
+    _obscure(relic)
+    for i in range(4):
+        _tick(relic, i)
+    assert relic._tapper.calls == []
+
+
+_SHAPE = (detectors.REF_H, detectors.REF_W, 3)
+
+
+def test_a_skip_only_reveal_is_left_by_its_skip():
+    found = reveal_dismiss([(358, 850, "SKIP"), (1439, 224, "New Rare Relic")], _SHAPE)
+    assert found is not None and found.label == "SKIP"
+    x, y, w, h = found.rect
+    assert 780 <= x + 16 and x + w - 16 <= 1016 and 330 <= y + 16 and y + h - 16 <= 416  # every press on the SKIP button
+
+
+def test_a_gem_prize_in_the_middle_does_not_block_a_reveal():
+    assert reveal_dismiss(RELIC_REVEAL_LINES[:3] + [(1500, 400, "50 Gems"), RELIC_REVEAL_LINES[3]], _SHAPE) is not None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [(1800, 300, "CLAIM")],  # a prize to claim is not ours to dismiss here
+        [(1800, 300, "$4.99")],
+        [(1800, 300, "BUY")],
+        [(1800, 300, "CANCEL")],
+        [(1800, 300, "Are you sure?")],
+        [(2439, 235, "Tap To Return To Game")],  # an overlay, not a reveal
+        [(1800, 300, "RETRY"), (1900, 300, "HOME")],  # GAME STATS
+        [(1800, 300, "SPECIAL OFFER")],
+        [(1800, 300, "50 Gems")],  # gems outside the prize band: a price
+        [(1990, 495, "OK")],  # two OKs: which one?
+        [(100 + 40 * i, 300, f"line {i}") for i in range(6)],  # a busy screen
+        # Neon r1 (PR #152): currencies, a shop, an end-of-run screen
+        [(1800, 300, "€4.99")],
+        [(1800, 300, "USD 9.99")],
+        [(1700, 300, "150 Medals")],
+        [(1700, 300, "500 Stones")],
+        [(900, 300, "TOURNAMENT STATS")],
+    ],
+)
+def test_no_reveal_with_anything_to_spend_claim_or_decide(extra):
+    assert reveal_dismiss(RELIC_REVEAL_LINES + extra, _SHAPE) is None
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        RELIC_REVEAL_LINES[1:],  # an OK dialog with no SKIP: not a reveal (Neon r1)
+        [(358, 300, "SKIP")] + RELIC_REVEAL_LINES[1:],  # SKIP away from the reveal's SKIP button
+        [(358, 850, "SKIP"), (1945, 495, "0K")],  # only the bright buttons read: blind (Neon r1)
+        [(358, 850, "SKIP")],
+    ],
+)
+def test_no_reveal_without_its_skip_anchor_or_any_text_besides_the_buttons(lines):
+    assert reveal_dismiss(lines, _SHAPE) is None
+
+
+def test_the_home_gate_passes_only_the_reveals_ok_re_read_on_the_tap_frame(col, monkeypatch):
+    # Neon r1 (PR #152): the Home-entry gate holds the routine's OK-only rule
+    eng = col._battle_menu
+    eng.start("event_missions", battle_live=False, entry="home")
+    found = reveal_dismiss(RELIC_REVEAL_LINES, _SHAPE)
+    ok = screens.Target("reveal_dismiss", found.rect, found.label, ("event",))
+    x, y, w, h = found.rect
+    pt = (x + w // 2, y + h // 2)
+    frame = blank_frame()
+    monkeypatch.setattr(eng, "_read_lines", lambda f, **kw: RELIC_REVEAL_LINES)
+    assert eng._home_tap_refusal(pt, frame, ok) is None
+    skip_only = [ln for ln in RELIC_REVEAL_LINES if ln[2] != "0K"]
+    sk = reveal_dismiss(skip_only, _SHAPE)
+    sx, sy, sw, shh = sk.rect
+    monkeypatch.setattr(eng, "_read_lines", lambda f, **kw: skip_only)
+    skip = screens.Target("reveal_dismiss", sk.rect, sk.label, ("event",))
+    assert eng._home_tap_refusal((sx + sw // 2, sy + shh // 2), frame, skip) is not None
+    monkeypatch.setattr(eng, "_read_lines", lambda f, **kw: RELIC_REVEAL_LINES + [(1800, 300, "CLAIM")])
+    assert eng._home_tap_refusal(pt, frame, ok) is not None  # changed on the tap frame
+
+
+@pytest.mark.parametrize("task", ["cards", "modules"])
+def test_a_cards_or_modules_routine_aborting_on_its_screen_leaves_it_for_the_escape(col, task):
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start(task, battle_live=True)
+    eng.phase = RoutinePhase.WORK
+    eng._abort("return bar not verified (saw '')")
+    assert eng.left_overlay == f"battle_{task}"
+
+
+# Live 2026-12-10 21:5x (real OCR of the header and bar crops): the in-battle Cards and Modules screens
+@pytest.mark.parametrize("header,name", [("CARDS", "overlay_battle_cards"), ("MODULES", "overlay_battle_modules")])
+def test_unstick_leaves_the_cards_or_modules_screen_by_its_return_bar(relic, header, name):
+    relic._battle_menu.left_overlay = None
+    relic._texts["header"], relic._reads["lines"] = header, []
+    relic.unstick()
+    relic._frames_obj.set_frame(blank_frame())
+    relic._tick_info_popup(blank_frame(), time.monotonic() + popup_escape._POPUP_SETTLE_SEC)
+    (tap,) = relic._tapper.calls
+    assert tap["reason"] == f"popup_escape:{name}"
+    x, y, w, h = screens.REF_BATTLE_RETURN_BAR
+    assert x <= tap["x"] <= x + w and y <= tap["y"] <= y + h
+
+
+def test_the_modules_header_with_merge_or_shatter_read_into_it_is_never_identified():
+    for header in ("MODULES MERGE SHATTER", "MODULES MERGE", "MODULES SHATTER"):
+        assert screens.identify_rail_overlay(header, "Tap To Return To Game") is None

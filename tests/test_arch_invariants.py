@@ -252,6 +252,9 @@ EXPECTED_GATED_INVENTORY = {
     ("_tap_verified_return_to_game", "_tap_point"): 1,
     ("_tap_verified_return_to_game", "_safe_tap"): 1,
     ("_tap_reward_skip", "_safe_tap"): 1,
+    # a sparse reveal a claim opened (geometry.reveal_dismiss), left by its own OK
+    ("_tap_reveal_dismiss", "_tap_point"): 1,
+    ("_tap_reveal_dismiss", "_safe_tap"): 1,
     ("_step_work", "_step_reward_screen"): 1,
     ("_step_phase", "_step_reward_screen"): 1,  # RETURN_TO_GAME: a claim's reveal that opened late is SKIPped first
     ("_step_phase", "_safe_tap"): 3,
@@ -284,7 +287,7 @@ def test_gated_tap_call_inventory():
         {"_safe_tap", "_tap_verified_return_to_game", "_step_reward_screen", "_tap_point"}
     )
     assert inventory == EXPECTED_GATED_INVENTORY
-    assert sum(inventory.values()) == 37
+    assert sum(inventory.values()) == 39
 
 
 # A new routine adds its module's entry here.
