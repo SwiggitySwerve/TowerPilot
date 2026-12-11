@@ -522,6 +522,7 @@ class GemCollector(
             # the popup watch on its own, and no routine's left-open overlay carries over
             self._popup_last_hud = False
             self._battle_menu.left_overlay = None
+            self._unstick_escape = False
             self._touch_watch.stop()
             self._reset_user_hold()
             if self._scanner.running or self._scanner.queued:

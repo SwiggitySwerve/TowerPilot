@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import cv2
 import numpy as np
@@ -63,6 +63,12 @@ _REF_RELIC_TITLE_Y = (860, 990)
 _REF_RELIC_TITLE_MAX_OFF_CENTRE = 200
 _REF_RELIC_DIALOG = (100, 840, 880, 820)  # the box's own area: nothing in it may spend
 _MAX_RELIC_OK_TAPS = 3
+# Text touching the box that an info box never shows: another button, a currency, a question (a confirmation)
+_RELIC_BOX_REFUSE_RE = re.compile(
+    r"(MEDAL|CONFIRM|CANCEL|\bYES\b|\bNO\b|\bBUY\b|PURCHASE|COST|PRICE|\bGEMS?\b|STONES?\b|\bSHOP\b|\bSPEND|\?)",
+    re.IGNORECASE,
+)
+_BARE_NUMBER_RE = re.compile(r"^\s*[\d.,]+\s*[KMBT]?\s*$", re.IGNORECASE)
 
 
 
@@ -167,14 +173,8 @@ def _norm(text: str) -> str:
     return " ".join((text or "").upper().split())
 
 
-def free_relic_claim(
-    lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
-) -> tuple[tuple[int, int, str], tuple[int, int, int, int]] | None:
-    """The FREE RELICS track's leftmost CLAIM as (its OCR line, the tap rect on its box), or None.
-
-    Only exactly `CLAIM`, in the FREE RELICS row: one FREE label at the left with RELICS just under it, the CLAIM
-    level with FREE inside the row's columns, any EVENT BOOST heading well below it (those relics are bought, never
-    claimed), and no price or purchase text within the buy guard."""
+def _free_relics_row(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> int | None:
+    """The FREE RELICS row's y: one FREE label at the left in the row's band with RELICS just under it, or None."""
     sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
     row_lo, row_hi = screens.REF_EVT_RELIC_ROW_Y
     left = _REF_RELIC_LABEL_MAX_X * sx
@@ -184,6 +184,22 @@ def free_relic_claim(
     fy = free[0]
     lo, hi = _REF_RELIC_RELICS_BELOW_FREE
     if not any(_norm(t) == "RELICS" and lx < left and lo * sy <= ly - fy <= hi * sy for ly, lx, t in lines):
+        return None
+    return fy
+
+
+def free_relic_claim(
+    lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
+) -> tuple[tuple[int, int, str], tuple[int, int, int, int]] | None:
+    """The FREE RELICS track's leftmost CLAIM as (its OCR line, the tap rect on its box), or None.
+
+    Only exactly `CLAIM`, in the FREE RELICS row: one FREE label at the left with RELICS just under it, the CLAIM
+    level with FREE inside the row's columns, any EVENT BOOST heading well below it (those relics are bought, never
+    claimed), and no price or purchase text within the buy guard."""
+    sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
+    left = _REF_RELIC_LABEL_MAX_X * sx
+    fy = _free_relics_row(lines, frame_shape)
+    if fy is None:
         return None
     cx_lo, cx_hi = screens.REF_EVT_RELIC_CLAIM_X
     claims = sorted(
@@ -204,15 +220,34 @@ def free_relic_claim(
     return (ly, lx, text), rect
 
 
-def relic_dialog(
-    lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]
-) -> tuple[tuple[int, int, int, int], str, str] | None:
-    """An Event relic's info box over the Missions tab as (its OK tap rect, the OK label read, its title), or None.
+class RelicDialog(NamedTuple):
+    """A relic info box read on one frame."""
 
-    Its title must read as one of the relic names on the track behind it, centred; one OK label inside the OK button;
-    and nothing in the box that spends, offers or is denylisted. The header does not read through the box's dim, so
-    the caller checks the return bar."""
+    ok_rect: tuple[int, int, int, int]
+    ok_label: str
+    title: str
+    title_box: tuple[int, int, int, int]  # the box's own title, not the same name on the track behind it
+
+
+def _overlaps(box: tuple[int, int, int, int], rect: tuple[int, int, int, int]) -> bool:
+    bx, by, bw, bh = box
+    x, y, w, h = rect
+    return bx < x + w and x < bx + bw and by < y + h and y < by + bh
+
+
+def relic_dialog(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> RelicDialog | None:
+    """An Event relic's info box over the Missions tab, or None.
+
+    The Missions tab's FREE RELICS track must read behind the dim (so the box is over that tab, never the Event Shop's
+    priced dialogs); its title must read as one of the relic names on the track, centred; one OK label inside the OK
+    button; no offer text anywhere on the frame; and nothing touching the box that spends, offers, is denylisted,
+    names a currency or another button, or is a bare number (a price). The header does not read through the box's
+    dim, so the caller checks the return bar."""
     sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
+    if _free_relics_row(lines, frame_shape) is None:
+        return None
+    if screens.has_modal_offer_text([t for _y, _x, t in lines]):
+        return None
     names = {
         _norm(t)
         for ly, _lx, t in lines
@@ -234,28 +269,32 @@ def relic_dialog(
     ]
     if len(oks) != 1:
         return None
-    dx, dy, dw, dh = detectors.scale_rect(_REF_RELIC_DIALOG, frame_shape)
+    box = detectors.scale_rect(_REF_RELIC_DIALOG, frame_shape)
     for ly, lx, t in lines:
-        if dx <= lx <= dx + dw and dy <= ly <= dy + dh and (
-            screens.is_forbidden_label(t) or _has_dangerous_overlay_text(t) or _EVT_PURCHASE_RE.search(t or "")
+        if (ly, lx, t) in (titles[0], oks[0]) or not _overlaps(screens.ocr_label_box(ly, lx, t.strip(), frame_shape), box):
+            continue
+        if (
+            screens.is_forbidden_label(t)
+            or _has_dangerous_overlay_text(t)
+            or _EVT_PURCHASE_RE.search(t or "")
+            or _RELIC_BOX_REFUSE_RE.search(t or "")
+            or _BARE_NUMBER_RE.match(t or "")
         ):
             return None
-    return ok_rect, oks[0][2].strip(), title.strip()
+    return RelicDialog(ok_rect, oks[0][2].strip(), title.strip(), tb)
 
 
-def relic_dialog_over_event(rt: WorkerContext, frame: np.ndarray) -> tuple[tuple[int, int, int, int], str, str] | None:
+def relic_dialog_over_event(rt: WorkerContext, frame: np.ndarray) -> RelicDialog | None:
     """A relic info box over the Event screen, read on this frame: the box itself and the Event return bar under it."""
     if not screens.is_return_bar_label(rt._read_return_bar(frame)):
         return None
     return relic_dialog(rt._read_lines(frame, scale=1.0), frame.shape)
 
 
-def close_relic_dialog(
-    rt: WorkerContext, frame: np.ndarray, disp: int | None, now: float, dialog: tuple[tuple[int, int, int, int], str, str]
-) -> bool:
+def close_relic_dialog(rt: WorkerContext, frame: np.ndarray, disp: int | None, now: float, dialog: RelicDialog) -> bool:
     """Close a relic info box over the Event screen by its OK alone, at most `_MAX_RELIC_OK_TAPS` per run, so the
     routine never leaves the screen held under it (live 2026-12-10)."""
-    ok_rect, label, title = dialog
+    ok_rect, label, title = dialog.ok_rect, dialog.ok_label, dialog.title
     if rt.cursor.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
         return rt._abort(f"relic info box ({title}) still open after {rt.cursor.relic_ok_taps} OK taps — refusing more")
     rt.cursor.relic_ok_taps += 1

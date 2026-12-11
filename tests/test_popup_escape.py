@@ -11,6 +11,7 @@ import pytest
 
 from tests.support.fakes import SpyTapper, battle_frame, blank_frame, make_collector, record_adb_taps
 from towerpilot import detectors, ocr, screens
+from towerpilot.routines import event
 from towerpilot.runtime import popup_escape
 
 SHAPE = (2560, 1080, 3)
@@ -1309,3 +1310,68 @@ def test_unstick_never_arms_the_escape_over_a_routine_on_the_screen(relic):
     relic._battle_menu.active, relic._battle_menu.task = True, "event_missions"
     relic.unstick()
     assert relic._unstick_escape is False
+
+
+def test_the_relic_box_title_box_is_the_box_title_not_the_track_name_behind_it():
+    found = event.relic_dialog(RELIC_BOX_LINES, (detectors.REF_H, detectors.REF_W, 3))
+    assert found is not None and found.title == "Polar Village"
+    assert found.title_box[1] == 918  # the track's own "Polar Village" sits at y 387
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # no FREE RELICS track behind the dim: not the Missions tab (the Event Shop's dialogs are priced in medals)
+        [ln for ln in RELIC_BOX_LINES if ln[2] not in ("FREE", "RELICS")],
+        # a confirmation: a bare price, a currency, another button, a question, an offer anywhere on the frame
+        RELIC_BOX_LINES + [(1200, 480, "500")],
+        RELIC_BOX_LINES + [(1200, 300, "Spend 500 medals")],
+        RELIC_BOX_LINES + [(1543, 200, "CANCEL")],
+        RELIC_BOX_LINES + [(1250, 300, "Are you sure?")],
+        RELIC_BOX_LINES + [(2000, 300, "SPECIAL OFFER")],
+        # a long line starting left of the box that runs into it (its top-left alone is outside)
+        RELIC_BOX_LINES + [(1200, 20, "xxxxxxxxx BUY NOW")],
+    ],
+)
+def test_no_relic_box_is_read_off_the_missions_track_or_with_anything_spending_in_it(lines):
+    assert event.relic_dialog(lines, (detectors.REF_H, detectors.REF_W, 3)) is None
+
+
+def test_unstick_leaves_the_relic_box_though_nav_last_read_home(relic):
+    # Neon 2026-12-10: nav's stale "home" from before the box would end the episode at once
+    relic._battle_menu.left_overlay = None
+    relic._nav.current_screen = "home"
+    relic.unstick()
+    relic._frames_obj.set_frame(blank_frame())
+    relic._tick_info_popup(blank_frame(), time.monotonic() + popup_escape._POPUP_SETTLE_SEC)
+    (tap,) = relic._tapper.calls
+    assert tap["reason"] == "popup_escape:relic_box"
+
+
+def test_unstick_arms_nothing_with_harvesting_off_or_the_battle_hud_up(relic):
+    relic._battle_menu.left_overlay = None
+    relic.running = False
+    assert relic.arm_unstick_escape(time.monotonic()) is False
+    relic.running, relic._popup_last_hud = True, True
+    assert relic.arm_unstick_escape(time.monotonic()) is False
+    assert relic._unstick_escape is False
+
+
+def test_an_unstick_episode_ends_when_a_routine_or_a_restart_takes_over(relic):
+    relic._battle_menu.left_overlay = None
+    assert relic.arm_unstick_escape(time.monotonic()) is True
+    relic._reset_popup_episode()  # what a routine tick and start() do
+    assert relic._unstick_escape is False
+
+
+def test_an_unstick_tap_from_an_overlay_over_home_ends_on_home_identified(relic, monkeypatch):
+    relic._battle_menu.left_overlay = None
+    relic._texts["header"], relic._reads["lines"] = LIVE_EVENT_HEADER, []
+    relic.unstick()
+    relic._frames_obj.set_frame(blank_frame())
+    t0 = time.monotonic() + popup_escape._POPUP_SETTLE_SEC
+    assert relic._tick_info_popup(blank_frame(), t0) is True
+    monkeypatch.setattr(screens, "identify", lambda f: screens.Screen("home"))
+    relic._tick_info_popup(blank_frame(), t0 + popup_escape._POPUP_CHECK_SEC)
+    assert any(kw.get("event") == "info_popup_closed" and kw.get("where") == "home" for _m, kw in relic._events)
+    assert relic._unstick_escape is False and len(relic._tapper.calls) == 1

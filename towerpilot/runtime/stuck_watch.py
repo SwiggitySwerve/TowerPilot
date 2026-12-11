@@ -225,7 +225,8 @@ class StuckWatchMixin:
             if key is None or key[0] == "screen":
                 # No owner: an Event / Guild / Daily Missions / Battle History / Store screen (or a relic info box over
                 # the Event screen) still up is left by the popup episode's verified OK / return bar taps
-                self.arm_unstick_escape(time.monotonic())  # silent: it taps only if such a screen is found
+                if self.arm_unstick_escape(time.monotonic()):  # it taps only if such a screen is found
+                    done.append("menu screen or relic box check armed")
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
             self._nav.last_scan = self._nav.cooldown_until = 0.0  # nav reads the screen again on the next tick
             self._stuck_key, self.stuck_reason = None, None  # the next tick starts a fresh watch
