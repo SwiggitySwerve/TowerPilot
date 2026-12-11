@@ -1769,7 +1769,7 @@ def test_free_relic_claim_is_the_free_rows_claim_box_only():
 def test_the_live_relic_box_is_read_and_only_its_ok_is_its_target():
     from towerpilot.routines import event
 
-    ok_rect, label, title = event.relic_dialog(_EVENT_RELIC_BOX_LINES, _SHAPE_1080)
+    ok_rect, label, title, _box = event.relic_dialog(_EVENT_RELIC_BOX_LINES, _SHAPE_1080)
     assert (label, title) == ("0K", "Polar Village")
     assert ok_rect == detectors.scale_rect(screens.REF_EVT_RELIC_OK, _SHAPE_1080)
     assert screens.validate_target("event", screens.Target("relic_ok", ok_rect, label, ("event",)), _SHAPE_1080)
