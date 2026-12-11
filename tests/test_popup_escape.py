@@ -1462,10 +1462,50 @@ def test_a_gem_prize_in_the_middle_does_not_block_a_reveal():
         [(1800, 300, "50 Gems")],  # gems outside the prize band: a price
         [(1990, 495, "OK")],  # two OKs: which one?
         [(100 + 40 * i, 300, f"line {i}") for i in range(6)],  # a busy screen
+        # Neon r1 (PR #152): currencies, a shop, an end-of-run screen
+        [(1800, 300, "€4.99")],
+        [(1800, 300, "USD 9.99")],
+        [(1700, 300, "150 Medals")],
+        [(1700, 300, "500 Stones")],
+        [(900, 300, "TOURNAMENT STATS")],
     ],
 )
 def test_no_reveal_with_anything_to_spend_claim_or_decide(extra):
     assert reveal_dismiss(RELIC_REVEAL_LINES + extra, _SHAPE) is None
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        RELIC_REVEAL_LINES[1:],  # an OK dialog with no SKIP: not a reveal (Neon r1)
+        [(358, 300, "SKIP")] + RELIC_REVEAL_LINES[1:],  # SKIP away from the reveal's SKIP button
+        [(358, 850, "SKIP"), (1945, 495, "0K")],  # only the bright buttons read: blind (Neon r1)
+        [(358, 850, "SKIP")],
+    ],
+)
+def test_no_reveal_without_its_skip_anchor_or_any_text_besides_the_buttons(lines):
+    assert reveal_dismiss(lines, _SHAPE) is None
+
+
+def test_the_home_gate_passes_only_the_reveals_ok_re_read_on_the_tap_frame(col, monkeypatch):
+    # Neon r1 (PR #152): the Home-entry gate holds the routine's OK-only rule
+    eng = col._battle_menu
+    eng.start("event_missions", battle_live=False, entry="home")
+    found = reveal_dismiss(RELIC_REVEAL_LINES, _SHAPE)
+    ok = screens.Target("reveal_dismiss", found.rect, found.label, ("event",))
+    x, y, w, h = found.rect
+    pt = (x + w // 2, y + h // 2)
+    frame = blank_frame()
+    monkeypatch.setattr(eng, "_read_lines", lambda f, **kw: RELIC_REVEAL_LINES)
+    assert eng._home_tap_refusal(pt, frame, ok) is None
+    skip_only = [ln for ln in RELIC_REVEAL_LINES if ln[2] != "0K"]
+    sk = reveal_dismiss(skip_only, _SHAPE)
+    sx, sy, sw, shh = sk.rect
+    monkeypatch.setattr(eng, "_read_lines", lambda f, **kw: skip_only)
+    skip = screens.Target("reveal_dismiss", sk.rect, sk.label, ("event",))
+    assert eng._home_tap_refusal((sx + sw // 2, sy + shh // 2), frame, skip) is not None
+    monkeypatch.setattr(eng, "_read_lines", lambda f, **kw: RELIC_REVEAL_LINES + [(1800, 300, "CLAIM")])
+    assert eng._home_tap_refusal(pt, frame, ok) is not None  # changed on the tap frame
 
 
 @pytest.mark.parametrize("task", ["cards", "modules"])
@@ -1494,4 +1534,5 @@ def test_unstick_leaves_the_cards_or_modules_screen_by_its_return_bar(relic, hea
 
 
 def test_the_modules_header_with_merge_or_shatter_read_into_it_is_never_identified():
-    assert screens.identify_rail_overlay("INVENTORY MERGE SHATTER", "Tap To Return To Game") is None
+    for header in ("MODULES MERGE SHATTER", "MODULES MERGE", "MODULES SHATTER"):
+        assert screens.identify_rail_overlay(header, "Tap To Return To Game") is None

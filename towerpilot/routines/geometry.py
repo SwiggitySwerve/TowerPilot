@@ -249,9 +249,10 @@ def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:
 _REVEAL_OK_RE = re.compile(r"^\s*[O0]K\s*$", re.IGNORECASE)
 _REVEAL_SKIP_RE = re.compile(r"^\s*SKIP\s*$", re.IGNORECASE)
 _REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNORECASE)
-# Another button or a decision: never a reveal's to dismiss
+# Another button, a decision, a currency or an end-of-run screen: never a reveal's to dismiss
 _REVEAL_REFUSE_RE = re.compile(
-    r"(CANCEL|CONFIRM|\bYES\b|\bNO\b|RETRY|\bHOME\b|BATTLE|RETURN|CLAIM|\bBUY\b|PRICE|COST|\bSPEND|PURCHASE|\?)",
+    r"(CANCEL|CONFIRM|\bYES\b|\bNO\b|RETRY|\bHOME\b|BATTLE|RETURN|CLAIM|\bBUY\b|PRICE|COST|\bSPEND|PURCHASE|"
+    r"MEDAL|STONES?\b|\bSHOP\b|TOURNAMENT|\?)",
     re.IGNORECASE,
 )
 _REVEAL_MAX_LINES = 8
@@ -268,20 +269,28 @@ class RevealDismiss(NamedTuple):
 def reveal_dismiss(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> RevealDismiss | None:
     """A sparse full-screen reveal's OK (preferred: it closes) or SKIP, or None.
 
-    At most `_REVEAL_MAX_LINES` lines of text; exactly one OK and/or one SKIP; nothing denylisted, offered, priced or
-    dangerous (a bare gem prize inside the prize band is the item won); no other button, return bar or question; and
-    the tap rect, every press the tapper can make in it, clear of every forbidden rect."""
+    Every full-screen reveal in the game (chest, Store gift, ticket, relic) shows SKIP in its top-right button: exactly
+    one SKIP read inside `REF_REWARD_SKIP_BUTTON` anchors it, so an OK-only dialog never matches. At most
+    `_REVEAL_MAX_LINES` lines of text, at least one besides the buttons (a read that caught only a bright button is
+    blind); at most one OK; nothing denylisted, offered, priced (any currency) or dangerous (a bare gem prize inside the
+    prize band is the item won); no other button, currency, return bar, question or end-of-run screen; and every press
+    the tapper can make in the tap rect clear of every forbidden rect."""
     texts = [(ly, lx, t.strip()) for ly, lx, t in lines if (t or "").strip()]
     if not texts or len(texts) > _REVEAL_MAX_LINES:
         return None
     oks = [ln for ln in texts if _REVEAL_OK_RE.match(ln[2])]
     skips = [ln for ln in texts if _REVEAL_SKIP_RE.match(ln[2])]
-    if len(oks) > 1 or len(skips) > 1 or not (oks or skips):
+    skip_button = detectors.scale_rect(REF_REWARD_SKIP_BUTTON, frame_shape)
+    if len(oks) > 1 or len(skips) != 1:
+        return None
+    if not screens.box_inside(screens.ocr_label_box(skips[0][0], skips[0][1], skips[0][2], frame_shape), skip_button):
         return None
     band = detectors.scale_rect(REF_REWARD_PRIZE_BAND, frame_shape)
     others = [ln for ln in texts if ln not in oks and ln not in skips]
+    if not others:
+        return None
     for ly, lx, t in others:
-        if _REVEAL_REFUSE_RE.search(t) or _DANGER_RE.search(t):
+        if _REVEAL_REFUSE_RE.search(t) or _DANGER_RE.search(t) or screens._has_price(t):
             return None
         if screens.is_refusal_text(t) and not (
             _REVEAL_GEM_PRIZE_RE.fullmatch(t) and screens.box_inside(screens.ocr_label_box(ly, lx, t, frame_shape), band)
@@ -292,14 +301,15 @@ def reveal_dismiss(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ..
     sx, sy = frame_shape[1] / float(detectors.REF_W), frame_shape[0] / float(detectors.REF_H)
     w, h = int(round(_REF_REVEAL_TAP[0] * sx)), int(round(_REF_REVEAL_TAP[1] * sy))
     rect = (bx + bw // 2 - w // 2, by + bh // 2 - h // 2, w, h)
-    # Every tap point keeps the 16px inset; jitter and drift move the press at most `reach` from it
-    reach, inset = TAP_JITTER_PX + TAP_DRIFT_PX, 16
-    px0, py0, px1, py1 = rect[0] + inset - reach, rect[1] + inset - reach, rect[0] + rect[2] - inset + reach, rect[1] + rect[3] - inset + reach
+    # Every tap point keeps the inset (detectors.sample_interior_point clamps it to a quarter of a small rect); jitter
+    # and drift move the press at most `reach` from it
+    reach, ix, iy = TAP_JITTER_PX + TAP_DRIFT_PX, min(16, w // 4), min(16, h // 4)
+    px0, py0, px1, py1 = rect[0] + ix - reach, rect[1] + iy - reach, rect[0] + rect[2] - ix + reach, rect[1] + rect[3] - iy + reach
     for raw in (REF_FORBIDDEN_STORE, REF_FORBIDDEN_EXIT, REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE):
         fx, fy, fw, fh = detectors.scale_rect(raw, frame_shape)
         if px0 < fx + fw and fx < px1 and py0 < fy + fh and fy < py1:
             return None
     if rect[0] < 0 or rect[1] < 0 or rect[0] + rect[2] > frame_shape[1] or rect[1] + rect[3] > frame_shape[0]:
         return None
-    ty, tx, title = max(others, key=lambda ln: len(ln[2]), default=(ly, lx, label))
+    ty, tx, title = max(others, key=lambda ln: len(ln[2]))
     return RevealDismiss(label, rect, title, screens.ocr_label_box(ty, tx, title, frame_shape))

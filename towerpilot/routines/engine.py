@@ -44,6 +44,7 @@ from towerpilot.routines.geometry import (
     RevealDismiss,
     SideMenuLayout,
     _pt_in_rect,
+    _REVEAL_GEM_PRIZE_RE,
     home_history_icon_seen,
     reveal_dismiss,
     read_side_menu_layout,
@@ -55,7 +56,6 @@ from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fi
 
 VALID_TASKS = registry.task_ids()
 # A gem prize as a reveal shows it ("50 GEMS", "+1,000 Gems"): a number and the word alone, nothing else on the line
-_REVEAL_GEM_PRIZE_RE = re.compile(r"\+?\s*\d[\d,.]*\s*[KMBTQ]?\s*GEMS?", re.IGNORECASE)
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar
@@ -635,13 +635,15 @@ class BattleMenuRoutine:
             # Home identified and the entry label (or, for the Store tab, the allowlisted rect) checked by the open step
             return None if screens.validate_target("home", target, frame.shape) else f"target {target.name} not allowed on home"
         if target.name == "reveal_dismiss":
-            # A sparse reveal's own OK / SKIP: the reveal re-read on this frame, the target exactly its label's rect
+            # A sparse reveal's own OK: the reveal re-read on this frame, the target exactly its OK label's rect
             try:
                 lines = self._read_lines(frame)
             except ocr.ERRORS as exc:
                 return f"reveal unread ({exc})"
             found = reveal_dismiss(lines, frame.shape)
-            return None if found is not None and found.rect == target.rect else "reveal not confirmed on this frame"
+            if found is None or found.rect != target.rect or found.label.upper().replace("0", "O") != "OK":
+                return "reveal OK not confirmed on this frame"
+            return None
         if target.name == "relic_ok":
             # The box dims the Event header out of reading: the box itself and the Event return bar, on this frame
             try:
@@ -816,7 +818,7 @@ class BattleMenuRoutine:
         return True
 
     def _tap_reveal_dismiss(self, frame: np.ndarray, disp: int | None, now: float, overlay: str, reveal: RevealDismiss) -> bool:
-        """One verified OK / SKIP tap on a sparse reveal (geometry.reveal_dismiss), counted against the reveal cap."""
+        """One verified OK tap on a sparse reveal (geometry.reveal_dismiss), counted against the reveal cap."""
         if self._reward_taps >= _MAX_REWARD_TAPS:
             self._abort(f"reveal ({reveal.title}) still showing after {self._reward_taps} taps — refusing more taps")
             return True
