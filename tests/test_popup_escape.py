@@ -1230,3 +1230,82 @@ def test_the_unidentified_hold_saves_the_frame_once(unid, tmp_path):
     assert _holds(unid)[0]["frame"] == str(saved[0])
     assert any(saved[0].name in msg for msg, kw in unid._events if kw.get("event") == "screen_unidentified_hold")
     assert unid._tapper.calls == []
+
+
+# ---- a relic info box over the Event screen, and the person's Unstick -------------------------------------------
+
+# Live 2026-12-10 20:10 (real OCR): the Polar Village relic's info box over the Event screen over the battle; its dim
+# leaves the header unreadable, so the overlay alone is not recognised
+RELIC_BOX_LINES = [
+    (207, 767, "Ends in IOd 20h"), (387, 162, "Hot Chocolate"), (387, 539, "Polar Village"), (457, 46, "FREE"),
+    (458, 374, "CLAIM"), (503, 46, "RELICS"), (689, 45, "EVENT"), (733, 45, "BOOST"), (776, 45, "RELICS"),
+    (816, 225, "Knitted Socks"), (918, 364, "Polar Village"), (1345, 285, "Increase lab speed by 4%"),
+    (1543, 510, "0K"), (2117, 43, "Participate in 2 tournaments"), (2439, 235, LIVE_BAR),
+]
+
+
+@pytest.fixture
+def relic(ovl, monkeypatch):
+    ovl._reads["lines"] = RELIC_BOX_LINES
+    ovl._texts["header"] = ""  # dimmed out of reading under the box
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: [ovl._texts["header"], ovl._texts["bar"]][-len(crops):])
+    return ovl
+
+
+def _tick(col, i=0):
+    return col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC + i * popup_escape._POPUP_CHECK_SEC)
+
+
+def test_a_relic_box_over_the_event_screen_a_routine_left_is_closed_by_its_ok(relic):
+    _obscure(relic)
+    assert _tick(relic) is True
+    (tap,) = relic._tapper.calls
+    x, y, w, h = screens.REF_EVT_RELIC_OK
+    assert tap["reason"] == "popup_escape:relic_box"
+    assert x + 16 <= tap["x"] <= x + w - 16 and y + 16 <= tap["y"] <= y + h - 16
+    # the box gone, the Event screen's own header and bar read again: left by its return bar, same episode
+    relic._reads["lines"], relic._texts["header"] = [], LIVE_EVENT_HEADER
+    assert _tick(relic, 1) is True
+    assert relic._tapper.calls[-1]["reason"] == "popup_escape:overlay_event"
+
+
+def test_no_relic_box_tap_with_spend_text_in_it_or_no_return_bar(relic):
+    relic._reads["lines"] = RELIC_BOX_LINES + [(1200, 400, "BUY $4.99")]
+    _obscure(relic)
+    for i in range(4):
+        _tick(relic, i)
+    relic._reads["lines"], relic._texts["bar"] = RELIC_BOX_LINES, ""
+    for i in range(4, 8):
+        _tick(relic, i)
+    assert relic._tapper.calls == []
+
+
+def test_nothing_is_left_unless_a_routine_left_it_or_the_person_pressed_unstick(relic):
+    relic._battle_menu.left_overlay = None
+    _obscure(relic)
+    for i in range(4):
+        _tick(relic, i)
+    assert relic._tapper.calls == []
+
+
+@pytest.mark.parametrize("header,name", [("", "relic_box"), (LIVE_EVENT_HEADER, "overlay_event"), ("BATTLE HISTORY", "overlay_history")])
+def test_unstick_leaves_whichever_menu_screen_is_over_the_game(relic, header, name):
+    # Live 2026-12-10: the screen sat under the relic box with nothing armed to leave it; Unstick is the person's lever
+    relic._battle_menu.left_overlay = None
+    relic._texts["header"] = header
+    if header:
+        relic._reads["lines"] = []
+    relic._nav.current_screen = "unknown"
+    res = relic.unstick()
+    assert res["outcome"] == "done"
+    relic._frames_obj.set_frame(blank_frame())
+    relic._tick_info_popup(blank_frame(), time.monotonic() + popup_escape._POPUP_SETTLE_SEC)
+    (tap,) = relic._tapper.calls
+    assert tap["reason"] == f"popup_escape:{name}"
+
+
+def test_unstick_never_arms_the_escape_over_a_routine_on_the_screen(relic):
+    relic._battle_menu.left_overlay = None
+    relic._battle_menu.active, relic._battle_menu.task = True, "event_missions"
+    relic.unstick()
+    assert relic._unstick_escape is False

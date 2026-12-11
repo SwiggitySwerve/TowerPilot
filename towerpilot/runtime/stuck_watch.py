@@ -14,8 +14,11 @@ waits for the person (or the Unstick control) with no tap.
 
 The Unstick control (`unstick`, POST /api/unstick) is the person's way to do the same at once: it ends the owner on the
 screen through the same soft-then-hard cancel, drops a queued scan and Claim all, releases nav's hold and expectations
-and makes nav read the screen afresh on the next tick. It sends no tap and starts no popup episode; whatever still
-holds the screen (a ticket dialog, the game out of front) is found again and held again.
+and makes nav read the screen afresh on the next tick. It sends no tap itself. With no owner on the screen it arms the
+popup episode (runtime/popup_escape.py) for whichever Event / Guild / Daily Missions / Battle History / Store screen,
+or relic info box over the Event screen, is up: that episode's verified, bounded OK / return bar taps leave it (live
+2026-12-10: a relic box held the Event screen over the battle). Whatever else holds the screen (a ticket dialog, the
+game out of front) is found again and held again.
 """
 from __future__ import annotations
 
@@ -219,6 +222,10 @@ class StuckWatchMixin:
                 done.append("pause for your touches ended")
             if self._nav.hold_reason:
                 done.append(f"hold {self._nav.hold_reason} released")
+            if key is None or key[0] == "screen":
+                # No owner: an Event / Guild / Daily Missions / Battle History / Store screen (or a relic info box over
+                # the Event screen) still up is left by the popup episode's verified OK / return bar taps
+                self.arm_unstick_escape(time.monotonic())  # silent: it taps only if such a screen is found
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
             self._nav.last_scan = self._nav.cooldown_until = 0.0  # nav reads the screen again on the next tick
             self._stuck_key, self.stuck_reason = None, None  # the next tick starts a fresh watch

@@ -141,6 +141,7 @@ class GemCollector(
         self._popup_notified: bool = False
         self._popup_seen: bool = False  # the last read recognised a popup or overlay
         self._popup_verify_only: bool = False  # a Home episode nav saw end after a tap: no more taps, only the Home read
+        self._unstick_escape: bool = False  # the person's Unstick armed the episode for whichever overlay is up
         self._unidentified_since: float | None = None
         self._unidentified_notified: bool = False
         self.current_wave: int | None = None
