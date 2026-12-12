@@ -162,17 +162,40 @@ def menu_toggle_visible(frame: np.ndarray) -> bool:
 
 # --- Tap safety exclusion zones ------------------------------------------
 
-def in_ability_row(pt: tuple[int, int], frame_shape: tuple[int, ...], margin: int = 25) -> bool:
-    """Never tap on Nuke / Demon Mode buttons (either panel-open or panel-closed position)."""
-    px, py = pt
+def _ability_row_bands(frame_shape: tuple[int, ...], margin: int) -> list[tuple[int, int, int, int]]:
+    """The guarded ability-row areas as inclusive (x0, y0, x1, y1), panel-open and panel-closed positions."""
+    bands = []
     for shift in (0, REF_ABILITY_ROW_CLOSED_SHIFT):
         rx, ry, rw, rh = scale_rect(
             (REF_ABILITY_ROW[0], REF_ABILITY_ROW[1] + shift, REF_ABILITY_ROW[2], REF_ABILITY_ROW[3]),
             frame_shape,
         )
-        if rx - margin <= px <= rx + rw + margin and ry - margin <= py <= ry + rh + margin:
-            return True
-    return False
+        bands.append((rx - margin, ry - margin, rx + rw + margin, ry + rh + margin))
+    return bands
+
+
+def in_ability_row(pt: tuple[int, int], frame_shape: tuple[int, ...], margin: int = 25) -> bool:
+    """Never tap on Nuke / Demon Mode buttons (either panel-open or panel-closed position)."""
+    px, py = pt
+    return any(x0 <= px <= x1 and y0 <= py <= y1 for x0, y0, x1, y1 in _ability_row_bands(frame_shape, margin))
+
+
+def clear_of_ability_row(
+    rect: tuple[int, int, int, int], frame_shape: tuple[int, ...], margin: int = 25
+) -> tuple[int, int, int, int] | None:
+    """The part of `rect` in_ability_row never refuses: cut above or below each band it overlaps, keeping the taller
+    side, or None when nothing is left. A button that runs into a band (the Ad Gem's box ends ~70 px inside it) is
+    then tapped where it can be, not refused at random and retried."""
+    x, top, w, h = rect
+    bot = top + h  # exclusive
+    for x0, y0, x1, y1 in _ability_row_bands(frame_shape, margin):
+        if x + w - 1 < x0 or x > x1 or bot - 1 < y0 or top > y1:
+            continue
+        if y0 - top >= bot - (y1 + 1):
+            bot = min(bot, y0)
+        else:
+            top = max(top, y1 + 1)
+    return (x, top, w, bot - top) if bot > top else None
 
 
 def in_open_side_menu(pt: tuple[int, int], frame: np.ndarray, pad: int = 10) -> bool:

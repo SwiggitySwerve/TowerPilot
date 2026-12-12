@@ -101,7 +101,10 @@ class HarvestMixin:
             self.ad_visible_hit = confirmed
 
         if target_rect is not None:
-            pt = detectors.sample_interior_point(target_rect, rng=self._rng)
+            # Its box runs into the ability-row guard: aim in the part the battle tap gate allows
+            pt = detectors.sample_interior_point(
+                detectors.clear_of_ability_row(target_rect, fresh.shape) or target_rect, rng=self._rng
+            )
         else:
             sx, sy = detectors.scale_point(_AD_DEFAULT_TAP_POINT, fresh.shape)
             pt = (int(round(sx)), int(round(sy)))

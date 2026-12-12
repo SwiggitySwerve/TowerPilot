@@ -125,6 +125,34 @@ def test_collector_ocr_triggers_ad_gem_and_does_not_fire_timer(monkeypatch):
     assert len(tapped) == 1
 
 
+def test_an_ad_gem_box_running_into_the_ability_row_is_collected_on_the_first_try(monkeypatch):
+    # Live 2026-12-11: its box (18,1385,252,156) ends ~70 px inside the ability-row guard (y >= 1470), so a point
+    # picked anywhere in it was refused about 45% of the time and tried again ~10 s later (17:11: four in a row)
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["mode"] = "ocr"
+    cfg["floating_gems"]["enabled"] = False
+    hit = detectors.AdGemHit(rect=(18, 1385, 252, 156), center=(144, 1463), text="CLAIM")
+    monkeypatch.setattr(detectors, "detect_ad_gem", lambda *a, **kw: hit)
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    tapped: list[str] = []
+    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
+    for _ in range(30):
+        collector = GemCollector(FakeFrames(_battle_frame()), cfg, ad_delay_sec=(0.0, 0.0), max_taps_per_sec=1000.0)
+        collector.step_once()
+        assert collector.ad_count == 1
+    ys = [int(cmd.split()[3]) for cmd in tapped]  # input swipe x y ex ey dur
+    assert len(ys) == 30 and all(1385 <= y < 1470 for y in ys)
+
+
+def test_the_part_of_a_box_clear_of_the_ability_row_is_never_refused():
+    shape = (2560, 1080, 3)
+    for rect in ((18, 1385, 252, 156), (18, 2060, 252, 156), (300, 1600, 200, 200)):
+        x, y, w, h = detectors.clear_of_ability_row(rect, shape)
+        assert not any(detectors.in_ability_row((px, py), shape) for px in range(x, x + w) for py in range(y, y + h))
+    assert detectors.clear_of_ability_row((18, 800, 252, 156), shape) == (18, 800, 252, 156)  # nowhere near
+    assert detectors.clear_of_ability_row((18, 1480, 252, 100), shape) is None  # wholly inside: the gate refuses
+
+
 def test_collector_ocr_triggers_floating_gem_vision(monkeypatch):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["mode"] = "ocr"
