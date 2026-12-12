@@ -37,7 +37,7 @@ class Frames:
 class Owner(SimpleNamespace):
     """A screen owner stand-in that records its cancels."""
 
-    detail = ""
+    work_progress = ()
 
     def cancel(self, hard: bool = False, *, stall_reason: str | None = None):
         self.cancels.append("hard" if hard else "soft")
@@ -120,7 +120,7 @@ def test_routine_watch_allows_long_scans_and_recovers_a_stalled_return(col):
     routine.start("history", battle_live=True, trigger="auto")
     routine.phase = "work"
     for page in range(15):
-        routine.detail = f"Battle History page {page}"
+        routine._page = page
         col._track_stuck(page * 50.0)
     assert routine.active and not col.notices
     col._track_stuck(759.0)
@@ -133,6 +133,62 @@ def test_routine_watch_allows_long_scans_and_recovers_a_stalled_return(col):
     assert not routine.active and routine.left_overlay == "history"
     assert col._auto_routine_failures["history"] == 1
     assert routine.last_results["history"]["ok"] is False
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+def test_history_scrolling_to_the_top_counts_as_progress(col, monkeypatch, entry):
+    routine = col._battle_menu
+    routine.start("history", battle_live=entry == "battle", entry=entry)
+    routine.phase = "work"
+    monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
+    monkeypatch.setattr(routine, "_read_header", lambda f: "BATTLE HISTORY")
+    monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
+    monkeypatch.setattr(routine, "_swipe", lambda *a, **kw: {"sent": True})
+    for i in range(17):
+        # A moving half-size list with the scrollbar still below the top after a minute of slow swipes.
+        frame = np.full((1280, 540, 3), 30 + 10 * i, np.uint8)
+        frame[141:1190, 534:] = 214
+        y = 1050 - 50 * i
+        frame[y : y + 80, 534:] = 94
+        col._track_stuck(4.0 * i)
+        assert routine.phase == "work"
+        assert routine.step(frame, 4.0 * i)
+    assert routine.cursor.top_swipes == 17 and not col.notices
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+def test_alternating_weekly_chests_cannot_reset_the_refusal_limit(col, monkeypatch, entry):
+    routine = col._battle_menu
+    routine.start("daily_quests", battle_live=entry == "battle", entry=entry)
+    routine.phase, routine._home_overlay_verified = "work", entry == "home"
+    frame = col._frames.last_frame
+    frame[324:415, 114:205] = frame[323:414, 300:391] = (230, 60, 230)
+    monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
+    monkeypatch.setattr(routine, "_read_header", lambda f: "DAILY MISSIONS")
+    monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
+    monkeypatch.setattr(routine, "_read_lines", lambda f, **kw: lines)
+    refused = []
+    routine._tap = lambda pt, f, **kw: refused.append(kw["reason"])
+    for tick in range(12):
+        # Each target settles for two reads. The next pair of reads misses or rediscovers chest 5.
+        lines = [(196, 803, "completed 10/35"), (447, 323, "10")]
+        if tick % 4 < 2:
+            lines.insert(1, (448, 137, "5"))
+        if not routine.step(frame, float(tick)):
+            break
+    assert refused == ["battle_menu:claim_weekly_5", "battle_menu:claim_weekly_10"] * 2
+    assert not routine.active and routine.left_overlay == "daily"
+    assert routine._claim_attempts == 0 and "not sent" in routine.error
+
+
+def test_changes_to_waiting_text_do_not_reset_the_watch(col):
+    routine = col._battle_menu
+    routine.start("daily_quests", battle_live=True)
+    routine.phase = "work"
+    for tick in range(7):
+        routine.detail = f"Waiting for Weekly chest ({5 if tick % 2 else 10}) to hold still"
+        col._track_stuck(tick * 10.0)
+    assert routine.phase == "return_to_game"
 
 
 def test_a_watchdog_return_still_schedules_a_retry_after_the_hud_is_back(col, monkeypatch):

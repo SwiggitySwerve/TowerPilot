@@ -180,7 +180,6 @@ class BattleMenuRoutine:
         self._toggle_taps: int = 0
         self._close_attempts = 0
         self._unsent_taps = 0
-        self._unsent_reason: str | None = None
         self._stall_reason: str | None = None
         self._return_attempts: int = 0
         self._return_taps_sent: int = 0
@@ -281,6 +280,21 @@ class BattleMenuRoutine:
     def next_step_at(self) -> float | None:
         """Monotonic deadline for the collector to wake up for, only while this routine owns the screen."""
         return self._next_step_at if self.active else None
+
+    @property
+    def work_progress(self) -> tuple[int, ...]:
+        """Bounded counters that advance during work. A changing OCR label or retry is not progress."""
+        if self.phase != RoutinePhase.WORK:
+            return ()
+        cur = self.cursor
+        if isinstance(cur, modules.ModuleCursor):
+            return cur.slot_idx, cur.inv_top_swipes, cur.inv_page, cur.inv_taps
+        progress = (self._page, self._claim_attempts, self._claims_done)
+        if isinstance(cur, (history.HistoryCursor, event.EventCursor)):
+            return (*progress, cur.top_swipes)
+        if isinstance(cur, daily.DailyCursor):
+            return (*progress, cur.chest_swipes)
+        return progress
 
     def cancel(self, *, hard: bool = False, stall_reason: str | None = None) -> dict[str, Any]:
         """Drain an open overlay by verified return unless forced. Watchdog timeouts count as failed runs."""
@@ -628,13 +642,12 @@ class BattleMenuRoutine:
         else:
             self._tap_maybe_sent = res is not None
         # A worker can read a healthy overlay on every tick and reset its read failures while the dispatcher
-        # keeps refusing the same tap. Opening the target and working on it need a separate bound on unsent taps.
+        # keeps refusing taps. A changing target (e.g. two Weekly chests) cannot renew this budget.
         # Retaps of a pending claim have their own deadline. A refusal must not cut short its reveal wait.
         if self._tap_maybe_sent or self._pending_claim is not None:
             self._unsent_taps = 0
         elif self.phase in (RoutinePhase.OPEN_TARGET, RoutinePhase.WORK):
-            self._unsent_taps = self._unsent_taps + 1 if reason == self._unsent_reason else 1
-            self._unsent_reason = reason
+            self._unsent_taps += 1
             if self._unsent_taps >= _MAX_FAILURES:
                 self._abort_after_failures(f"tap not sent after {self._unsent_taps} attempts ({reason})")
         return res

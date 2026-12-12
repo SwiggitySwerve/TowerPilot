@@ -80,7 +80,7 @@ class StuckWatchMixin:
             return ("setup_test", str(self._setup_tester.phase))
         if self._battle_menu.active:
             routine = self._battle_menu
-            return ("routine", routine.task, str(routine.phase), routine.detail if routine.phase == "work" else None)
+            return ("routine", routine.task, str(routine.phase), routine.work_progress)
         if self._scanner.running:
             return ("scan", str(self._scanner.phase), self._scanner.progress)
         if self.menu_state in ("closed", "open") and self._last_capture_error is None:
