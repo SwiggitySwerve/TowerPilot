@@ -2049,6 +2049,23 @@ def test_a_relic_box_is_closed_though_event_reads_through_its_dim(tmp_path: Path
     assert reasons[0] == "battle_menu:event_relic_ok" and ctrl.error is None
 
 
+def test_a_relic_box_after_the_relic_claim_is_closed_though_event_reads_through_its_dim(tmp_path: Path, monkeypatch):
+    # Neon N2 (PR #153): the post-claim step, header readable over the box
+    taps: list = []
+    swipes: list = []
+    end = [(1500, 987, "1/3"), (2243, 268, "New missions in 15h")]
+    claimed = [(y, x, "Claimed" if t == "CLAIM" else t) for y, x, t in _EVENT_RELIC_LINES] + end
+    pages = [_EVENT_RELIC_LINES + end, _EVENT_RELIC_BOX_LINES, claimed]
+    ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes)  # header reads on every page
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase = "work"
+    _run_event(ctrl, frame)
+
+    assert [r for _pt, r in taps][:2] == ["battle_menu:claim_event_relic", "battle_menu:event_relic_ok"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+
+
 def test_a_relic_box_up_as_leaving_begins_is_closed_before_the_return_bar(tmp_path: Path, monkeypatch):
     # Neon M4 (#149): the return phase had no relic box branch
     taps: list = []

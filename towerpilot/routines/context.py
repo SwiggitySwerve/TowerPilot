@@ -28,6 +28,8 @@ class WorkerContext(Protocol):
     _unrevealed_claim: dict[str, Any] | None
     _waiting_dismiss: bool
     _tap_maybe_sent: bool
+    _tap_gate_passed: bool | None
+    _abort_reason_after_return: str | None
     _reward_waits: int
     _reward_taps: int
     _return_attempts: int

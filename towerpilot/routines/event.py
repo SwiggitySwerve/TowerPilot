@@ -312,7 +312,12 @@ def close_relic_dialog(rt: WorkerContext, frame: np.ndarray, disp: int | None, n
         return rt._abort("relic info box OK too small for an inset tap", hand_off=False)
     target = screens.Target("relic_ok", ok_rect, label, ("event",))
     rt._safe_tap(pt, frame, reason="battle_menu:event_relic_ok", input_display=disp, target=target)
-    if rt.active:  # a refused tap aborted: keep its reason
+    if rt._tap_gate_passed is False and rt.active:
+        # The gate refused the OK and planned a return, but the box dims the return bar: end here with the gate's
+        # reason, no OK retried and nothing handed to the popup escape (the person's Unstick can)
+        why = rt._abort_reason_after_return or "relic info box OK refused"
+        return rt._abort(why, hand_off=False)
+    if rt.active:  # a refused tap that aborted keeps its reason
         rt.detail = f"Closing the {title} relic box"
         rt._next_step_at = now + rt._step_delay_sec
     return rt.active
