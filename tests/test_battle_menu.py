@@ -12,6 +12,8 @@ import cv2
 import numpy as np
 import pytest
 
+from towerpilot.routines import daily
+
 from app import create_app
 from tests.support.fakes import _CARD_BGR, _draw_event_claim_button
 from towerpilot import battle_menu, detectors, loadouts, run_rules, screens
@@ -2598,7 +2600,8 @@ def test_r1_s1_text_in_the_chest_box_refuses_a_battle_entry_chest_tap(tmp_path: 
     )
     routine.start("daily_quests", battle_live=True)
     routine.phase = "work"
-    routine.step(frame, 100.0)
+    routine.step(frame, 100.0)  # the chest's first read: it settles first (Neon N1, PR #154)
+    routine.step(frame, 100.0 + daily._CHEST_SETTLE_SEC)  # held still: only the text guard keeps it from a tap
     assert not any("claim_weekly" in r for _pt, r in taps)
 
 

@@ -211,6 +211,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
+        if home_labels or (found["mission_claims"] and rt.entry != "home"):
+            # A quest claim fills the row's bar (and may unlock a chest): a chest read before it is stale
+            rt.cursor.chest_prev, rt.cursor.chest_settle_waits = None, 0
         if home_labels:
             return _tap_home_daily_claim(rt, fresh, disp, lines, home_labels, now)
         if found["mission_claims"] and rt.entry != "home":
