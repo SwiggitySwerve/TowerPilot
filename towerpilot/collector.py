@@ -244,6 +244,7 @@ class GemCollector(
             notify=self._notify,
             on_finish=self._on_routine_finished,
             stop_event=self._stop_event,
+            user_interrupted=self._user_touch_blocks_tap,
         )
         self._auto_routine_next_at: dict[str, float] = {
             task: now_mono + delay for task, delay in routine_registry.first_delays().items()

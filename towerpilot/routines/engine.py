@@ -128,6 +128,7 @@ class BattleMenuRoutine:
         notify: Callable[[str], None] | None = None,
         on_finish: Callable[[str, float, bool], None] | None = None,
         stop_event: threading.Event | None = None,
+        user_interrupted: Callable[[], bool] | None = None,
         step_delay_sec: float = _STEP_DELAY_SEC,
         lines_fn: Callable[[list[np.ndarray]], list[list[tuple[int, int, str]]]] | None = None,
         button_ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
@@ -147,6 +148,7 @@ class BattleMenuRoutine:
         # is no finish
         self._on_finish = on_finish
         self._stop_event = stop_event or threading.Event()
+        self._user_interrupted = user_interrupted
         self._step_delay_sec = step_delay_sec
         self._lines_fn = lines_fn
         self._button_ocr_fn = button_ocr_fn
@@ -282,18 +284,23 @@ class BattleMenuRoutine:
         return self._next_step_at if self.active else None
 
     @property
-    def work_progress(self) -> tuple[int, ...]:
-        """Bounded counters that advance during work. A changing OCR label or retry is not progress."""
+    def work_progress(self) -> tuple[int | str, ...]:
+        """Bounded steps that advance during work. A changing OCR label or refused tap is not progress."""
         if self.phase != RoutinePhase.WORK:
             return ()
         cur = self.cursor
         if isinstance(cur, modules.ModuleCursor):
             return cur.slot_idx, cur.inv_top_swipes, cur.inv_page, cur.inv_taps
+        if isinstance(cur, store.StoreCursor):
+            return (cur.stage,)
         progress = (self._page, self._claim_attempts, self._claims_done)
         if isinstance(cur, (history.HistoryCursor, event.EventCursor)):
             return (*progress, cur.top_swipes)
         if isinstance(cur, daily.DailyCursor):
             return (*progress, cur.chest_swipes)
+        if isinstance(cur, guild.GuildCursor) and self._pending_claim:
+            # A sent chest retap extends the reveal window. A refusal only changes the next retry time.
+            return (*progress, self._pending_claim.get("taps", 0))
         return progress
 
     def cancel(self, *, hard: bool = False, stall_reason: str | None = None) -> dict[str, Any]:
@@ -647,6 +654,9 @@ class BattleMenuRoutine:
         if self._tap_maybe_sent or self._pending_claim is not None:
             self._unsent_taps = 0
         elif self.phase in (RoutinePhase.OPEN_TARGET, RoutinePhase.WORK):
+            # Stop cleanup cancels the owner. A touch that arrived mid-tick needs the owner intact to resume it.
+            if self._stop_event.is_set() or (self._user_interrupted and self._user_interrupted()):
+                return None
             self._unsent_taps += 1
             if self._unsent_taps >= _MAX_FAILURES:
                 self._abort_after_failures(f"tap not sent after {self._unsent_taps} attempts ({reason})")

@@ -74,7 +74,7 @@ class StuckWatchMixin:
     """Collector step that reports a state with no progress and ends a stuck owner; see the module docstring."""
 
     def _progress_key(self) -> tuple[Any, ...] | None:
-        if self._user_hold_since is not None:
+        if self._user_touch_blocks_tap():
             return None  # the person is using the game: nothing is stuck while they do
         if self._setup_tester.active:
             return ("setup_test", str(self._setup_tester.phase))

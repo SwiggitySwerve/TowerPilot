@@ -316,12 +316,11 @@ def close_relic_dialog(rt: WorkerContext, frame: np.ndarray, disp: int | None, n
     """Close a relic info box over the Event screen by its OK alone, at most `_MAX_RELIC_OK_TAPS` per run, so the
     routine never leaves the screen held under it (live 2026-12-10)."""
     ok_rect, label, title = dialog.ok_rect, dialog.ok_label, dialog.title
-    if rt.cursor.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
+    if not rt.cursor.reserve_relic_ok():
         # The box's OK budget is spent: not handed to the popup escape for more OK taps (the person's Unstick can)
         return rt._abort(
             f"relic info box ({title}) still open after {rt.cursor.relic_ok_taps} OK taps — refusing more", hand_off=False
         )
-    rt.cursor.relic_ok_taps += 1
     pt = rt._tap_point(ok_rect, 16)
     if pt is None:
         return rt._abort("relic info box OK too small for an inset tap", hand_off=False)
@@ -436,6 +435,13 @@ class EventCursor:
     settle_waits: int = 0
     relic_taps: int = 0      # FREE RELICS CLAIM taps this run (one)
     relic_ok_taps: int = 0   # relic info box OK taps this run
+
+    def reserve_relic_ok(self) -> bool:
+        """The routine and automatic recovery share one limit, including attempts with a lost reply."""
+        if self.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
+            return False
+        self.relic_ok_taps += 1
+        return True
 
 
 def new_cursor() -> EventCursor:

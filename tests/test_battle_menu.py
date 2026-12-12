@@ -2203,6 +2203,26 @@ def test_event_missions_repeated_unsent_claims_release_the_overlay(tmp_path, mon
     assert "not sent" in ctrl.error and ctrl._claims_done == ctrl._claim_attempts == 0
 
 
+def test_stopping_at_the_refusal_limit_is_not_a_failed_run(tmp_path, monkeypatch):
+    ctrl, _, frame = _event_routine(tmp_path, [_EVENT_CLAIM_LINES], [], [])
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    attempts = []
+
+    def refuse(pt, f, **kw):
+        attempts.append(kw["reason"])
+        if len(attempts) == 4:
+            ctrl._stop_event.set()
+
+    ctrl._tap = refuse
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    for i in range(4):
+        ctrl.step(frame, 100.0 + 2 * i)
+    ctrl.cancel(hard=True)  # collector stop cleanup
+    assert len(attempts) == 4 and ctrl.phase == "idle"
+    assert ctrl.left_overlay is None and not ctrl.last_results
+
+
 def test_a_lost_reply_breaks_the_unsent_streak_and_verifies_the_claim(tmp_path, monkeypatch):
     after = [(y, x, "a 2005" if t == "a 1995" else t) for y, x, t in _EVENT_CLAIM_LINES if y != 1127]
     ctrl, state, frame = _event_routine(tmp_path, [_EVENT_CLAIM_LINES, after], [], [])

@@ -191,6 +191,61 @@ def test_changes_to_waiting_text_do_not_reset_the_watch(col):
     assert routine.phase == "return_to_game"
 
 
+def test_slow_guild_retaps_count_as_progress_only_when_sent(col, monkeypatch):
+    routine = col._battle_menu
+    routine.start("guild_rewards", battle_live=True)
+    routine.phase = "work"
+    frame = col._frames.last_frame
+    monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
+    monkeypatch.setattr(routine, "_read_header", lambda f: "GUILD")
+    monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
+    monkeypatch.setattr(routine, "_read_lines", lambda f, **kw: [(550, 120, "Total Contribution: 580"), (755, 680, "500")])
+    routine._tap = lambda *a, **kw: {"ok": True}
+    assert routine.step(frame, 0.0)
+    col._track_stuck(0.0)
+    routine._tap = lambda *a, **kw: None
+    assert routine.step(frame, 3.0)
+    col._track_stuck(3.0)
+    assert col._stuck_since == 0.0
+    routine._tap = lambda *a, **kw: {"ok": True}
+    for now in (14.0, 28.0, 42.0, 56.0):
+        assert routine.step(frame, now)
+        col._track_stuck(now)
+    col._track_stuck(60.0)
+    assert routine.phase == "work" and routine._pending_claim["taps"] == 5
+    assert routine._pending_claim["reveal_due"] == 71.0
+    col._track_stuck(116.0)
+    assert routine.phase == "return_to_game"
+
+
+def test_watch_recognizes_store_gift_and_reveal_as_separate_steps(col):
+    routine = col._battle_menu
+    routine.start("store_gift", battle_live=True)
+    routine.phase = "work"
+    for i, stage in enumerate(("tile", "reveal", "after")):
+        routine.cursor.stage = stage
+        col._track_stuck(35.0 * i)
+    col._track_stuck(129.0)
+    assert routine.phase == "work" and not col.notices
+    col._track_stuck(130.0)
+    assert routine.phase == "return_to_game"
+
+
+@pytest.mark.parametrize("substate", ["read_slot_detail", "read_inv_detail"])
+def test_cancelled_module_read_returns_when_the_popup_is_already_gone(col, monkeypatch, substate):
+    routine = col._battle_menu
+    routine.start("modules", battle_live=True)
+    routine.phase, routine.cursor.substate = "work", substate
+    frame = col._frames.last_frame
+    monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
+    monkeypatch.setattr(routine, "_read_header", lambda f: "MODULES")
+    monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
+    monkeypatch.setattr(routine, "_parse_detail_fn", lambda f: None)
+    routine.cancel()
+    assert routine.step(frame, 60.0)
+    assert routine.phase == "return_to_game"
+
+
 def test_a_watchdog_return_still_schedules_a_retry_after_the_hud_is_back(col, monkeypatch):
     routine = col._battle_menu
     routine.start("daily_quests", battle_live=True, trigger="auto")
