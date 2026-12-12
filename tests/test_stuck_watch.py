@@ -346,6 +346,19 @@ def test_unstick_cancels_setup_before_releasing_a_touch_during_capture_failure(c
     assert not col._user_touch_blocks_tap()
 
 
+def test_unstick_before_first_hold_tick_forgets_who_opened_the_leaderboard(col):
+    col.running = True
+    col._nav.on_enter_battle(flow_enabled=True)
+    col._nav._tourney_ok_tapped = True
+    col._nav.verified_cards_preset = "Farm"
+    col.ad_pending_due_at = col._home_ad_due_at = 10.0
+    col._touch_watch = SimpleNamespace(last_touch_at=1.0)
+    col.unstick()
+    assert col._nav._home_since_battle is None and not col._nav._tourney_ok_tapped
+    assert col._nav.verified_cards_preset is None
+    assert col.ad_pending_due_at is None and col._home_ad_due_at is None
+
+
 @pytest.mark.parametrize("with_owner", [True, False])
 def test_touch_during_capture_failure_reports_outage_without_recovery(col, with_owner):
     if with_owner:
