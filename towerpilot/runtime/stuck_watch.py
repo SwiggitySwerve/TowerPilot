@@ -1,8 +1,8 @@
 """No-progress watch: one place that notices the bot has stopped moving, whatever kept it there. Never taps.
 
-Every tick forms a progress key. With an owner on the screen (Setup Test, Battle Menu routine, inventory scan) it is
-that owner and its phase; with none and no live battle HUD it is what the tick sees off battle: the screen nav last
-identified, nav's hold, a queued scan, the Claim all head, the foreground blocker and the last capture error (nav's
+Every tick forms a progress key. For a Setup Test, Battle Menu routine or inventory scan it tracks the owner,
+phase and progress within the routine or scan. With no owner and no live battle HUD it tracks the last screen
+nav identified, nav's hold, a queued scan, the Claim all head, the foreground blocker and the last capture error (nav's
 status text is left out: it carries live countdowns). A live battle HUD has no key: the wave watch (run_observer)
 covers a frozen battle.
 
@@ -31,6 +31,9 @@ from towerpilot import ocr
 # How long one state may stay unchanged before it counts as stuck. Every owner is bounded by its own retry limits;
 # this is the backstop for a loop nothing else ends, so it is long enough for the slowest legitimate phase.
 OWNER_STUCK_SEC = 600.0
+# A routine reports work within a phase (pages, inventory tiles and claims). Leave a full minute for any one
+# operation, including slow captures and OCR retries. The verified return gets its own deadline.
+ROUTINE_STUCK_SEC = 60.0
 SCREEN_STUCK_SEC = 600.0
 # How long Unstick waits for the collector lock: a tick holding it longer is hung, which only /api/health can report.
 UNSTICK_LOCK_SEC = 3.0
@@ -76,7 +79,8 @@ class StuckWatchMixin:
         if self._setup_tester.active:
             return ("setup_test", str(self._setup_tester.phase))
         if self._battle_menu.active:
-            return ("routine", self._battle_menu.task, str(self._battle_menu.phase))
+            routine = self._battle_menu
+            return ("routine", routine.task, str(routine.phase), routine.detail if routine.phase == "work" else None)
         if self._scanner.running:
             return ("scan", str(self._scanner.phase), self._scanner.progress)
         if self.menu_state in ("closed", "open") and self._last_capture_error is None:
@@ -147,7 +151,8 @@ class StuckWatchMixin:
         if key is None:
             return
         held = now - self._stuck_since
-        if held < (SCREEN_STUCK_SEC if key[0] == "screen" else OWNER_STUCK_SEC):
+        deadline = {"screen": SCREEN_STUCK_SEC, "routine": ROUTINE_STUCK_SEC}.get(key[0], OWNER_STUCK_SEC)
+        if held < deadline:
             return
         if key[0] == "screen":
             if self.stuck_reason is None:
@@ -175,16 +180,16 @@ class StuckWatchMixin:
         else:
             self.log(f"Stuck: {_describe(key)}; hard cancel", event="stuck_cancel", kind=key[0], action=action)
         self._stuck_since = now  # the cancel gets its own deadline
-        self._cancel_owner(key, hard=hard)
+        self._cancel_owner(key, hard=hard, stall_reason=f"{_describe(key)} stalled for {int(held)}s")
 
-    def _cancel_owner(self, key: tuple[Any, ...], *, hard: bool) -> None:
+    def _cancel_owner(self, key: tuple[Any, ...], *, hard: bool, stall_reason: str | None = None) -> None:
         """End the owner `key` names through its own cancel; a later cancel of the same owner is the hard one."""
         self._stuck_soft_cancelled = key[:2]
         if key[0] == "setup_test":
             self._setup_tester.cancel()
             self._clear_setup_test_run_state()
         elif key[0] == "routine":
-            self._battle_menu.cancel(hard=hard)
+            self._battle_menu.cancel(hard=hard, stall_reason=stall_reason)
         else:
             self._scanner.cancel(hard=hard)
 

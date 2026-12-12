@@ -1,0 +1,43 @@
+# Routine recovery and timing
+> **Status:** In Progress
+> **Created:** 2026-12-12
+> **Updated:** 2026-12-12
+> **Priority:** High
+> **Tags:** routines, recovery, timing
+
+## Problem
+
+On December 11, three Event Missions runs ended after failing to verify three claims each. Full-screen OCR joined the medal count to the title on all three saved frames. A dispatcher refusal can also keep a routine on the same step indefinitely. The collector rounds short waits up to its next tick.
+
+---
+
+## What needs to happen
+
+Read the medal counter separately when a claim needs it. Bound attempts that never reach the game. Recover stalled routines through the existing verified return and overlay checks. Wake the collector when the routine is due and close the side menu on the first verified open frame after returning.
+
+---
+
+## Key files
+
+- [Event Missions](../towerpilot/routines/event.py) reads and verifies medal totals.
+- [Routine engine](../towerpilot/routines/engine.py) owns the tap checks, retry counts and return.
+- [No-progress watch](../towerpilot/runtime/stuck_watch.py) distinguishes a stalled routine from an advancing scan.
+- [Collector](../towerpilot/collector.py) schedules the next tick.
+
+---
+
+## Context
+
+The saved frames at 17:32:54, 19:45:36 and 19:56:03 all yielded a counter when read separately. The frames show the final screen of each failed run. They cannot establish the outcome of every earlier tap.
+
+---
+
+## Architectural reasoning
+
+Keep the timer in the collector and recovery in the existing routine engine. A lost reply can mean a tap landed. A pending chest still needs its full reveal wait. Neither case can safely use the limit for repeated taps that never went out.
+
+---
+
+## Success criteria
+
+Reproduce the failures offline, verify recovery on both entry paths, and run the full non-UI suite. After deployment, confirm the dashboard is current, a routine finishes and harvesting resumes. Check the next claimable Event Mission for a verified medal rise.

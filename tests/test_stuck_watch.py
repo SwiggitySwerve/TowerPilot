@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from tests.support.fakes import battle_frame
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.runtime import routine_scheduler, stuck_watch
@@ -36,7 +37,9 @@ class Frames:
 class Owner(SimpleNamespace):
     """A screen owner stand-in that records its cancels."""
 
-    def cancel(self, hard: bool = False):
+    detail = ""
+
+    def cancel(self, hard: bool = False, *, stall_reason: str | None = None):
         self.cancels.append("hard" if hard else "soft")
         return {}
 
@@ -110,6 +113,72 @@ def test_a_routine_stuck_in_one_phase_is_cancelled_soft_then_hard(col):
     col._track_stuck(2 * stuck_watch.OWNER_STUCK_SEC + 1)
     assert routine.cancels == ["soft", "hard"]
     assert len(col.notices) == 2
+
+
+def test_routine_watch_allows_long_scans_and_recovers_a_stalled_return(col):
+    routine = col._battle_menu
+    routine.start("history", battle_live=True, trigger="auto")
+    routine.phase = "work"
+    for page in range(15):
+        routine.detail = f"Battle History page {page}"
+        col._track_stuck(page * 50.0)
+    assert routine.active and not col.notices
+    col._track_stuck(759.0)
+    assert routine.phase == "work"
+    col._track_stuck(760.0)
+    assert routine.phase == "return_to_game" and routine.active
+    assert routine.left_overlay is None
+    col._track_stuck(761.0)
+    col._track_stuck(821.0)
+    assert not routine.active and routine.left_overlay == "history"
+    assert col._auto_routine_failures["history"] == 1
+    assert routine.last_results["history"]["ok"] is False
+
+
+def test_a_watchdog_return_still_schedules_a_retry_after_the_hud_is_back(col, monkeypatch):
+    routine = col._battle_menu
+    routine.start("daily_quests", battle_live=True, trigger="auto")
+    routine.phase = "work"
+    col._track_stuck(0.0)
+    col._track_stuck(60.0)
+    assert routine.phase == "return_to_game"
+    fresh = battle_frame()
+    monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (fresh, None))
+    assert not routine.step(fresh, 61.0)
+    assert routine.left_overlay is None and routine.phase == "aborted"
+    assert "work" in routine.error and col._auto_routine_failures["daily_quests"] == 1
+    assert len(col.notices) == 1
+
+
+def test_a_watchdog_return_does_not_leave_a_pending_guild_reveal(col, monkeypatch):
+    routine = col._battle_menu
+    routine.start("guild_rewards", battle_live=True)
+    routine.phase, routine._claim_attempts = "work", 1
+    routine._pending_claim = {"kind": "guild_chest", "key": 500, "reveal_proves": True, "reveal_due": 70.0}
+    frame = col._frames.last_frame
+    monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
+    monkeypatch.setattr(routine, "_read_header", lambda f: "GUILD")
+    monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
+    monkeypatch.setattr(routine, "_read_lines", lambda f: [])
+    taps = []
+    routine._tap = lambda pt, f, **kw: taps.append(kw["reason"]) or {"ok": True}
+    col._track_stuck(0.0)
+    col._track_stuck(60.0)
+    assert routine.step(frame, 61.0) and not taps
+    assert routine.step(frame, 70.0) and taps == ["battle_menu:return_guild_rewards"]
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+def test_stalled_open_never_hands_off_an_unverified_target(col, entry):
+    routine = col._battle_menu
+    routine.start("event_missions", battle_live=entry == "battle", entry=entry)
+    routine.phase = "verify_home_target" if entry == "home" else "open_target"
+    col._track_stuck(0.0)
+    col._track_stuck(60.0)
+    col._track_stuck(61.0)
+    col._track_stuck(121.0)
+    assert not routine.active and routine.left_overlay is None
+    assert col._auto_routine_failures["event_missions"] == 1
 
 
 def test_a_new_owner_starts_again_with_a_soft_cancel(col):

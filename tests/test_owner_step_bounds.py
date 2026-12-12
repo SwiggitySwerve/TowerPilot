@@ -80,6 +80,38 @@ def test_routine_aborts_when_its_step_keeps_raising(tmp_path, monkeypatch):
     assert len(notices) == 1
 
 
+def test_return_closes_the_verified_menu_immediately_then_checks_a_fresh_hud(tmp_path, monkeypatch):
+    taps: list[str] = []
+    routine = _routine(tmp_path, taps, [])
+    routine.start("daily_quests", battle_live=True)
+    routine.phase = "return_to_game"
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if taps else "open")
+    grabs = []
+    routine._grab = lambda: (grabs.append("fresh") or _FRAME, None)
+    assert routine.step(_FRAME, 100.0)
+    assert taps == ["battle_menu:close"] and grabs == ["fresh"]
+    assert routine.active and routine.last_result is None
+    assert not routine.step(_FRAME, 101.0)
+    assert grabs == ["fresh", "fresh"] and routine.phase == "done"
+
+
+def test_a_flickering_menu_cannot_reset_close_attempts(tmp_path, monkeypatch):
+    taps: list[str] = []
+    routine = _routine(tmp_path, taps, [])
+    routine.start("daily_quests", battle_live=True)
+    routine.phase = "return_to_game"
+    # The X is there on every return check, then obscured again on the next capture.
+    state = {"menu": "open"}
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: state["menu"])
+    for tick in range(20):
+        state["menu"] = "open" if tick % 2 == 0 else "obscured"
+        if not routine.step(_FRAME, 100.0 + tick * 2):
+            break
+    assert routine.phase == "aborted" and len(taps) == 4
+    assert set(taps) == {"battle_menu:close"}
+    assert "could not close" in routine.error
+
+
 def test_routine_step_error_counts_reset_by_progress(tmp_path, monkeypatch):
     """A step that raises once and then succeeds keeps the routine going."""
     calls = {"n": 0}
