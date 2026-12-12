@@ -73,9 +73,8 @@ def _describe(key: tuple[Any, ...], nav_state: str | None = None, capture_error:
 class StuckWatchMixin:
     """Collector step that reports a state with no progress and ends a stuck owner; see the module docstring."""
 
-    def _progress_key(self) -> tuple[Any, ...] | None:
-        if self._user_touch_blocks_tap():
-            return None  # the person is using the game: nothing is stuck while they do
+    def _owner_key(self) -> tuple[Any, ...] | None:
+        """A pending touch can pause the watch before the next good frame lets the hold cancel this owner."""
         if self._setup_tester.active:
             return ("setup_test", str(self._setup_tester.phase))
         if self._battle_menu.active:
@@ -83,6 +82,15 @@ class StuckWatchMixin:
             return ("routine", routine.task, str(routine.phase), routine.work_progress)
         if self._scanner.running:
             return ("scan", str(self._scanner.phase), self._scanner.progress)
+        return None
+
+    def _progress_key(self) -> tuple[Any, ...] | None:
+        if self._user_touch_blocks_tap():
+            if self._last_capture_error is None:
+                return None
+            # A capture outage prevents the hold from stepping. Report it as a screen issue, never cancel or tap.
+        elif (owner := self._owner_key()) is not None:
+            return owner
         if self.menu_state in ("closed", "open") and self._last_capture_error is None:
             return None  # a live battle HUD (a failing capture leaves the last HUD state behind, so it is watched)
         return (
@@ -195,8 +203,8 @@ class StuckWatchMixin:
 
     def stuck_cancelling(self) -> str | None:
         """The owner a soft cancel (the watch's or Unstick's) is still ending, else None; another Unstick forces it."""
-        key = self._progress_key()
-        if key is None or key[0] == "screen" or self._stuck_soft_cancelled != key[:2]:
+        key = self._owner_key()
+        if key is None or self._stuck_soft_cancelled != key[:2]:
             return None
         return _describe(key)
 
@@ -211,9 +219,9 @@ class StuckWatchMixin:
             }
         try:
             done: list[str] = []
-            key = self._progress_key()
-            if key is not None and key[0] != "screen":
-                hard = self._stuck_soft_cancelled == key[:2]
+            key = self._owner_key()
+            if key is not None:
+                hard = self._user_touch_blocks_tap() or self._stuck_soft_cancelled == key[:2]
                 self._cancel_owner(key, hard=hard)
                 done.append(f"{'hard' if hard else 'soft'} cancel of {_describe(key)}")
             if self._scanner.queued and not self._scanner.running:
@@ -227,7 +235,7 @@ class StuckWatchMixin:
                 done.append("pause for your touches ended")
             if self._nav.hold_reason:
                 done.append(f"hold {self._nav.hold_reason} released")
-            if key is None or key[0] == "screen":
+            if key is None:
                 # No owner: an Event / Guild / Daily Missions / Battle History / Store screen (or a relic info box over
                 # the Event screen) still up is left by the popup episode's verified OK / return bar taps
                 if self.arm_unstick_escape(time.monotonic()):  # it taps only if such a screen is found

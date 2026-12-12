@@ -334,6 +334,35 @@ def test_a_failing_capture_is_watched_from_the_tick(tmp_path):
     assert c._stuck_key is not None and c._stuck_key[-1] is True
 
 
+def test_unstick_cancels_setup_before_releasing_a_touch_during_capture_failure(col):
+    col.running = True
+    col._setup_tester.start_surrender(battle_live=True, current_wave=1)
+    col._touch_watch = SimpleNamespace(last_touch_at=1.0)
+    col._frames.error = RuntimeError("capture unavailable")
+    col.step_once()
+    assert col._user_touch_blocks_tap() and col._setup_tester.active
+    col.unstick()
+    assert not col._setup_tester.active and not col._unstick_escape
+    assert not col._user_touch_blocks_tap()
+
+
+@pytest.mark.parametrize("with_owner", [True, False])
+def test_touch_during_capture_failure_reports_outage_without_recovery(col, with_owner):
+    if with_owner:
+        col._battle_menu.start("event_missions", battle_live=True)
+    col._touch_watch = SimpleNamespace(last_touch_at=1.0)
+    col._frames.error = RuntimeError("capture unavailable")
+    col.step_once()
+    col._track_stuck(1.0)
+    col._track_stuck(_STUCK + 1.0)
+    assert col.stuck_reason and "capture failing (capture unavailable)" in col.stuck_reason
+    assert _events(col, "stuck_detected")[0]["action"] == "none"
+    assert col._battle_menu.active == with_owner and not col._unstick_escape
+    col._last_capture_error = None
+    col._track_stuck(_STUCK + 2.0)
+    assert not col.stuck_reason and col._user_touch_blocks_tap()
+
+
 def test_claim_all_gives_up_on_a_head_refused_too_long(col):
     col._claim_queue = ["daily_quests", "guild_rewards"]
     calls: list[str] = []
