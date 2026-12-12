@@ -187,6 +187,8 @@ def clear_of_ability_row(
     side, or None when nothing is left. A button that runs into a band (the Ad Gem's box ends ~70 px inside it) is
     then tapped where it can be, not refused at random and retried."""
     x, top, w, h = rect
+    if w <= 0 or h <= 0:
+        return None
     bot = top + h  # exclusive
     for x0, y0, x1, y1 in _ability_row_bands(frame_shape, margin):
         if x + w - 1 < x0 or x > x1 or bot - 1 < y0 or top > y1:

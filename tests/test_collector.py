@@ -151,6 +151,24 @@ def test_the_part_of_a_box_clear_of_the_ability_row_is_never_refused():
         assert not any(detectors.in_ability_row((px, py), shape) for px in range(x, x + w) for py in range(y, y + h))
     assert detectors.clear_of_ability_row((18, 800, 252, 156), shape) == (18, 800, 252, 156)  # nowhere near
     assert detectors.clear_of_ability_row((18, 1480, 252, 100), shape) is None  # wholly inside: the gate refuses
+    assert detectors.clear_of_ability_row((18, 800, 0, 156), shape) is None  # degenerate (Neon N2, PR #155)
+
+
+def test_a_sliver_clear_of_the_ability_row_is_not_aimed_at(monkeypatch):
+    # Neon N1 (PR #155): a 2 px strip gave the sampler no inset, so jitter could carry the press off the box or
+    # into the guard; too thin for the 12px inset, it falls back to the whole box and the gate refuses as before
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["mode"] = "ocr"
+    cfg["floating_gems"]["enabled"] = False
+    hit = detectors.AdGemHit(rect=(18, 1468, 252, 156), center=(144, 1546), text="CLAIM")
+    monkeypatch.setattr(detectors, "detect_ad_gem", lambda *a, **kw: hit)
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    tapped: list[str] = []
+    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
+    for _ in range(20):
+        collector = GemCollector(FakeFrames(_battle_frame()), cfg, ad_delay_sec=(0.0, 0.0), max_taps_per_sec=1000.0)
+        collector.step_once()
+    assert tapped == []  # never aimed at the 2 px strip above the guard
 
 
 def test_collector_ocr_triggers_floating_gem_vision(monkeypatch):
