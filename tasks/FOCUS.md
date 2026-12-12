@@ -14,6 +14,7 @@ This file only orders the open work. Each row links to one task file in this fol
 | # | Task | Blocked by |
 |---|---|---|
 | 1 | [Routine recovery and timing](%5B2026-12-12%5D%5BIn%20Progress%5D%20Routine%20recovery.task.md) | - |
+| 2 | [Gem collections and values](%5B2026-12-12%5D%5BIn%20Progress%5D%20Gem%20values.task.md) | - |
 
 ---
 

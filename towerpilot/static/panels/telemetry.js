@@ -3,7 +3,7 @@
 import { render } from "preact";
 import { useState } from "preact/hooks";
 import { effect } from "@preact/signals";
-import { html, fmtDuration, fmtInt, fmtRate, fmtTime, resolveProfileKind } from "../ui.js";
+import { html, fmtDuration, fmtGemBreakdown, fmtInt, fmtRate, fmtTime, resolveProfileKind } from "../ui.js";
 import { status, metrics, metricsFailed, profiles, sidebarTab } from "../store.js";
 
 export const enabled = true;
@@ -58,7 +58,7 @@ function ProfileRow({ row, profileStore }) {
   if (waveBits.length > 0) nameTipLines.push(waveBits.join(" · "));
   if (row.avg_duration_sec) nameTipLines.push(`Avg run: ${fmtDuration(row.avg_duration_sec)}`);
   const nameTip = nameTipLines.join("\n");
-  const gemsTip = `${fmtInt(row.total_gems ?? 0)} gems (${fmtInt(row.ad_gems ?? 0)} ad · ${fmtInt(row.floating_gems ?? 0)} float)`;
+  const gemsTip = fmtGemBreakdown(row) || `${fmtInt(row.ad_gems)} ad · ${fmtInt(row.floating_gems)} floating collections`;
 
   return html`<div class="metric-profile-row">
     <span class="metric-col-name has-tip tip-left" data-tip=${nameTip} aria-label=${nameTip} tabindex="0">
@@ -114,9 +114,8 @@ function Metrics() {
   let tapsTip;
   let gphTip;
   if (data) {
-    const total = bucket.total_gems ?? ((bucket.ad_gems || 0) + (bucket.floating_gems || 0));
-    totalGems = fmtInt(total);
-    gemsTip = `Total gems: ${totalGems}\nAd: ${fmtInt(bucket.ad_gems ?? 0)} · Floating: ${fmtInt(bucket.floating_gems ?? 0)}`;
+    totalGems = fmtInt(bucket.total_gems);
+    gemsTip = fmtGemBreakdown(bucket);
     runs = fmtInt(bucket.runs_completed ?? 0);
     runsTip = `Completed: ${runs}\nRestarted: ${fmtInt(bucket.runs_restarted ?? 0)}`;
     navTaps = fmtInt(bucket.nav_taps ?? 0);

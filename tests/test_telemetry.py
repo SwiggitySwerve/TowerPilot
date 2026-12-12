@@ -160,7 +160,7 @@ def test_multi_iteration_persistence_across_restarts(tmp_path, monkeypatch):
     at = snap["all_time"]
     assert at["ad_gems"] == 3
     assert at["floating_gems"] == 3
-    assert at["total_gems"] == 6
+    assert at["total_collections"] == 6 and at["total_gems"] == 24
     assert at["ad_attempts"] == 1
     assert at["floating_attempts"] == 1
     assert at["runs_completed"] == 2
@@ -178,22 +178,22 @@ def test_multi_iteration_persistence_across_restarts(tmp_path, monkeypatch):
     assert farm["runs"] == 1
     assert farm["ad_gems"] == 2
     assert farm["floating_gems"] == 1
-    assert farm["total_gems"] == 3
+    assert farm["total_collections"] == 3 and farm["total_gems"] == 14
     assert farm["avg_wave"] == 6000
     assert farm["best_wave"] == 6000
     assert farm["total_coins"] == 12e12
     assert farm["coins_per_hour"] == 12e12
     assert farm["coins_per_hour_fmt"] == "12.00T"
-    assert farm["gems_per_hour"] == 3.0
+    assert farm["gems_per_hour"] == 14.0
     assert farm["avg_duration_sec"] == 3600.0
 
     push = snap["by_profile"]["tier-push"]
     assert push["runs"] == 1
     assert push["ad_gems"] == 1
     assert push["floating_gems"] == 2
-    assert push["total_gems"] == 3
+    assert push["total_collections"] == 3 and push["total_gems"] == 10
     assert push["coins_per_hour"] == 12e12
-    assert push["gems_per_hour"] == 6.0  # 3 gems / 0.5 hr
+    assert push["gems_per_hour"] == 20.0
 
     # Iterations array is newest-first with exact per-iteration gem counts
     iters = snap["iterations"]
@@ -265,7 +265,7 @@ def test_legacy_jsonl_backwards_compatibility(tmp_path, monkeypatch):
     assert snap["iterations"][0]["profile_name"] == "Legacy Farm"
     assert snap["iterations"][0]["ad_gems"] == 1
     assert snap["iterations"][0]["floating_gems"] == 1
-    assert snap["by_profile"]["Legacy Farm"]["total_gems"] == 2
+    assert snap["by_profile"]["Legacy Farm"]["total_gems"] == 8
     assert snap["by_profile"]["Legacy Farm"]["coins_per_hour_fmt"] == "5.00T"
 
 
@@ -320,7 +320,8 @@ def test_prometheus_export_format_and_escaping(tmp_path, monkeypatch):
 
     # Verify proper Prometheus label escaping
     assert r'profile_name="Farm \"T9\"\nAlpha\\Beta"' in text
-    assert 'towerpilot_gems_collected_total{kind="ad",scope="all_time"} 1' in text
+    assert 'towerpilot_gems_collected_total{kind="ad",scope="all_time"} 6' in text
+    assert 'towerpilot_gem_collections_total{kind="ad",scope="all_time"} 1' in text
     assert 'towerpilot_runs_completed_total{scope="session"} 1' in text
     assert 'towerpilot_profile_coins_per_hour{profile="p1",profile_name="Farm \\"T9\\"\\nAlpha\\\\Beta"}' in text
 
@@ -352,6 +353,8 @@ def test_otlp_json_export_structure(tmp_path, monkeypatch):
     assert gems_sum["aggregationTemporality"] == 2
     assert gems_sum["isMonotonic"] is True
     assert len(gems_sum["dataPoints"]) == 4
+    assert sorted(int(p["asInt"]) for p in gems_sum["dataPoints"]) == [0, 0, 6, 6]
+    assert sorted(int(p["asInt"]) for p in metrics["towerpilot.gems.collections"]["sum"]["dataPoints"]) == [0, 0, 1, 1]
 
     uptime_gauge = metrics["towerpilot.session.uptime"]["gauge"]
     assert len(uptime_gauge["dataPoints"]) == 1
@@ -484,6 +487,12 @@ def test_a_ledger_run_carries_its_iteration_gems_live_and_after_reload(tmp_path,
         it = next(i for i in t.snapshot()["iterations"] if i["iteration_id"] == ended["iteration_id"])
         assert run["iteration_id"] == ended["iteration_id"]
         assert (run["ad_gems"], run["floating_gems"]) == (it["ad_gems"], it["floating_gems"]) == (3, 2)
+        for row in (run, it, t.snapshot()["all_time"]):
+            assert row["total_collections"] == 5 and row["total_gems"] == 22
+            assert row["gem_breakdown"] == {
+                "ad": {"collections": 3, "each": 6, "gems": 18},
+                "floating": {"collections": 2, "each": 2, "gems": 4},
+            }
         assert run["started_at"] == ended["ts"] - 3600.0
 
     check(tel)
@@ -498,6 +507,81 @@ def test_an_inexact_run_has_no_start_time(tmp_path, monkeypatch):
     run = tel.runs_ledger()["runs"][0]
     assert run["started_at"] is None
     assert (run["ad_gems"], run["floating_gems"]) == (0, 0)
+    assert run["total_collections"] == run["total_gems"] == 0
+
+
+def test_gem_window_crosses_legacy_ids_but_stops_at_the_recorded_end(tmp_path):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(path, now, [
+        (500, "ad_gem_collected", None, None, {}),
+        (400, "home_battle_tapped", None, None, {}),
+        (399, "ad_gem_collected", None, None, {"count": 90}),
+        (300, "battle_live", "iter-0001", "s1", {}),
+        (250, "floating_gem_collected", "iter-0001", "s1", {"points": [[1, 2]] * 3}),
+        (200, "battle_live", "iter-0002", "s2", {}),
+        (190, "home_ad_gem_collected", None, "s2", {}),
+        (180, "ad_gem_attempted", "iter-0002", "s2", {}),
+        (170, "tap_sent", "iter-0002", "s2", {}),
+        (160, "floating_gem_spotted", "iter-0002", "s2", {}),
+        (150, "ad_gem_collected", "iter-0002", "s2", {}),
+        (149, "ad_gem_collected", None, "s2", {}),
+        (401, "ad_gem_collected", "iter-0002", "s2", {}),
+        (99, "floating_gem_collected", "iter-0002", "s2", {}),
+        (100, "run_ended", "iter-0002", "s2", {"duration_sec": 100, "duration_exact": False, "profile": "Farm"}),
+        (100, "battle_live", "iter-0002", "s2", {}),
+        (100, "floating_gem_collected", "iter-0002", "s2", {}),
+        (0, "run_ended", "iter-0002", "s2", {"duration_sec": 100}),
+    ])
+    tel = Telemetry(path)
+    second, first = tel.runs_ledger()["runs"]
+    assert (first["ad_gems"], first["floating_gems"], first["total_gems"]) == (3, 1, 20)
+    assert first["gem_window_start"] == now - 400
+    assert second["total_collections"] == 1 and second["total_gems"] == 2
+    assert tel.snapshot()["by_profile"]["Farm"]["total_gems"] == 20
+
+
+def test_window_beats_a_stale_pickup_id_and_an_unfinished_run_cannot_inflate_the_hourly_rate(tmp_path):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(path, now, [
+        (4000, "home_battle_tapped", "iter-0002", "s1", {}),
+        (3950, "ad_gem_collected", "iter-0002", "s1", {}),
+        (3700, "floating_gem_collected", "iter-0001", "s1", {}),
+        (400, "run_ended", "iter-0002", "s1", {"duration_sec": 3600, "profile": "Farm"}),
+        (300, "home_battle_tapped", "iter-0003", "s1", {}),
+        (0, "ad_gem_collected", "iter-0003", "s1", {"profile": "Farm"}),
+    ])
+    tel = Telemetry(path)
+    assert tel.runs_ledger()["runs"][0]["total_gems"] == 8
+    farm = tel.snapshot()["by_profile"]["Farm"]
+    assert farm["total_gems"] == 14 and farm["gems_per_hour"] == 8
+
+
+def test_history_limits_manual_tournament_without_clipping_a_logged_start(tmp_path, monkeypatch):
+    now = 1_796_000_000.0
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, now, [
+        (6000, "home_battle_tapped", "iter-0001", "s1", {}),
+        (5900, "ad_gem_collected", "iter-0001", "s1", {}),
+        (3000, "run_ended", "iter-0001", "s1", {"duration_exact": False, "tier": 10, "wave": 100}),
+        (2900, "home_battle_tapped", "iter-0002", "s1", {}),
+        (2000, "floating_gem_collected", "iter-0002", "s1", {}),
+        (300, "ad_gem_collected", "iter-0002", "s1", {}),
+        (0, "tournament_stats_detected", "iter-0002", "s1", {}),
+    ])
+    col, _ = make_collector()
+    col._telemetry = Telemetry(path)
+    day = time.strftime("%m/%d/%Y", time.localtime(now))
+    hist = [
+        {"date": day, "tournament": True, "tier": 8, "wave": 70, "duration_sec": 1200},
+        {"date": time.strftime("%m/%d/%Y", time.localtime(now - 3000)), "tier": 10, "wave": 100, "duration_sec": 2700},
+        {"date": day, "tier": 9, "wave": 42, "duration_sec": 4000},
+    ]
+    monkeypatch.setattr(col._history_store, "snapshot", lambda: {"runs": hist})
+    rows = {r["wave"]: r for r in col.runs_ledger()["runs"]}
+    assert rows[70]["total_gems"] == 6 and rows[70]["gem_window_start"] == now - 1200
+    assert rows[100]["total_gems"] == 6 and rows[100]["gem_window_start"] == now - 6000
+    assert "total_gems" not in rows[42]
+    assert col._telemetry.runs_ledger()["runs"][0]["total_gems"] == 8
 
 
 def test_a_home_ad_gem_never_lands_in_a_run(tmp_path, monkeypatch):

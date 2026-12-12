@@ -38,6 +38,10 @@ Open `http://127.0.0.1:8620/`. On first launch, `config.yaml` (git-ignored) is c
 
 ## API
 
+The Run Ledger shows gem value followed by ad and floating collection counts. Focus or tap a value for the calculation and run window. The calculation uses 6 gems per ad claim and 2 per floating pickup. Each logged collection counts once, including a burst of taps. These figures estimate rewards from the log. Tower Pilot does not measure balance changes. Home ads count in session and lifetime totals only.
+
+`GET /api/runs` and `GET /api/metrics` keep `ad_gems` and `floating_gems` as counts. `total_collections` counts pickups, `total_gems` gives their value and `gem_breakdown` lists each rate and subtotal. A recorded battle start takes precedence over elapsed play time. Battle History can supply an estimated start for a manual run. Rows with only a date show a dash. The Prometheus and OTLP gem totals use gem units. Use `towerpilot_gem_collections_total` or `towerpilot.gems.collections` for pickup counts.
+
 - `GET /` — serves `towerpilot/static/index.html`
 - `GET /api/stream.mjpg` — live MJPEG stream from `FrameSource`
 - `GET /api/status` — current harvesting state, mode, per-gem status/counts/timers, stream status, battle guard state, and recent activity

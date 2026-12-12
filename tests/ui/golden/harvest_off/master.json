@@ -182,8 +182,8 @@
                         },
                         {
                           "attrs": {
-                            "aria-label": "Taps the 5-gem ad button when visible",
-                            "data-tip": "Taps the 5-gem ad button when visible",
+                            "aria-label": "Taps the ad gem claim button when visible",
+                            "data-tip": "Taps the ad gem claim button when visible",
                             "tabindex": "0"
                           },
                           "children": [
@@ -251,8 +251,8 @@
                         },
                         {
                           "attrs": {
-                            "aria-label": "Collected this session",
-                            "data-tip": "Collected this session",
+                            "aria-label": "Collections this session",
+                            "data-tip": "Collections this session",
                             "tabindex": "0"
                           },
                           "children": [
@@ -489,8 +489,8 @@
                         },
                         {
                           "attrs": {
-                            "aria-label": "Collected this session",
-                            "data-tip": "Collected this session",
+                            "aria-label": "Collections this session",
+                            "data-tip": "Collections this session",
                             "tabindex": "0"
                           },
                           "children": [

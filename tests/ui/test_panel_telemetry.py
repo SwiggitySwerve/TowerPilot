@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from towerpilot.gem_rules import gem_totals
+
 from . import scenarios
 from .domsnap import snapshot
 from .panels import PANELS
@@ -91,9 +93,7 @@ def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(
             "avg_duration_sec": 7200.0,
             "coins_per_hour_fmt": "4.41T",
             "gems_per_hour": 14.5,
-            "total_gems": 180,
-            "ad_gems": 110,
-            "floating_gems": 70,
+            **gem_totals(110, 70),
         },
         "tier-push": {
             "profile_id": "tier-push",
@@ -104,9 +104,7 @@ def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(
             "avg_duration_sec": 3600.0,
             "coins_per_hour_fmt": "",
             "gems_per_hour": 6.2,
-            "total_gems": 12,
-            "ad_gems": 8,
-            "floating_gems": 4,
+            **gem_totals(8, 4),
         },
         "tournament": {
             "profile_id": "tournament",
@@ -117,9 +115,7 @@ def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(
             "avg_duration_sec": 1800.0,
             "coins_per_hour_fmt": "320.0M",
             "gems_per_hour": 0.0,
-            "total_gems": 0,
-            "ad_gems": 0,
-            "floating_gems": 0,
+            **gem_totals(0, 0),
         },
     }
     dashboard.page.goto(dashboard.base_url + "/")
@@ -156,7 +152,7 @@ def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(
     first_name_tip = rows.nth(0).locator(".metric-col-name").get_attribute("data-tip") or ""
     assert "Avg W6420" in first_name_tip and "Best W7105" in first_name_tip
     first_gph_tip = rows.nth(0).locator(".metric-col-gph").get_attribute("data-tip") or ""
-    assert "180 gems" in first_gph_tip and "110 ad" in first_gph_tip
+    assert "800 gems from 180 logged collections" in first_gph_tip and "Ad 110 × 6 = 660" in first_gph_tip
 
     # Activity list aligns flush with the metrics strip left edge and shows item count.
     act_box = page.locator("#activityList").bounding_box()

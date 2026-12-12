@@ -620,7 +620,8 @@ def test_a_newer_battle_history_run_leads_the_default_run_ledger(tmp_path: Path,
     old = datetime(2026, 11, 20, 12).timestamp()
     live = [{"ts": old - i * 3600, "tier": 9, "wave": 1000 + i} for i in range(50)]  # newest first, as telemetry gives
     hist = [{"date": "12/1/2026", "tier": 10, "wave": 399}, {"tier": 8, "wave": 7}]  # one newer, one undated
-    monkeypatch.setattr(collector._telemetry, "runs_ledger", lambda limit=50: {"runs": live[:limit], "by_tier": []})
+    for row in reversed(live):
+        collector._telemetry.metrics.ingest({**row, "event": "run_ended"})
     monkeypatch.setattr(collector._history_store, "snapshot", lambda: {"runs": hist})
 
     runs = collector.runs_ledger()["runs"]

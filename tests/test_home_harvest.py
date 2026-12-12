@@ -206,7 +206,7 @@ def test_home_gem_counts_in_totals_without_opening_a_battle_iteration(tmp_path):
 
     assert entry["iteration_id"] is None
     snap = tel.snapshot()
-    assert snap["all_time"]["ad_gems"] == 1 and snap["all_time"]["total_gems"] == 1
+    assert snap["all_time"]["ad_gems"] == 1 and snap["all_time"]["total_gems"] == 6
     assert snap["iterations"] == []
 
 

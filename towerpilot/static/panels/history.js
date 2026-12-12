@@ -1,9 +1,8 @@
-// History panel (#tabRuns): measured Coins/hr by tier and the Run Ledger. Ported from app.js renderLedger and
-// findIterationGems; reads the runs and metrics signals, keeps the "Show more runs" count as local state.
+// History panel. Each Run Ledger row owns its gem breakdown, including explicit zero counts.
 import { render } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { effect } from "@preact/signals";
-import { html, fmtDuration, fmtRunWhen, resolveProfileKind } from "../ui.js";
+import { html, fmtDuration, fmtGemBreakdown, fmtRunWhen, resolveProfileKind } from "../ui.js";
 import { runs, metrics, profiles, sidebarTab, openWiki } from "../store.js";
 
 export const enabled = true;
@@ -44,39 +43,6 @@ function fmtCompactCells(raw) {
 function WikiLink({ label, query, className = "inline-link", tip = true }) {
   const hint = `Open wiki for ${label}`;
   return html`<button type="button" class=${className + (tip ? " has-tip tip-left" : "")} data-tip=${tip ? hint : undefined} aria-label=${hint} onClick=${() => openWiki(query)}>${label}</button>`;
-}
-
-function findIterationGems(run, iterations) {
-  let ad = Number(run.ad_gems || 0);
-  let fg = Number(run.floating_gems || 0);
-  if (ad > 0 || fg > 0) {
-    return { ad, fg, total: ad + fg };
-  }
-  if (iterations.length === 0) return null;
-
-  let match = null;
-  if (run.iteration_id) {
-    match = iterations.find((it) => it && it.iteration_id === run.iteration_id) || null;
-  }
-  if (!match && (run.iso || run.ts || run.ended_at)) {
-    const tsNum = Number(run.ts);
-    match = iterations.find((it) => {
-      if (!it || it.tier !== run.tier || it.wave !== run.wave) return false;
-      if (run.iso && it.ended_at && it.ended_at === run.iso) return true;
-      if (run.ended_at && it.ended_at && it.ended_at === run.ended_at) return true;
-      if (Number.isFinite(tsNum) && it.ended_at !== null && it.ended_at !== undefined) {
-        const itSec = typeof it.ended_at === "string"
-          ? Date.parse(it.ended_at) / 1000
-          : Number(it.ended_at);
-        if (Number.isFinite(itSec) && Math.abs(itSec - tsNum) < 3) return true;
-      }
-      return false;
-    }) || null;
-  }
-  if (!match) return null;
-  ad = Number(match.ad_gems || 0);
-  fg = Number(match.floating_gems || 0);
-  return (ad + fg) > 0 ? { ad, fg, total: ad + fg } : null;
 }
 
 // Timestamped runs key on their timestamp; Battle History rows reuse its dedup fields (history_entry_key), which never
@@ -138,8 +104,8 @@ function TierRow({ row, profileStore }) {
 
 // One flat grid row: compact sidebar hides Killed by (shown on Wave hover) and puts compact Cells under Wave;
 // wide stacked layout shows all ten columns on one line.
-function LedgerItem({ run, iterations, itemKey, profileStore }) {
-  const gemInfo = findIterationGems(run, iterations);
+function LedgerItem({ run, itemKey, profileStore }) {
+  const gemTip = fmtGemBreakdown(run);
   const totalStr = run.total_coins_raw || "";
   const cphStr = run.coins_per_hour_fmt ? `${run.coins_per_hour_fmt}/hr` : "";
   const exact = run.duration_exact !== false;
@@ -166,7 +132,11 @@ function LedgerItem({ run, iterations, itemKey, profileStore }) {
       ? html`<span class="ledger-wave has-tip tip-left" data-tip=${killerTip} aria-label=${`${waveText}, ${killerTip}`} tabindex="0">${waveText}</span>`
       : html`<span class="ledger-wave">${waveText}</span>`}
     <span class="ledger-gems">
-      ${gemInfo ? html`<span class="ledger-gem-badge has-tip tip-left" data-tip=${`Ad: ${gemInfo.ad} + Floating: ${gemInfo.fg}`}>${`+${gemInfo.total}g`}</span>` : null}
+      ${gemTip
+        ? html`<span class="ledger-gem-badge has-tip tip-left" data-tip=${gemTip} aria-label=${gemTip} tabindex="0">
+            ${`+${run.total_gems}g`}<span class="ledger-pickups">${`${run.ad_gems} / ${run.floating_gems}`}</span>
+          </span>`
+        : html`<span class="tier-cell-empty" aria-label="No collection data">—</span>`}
     </span>
     <span class=${valueClass("ledger-coins", totalStr)}>${totalStr || "—"}</span>
     <span class=${valueClass("ledger-cph", cphStr)}>${cphStr || "—"}</span>
@@ -228,7 +198,7 @@ function History() {
     const n = seen.get(base) || 0;
     seen.set(base, n + 1);
     const itemKey = n === 0 ? base : `${base}#${n}`;
-    return html`<${LedgerItem} key=${itemKey} itemKey=${base} run=${run} iterations=${iterations} profileStore=${profileStore} />`;
+    return html`<${LedgerItem} key=${itemKey} itemKey=${base} run=${run} profileStore=${profileStore} />`;
   });
 
   return html`<div class="sidebar-section">
@@ -260,7 +230,7 @@ function History() {
           <div class="ledger-head" aria-hidden="true">
             <span class="ledger-tier">Tier</span>
             <span class="ledger-wave">Wave</span>
-            <span class="ledger-gems">Gems</span>
+            <span class="ledger-gems">Gems<span class="ledger-pickups">Ad / Float</span></span>
             <span class="ledger-coins">Coins</span>
             <span class="ledger-cph">Rate</span>
             <span class="ledger-dur">Time</span>

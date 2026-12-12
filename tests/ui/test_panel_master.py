@@ -64,7 +64,7 @@ def test_gem_rows_have_info_tooltips_and_session_count_tips(dashboard):
         assert tips.nth(i).get_attribute("data-tip")
     for count_id in ("#adCount", "#floatingCount"):
         el = page.locator(count_id)
-        assert el.get_attribute("data-tip") == "Collected this session"
+        assert el.get_attribute("data-tip") == "Collections this session"
     assert dashboard.console_errors == []
     assert dashboard.page_errors == []
 

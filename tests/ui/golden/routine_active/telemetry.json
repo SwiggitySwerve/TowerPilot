@@ -127,8 +127,8 @@
           "children": [
             {
               "attrs": {
-                "aria-label": "Total gems: 6\nAd: 3 · Floating: 3",
-                "data-tip": "Total gems: 6\nAd: 3 · Floating: 3",
+                "aria-label": "24 gems from 6 logged collections\nAd 3 × 6 = 18\nFloating 3 × 2 = 6",
+                "data-tip": "24 gems from 6 logged collections\nAd 3 × 6 = 18\nFloating 3 × 2 = 6",
                 "tabindex": "0"
               },
               "children": [
@@ -146,7 +146,7 @@
                 {
                   "attrs": {},
                   "children": [
-                    "6"
+                    "24"
                   ],
                   "classes": [
                     "metric-val-cyan",
@@ -243,8 +243,8 @@
             },
             {
               "attrs": {
-                "aria-label": "Active profile: Farming\n1.2/hr · 6 total gems",
-                "data-tip": "Active profile: Farming\n1.2/hr · 6 total gems",
+                "aria-label": "Active profile: Farming\n5.0/hr · 24 total gems",
+                "data-tip": "Active profile: Farming\n5.0/hr · 24 total gems",
                 "tabindex": "0"
               },
               "children": [
@@ -262,7 +262,7 @@
                 {
                   "attrs": {},
                   "children": [
-                    "1.2/hr"
+                    "5.0/hr"
                   ],
                   "classes": [
                     "metric-val-cyan",
@@ -412,12 +412,12 @@
                 },
                 {
                   "attrs": {
-                    "aria-label": "6 gems (3 ad · 3 float)",
-                    "data-tip": "6 gems (3 ad · 3 float)",
+                    "aria-label": "24 gems from 6 logged collections\nAd 3 × 6 = 18\nFloating 3 × 2 = 6",
+                    "data-tip": "24 gems from 6 logged collections\nAd 3 × 6 = 18\nFloating 3 × 2 = 6",
                     "tabindex": "0"
                   },
                   "children": [
-                    "1.2 g/hr"
+                    "5.0 g/hr"
                   ],
                   "classes": [
                     "has-tip",
