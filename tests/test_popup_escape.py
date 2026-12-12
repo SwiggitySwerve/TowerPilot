@@ -1536,3 +1536,33 @@ def test_unstick_leaves_the_cards_or_modules_screen_by_its_return_bar(relic, hea
 def test_the_modules_header_with_merge_or_shatter_read_into_it_is_never_identified():
     for header in ("MODULES MERGE SHATTER", "MODULES MERGE", "MODULES SHATTER"):
         assert screens.identify_rail_overlay(header, "Tap To Return To Game") is None
+
+
+def test_a_refused_relic_ok_from_home_ends_the_routine_with_its_reason_and_no_retry(col, monkeypatch):
+    # Neon r1 N1 (PR #153): a refused OK planned a return the box's dim blocks, then retried the OK to the cap
+    from towerpilot.enums import RoutinePhase
+
+    eng = col._battle_menu
+    eng.start("event_missions", battle_live=False, entry="home")
+    eng.phase = RoutinePhase.WORK
+    monkeypatch.setattr(eng, "_home_tap_refusal", lambda pt, f, t: "relic info box not confirmed on this frame")
+    dialog = event.relic_dialog(RELIC_BOX_LINES, _SHAPE)
+    assert event.close_relic_dialog(eng, blank_frame(), None, 100.0, dialog) is False
+    assert eng.active is False and eng.left_overlay is None
+    assert "relic info box not confirmed on this frame" in (eng.error or "")
+    assert eng.cursor.relic_ok_taps == 1 and col._tapper.calls == []
+
+
+def test_the_home_gate_refuses_when_the_overlay_crops_cannot_be_read(col, monkeypatch):
+    # Neon M4/L7 (#149): an OCR error reading the crops is a refusal, not an exception out of the gate
+    eng = col._battle_menu
+    eng.start("event_missions", battle_live=False, entry="home")
+
+    def boom(frame):
+        raise ocr.OCRReplyError("Incomplete OCR batch response")
+
+    monkeypatch.setattr(eng, "_read_header", boom)
+    x, y, w, h = screens.REF_BATTLE_RETURN_BAR
+    target = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("event",))
+    why = eng._home_tap_refusal((x + w // 2, y + h // 2), blank_frame(), target)
+    assert why is not None and why.startswith("overlay unread")

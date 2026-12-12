@@ -28,6 +28,8 @@ class WorkerContext(Protocol):
     _unrevealed_claim: dict[str, Any] | None
     _waiting_dismiss: bool
     _tap_maybe_sent: bool
+    _tap_gate_passed: bool | None
+    _abort_reason_after_return: str | None
     _reward_waits: int
     _reward_taps: int
     _return_attempts: int
@@ -73,7 +75,7 @@ class WorkerContext(Protocol):
 
     def _confirm_pending_claim(self, *, kind: str, still_present: bool, frame: np.ndarray) -> bool: ...
 
-    def _abort(self, reason: str) -> bool: ...
+    def _abort(self, reason: str, *, hand_off: bool = True) -> bool: ...
 
     def _abort_via_return(self, reason: str) -> bool: ...
 
