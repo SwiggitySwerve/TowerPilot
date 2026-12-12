@@ -669,7 +669,10 @@ def test_the_chest_opening_is_waited_out_for_several_seconds_before_giving_up(tm
     ctrl, taps, frame, _task, _claim = _claim_routine(tmp_path, monkeypatch, "weekly", battle=False, popups=["anim"])
     ctrl._step_delay_sec = 1.0
     now = 100.0
+    ctrl.step(frame, now)  # the chest's settle read
+    now += 1.0
     ctrl.step(frame, now)  # the claim tap
+    assert len(taps) == 1
     for _ in range(6):
         now += 1.0
         ctrl.step(frame, now)

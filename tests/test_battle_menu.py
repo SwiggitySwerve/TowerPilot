@@ -12,6 +12,8 @@ import cv2
 import numpy as np
 import pytest
 
+from towerpilot.routines import daily
+
 from app import create_app
 from tests.support.fakes import _CARD_BGR, _draw_event_claim_button
 from towerpilot import battle_menu, detectors, loadouts, run_rules, screens
@@ -2598,7 +2600,8 @@ def test_r1_s1_text_in_the_chest_box_refuses_a_battle_entry_chest_tap(tmp_path: 
     )
     routine.start("daily_quests", battle_live=True)
     routine.phase = "work"
-    routine.step(frame, 100.0)
+    routine.step(frame, 100.0)  # the chest's first read: it settles first (Neon N1, PR #154)
+    routine.step(frame, 100.0 + daily._CHEST_SETTLE_SEC)  # held still: only the text guard keeps it from a tap
     assert not any("claim_weekly" in r for _pt, r in taps)
 
 
@@ -2627,3 +2630,36 @@ def test_merge_keeps_live_coins_when_read():
     hist_runs = [{"tier": 10, "wave": 265, "total_coins": 18.44e9, "total_coins_raw": "18.44B", "coins_verified": True}]
     merged = run_rules.merge_battle_history_runs(live_runs, hist_runs)
     assert merged[0]["total_coins_raw"] == "18.50B"
+
+
+def test_a_weekly_chest_is_tapped_only_once_it_holds_still():
+    # Live 12/09-12/11: the quest claim that reached the milestone unlocked the chest with an animation, and every
+    # first tap within 0-2 s of it missed while every retap 2-4 s later opened it
+    from types import SimpleNamespace
+
+    from towerpilot.routines import daily
+
+    rt = SimpleNamespace(cursor=daily.new_cursor(), _failures=3, detail="", _next_step_at=0.0)
+    rect = (700, 300, 120, 120)
+    animating, settled = np.zeros((2560, 1080, 3), np.uint8), np.zeros((2560, 1080, 3), np.uint8)
+    animating[300:420, 700:820] = 200  # the box bright mid-animation
+    settled[300:420, 700:820] = 60
+    assert daily._chest_settled(rt, animating, 30, rect, 1.0) is False  # first read: look again
+    assert daily._chest_settled(rt, settled, 30, rect, 1.5) is False  # changed since: look again
+    assert rt._next_step_at == 1.5 + daily._CHEST_SETTLE_SEC and rt._failures == 0
+    assert daily._chest_settled(rt, settled, 30, rect, 2.0) is True  # the same twice: tap
+    # the row moved (the same pixels, another box): not still
+    assert daily._chest_settled(rt, settled, 30, rect, 3.0) is False
+    assert daily._chest_settled(rt, settled, 30, (710, 300, 120, 120), 3.5) is False
+
+
+def test_a_weekly_chest_that_never_reads_still_is_tapped_after_the_bounded_wait():
+    from types import SimpleNamespace
+
+    from towerpilot.routines import daily
+
+    rt = SimpleNamespace(cursor=daily.new_cursor(), _failures=0, detail="", _next_step_at=0.0)
+    rect = (700, 300, 120, 120)
+    frames = [np.full((2560, 1080, 3), v, np.uint8) for v in (40, 200)]
+    results = [daily._chest_settled(rt, frames[i % 2], 30, rect, float(i)) for i in range(daily._MAX_CHEST_SETTLE_WAITS + 1)]
+    assert results == [False] * daily._MAX_CHEST_SETTLE_WAITS + [True]

@@ -124,7 +124,9 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
     assert dataclasses.is_dataclass(guild.GuildCursor)
     assert dataclasses.asdict(guild.new_cursor()) == {"tab_taps": 0, "contribution_seen": False}
     assert dataclasses.is_dataclass(daily.DailyCursor)
-    assert dataclasses.asdict(daily.new_cursor()) == {"chest_swipes": 0, "chest_seen": set(), "chest_last_visible": None}
+    assert dataclasses.asdict(daily.new_cursor()) == {
+        "chest_swipes": 0, "chest_seen": set(), "chest_last_visible": None, "chest_prev": None, "chest_settle_waits": 0
+    }
     assert dataclasses.is_dataclass(store.StoreCursor)
     assert dataclasses.asdict(store.new_cursor()) == {"stage": "tile", "tile_reads": 0}
 
