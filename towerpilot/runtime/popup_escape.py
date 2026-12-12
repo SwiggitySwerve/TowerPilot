@@ -27,7 +27,7 @@ from towerpilot import detectors, frame_compare, gates, ocr, screens
 from towerpilot.enums import RoutineEntry
 from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
-from towerpilot.routines.event import relic_dialog
+from towerpilot.routines.event import EventCursor, relic_dialog
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER, reveal_dismiss
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
@@ -235,6 +235,14 @@ class PopupEscapeMixin:
         around_pt = (max(0, pt[0] - r), max(0, pt[1] - r), 2 * r + 1, 2 * r + 1)
         if not (_same_region(fresh, again.frame, footprint) and _same_region(fresh, again.frame, around_pt)):
             return False  # the patch the tap lands in changed since the read
+        if popup.name == "relic_box" and left == "event" and not self._unstick_escape:
+            # A failed capture can hand off the same dialog after the routine already tried its OK.
+            cursor = self._battle_menu.cursor
+            if isinstance(cursor, EventCursor) and not cursor.reserve_relic_ok():
+                self._popup_notified = True
+                self.log(f"Relic box still open after {cursor.relic_ok_taps} OK taps", event="info_popup_stuck", popup=popup.name)
+                self._notify(f"The '{title}' relic box did not close after {cursor.relic_ok_taps} OK taps")
+                return False
         self._popup_taps += 1  # every attempt counts, even one whose ADB send fails after it may have landed
         self.log(
             f"Stray '{title}' popup over {where}: tapping {popup.action} (try {self._popup_taps}/{_POPUP_MAX_TAPS})",

@@ -1271,6 +1271,25 @@ def test_a_relic_box_over_the_event_screen_a_routine_left_is_closed_by_its_ok(re
     assert relic._tapper.calls[-1]["reason"] == "popup_escape:overlay_event"
 
 
+@pytest.mark.parametrize("used", [1, 3])
+def test_watchdog_handoff_does_not_renew_the_relic_ok_budget(relic, used):
+    eng = relic._battle_menu
+    eng.start("event_missions", battle_live=True)
+    eng.phase = "work"
+    dialog = event.relic_dialog(RELIC_BOX_LINES, _SHAPE)
+    for i in range(used):
+        assert event.close_relic_dialog(eng, blank_frame(), None, float(i), dialog)
+    assert len(relic._tapper.calls) == used
+    for now in (0.0, 60.0, 61.0, 121.0):
+        relic._track_stuck(now)
+    assert not eng.active
+    _obscure(relic)
+    for tick in range(5):
+        _tick(relic, tick)
+    assert len(relic._tapper.calls) == 3
+    assert [t["reason"] for t in relic._tapper.calls[used:]] == ["popup_escape:relic_box"] * (3 - used)
+
+
 def test_no_relic_box_tap_with_spend_text_in_it_or_no_return_bar(relic):
     relic._reads["lines"] = RELIC_BOX_LINES + [(1200, 400, "BUY $4.99")]
     _obscure(relic)

@@ -60,6 +60,9 @@ class UserHoldMixin:
         """Unstick: end the hold now; what it stopped is dropped, like the rest of Unstick's queued work."""
         if not self._user_touch_blocks_tap():
             return False
+        if self._user_hold_since is None:
+            # Unstick beat the first successful preview after a touch. The game may already have changed.
+            self._forget_interrupted_screen()
         self._user_released_touch = self._touch_watch.last_touch_at
         self._user_hold_since = None
         self._user_routine = self._user_scan = None
@@ -151,6 +154,13 @@ class UserHoldMixin:
         if self._cfg["floating_gems"]["enabled"]:
             self.fg_status = text
 
+    def _forget_interrupted_screen(self) -> None:
+        self._reset_popup_episode(clear_overlay=True)  # an overlay left open is the person's now
+        self._unidentified_since, self._unidentified_notified = None, False
+        self.ad_pending_due_at, self.ad_visible_hit = None, None
+        self._home_ad_due_at = self._home_ad_verify_at = None
+        self._nav.forget_verified()
+
     def _begin_user_hold(self, now: float) -> None:
         self._user_hold_since = now
         self._user_waiting_since, self._user_wait_notified = None, False
@@ -165,11 +175,7 @@ class UserHoldMixin:
         if self._scanner.running:  # a queued scan sends nothing while held: it stays queued
             self._user_scan = (self._scanner.scope, bool(self._scanner.allow_paused_run))
             self._scanner.cancel(hard=True)
-        self._reset_popup_episode(clear_overlay=True)  # an overlay left open is the person's now
-        self._unidentified_since, self._unidentified_notified = None, False
-        self.ad_pending_due_at, self.ad_visible_hit = None, None
-        self._home_ad_due_at = self._home_ad_verify_at = None
-        self._nav.forget_verified()
+        self._forget_interrupted_screen()
         if not self._nav.prize_claim_pending:  # a sent prize CLAIM's result is still read first
             self._nav.reset_verification(clear_presets=False, clear_tier=False)
         stopped = [f"routine {self._user_routine[0]}"] if self._user_routine else []

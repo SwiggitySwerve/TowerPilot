@@ -128,6 +128,7 @@ class BattleMenuRoutine:
         notify: Callable[[str], None] | None = None,
         on_finish: Callable[[str, float, bool], None] | None = None,
         stop_event: threading.Event | None = None,
+        user_interrupted: Callable[[], bool] | None = None,
         step_delay_sec: float = _STEP_DELAY_SEC,
         lines_fn: Callable[[list[np.ndarray]], list[list[tuple[int, int, str]]]] | None = None,
         button_ocr_fn: Callable[[list[np.ndarray]], list[str]] | None = None,
@@ -147,6 +148,7 @@ class BattleMenuRoutine:
         # is no finish
         self._on_finish = on_finish
         self._stop_event = stop_event or threading.Event()
+        self._user_interrupted = user_interrupted
         self._step_delay_sec = step_delay_sec
         self._lines_fn = lines_fn
         self._button_ocr_fn = button_ocr_fn
@@ -178,6 +180,9 @@ class BattleMenuRoutine:
         self._next_step_at: float = 0.0
         self._failures: int = 0
         self._toggle_taps: int = 0
+        self._close_attempts = 0
+        self._unsent_taps = 0
+        self._stall_reason: str | None = None
         self._return_attempts: int = 0
         self._return_taps_sent: int = 0
         self._return_prev: np.ndarray | None = None
@@ -273,13 +278,39 @@ class BattleMenuRoutine:
             )
             return self.status()
 
-    def cancel(self, *, hard: bool = False) -> dict[str, Any]:
-        """Cancel the routine. When `hard=False` and an overlay is open, drains via verified return-to-game first."""
+    @property
+    def next_step_at(self) -> float | None:
+        """Monotonic deadline for the collector to wake up for, only while this routine owns the screen."""
+        return self._next_step_at if self.active else None
+
+    @property
+    def work_progress(self) -> tuple[int | str, ...]:
+        """Bounded steps that advance during work. A changing OCR label or refused tap is not progress."""
+        if self.phase != RoutinePhase.WORK:
+            return ()
+        cur = self.cursor
+        if isinstance(cur, modules.ModuleCursor):
+            return cur.slot_idx, cur.inv_top_swipes, cur.inv_page, cur.inv_taps
+        if isinstance(cur, store.StoreCursor):
+            return (cur.stage,)
+        progress = (self._page, self._claim_attempts, self._claims_done)
+        if isinstance(cur, (history.HistoryCursor, event.EventCursor)):
+            return (*progress, cur.top_swipes)
+        if isinstance(cur, daily.DailyCursor):
+            return (*progress, cur.chest_swipes)
+        if isinstance(cur, guild.GuildCursor) and self._pending_claim:
+            # A sent chest retap extends the reveal window. A refusal only changes the next retry time.
+            return (*progress, self._pending_claim.get("taps", 0))
+        return progress
+
+    def cancel(self, *, hard: bool = False, stall_reason: str | None = None) -> dict[str, Any]:
+        """Drain an open overlay by verified return unless forced. Watchdog timeouts count as failed runs."""
         with self._lock:
-            was = self.active
             task = self.task
-            if not was:
+            if not self.active:
                 return self.status()
+            if stall_reason is not None:
+                self._stall_reason = self._stall_reason or stall_reason
             if (
                 not hard
                 and self.phase
@@ -288,8 +319,10 @@ class BattleMenuRoutine:
             ):
                 self._cancelling = True
                 self._waiting_dismiss = False
+                if self._pending_claim and self._pending_claim.get("reveal_proves"):
+                    # A delayed Guild reveal still belongs to this claim while returning.
+                    self._unrevealed_claim = dict(self._pending_claim)
                 self._pending_claim = None
-                self._return_attempts = 0
                 if not (
                     self.task == "modules"
                     and self.phase == RoutinePhase.WORK
@@ -299,6 +332,10 @@ class BattleMenuRoutine:
                 self.detail = "Cancelling — returning cleanly to battle"
                 self._next_step_at = 0.0
                 self._log(f"Battle Menu routine cancelling ({task})", event="battle_menu_cancelled", task=task)
+                return self.status()
+            if stall_reason is not None and not self._stop_event.is_set():
+                # A stuck return may still have its own verified overlay up. Let the normal abort handoff decide.
+                self._abort(self._stall_reason or stall_reason, notify=False)
                 return self.status()
             self.active = False
             self.task = None
@@ -430,6 +467,9 @@ class BattleMenuRoutine:
     def _finish(self, result: dict[str, Any], summary: str) -> bool:
         task = self.task or "unknown"
         self._menu_tap_frame = None
+        if self._stall_reason is not None:
+            # The return succeeded, so there is no overlay to recover. The watch already notified the person.
+            return self._abort(self._stall_reason, notify=False, hand_off=False)
         if self._cancelling:
             self.active = False
             self.task = None
@@ -439,7 +479,7 @@ class BattleMenuRoutine:
             self._cancelling = False
             return False
         if self._abort_reason_after_return:
-            return self._abort(self._abort_reason_after_return)
+            return self._abort(self._abort_reason_after_return, hand_off=False)
         self.active = False
         self.phase = RoutinePhase.DONE
         self.detail = summary
@@ -605,8 +645,21 @@ class BattleMenuRoutine:
             # Raised for a refusal past ADB: None to the caller like any refusal, with whether the command was written
             # (its reply lost, an input error) recorded, so the tap may have reached the game
             self._tap_maybe_sent = exc.sent
-            return None
-        self._tap_maybe_sent = res is not None
+            res = None
+        else:
+            self._tap_maybe_sent = res is not None
+        # A worker can read a healthy overlay on every tick and reset its read failures while the dispatcher
+        # keeps refusing taps. A changing target (e.g. two Weekly chests) cannot renew this budget.
+        # Retaps of a pending claim have their own deadline. A refusal must not cut short its reveal wait.
+        if self._tap_maybe_sent or self._pending_claim is not None:
+            self._unsent_taps = 0
+        elif self.phase in (RoutinePhase.OPEN_TARGET, RoutinePhase.WORK):
+            # Stop cleanup cancels the owner. A touch that arrived mid-tick needs the owner intact to resume it.
+            if self._stop_event.is_set() or (self._user_interrupted and self._user_interrupted()):
+                return None
+            self._unsent_taps += 1
+            if self._unsent_taps >= _MAX_FAILURES:
+                self._abort_after_failures(f"tap not sent after {self._unsent_taps} attempts ({reason})")
         return res
 
     def _home_tap_refusal(self, pt: tuple[int, int], frame: np.ndarray, target: screens.Target | None) -> str | None:
@@ -1012,7 +1065,7 @@ class BattleMenuRoutine:
             if self.phase == RoutinePhase.WORK:
                 return self._step_work(now)
 
-            if self.phase == RoutinePhase.RETURN_TO_GAME:
+            if self.phase in (RoutinePhase.RETURN_TO_GAME, RoutinePhase.CLOSE_MENU):
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
@@ -1027,9 +1080,21 @@ class BattleMenuRoutine:
                 if mstate == "closed":
                     return self._complete_current_task()
                 if mstate == "open":
+                    # The verified frame already shows the undimmed close X. Use that frame once and check
+                    # the result on the next fresh frame. A flicker back to the overlay never renews this budget.
                     self.phase = RoutinePhase.CLOSE_MENU
-                    self._failures = 0
-                    self._next_step_at = now + 0.3
+                    if self._close_attempts >= _MAX_FAILURES:
+                        return self._abort("could not close Battle Menu after repeated taps")
+                    self._close_attempts += 1
+                    rect = detectors.scale_rect(REF_MENU_CLOSE, fresh.shape)
+                    pt = detectors.sample_interior_point(rect, inset_px=12)
+                    self._safe_tap(pt, fresh, reason="battle_menu:close", input_display=disp, allow_close_toggle=True)
+                    self._next_step_at = now + 0.8
+                    return self.active
+                if self.phase == RoutinePhase.CLOSE_MENU:
+                    # The overlay came back. Leave a transition tick before trying its verified return.
+                    self.phase = RoutinePhase.RETURN_TO_GAME
+                    self._next_step_at = now + 0.5
                     return True
                 if self.task == store.TASK:
                     return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
@@ -1081,28 +1146,6 @@ class BattleMenuRoutine:
                     return False
                 if ok:
                     self._next_step_at = now + self._step_delay_sec
-                return True
-
-            if self.phase == RoutinePhase.CLOSE_MENU:
-                grabbed = self._verified_grab_and_fg()
-                if grabbed is None:
-                    return self.active
-                fresh, disp = grabbed
-                mstate = detectors.side_menu_state(fresh)
-                if mstate == "closed":
-                    return self._complete_current_task()
-                if mstate == "open":
-                    self._failures += 1
-                    if self._failures > _MAX_FAILURES:
-                        return self._abort("could not close Battle Menu after repeated taps")
-                    rect = detectors.scale_rect(REF_MENU_CLOSE, fresh.shape)
-                    pt = detectors.sample_interior_point(rect, inset_px=12)
-                    self._safe_tap(pt, fresh, reason="battle_menu:close", input_display=disp, allow_close_toggle=True)
-                    self._next_step_at = now + 0.8
-                    return self.active
-                # Unexpected overlay popped back -> bounded verified return
-                self.phase = RoutinePhase.RETURN_TO_GAME
-                self._next_step_at = now + 0.5
                 return True
 
             return False

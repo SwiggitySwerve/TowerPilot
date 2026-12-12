@@ -16,6 +16,7 @@ from towerpilot.profiles import ProfileStore
 from towerpilot.runtime import touch_watch as tw, user_hold
 from towerpilot.runtime.user_hold import USER_QUIET_SEC
 
+from tests.support.fakes import blank_frame
 from tests.test_nav import SpyFrames, SpyTapper, _make_home_screen, _point_in_rect, _tick_now
 
 _REAL_START = tw.TouchWatch.start  # tests/conftest.py stubs it per test; captured at import, before that
@@ -281,6 +282,19 @@ def test_a_touch_stops_a_running_routine_with_no_tap(tmp_path: Path, monkeypatch
     assert collector._user_routine == ("daily_quests", "manual", False, True)
     assert collector.stuck_reason is None and collector._progress_key() is None
     assert tapper.calls == []
+
+
+def test_touch_at_the_refusal_limit_preserves_the_interrupted_routine(tmp_path: Path, monkeypatch):
+    sim = {"screen": "unknown"}
+    collector, tapper, touch = _collector(tmp_path, monkeypatch, sim)
+    routine = collector._battle_menu
+    routine.start("event_missions", battle_live=True)
+    routine.phase, routine._unsent_taps = "work", 3
+    touch.last_touch_at = time.monotonic()
+    routine._safe_tap((450, 1200), blank_frame(), reason="battle_menu:claim_event_mission", input_display=None)
+    _hold(collector, touch, sim)
+    assert collector._user_routine == ("event_missions", "manual", False, True)
+    assert not routine.last_results and not tapper.calls
 
 
 def test_a_manual_battle_run_is_not_turned_into_a_home_run_after(tmp_path: Path, monkeypatch):

@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 import pytest
 
-from towerpilot.routines import daily
+from towerpilot.routines import daily, event
 
 from app import create_app
 from tests.support.fakes import _CARD_BGR, _draw_event_claim_button
@@ -2146,6 +2146,104 @@ def test_a_claim_whose_button_runs_off_the_list_bottom_is_scrolled_into_view_not
     assert ctrl.error is None
     assert not [r for _pt, r in taps if r.startswith("battle_menu:claim_event")]
     assert len(swipes) == 1
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+def test_event_missions_recovers_medals_joined_to_the_title_on_both_reads(tmp_path, monkeypatch, entry):
+    # On the saved abort frames the medal icon joined the header, taking the counter out of its column.
+    before = [(114, 33, "EVENT - TOWER'S WORKSHOP 2870"), *_EVENT_CLAIM_LINES[2:]]
+    after = [(105, 33, "EVENT - TOWER'S WORKSHOP a 2880"), *(ln for ln in before[1:] if "CLAIM" not in ln[2])]
+    taps: list = []
+    ctrl, state, frame = _event_routine(tmp_path, [before, after], taps, [])
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    read = ctrl._lines_fn
+    crops = []
+
+    def with_medal_crop(imgs):
+        if imgs[0].shape[:2] == (86, 240):
+            assert np.shares_memory(imgs[0], frame[89:175, 840:])
+            crops.append(state["i"])
+            return [[(19, 17, "g 2,870" if state["i"] == 0 else "2880")]]
+        return read(imgs)
+
+    ctrl._lines_fn = with_medal_crop
+    ctrl.start("event_missions", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    ctrl.step(frame, 100.0)
+    assert [r for _, r in taps] == ["battle_menu:claim_event_mission"]
+    assert ctrl._pending_claim["medals_before"] == 2870
+    ctrl.step(frame, 102.0)
+    assert ctrl._claims_done == 1 and ctrl._pending_claim is None
+    assert ctrl.phase == "return_to_game" and crops == [0, 1]
+
+
+@pytest.mark.parametrize("texts", [[], ["290B"], ["2026 2933"], ["100", "200"], ["2,93"], ["$2933"]])
+def test_event_medal_crop_refuses_unclear_numbers(texts):
+    from types import SimpleNamespace
+
+    def read(img, *, scale):
+        assert img.shape[:2] == (43, 120)
+        return [(10, 4, text) for text in texts]
+
+    frame = np.zeros((1280, 540, 3), dtype=np.uint8)
+    assert event.read_medal_counter(SimpleNamespace(_read_lines=read), frame) is None
+
+
+def test_event_missions_repeated_unsent_claims_release_the_overlay(tmp_path, monkeypatch):
+    ctrl, _, frame = _event_routine(tmp_path, [_EVENT_CLAIM_LINES], [], [])
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    refused = []
+    ctrl._tap = lambda pt, f, **kw: refused.append(kw["reason"])
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    for i in range(10):
+        if not ctrl.step(frame, 100.0 + 2 * i):
+            break
+    assert refused == ["battle_menu:claim_event_mission"] * 4
+    assert not ctrl.active and ctrl.left_overlay == "event"
+    assert "not sent" in ctrl.error and ctrl._claims_done == ctrl._claim_attempts == 0
+
+
+def test_stopping_at_the_refusal_limit_is_not_a_failed_run(tmp_path, monkeypatch):
+    ctrl, _, frame = _event_routine(tmp_path, [_EVENT_CLAIM_LINES], [], [])
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    attempts = []
+
+    def refuse(pt, f, **kw):
+        attempts.append(kw["reason"])
+        if len(attempts) == 4:
+            ctrl._stop_event.set()
+
+    ctrl._tap = refuse
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    for i in range(4):
+        ctrl.step(frame, 100.0 + 2 * i)
+    ctrl.cancel(hard=True)  # collector stop cleanup
+    assert len(attempts) == 4 and ctrl.phase == "idle"
+    assert ctrl.left_overlay is None and not ctrl.last_results
+
+
+def test_a_lost_reply_breaks_the_unsent_streak_and_verifies_the_claim(tmp_path, monkeypatch):
+    after = [(y, x, "a 2005" if t == "a 1995" else t) for y, x, t in _EVENT_CLAIM_LINES if y != 1127]
+    ctrl, state, frame = _event_routine(tmp_path, [_EVENT_CLAIM_LINES, after], [], [])
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "obscured")
+    attempts = []
+
+    def refuse(pt, f, **kw):
+        attempts.append(kw["reason"])
+        if len(attempts) == 4:
+            state["i"] = 1
+            raise TapRefused("lost reply", sent=True)
+        raise TapRefused("offline", sent=False)
+
+    ctrl._tap = refuse
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    for i in range(7):
+        assert ctrl.step(frame, 100.0 + 2 * i)
+    assert len(attempts) > 4 and ctrl._claims_done == ctrl._claim_attempts == 1
+    assert ctrl.active and ctrl.left_overlay is None
+
 
 def test_event_missions_routine_does_not_count_claim_when_medals_do_not_rise(tmp_path: Path, monkeypatch):
     taps: list = []

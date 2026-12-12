@@ -244,6 +244,7 @@ class GemCollector(
             notify=self._notify,
             on_finish=self._on_routine_finished,
             stop_event=self._stop_event,
+            user_interrupted=self._user_touch_blocks_tap,
         )
         self._auto_routine_next_at: dict[str, float] = {
             task: now_mono + delay for task, delay in routine_registry.first_delays().items()
@@ -743,6 +744,11 @@ class GemCollector(
             except Exception as exc:
                 self.log(f"Collector error: {exc}", event="collector_error", error=str(exc))
             self._tick_done_at = time.monotonic()
-            elapsed = time.monotonic() - started
-            self._stop_event.wait(max(0.05, 0.5 - elapsed))
+            # Wake at an active routine's deadline when it falls between regular ticks. Keep polling while a
+            # longer wait runs, and never spin on an overdue step (e.g. capture failed before the routine ran).
+            wake_at = started + 0.5
+            due = self._battle_menu.next_step_at
+            if due is not None and due > started:
+                wake_at = min(wake_at, due)
+            self._stop_event.wait(max(0.05, wake_at - self._tick_done_at))
         self._finish_stop(threading.current_thread())

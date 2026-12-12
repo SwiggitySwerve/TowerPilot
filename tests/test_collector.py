@@ -45,6 +45,34 @@ class FakeFrames:
         pass
 
 
+def test_loop_wakes_for_routine_deadlines_without_busy_polling(monkeypatch):
+    col = GemCollector(FakeFrames(_battle_frame()), copy.deepcopy(DEFAULT_CONFIG))
+    routine = col._battle_menu
+    clock = [100.0]
+    waits = []
+    routine.start("history", battle_live=True)
+    routine._next_step_at = 100.8
+
+    def wait(delay):
+        waits.append(round(delay, 3))
+        clock[0] += delay
+        if len(waits) == 4:
+            col._stop_event.set()
+
+    def step():
+        if len(waits) == 2:  # a slow step overran its deadline
+            clock[0] += 0.7
+        if len(waits) == 3:
+            routine.cancel(hard=True)
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(col._stop_event, "wait", wait)
+    monkeypatch.setattr(col, "step_once", step)
+    monkeypatch.setattr(col, "_finish_stop", lambda thread: None)
+    col._run_loop()
+    assert waits == [0.5, 0.3, 0.05, 0.5]
+
+
 def test_collector_skips_when_hud_obscured(monkeypatch):
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["mode"] = "timer"

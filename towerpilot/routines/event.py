@@ -21,6 +21,9 @@ _REF_EVT_LIST_Y = (380, 2360)       # below the Missions / Event Shop / Bots tab
 _REF_EVT_CLAIM_LX = (150, 700)      # OCR left edge of a "CLAIM n" button label
 
 _REF_EVT_MEDALS_BOX = (760, 60, 320, 100)  # top-right medal counter (x, y, w, h)
+# A tighter read keeps the title and the currency row above it out. OCR sometimes reads the medal icon as a letter.
+_REF_EVT_MEDAL_CROP = (840, 89, 240, 86)
+_MEDAL_COUNT = re.compile(r"(?:[A-Z]\s+)?([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)", re.IGNORECASE)
 
 _REF_EVT_BUY_GUARD_PX = 200         # never tap within this many px (vertically) of purchase text
 
@@ -73,6 +76,18 @@ _BARE_NUMBER_RE = re.compile(r"^\s*[\d.,]+\s*[KMBT]?\s*$", re.IGNORECASE)
 
 
 
+def _medal_count(text: str) -> int | None:
+    match = _MEDAL_COUNT.fullmatch(text.strip())
+    return int(match[1].replace(",", "")) if match else None
+
+
+def read_medal_counter(rt: WorkerContext, fresh: np.ndarray) -> int | None:
+    """Read the counter alone when full-screen OCR joined it to the Event title."""
+    x, y, w, h = detectors.scale_rect(_REF_EVT_MEDAL_CROP, fresh.shape)
+    lines = rt._read_lines(fresh[y : y + h, x : x + w], scale=1.5)
+    return _medal_count(lines[0][2]) if len(lines) == 1 else None
+
+
 def detect_event_mission_claims(
     lines: list[tuple[int, int, str]],
     frame_shape: tuple[int, ...],
@@ -91,10 +106,10 @@ def detect_event_mission_claims(
     list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
     lx_lo, lx_hi = int(round(_REF_EVT_CLAIM_LX[0] * sx)), int(round(_REF_EVT_CLAIM_LX[1] * sx))
     guard = int(round(_REF_EVT_BUY_GUARD_PX * sy))
-    mx, my, mw, mh = _REF_EVT_MEDALS_BOX
+    mx, my, _mw, mh = _REF_EVT_MEDALS_BOX
     m_x0, m_y0, m_y1 = int(round(mx * sx)), int(round(my * sy)), int(round((my + mh) * sy))
 
-    medals: int | None = None
+    medal_reads: list[int] = []
     purchase_ys: list[int] = []
     relic_ys: list[int] = []  # the relic track's row labels
     raw_claims: list[tuple[int, int, str]] = []
@@ -104,9 +119,9 @@ def detect_event_mission_claims(
         if not up:
             continue
         if m_y0 <= ly <= m_y1 and lx >= m_x0:
-            m_med = re.search(r"(\d[\d,]*)\s*$", up)
-            if m_med:
-                medals = int(m_med.group(1).replace(",", ""))
+            count = _medal_count(up)
+            if count is not None:
+                medal_reads.append(count)
         if _EVT_PURCHASE_RE.search(up):
             purchase_ys.append(ly)
         if "RELICS" in up:
@@ -162,7 +177,7 @@ def detect_event_mission_claims(
         "claims": claims,
         "claim_labels": claim_labels,
         "desc": desc,
-        "medals": medals,
+        "medals": medal_reads[0] if len(medal_reads) == 1 else None,
         "on_missions": stage_seen or completed_seen or bool(raw_claims),
         "at_top": at_top,
         "completed_seen": completed_seen,
@@ -301,12 +316,11 @@ def close_relic_dialog(rt: WorkerContext, frame: np.ndarray, disp: int | None, n
     """Close a relic info box over the Event screen by its OK alone, at most `_MAX_RELIC_OK_TAPS` per run, so the
     routine never leaves the screen held under it (live 2026-12-10)."""
     ok_rect, label, title = dialog.ok_rect, dialog.ok_label, dialog.title
-    if rt.cursor.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
+    if not rt.cursor.reserve_relic_ok():
         # The box's OK budget is spent: not handed to the popup escape for more OK taps (the person's Unstick can)
         return rt._abort(
             f"relic info box ({title}) still open after {rt.cursor.relic_ok_taps} OK taps — refusing more", hand_off=False
         )
-    rt.cursor.relic_ok_taps += 1
     pt = rt._tap_point(ok_rect, 16)
     if pt is None:
         return rt._abort("relic info box OK too small for an inset tap", hand_off=False)
@@ -422,6 +436,13 @@ class EventCursor:
     relic_taps: int = 0      # FREE RELICS CLAIM taps this run (one)
     relic_ok_taps: int = 0   # relic info box OK taps this run
 
+    def reserve_relic_ok(self) -> bool:
+        """The routine and automatic recovery share one limit, including attempts with a lost reply."""
+        if self.relic_ok_taps >= _MAX_RELIC_OK_TAPS:
+            return False
+        self.relic_ok_taps += 1
+        return True
+
 
 def new_cursor() -> EventCursor:
     return EventCursor()
@@ -471,17 +492,20 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return True
 
     medals = found["medals"]
+    pending = rt._pending_claim
+    if medals is None and (found["claims"] or (pending and pending.get("kind") == "event_mission")):
+        medals = read_medal_counter(rt, fresh)
     prev_medals, rt.cursor.prev_medals = rt.cursor.prev_medals, medals
-    if rt._pending_claim is not None and rt._pending_claim.get("kind") == "event_mission":
-        before = rt._pending_claim.get("medals_before")
+    if pending is not None and pending.get("kind") == "event_mission":
+        before = pending.get("medals_before")
         rose = before is not None and medals is not None and medals > before
-        checks = int(rt._pending_claim.get("checks", 0))
+        checks = int(pending.get("checks", 0))
         if not rose and checks < _EVT_VERIFY_CHECKS:
             # The medal counter counts up for ~2s after a claim: re-read before judging
-            rt._pending_claim["checks"] = checks + 1
+            pending["checks"] = checks + 1
             rt._next_step_at = now + 0.8
             return True
-        rt._pending_claim["medals_after"] = medals
+        pending["medals_after"] = medals
         if rt._confirm_pending_claim(kind="event_mission", still_present=not rose, frame=fresh):
             return True
 
@@ -598,7 +622,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
             if rt._tap_maybe_sent:  # sent, or its reply lost: either may have claimed, verified alike
                 rt._claim_attempts += 1
-                rt._pending_claim = {"kind": "event_mission", "medals_before": found["medals"]}
+                rt._pending_claim = {"kind": "event_mission", "medals_before": medals}
                 rt._waiting_dismiss = True
                 rt.detail = f"Claiming event mission ({rt._claim_attempts})"
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)

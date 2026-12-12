@@ -43,6 +43,17 @@ def new_cursor() -> ModuleCursor:
     return ModuleCursor()
 
 
+def _detail_closed(rt: WorkerContext, now: float, next_step: str, delay: float = 0.2) -> bool:
+    """The Modules screen is back, including when the popup never opened."""
+    rt._failures = 0
+    if rt._cancelling:
+        rt.phase = "return_to_game"
+    else:
+        rt.cursor.substate = next_step
+    rt._next_step_at = now + delay
+    return True
+
+
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     """Walk all 4 main equipped module slots + Epic+ inventory tiles (ignoring Rare/Common)."""
     parse_eq = rt._parse_modules_fn or loadouts.parse_modules_equipped
@@ -135,10 +146,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         hdr = rt._read_header(fresh)
         if "MODULE" in hdr:
             rt.cursor.slot_idx += 1
-            rt.cursor.substate = "tap_slot"
-            rt._failures = 0
-            rt._next_step_at = now + 0.25
-            return True
+            return _detail_closed(rt, now, "tap_slot", 0.25)
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
             return rt._abort_via_return(f"could not read module detail for {slot}")
@@ -148,14 +156,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if rt.cursor.substate == "verify_slot_closed":
         detail = parse_det(fresh)
         if detail is None and "MODULE" in rt._read_header(fresh):
-            rt._failures = 0
-            if rt._cancelling:
-                rt.phase = "return_to_game"
-                rt._next_step_at = now + 0.2
-                return True
-            rt.cursor.substate = "tap_slot"
-            rt._next_step_at = now + 0.2
-            return True
+            return _detail_closed(rt, now, "tap_slot")
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
             return rt._abort_via_return("module detail popup did not close")
@@ -251,10 +252,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt._next_step_at = now + delay
             return True
         if "MODULE" in rt._read_header(fresh):
-            rt.cursor.substate = "tap_inv_tile"
-            rt._failures = 0
-            rt._next_step_at = now + 0.2
-            return True
+            return _detail_closed(rt, now, "tap_inv_tile")
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
             return rt._abort_via_return("could not read inventory module detail")
@@ -264,14 +262,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     if rt.cursor.substate == "verify_inv_closed":
         detail = parse_det(fresh)
         if detail is None and "MODULE" in rt._read_header(fresh):
-            rt._failures = 0
-            if rt._cancelling:
-                rt.phase = "return_to_game"
-                rt._next_step_at = now + 0.2
-                return True
-            rt.cursor.substate = "tap_inv_tile"
-            rt._next_step_at = now + 0.2
-            return True
+            return _detail_closed(rt, now, "tap_inv_tile")
         rt._failures += 1
         if rt._failures >= _MAX_FAILURES:
             return rt._abort_via_return("inventory module popup did not close")
