@@ -8,7 +8,7 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
-from towerpilot import detectors, screens
+from towerpilot import detectors, frame_compare, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.event import resolve_claim_button_rect
@@ -38,6 +38,11 @@ _CHEST_MILESTONES = (5, 10, 15, 20, 25, 30, 35)
 _MAX_CHEST_SWIPES = 3  # the row holds five chests of seven: one swipe reaches either end
 _REF_CHEST_SWIPE_Y = 465  # the milestone-number band: part of the scrolling row, not a chest button
 _REF_CHEST_SWIPE_X = (200, 850)
+# A chest is tapped only once it holds still: the quest claim that reaches its milestone fills the row's bar and
+# unlocks it with an animation, and a press during it does nothing (live 12/09-12/11: every first tap within 0-2 s
+# of that claim missed, every retap 2-4 s later opened). Two reads in a row with the same box, unchanged; bounded.
+_CHEST_SETTLE_SEC = 0.5
+_MAX_CHEST_SETTLE_WAITS = 6
 
 
 @dataclass
@@ -47,6 +52,8 @@ class DailyCursor:
     chest_swipes: int = 0
     chest_seen: set[int] = field(default_factory=set)
     chest_last_visible: set[int] | None = None
+    chest_prev: tuple[tuple[int, tuple[int, int, int, int]], np.ndarray] | None = None  # (milestone, box), its pixels
+    chest_settle_waits: int = 0
 
 
 def new_cursor() -> DailyCursor:
@@ -222,6 +229,8 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             ms, rect = found["chest_claims"][0]
             if screens.text_in_rect(lines, _chest_guard_rect(rect, fresh.shape), fresh.shape):
                 return rt._abort_via_return("unexpected text in the Weekly Challenge row; not tapping a chest")
+            if not _chest_settled(rt, fresh, ms, rect, now):
+                return True
             pt = rt._tap_point(rect, 14)
             if pt is None:
                 return rt._abort_via_return(f"Weekly chest ({ms}) too small for an inset tap")
@@ -247,6 +256,24 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     rt._failures = 0
     rt._next_step_at = now + 0.4
     return True
+
+
+def _chest_settled(rt: WorkerContext, fresh: np.ndarray, ms: int, rect: tuple[int, int, int, int], now: float) -> bool:
+    """True once the chest read the same box with the same pixels on the previous step too (or the settle waits are
+    spent); otherwise remember this read and look again shortly."""
+    x, y, w, h = rect
+    crop = fresh[y : y + h, x : x + w].copy()
+    prev, cur = rt.cursor.chest_prev, (ms, rect)
+    still = prev is not None and prev[0] == cur and frame_compare.same_region(prev[1], crop, (0, 0, w, h))
+    if still or rt.cursor.chest_settle_waits >= _MAX_CHEST_SETTLE_WAITS:
+        rt.cursor.chest_prev, rt.cursor.chest_settle_waits = None, 0  # the next chest (or a retap) settles afresh
+        return True
+    rt.cursor.chest_prev = (cur, crop)
+    rt.cursor.chest_settle_waits += 1
+    rt._failures = 0
+    rt.detail = f"Waiting for Weekly chest ({ms}) to hold still"
+    rt._next_step_at = now + _CHEST_SETTLE_SEC
+    return False
 
 
 def _chest_guard_rect(rect: tuple[int, int, int, int], frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
@@ -280,6 +307,7 @@ def _scroll_chest_row(rt: WorkerContext, fresh: np.ndarray, disp: int | None, hd
     # A finger moving right brings the low milestones in from the left, and the reverse
     start, end = ((left, y), (right, y)) if min(missing) < min(visible) else ((right, y), (left, y))
     rt.cursor.chest_swipes += 1
+    rt.cursor.chest_prev, rt.cursor.chest_settle_waits = None, 0  # the row moves: whatever was read is stale
     rt._swipe(start, end, fresh, duration_ms=700, reason=f"battle_menu:scroll_weekly_{rt.cursor.chest_swipes}", input_display=disp)
     rt.detail = f"Scrolling Weekly Challenge toward chest {min(missing)}"
     rt._next_step_at = now + rt._step_delay_sec
