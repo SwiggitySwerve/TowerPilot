@@ -393,12 +393,12 @@ class MetricsStore:
         logged = start is not None and (
             window.started_by == "tournament_entered" if tournament else window.started_by in _FARM_START_EVENTS
         )
-        if not logged or window.ambiguous_restart:
+        if not logged or window.ambiguous_session is not None:
             self._unanchored[len(self._all_runs)] = window
             # The collector rounds elapsed time to tenths. A match supports the recovered start even
             # after an obscured restart, but History can still show that a new battle began there.
             same_start = exact_start is not None and start is not None and abs(exact_start - start) <= 0.1
-            if window.ambiguous_restart and not same_start:
+            if window.ambiguous_session is not None and not same_start:
                 start, logged = window.possible_new_battle, False
             if not tournament and window.started_by == "tournament_entered":
                 # GAME STATS cannot end a tournament. Never use the ticket tap as a farm start.
@@ -415,7 +415,7 @@ class MetricsStore:
         row is ("Tournament"): the events carry the farming profile's stamp (nav activates the tournament profile
         without it). Its Battle History row completes it (run_rules)."""
         ts, start = _num(record.get("ts")), self._collections.start
-        entered = self._collections.started_by == "tournament_entered" and not self._collections.ambiguous_restart
+        entered = self._collections.started_by == "tournament_entered" and self._collections.ambiguous_session is None
         dur = round(ts - start, 1) if entered and ts is not None and start is not None else None
         stamp = {k: v for k, v in record.items() if k not in ("profile_id", "profile_name")}
         return {
@@ -448,17 +448,21 @@ class MetricsStore:
             recovered = iter_id is not None and iter_id in window.iteration_seen_at
             first_live = event == "battle_live" and not window.restart_off_battle
             resume = event == "home_resume_tapped"
-            if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or first_live or resume):
-                if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and not resume:
-                    # The observation itself makes the start ambiguous even when the timestamp is missing.
-                    window.ambiguous_restart = True
-                    window.possible_new_battle = ts
-                if ts is None and event in ("battle_live", "home_resume_tapped"):
-                    # Leave the age check pending until an observation has a timestamp.
+            if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and not resume:
+                window.ambiguous_session = session
+                window.possible_new_battle = ts
+            if ts is None and event in ("battle_live", "home_resume_tapped"):
+                # An untimed HUD after waiting proves a battle exists in this session. It cannot
+                # decide which one, or make a new id an alias for the previous battle.
+                if first_live or resume:
                     window.observe_iteration(iter_id, ts)
-                    return
+                return
+            if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or first_live or resume):
                 window.session, window.restarted = session, True
                 window.restart_off_battle = False
+            elif event in RUN_END_EVENTS and window.ambiguous_session == session:
+                # A different battle ended after that HUD. Keep its row for History, without older pickups.
+                self._collections = window = RunCollections(started_by="battle_live", session=session)
             else:
                 self._collections = window = RunCollections()
         if event in RUN_END_EVENTS:
@@ -476,7 +480,7 @@ class MetricsStore:
         ts, dur = _num(record.get("ts")), _num(record.get("duration_sec"))
         if (
             not self._collections.restarted or self._collections.start is None or ts is None
-            or self._collections.ambiguous_restart or self._collections.started_by == "tournament_entered"
+            or self._collections.ambiguous_session is not None or self._collections.started_by == "tournament_entered"
             or bool(record.get("duration_exact", True))
         ):
             return record

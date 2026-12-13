@@ -53,7 +53,7 @@ class RunCollections:
     iteration_seen_at: dict[str, float | None] = field(default_factory=dict)
     restarted: bool = False
     restart_off_battle: bool = False
-    ambiguous_restart: bool = False
+    ambiguous_session: str | None = None
     possible_new_battle: float | None = None
     last_live: float | None = None
     pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
@@ -67,7 +67,7 @@ class RunCollections:
 
     def recent_legacy(self, cutoff: float) -> RunCollections:
         """A sessionless log can include an old, unclosed battle and a recent one in the same interval."""
-        recent = RunCollections(restart_off_battle=self.restart_off_battle)
+        recent = RunCollections(restart_off_battle=self.restart_off_battle, ambiguous_session=self.ambiguous_session)
         recent.iteration_seen_at = {
             key: ts for key, ts in self.iteration_seen_at.items() if ts is not None and ts >= cutoff
         }

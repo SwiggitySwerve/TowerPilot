@@ -703,6 +703,34 @@ def test_ambiguous_tournament_restart_allows_history_to_supply_the_duration(tmp_
         assert tel.runs_ledger()["runs"][0]["total_gems"] is None
 
 
+@pytest.mark.parametrize("tournament", [False, True])
+@pytest.mark.parametrize("hud_id", [None, "iter-0001", "iter-0002"])
+@pytest.mark.parametrize("final_id,duration,expected", [
+    ("iter-0001", 6000, 6), ("iter-0001", 2000, 0), ("iter-0002", 6000, 0),
+])
+def test_an_untimed_hud_after_waiting_defers_the_join_until_stats(
+    tmp_path, tournament, hud_id, final_id, duration, expected,
+):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    start = "tournament_entered" if tournament else "home_battle_tapped"
+    end = "tournament_stats_detected" if tournament else "run_ended"
+    stats = {"tier": 10, "wave": 200, "duration_sec": duration, "duration_exact": True}
+    _write_sessions(path, now, [
+        (6000, start, "iter-0001", "s1", {}),
+        (5000, "ad_gem_collected", "iter-0001", "s1", {}),
+        (2100, "battle_waiting", "iter-0001", "s2", {}),
+        (2000, "battle_live", hud_id, "s2", {"ts": None}),
+        (0, end, final_id, "s2", {} if tournament else stats),
+    ])
+    tel = Telemetry(path)
+    before, = tel.runs_ledger()["runs"]
+    assert before["total_gems"] == (None if tournament else expected)
+    hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tournament": tournament, **stats}]
+    run, = tel.runs_ledger(history=hist)["runs"]
+    assert (run["iteration_id"], run["total_gems"]) == (final_id, expected)
+    assert tel.snapshot()["all_time"]["total_gems"] == 6
+
+
 @pytest.mark.parametrize("new_id", ["iter-0001", "iter-0002"])
 def test_an_untimed_restart_hud_cannot_erase_timed_pickups(new_id):
     tel = Telemetry(None)
