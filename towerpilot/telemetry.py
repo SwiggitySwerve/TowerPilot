@@ -393,12 +393,12 @@ class MetricsStore:
         logged = start is not None and (
             window.started_by == "tournament_entered" if tournament else window.started_by in _FARM_START_EVENTS
         )
-        if not logged or window.possible_new_battle is not None:
+        if not logged or window.ambiguous_restart:
             self._unanchored[len(self._all_runs)] = window
             # The collector rounds elapsed time to tenths. A match supports the recovered start even
             # after an obscured restart, but History can still show that a new battle began there.
             same_start = exact_start is not None and start is not None and abs(exact_start - start) <= 0.1
-            if window.possible_new_battle is not None and not same_start:
+            if window.ambiguous_restart and not same_start:
                 start, logged = window.possible_new_battle, False
             if not tournament and window.started_by == "tournament_entered":
                 # GAME STATS cannot end a tournament. Never use the ticket tap as a farm start.
@@ -415,7 +415,7 @@ class MetricsStore:
         row is ("Tournament"): the events carry the farming profile's stamp (nav activates the tournament profile
         without it). Its Battle History row completes it (run_rules)."""
         ts, start = _num(record.get("ts")), self._collections.start
-        entered = self._collections.started_by == "tournament_entered" and self._collections.possible_new_battle is None
+        entered = self._collections.started_by == "tournament_entered" and not self._collections.ambiguous_restart
         dur = round(ts - start, 1) if entered and ts is not None and start is not None else None
         stamp = {k: v for k, v in record.items() if k not in ("profile_id", "profile_name")}
         return {
@@ -445,17 +445,18 @@ class MetricsStore:
             self._collections = window = window.recent_legacy(ts - OPEN_RUN_MAX_AGE_SEC)
         if changed_session and window.started_by is not None:
             age = ts - window.start if ts is not None and window.start is not None else None
-            recovered = iter_id is not None and iter_id in window.iterations
+            recovered = iter_id is not None and iter_id in window.iteration_seen_at
             first_live = event == "battle_live" and not window.restart_off_battle
             resume = event == "home_resume_tapped"
-            if ts is None and event in ("battle_live", "home_resume_tapped"):
-                # Delay the age check until a timed observation. Recovery may use this id at final stats.
-                if iter_id and (first_live or resume):
-                    window.iterations.add(iter_id)
-                return
             if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or first_live or resume):
                 if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and not resume:
+                    # The observation itself makes the start ambiguous even when the timestamp is missing.
+                    window.ambiguous_restart = True
                     window.possible_new_battle = ts
+                if ts is None and event in ("battle_live", "home_resume_tapped"):
+                    # Leave the age check pending until an observation has a timestamp.
+                    window.observe_iteration(iter_id, ts)
+                    return
                 window.session, window.restarted = session, True
                 window.restart_off_battle = False
             else:
@@ -466,9 +467,8 @@ class MetricsStore:
             window.start, window.started_by, window.session = ts, event, session
         if event == "battle_live" and ts is not None:
             window.last_live = ts
-        if iter_id and (not window.iterations or event in ("battle_live", "home_resume_tapped")):
-            # A subsequent restart can recover the original id or one assigned by an older tray.
-            window.iterations.add(iter_id)
+        # Recovery can use any id seen during this battle, including one from a legacy pickup.
+        window.observe_iteration(iter_id, ts)
 
     def _restarted_run_duration(self, record: dict[str, Any]) -> dict[str, Any]:
         """A run through a tray restart whose start was lost (an inexact duration counted from the restart): its
@@ -476,7 +476,7 @@ class MetricsStore:
         ts, dur = _num(record.get("ts")), _num(record.get("duration_sec"))
         if (
             not self._collections.restarted or self._collections.start is None or ts is None
-            or self._collections.possible_new_battle is not None or self._collections.started_by == "tournament_entered"
+            or self._collections.ambiguous_restart or self._collections.started_by == "tournament_entered"
             or bool(record.get("duration_exact", True))
         ):
             return record

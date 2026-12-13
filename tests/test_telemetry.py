@@ -646,23 +646,61 @@ def test_legacy_expiry_keeps_recent_collections_for_history_and_exact_ends(tmp_p
         assert tel.snapshot(history=history)["iterations"][0]["total_gems"] == 2
 
 
-def test_ambiguous_tournament_restart_allows_history_to_supply_the_duration(tmp_path):
+@pytest.mark.parametrize("end", ["run_ended", "tournament_stats_detected"])
+@pytest.mark.parametrize("source", ["battle_live", "home_resume_tapped", "floating_gem_collected"])
+def test_legacy_expiry_keeps_recent_ids_for_a_restart_onto_stats(tmp_path, end, source):
     path, now = tmp_path / "events.jsonl", 1_796_000_000.0
     _write_sessions(path, now, [
+        (172801, "ad_gem_collected", "iter-0000", None, {}),
+        (1000, source, "iter-0001", None, {}),
+        (700, "floating_gem_collected", "iter-0001", None, {}),
+        (50, "battle_waiting", "iter-0001", "s2", {}),
+        (0, end, "iter-0001", "s2", {"tier": 10, "wave": 200, "duration_sec": 1000}),
+    ])
+    tel = Telemetry(path)
+    hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tier": 10, "wave": 200,
+             "tournament": end == "tournament_stats_detected", "duration_sec": 1000}]
+    for history in (None, hist):
+        run, = tel.runs_ledger(history=history)["runs"]
+        assert run["total_gems"] == (4 if source == "floating_gem_collected" else 2)
+        assert run["ad_gems"] == 0
+
+
+def test_expired_id_cannot_take_a_more_recent_battles_pickups(tmp_path):
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, 1_796_000_000.0, [
+        (172801, "ad_gem_collected", "iter-0001", None, {}),
+        (1000, "battle_live", "iter-0002", None, {}),
+        (700, "floating_gem_collected", "iter-0002", None, {}),
+        (50, "battle_waiting", "iter-0001", "s2", {}),
+        (0, "run_ended", "iter-0001", "s2", {"duration_sec": 1000}),
+    ])
+    tel = Telemetry(path)
+    assert tel.runs_ledger()["runs"][0]["total_gems"] == 0
+    assert tel.snapshot()["all_time"]["total_gems"] == 8
+
+
+@pytest.mark.parametrize("untimed,with_pickup", [(False, True), (True, False), (True, True)])
+def test_ambiguous_tournament_restart_allows_history_to_supply_the_duration(tmp_path, untimed, with_pickup):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    rows = [
         (6000, "tournament_entered", "iter-0001", "s1", {}),
         (5000, "ad_gem_collected", "iter-0001", "s1", {}),
         (2100, "battle_waiting", "iter-0001", "s2", {}),
-        (2000, "battle_live", "iter-0001", "s2", {}),
-        (1000, "floating_gem_collected", "iter-0001", "s2", {}),
-        (0, "tournament_stats_detected", "iter-0001", "s2", {}),
-    ])
+        (2000, "battle_live", "iter-0001", "s2", {"ts": None} if untimed else {}),
+    ]
+    if with_pickup:
+        rows.append((1000, "floating_gem_collected", "iter-0001", "s2", {}))
+    _write_sessions(path, now, rows + [(0, "tournament_stats_detected", "iter-0001", "s2", {})])
     tel = Telemetry(path)
     hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tournament": True,
              "tier": 10, "wave": 200, "duration_sec": 2000}]
     run, = tel.runs_ledger(history=hist)["runs"]
-    assert run["duration_sec"] == 2000 and run["total_gems"] == 2
+    assert run["duration_sec"] == 2000 and run["total_gems"] == (2 if with_pickup else 0)
     assert run["gem_window_source"] == "history" and run["iteration_id"] == "iter-0001"
     assert tel.runs_ledger()["runs"][0]["duration_sec"] is None
+    if untimed and not with_pickup:
+        assert tel.runs_ledger()["runs"][0]["total_gems"] is None
 
 
 @pytest.mark.parametrize("new_id", ["iter-0001", "iter-0002"])

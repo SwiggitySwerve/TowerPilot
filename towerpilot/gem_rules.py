@@ -50,16 +50,27 @@ class RunCollections:
     start: float | None = None
     started_by: str | None = None
     session: str | None = None
-    iterations: set[str] = field(default_factory=set)
+    iteration_seen_at: dict[str, float | None] = field(default_factory=dict)
     restarted: bool = False
     restart_off_battle: bool = False
+    ambiguous_restart: bool = False
     possible_new_battle: float | None = None
     last_live: float | None = None
     pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
 
+    def observe_iteration(self, iteration: str | None, ts: float | None) -> None:
+        """An untimed or out-of-order observation cannot replace a more recent known timestamp."""
+        if iteration:
+            previous = self.iteration_seen_at.get(iteration)
+            if previous is None or (ts is not None and ts > previous):
+                self.iteration_seen_at[iteration] = ts
+
     def recent_legacy(self, cutoff: float) -> RunCollections:
         """A sessionless log can include an old, unclosed battle and a recent one in the same interval."""
         recent = RunCollections(restart_off_battle=self.restart_off_battle)
+        recent.iteration_seen_at = {
+            key: ts for key, ts in self.iteration_seen_at.items() if ts is not None and ts >= cutoff
+        }
         if self.last_live is not None and self.last_live >= cutoff:
             recent.start = recent.last_live = self.last_live
             recent.started_by = "battle_live"
