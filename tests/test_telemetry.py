@@ -575,6 +575,56 @@ def test_an_attachment_with_a_stale_id_cannot_split_the_current_run(tmp_path, at
     assert first["total_gems"] == 8 and second["total_gems"] == 6
 
 
+@pytest.mark.parametrize("attempt", ["ad_gem_attempted", "floating_gem_attempted"])
+def test_a_stale_attempt_is_not_the_first_battle_observation_after_restart(tmp_path, attempt):
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, 1_796_000_000.0, [
+        (6000, "home_battle_tapped", "iter-0001", "s1", {}),
+        (5000, "ad_gem_collected", "iter-0001", "s1", {}),
+        (3000, attempt, "iter-0999", "s2", {}),
+        (2900, "battle_live", "iter-0001", "s2", {}),
+        (1000, "floating_gem_collected", "iter-0001", "s2", {}),
+        (0, "run_ended", "iter-0001", "s2", {"duration_sec": 6000, "duration_exact": True}),
+    ])
+    tel = Telemetry(path)
+    assert tel.runs_ledger()["runs"][0]["total_gems"] == 8
+    assert tel.snapshot()["all_time"][attempt.split("_")[0] + "_attempts"] == 1
+
+
+@pytest.mark.parametrize("start,end", [("home_battle_tapped", "run_ended"), ("tournament_entered", "tournament_stats_detected")])
+@pytest.mark.parametrize("final_id", ["iter-0001", "iter-0002"])
+def test_restart_onto_stats_recognizes_every_id_joined_to_this_battle(tmp_path, start, end, final_id):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(path, now, [
+        (6000, start, "iter-0001", "s1", {}),
+        (5000, "ad_gem_collected", "iter-0001", "s1", {}),
+        (3000, "battle_live", "iter-0002", "s2", {}),
+        (1000, "floating_gem_collected", "iter-0002", "s2", {}),
+        (50, "battle_waiting", final_id, "s3", {}),
+        (0, end, final_id, "s3", {"tier": 10, "wave": 200, "duration_sec": 6000}),
+    ])
+    tel = Telemetry(path)
+    hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tier": 10, "wave": 200,
+             "tournament": end == "tournament_stats_detected", "duration_sec": 6000}]
+    for history in (None, hist):
+        run, = tel.runs_ledger(history=history)["runs"]
+        assert (run["ad_gems"], run["floating_gems"], run["total_gems"]) == (1, 1, 8)
+        assert run["gem_window_start"] == now - 6000
+
+
+@pytest.mark.parametrize("age,expected", [(200000, 2), (3000, 8)])
+def test_an_older_log_without_sessions_still_limits_the_join_age(tmp_path, age, expected):
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, 1_796_000_000.0, [
+        (age, "ad_gem_collected", None, None, {}),
+        (1500, "battle_waiting", None, None, {}),
+        (1000, "battle_live", None, None, {}),
+        (500, "floating_gem_collected", None, None, {}),
+        (0, "run_ended", None, None, {"duration_sec": 1000, "duration_exact": False}),
+    ])
+    assert Telemetry(path).runs_ledger()["runs"][0]["total_gems"] == expected
+
+
 @pytest.mark.parametrize("old_session", [None, "s1"])
 @pytest.mark.parametrize("age,waiting", [(200000, False), (3000, True), (3000, False)])
 def test_a_legacy_window_needs_evidence_to_join_a_later_session(tmp_path, old_session, age, waiting):
@@ -677,7 +727,14 @@ def test_history_repair_is_shared_by_iterations_profiles_and_exporters(tmp_path,
     assert snap["by_profile"]["Farm"]["gems_per_hour"] == 4.0
     assert snap["by_profile"]["Farm"]["total_gems"] == 2
     assert snap["all_time"]["total_gems"] == 8
-    assert 'towerpilot_profile_gems_per_hour{profile="Farm",profile_name="Farm"} 4' in tel.to_prometheus(history=history)
+    before, after = tel.to_prometheus(), tel.to_prometheus(history=history)
+    assert 'towerpilot_profile_gems_per_hour{profile="Farm",profile_name="Farm"} 4' in after
+    assert "# TYPE towerpilot_profile_gems gauge" in after
+    series = 'towerpilot_profile_gems{profile="Farm",profile_name="Farm",kind="ad"}'
+    assert f"{series} 6" in before and f"{series} 0" in after
+    for export in (before, after):
+        assert "# TYPE towerpilot_gems_collected_total counter" in export
+        assert 'towerpilot_gems_collected_total{kind="ad",scope="all_time"} 6' in export
     metrics = tel.to_otlp_json(history=history)["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
     rate = next(m for m in metrics if m["name"] == "towerpilot.profile.gems_per_hour")
     assert rate["gauge"]["dataPoints"][0]["asDouble"] == 4.0

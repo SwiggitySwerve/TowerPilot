@@ -50,7 +50,7 @@ class RunCollections:
     start: float | None = None
     started_by: str | None = None
     session: str | None = None
-    iteration: str | None = None
+    iterations: set[str] = field(default_factory=set)
     restarted: bool = False
     restart_off_battle: bool = False
     possible_new_battle: float | None = None

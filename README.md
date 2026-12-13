@@ -42,6 +42,8 @@ The Run Ledger shows gem value followed by ad and floating collection counts. Fo
 
 `GET /api/runs` and `GET /api/metrics` keep `ad_gems` and `floating_gems` as counts. `total_collections` counts pickups, `total_gems` gives their value and `gem_breakdown` lists each rate and subtotal. A recorded battle start takes precedence over elapsed play time. Battle History can supply an estimated start for a manual run. Rows with only a date show a dash. The Prometheus and OTLP gem totals use gem units. Use `towerpilot_gem_collections_total` or `towerpilot.gems.collections` for pickup counts.
 
+Prometheus exposes each profile's calculated gems as the `towerpilot_profile_gems` gauge. It replaces `towerpilot_profile_gems_total` because a History sync can move pickups outside a run. The session and lifetime `towerpilot_gems_collected_total` counters still include all logged pickups.
+
 - `GET /` — serves `towerpilot/static/index.html`
 - `GET /api/stream.mjpg` — live MJPEG stream from `FrameSource`
 - `GET /api/status` — current harvesting state, mode, per-gem status/counts/timers, stream status, battle guard state, and recent activity

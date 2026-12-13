@@ -76,10 +76,9 @@ EVENT_OTEL_MAP: dict[str, str] = {
 
 _FARM_START_EVENTS = frozenset({"home_battle_tapped", "end_stats_retry_tapped"})
 _BATTLE_START_EVENTS = _FARM_START_EVENTS | {"tournament_entered"}
-_ITER_ATTACH_EVENTS = frozenset({
-    "battle_live", "home_resume_tapped", "ad_gem_collected", "ad_gem_attempted",
-    "floating_gem_collected", "floating_gem_attempted",
-})
+# Timer attempts get an iteration stamp for logging, but do not prove a battle started or resumed.
+_RUN_ATTACH_EVENTS = frozenset({"battle_live", "home_resume_tapped", *BATTLE_COLLECTIONS})
+_ITER_ATTACH_EVENTS = _RUN_ATTACH_EVENTS | {"ad_gem_attempted", "floating_gem_attempted"}
 # Outside any run: never stamped with the current iteration or profile.
 _UNSCOPED_EVENTS = frozenset({"home_ad_gem_collected"})
 # Written to events.jsonl only (no dashboard feed, no OTLP export): one line per tap would push the dashboard's
@@ -433,27 +432,33 @@ class MetricsStore:
         be a manual start. Keep both sides until we have the duration or a matching History row.
         """
         window = self._collections
-        if event in _BATTLE_START_EVENTS:
-            self._collections = RunCollections(ts, event, session, iter_id)
-            return
         changed_session = session is not None and session != window.session
         if event == "battle_waiting" and changed_session and window.started_by is not None:
             # A restart onto the final stats may still close this run, but cannot join it to another battle.
             window.restart_off_battle = True
-        if event not in _ITER_ATTACH_EVENTS and event not in RUN_END_EVENTS:
+        if event not in _RUN_ATTACH_EVENTS and event not in RUN_END_EVENTS and event not in _BATTLE_START_EVENTS:
             return
-        if changed_session and window.started_by is not None:
-            within_age = ts is not None and window.start is not None and 0 <= ts - window.start <= OPEN_RUN_MAX_AGE_SEC
-            recovered = iter_id is not None and iter_id == window.iteration
-            if within_age and (recovered or (event == "battle_live" and not window.restart_off_battle)):
-                if window.restart_off_battle and event in _ITER_ATTACH_EVENTS and event != "home_resume_tapped":
+        age = ts - window.start if ts is not None and window.start is not None else None
+        expired_legacy = session is None and window.session is None and age is not None and age > OPEN_RUN_MAX_AGE_SEC
+        if event in _BATTLE_START_EVENTS or expired_legacy:
+            self._collections = window = RunCollections()
+        elif changed_session and window.started_by is not None:
+            recovered = iter_id is not None and iter_id in window.iterations
+            first_live = event == "battle_live" and not window.restart_off_battle
+            if age is not None and 0 <= age <= OPEN_RUN_MAX_AGE_SEC and (recovered or first_live):
+                if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and event != "home_resume_tapped":
                     window.possible_new_battle = ts
-                window.session, window.iteration, window.restarted = session, iter_id, True
+                window.session, window.restarted = session, True
                 window.restart_off_battle = False
             else:
                 self._collections = window = RunCollections()
-        if window.started_by is None and event in _ITER_ATTACH_EVENTS:
-            self._collections = RunCollections(ts, event, session, iter_id)
+        if event in RUN_END_EVENTS:
+            return
+        if window.started_by is None:
+            window.start, window.started_by, window.session = ts, event, session
+        if iter_id and (not window.iterations or event == "battle_live"):
+            # A subsequent restart can recover the original id or one assigned by an older tray.
+            window.iterations.add(iter_id)
 
     def _restarted_run_duration(self, record: dict[str, Any]) -> dict[str, Any]:
         """A run through a tray restart whose start was lost (an inexact duration counted from the restart): its
@@ -604,7 +609,7 @@ class MetricsStore:
         by_prof = snap["by_profile"]
         if by_prof:
             emit("towerpilot_profile_runs_total", "counter", "Completed runs per profile.", [({"profile": k, "profile_name": v["profile_name"]}, v["runs"]) for k, v in by_prof.items()])
-            emit("towerpilot_profile_gems_total", "counter", "Calculated gems per profile.", [
+            emit("towerpilot_profile_gems", "gauge", "Calculated gems per profile after History reconciliation.", [
                 ({"profile": k, "profile_name": v["profile_name"], "kind": kd}, part["gems"])
                 for k, v in by_prof.items() for kd, part in v["gem_breakdown"].items()
             ])
