@@ -62,7 +62,8 @@ class RunCollections:
     legacy_start: bool = False
     session: str | None = None
     iteration_seen_at: dict[str, float | None] = field(default_factory=dict)
-    restarted: bool = False
+    last_observed_at: float | None = None
+    last_prejoin_at: float | None = None
     restart_off_battle: bool = False
     pending: PendingRestart | None = None
     ambiguous_restart: bool = False
@@ -72,10 +73,18 @@ class RunCollections:
 
     def observe_iteration(self, iteration: str | None, ts: float | None) -> None:
         """An untimed or out-of-order observation cannot replace a more recent known timestamp."""
+        if ts is not None and (self.last_observed_at is None or ts > self.last_observed_at):
+            self.last_observed_at = ts
         if iteration:
             previous = self.iteration_seen_at.get(iteration)
             if previous is None or (ts is not None and ts > previous):
                 self.iteration_seen_at[iteration] = ts
+
+    def join_session(self, session: str) -> None:
+        """Only evidence from before the join can extend the restarted session's duration."""
+        self.last_prejoin_at = self.last_observed_at
+        self.session = session
+        self.restart_off_battle = False
 
     def observe_live(self, ts: float | None) -> None:
         """Keep possible starts in log order only while the original sessionless start can expire."""
@@ -130,11 +139,16 @@ class RunCollections:
         recent.iteration_seen_at = {
             key: ts for key, ts in self.iteration_seen_at.items() if ts is not None and ts >= cutoff
         }
-        recent.restarted = self.restarted
+        if self.last_observed_at is not None and self.last_observed_at >= cutoff:
+            recent.last_observed_at = self.last_observed_at
+        if self.last_prejoin_at is not None and self.last_prejoin_at >= cutoff:
+            recent.last_prejoin_at = self.last_prejoin_at
         recent.restart_off_battle = self.restart_off_battle
-        if self.possible_new_battle is None or self.possible_new_battle >= cutoff:
+        # A timed restart is only ambiguous while we still have evidence on its earlier side.
+        boundary = self.possible_new_battle
+        if boundary is None or (boundary >= cutoff and (recent.start is None or recent.start < boundary)):
             recent.ambiguous_restart = self.ambiguous_restart
-            recent.possible_new_battle = self.possible_new_battle
+            recent.possible_new_battle = boundary
         return recent
 
     def totals(self, end: float | None, start: float | None, *, unattributed: bool = False) -> dict[str, Any]:

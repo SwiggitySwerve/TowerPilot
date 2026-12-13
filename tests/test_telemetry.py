@@ -974,11 +974,29 @@ def test_legacy_expiry_preserves_the_recent_restart_boundary_and_duration(tmp_pa
                 assert tel.snapshot(history=history)["all_time"]["gems_per_hour"] == gems * 3600 / duration
 
 
-@pytest.mark.parametrize("old_age", [173401, 180000])
-def test_expiring_the_entire_window_clears_the_old_off_battle_restart(tmp_path, old_age):
+@pytest.mark.parametrize("age", [173300, 173400, 173401])
+@pytest.mark.parametrize("duration", [None, 300])
+@pytest.mark.parametrize("first", ["battle_live", "floating_gem_collected"])
+def test_expired_pre_restart_evidence_cannot_supply_a_duration(tmp_path, age, duration, first):
+    path = tmp_path / "events.jsonl"
+    rows = [(600, first, "iter-0001", "s2", {})]
+    if first == "battle_live":
+        rows.append((500, "floating_gem_collected", "iter-0001", "s2", {}))
+    rows.append((0, "run_ended", "iter-0001", "s2", {"duration_exact": False, "duration_sec": duration}))
+    for prefix in ([], [(age, "ad_gem_collected", "iter-0001", None, {})]):
+        _write_sessions(path, 1_796_000_000.0, prefix + rows)
+        tel = Telemetry(path)
+        run, = tel.runs_ledger()["runs"]
+        assert (run["total_gems"], run["duration_sec"]) == (2, duration)
+        assert tel.snapshot()["all_time"]["gems_per_hour"] == (None if duration is None else 24.0)
+
+
+@pytest.mark.parametrize("old_age", [172801, 173300, 173400, 173401, 180000])
+@pytest.mark.parametrize("old_id", [None, "iter-0001"])
+def test_expired_evidence_cannot_block_a_later_clean_restart(tmp_path, old_age, old_id):
     path = tmp_path / "events.jsonl"
     _write_sessions(path, 1_796_000_000.0, [
-        (old_age, "ad_gem_collected", None, None, {}),
+        (old_age, "ad_gem_collected", old_id, None, {}),
         (700, "battle_waiting", None, "s2", {}),
         (600, "battle_live", "iter-0001", "s2", {}),
         (500, "ad_gem_collected", "iter-0001", "s2", {}),

@@ -464,8 +464,7 @@ class MetricsStore:
                 continuation |= pending.continues
             joined = (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or continuation)
             if joined:
-                window.session, window.restarted = session, True
-                window.restart_off_battle = False
+                window.join_session(session)
             else:
                 self._collections = window = RunCollections()
         if pending is not None and changed_session:
@@ -491,7 +490,7 @@ class MetricsStore:
         duration from the run's own start, still inexact."""
         ts, dur = _num(record.get("ts")), _num(record.get("duration_sec"))
         if (
-            not self._collections.restarted or self._collections.start is None or ts is None
+            self._collections.last_prejoin_at is None or self._collections.start is None or ts is None
             or self._collections.ambiguous_restart or self._collections.started_by == "tournament_entered"
             or bool(record.get("duration_exact", True))
         ):
