@@ -760,16 +760,71 @@ def test_an_expired_battle_cannot_erase_a_new_untimed_tournament_hud(
     assert tel.snapshot()["all_time"]["total_gems"] == 6
 
 
-@pytest.mark.parametrize("new_id", ["iter-0001", "iter-0002"])
-def test_an_untimed_restart_hud_cannot_erase_timed_pickups(new_id):
+@pytest.mark.parametrize("hud_id,end_id", [
+    ("iter-0001", "iter-0001"), ("iter-0002", "iter-0002"), (None, None),
+    (None, "iter-0002"), ("iter-0002", "iter-0003"),
+])
+def test_an_untimed_restart_hud_cannot_erase_timed_pickups(hud_id, end_id):
     tel = Telemetry(None)
     tel.metrics.ingest({"event": "home_battle_tapped", "iteration_id": "iter-0001", "session_id": "s1", "ts": 100})
     tel.metrics.ingest({"event": "ad_gem_collected", "iteration_id": "iter-0001", "session_id": "s1", "ts": 150})
-    tel.metrics.ingest({"event": "battle_live", "iteration_id": new_id, "session_id": "s2"})
-    tel.metrics.ingest({"event": "run_ended", "iteration_id": new_id, "session_id": "s2", "ts": 1100,
+    tel.metrics.ingest({"event": "battle_live", "iteration_id": hud_id, "session_id": "s2"})
+    tel.metrics.ingest({"event": "run_ended", "iteration_id": end_id, "session_id": "s2", "ts": 1100,
                         "duration_exact": True, "duration_sec": 1000, "tier": 10, "wave": 200})
     assert tel.runs_ledger()["runs"][0]["total_gems"] == 6
     assert tel.snapshot()["iterations"][0]["total_gems"] == 6
+
+
+@pytest.mark.parametrize("end", ["run_ended", "tournament_stats_detected"])
+def test_untimed_continuation_keeps_only_recent_legacy_pickups(tmp_path, end):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    stats = {"tier": 10, "wave": 200, "duration_sec": 1000, "duration_exact": True}
+    _write_sessions(path, now, [
+        (173000, "ad_gem_collected", "iter-0001", None, {}),
+        (1000, "floating_gem_collected", "iter-0002", None, {}),
+        (500, "battle_live", "iter-0003", "s2", {"ts": None}),
+        (0, end, "iter-0003", "s2", stats if end == "run_ended" else {}),
+    ])
+    tel = Telemetry(path)
+    hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)),
+             "tournament": end == "tournament_stats_detected", **stats}]
+    for history in (None, hist):
+        run, = tel.runs_ledger(history=history)["runs"]
+        assert (run["ad_gems"], run["floating_gems"], run["total_gems"]) == (0, 1, 2)
+    assert tel.snapshot()["all_time"]["total_gems"] == 8
+
+
+@pytest.mark.parametrize("observation", ["battle_live", "home_resume_tapped"])
+@pytest.mark.parametrize("later_wait", [False, True])
+def test_untimed_continuation_preserves_the_logged_start_at_an_inexact_end(tmp_path, observation, later_wait):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    rows = [
+        (1000, "home_battle_tapped", "iter-0001", "s1", {}),
+        (950, "ad_gem_collected", "iter-0001", "s1", {}),
+    ]
+    if observation == "home_resume_tapped":
+        rows.append((800, "battle_waiting", None, "s2", {}))
+    rows.append((700, observation, None, "s2", {"ts": None}))
+    if later_wait:
+        rows.append((650, "battle_waiting", None, "s2", {}))
+    _write_sessions(path, now, rows + [
+        (600, "battle_live", "iter-0001", "s2", {}),
+        (0, "run_ended", "iter-0001", "s2", {"duration_exact": False, "duration_sec": 600}),
+    ])
+    run, = Telemetry(path).runs_ledger()["runs"]
+    assert (run["total_gems"], run["gem_window_start"], run["gem_window_source"]) == (6, now - 1000, "logged")
+
+
+@pytest.mark.parametrize("end_session,age", [("s3", 1000), ("s2", 172801)])
+def test_untimed_continuation_is_limited_to_its_session_and_maximum_age(tmp_path, end_session, age):
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, 1_796_000_000.0, [
+        (age, "home_battle_tapped", "iter-0001", "s1", {}),
+        (950, "ad_gem_collected", "iter-0001", "s1", {}),
+        (500, "battle_live", None, "s2", {"ts": None}),
+        (0, "run_ended", "iter-0002", end_session, {"duration_exact": True, "duration_sec": 1000}),
+    ])
+    assert Telemetry(path).runs_ledger()["runs"][0]["total_gems"] == 0
 
 
 @pytest.mark.parametrize("old_session", [None, "s1"])

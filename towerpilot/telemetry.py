@@ -76,8 +76,9 @@ EVENT_OTEL_MAP: dict[str, str] = {
 
 _FARM_START_EVENTS = frozenset({"home_battle_tapped", "end_stats_retry_tapped"})
 _BATTLE_START_EVENTS = _FARM_START_EVENTS | {"tournament_entered"}
+_CONTINUATION_EVENTS = frozenset({"battle_live", "home_resume_tapped"})
 # Timer attempts get an iteration stamp for logging, but do not prove a battle started or resumed.
-_RUN_ATTACH_EVENTS = frozenset({"battle_live", "home_resume_tapped", *BATTLE_COLLECTIONS})
+_RUN_ATTACH_EVENTS = _CONTINUATION_EVENTS | set(BATTLE_COLLECTIONS)
 _ITER_ATTACH_EVENTS = _RUN_ATTACH_EVENTS | {"ad_gem_attempted", "floating_gem_attempted"}
 # Outside any run: never stamped with the current iteration or profile.
 _UNSCOPED_EVENTS = frozenset({"home_ad_gem_collected"})
@@ -168,14 +169,7 @@ def _empty_counters() -> dict[str, Any]:
 # leaderboard (it also opens from the battle side menu over a live run) nor Home's BATTLE (read on the preview first,
 # where a stale frame or a misread RESUME BATTLE could close a run still live or saved)
 RUN_END_EVENTS = frozenset({"run_ended", "setup_test_surrendered", "end_stats_home_tapped", "tournament_stats_detected"})
-_RUN_LIFECYCLE_EVENTS = frozenset({
-    "home_battle_tapped",
-    "end_stats_retry_tapped",
-    "home_resume_tapped",
-    "tournament_entered",
-    "battle_live",
-    *RUN_END_EVENTS,
-})
+_RUN_LIFECYCLE_EVENTS = _BATTLE_START_EVENTS | _CONTINUATION_EVENTS | RUN_END_EVENTS
 _RUN_LIFECYCLE_TOKENS = tuple(f'"{ev}"' for ev in _RUN_LIFECYCLE_EVENTS)
 OPEN_RUN_MAX_AGE_SEC = 48.0 * 3600.0  # a run started longer ago is not taken up again after a restart
 
@@ -433,13 +427,14 @@ class MetricsStore:
         """
         window = self._collections
         changed_session = session is not None and session != window.session
-        if event == "battle_waiting" and changed_session and window.started_by is not None:
+        # A later obscured frame cannot undo this session's first battle observation.
+        # Read it before expiring older evidence from a sessionless log.
+        saw_battle = session is not None and window.deferred_session == session
+        if event == "battle_waiting" and changed_session and not saw_battle and window.started_by is not None:
             # A restart onto the final stats may still close this run, but cannot join it to another battle.
             window.restart_off_battle = True
         if event not in _RUN_ATTACH_EVENTS and event not in RUN_END_EVENTS and event not in _BATTLE_START_EVENTS:
             return
-        # The current session's untimed battle observation survives expiry of the older pickup window.
-        saw_battle = session is not None and window.deferred_session == session
         if event in _BATTLE_START_EVENTS:
             self._collections = window = RunCollections()
         elif window.session is None and ts is not None and window.start is not None and ts - window.start > OPEN_RUN_MAX_AGE_SEC:
@@ -448,20 +443,22 @@ class MetricsStore:
         if changed_session and window.started_by is not None:
             age = ts - window.start if ts is not None and window.start is not None else None
             recovered = iter_id is not None and iter_id in window.iteration_seen_at
-            first_live = event == "battle_live" and not window.restart_off_battle
-            resume = event == "home_resume_tapped"
-            if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and not resume:
+            if event == "home_resume_tapped":
+                window.restart_off_battle = False
+            continuation = not window.restart_off_battle and (saw_battle or event in _CONTINUATION_EVENTS)
+            if window.restart_off_battle and event in _RUN_ATTACH_EVENTS:
                 window.ambiguous_restart = True
                 window.possible_new_battle = ts
-            if ts is None and event in ("battle_live", "home_resume_tapped"):
-                # An untimed HUD after waiting proves a battle exists in this session. It cannot
-                # decide which one, or make a new id an alias for the previous battle.
+            if ts is None and event in _CONTINUATION_EVENTS:
+                # Only the age check needs a timestamp. A HUD after waiting is still
+                # ambiguous and cannot make a new id an alias for the old battle.
                 window.deferred_session = session
-                if first_live or resume:
+                if continuation:
                     window.observe_iteration(iter_id, ts)
                 return
-            if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or first_live or resume):
+            if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or continuation):
                 window.session, window.restarted = session, True
+                window.deferred_session = None
                 window.restart_off_battle = False
             else:
                 self._collections = window = RunCollections()
