@@ -5,6 +5,8 @@
 > **Priority:** High
 > **Tags:** routines, recovery, timing
 
+---
+
 ## Problem
 
 On December 11, three Event Missions runs ended after failing to verify three claims each. Full-screen OCR joined the medal count to the title on all three saved frames. A dispatcher refusal can also keep a routine on the same step indefinitely. The collector rounds short waits up to its next tick.
@@ -41,3 +43,13 @@ Keep the timer in the collector and recovery in the existing routine engine. A l
 ## Success criteria
 
 Reproduce the failures offline, verify recovery on both entry paths, and run the full non-UI suite. After deployment, confirm the dashboard is current, a routine finishes and harvesting resumes. Check the next claimable Event Mission for a verified medal rise.
+
+---
+
+## Release verification
+
+[PR #156](https://github.com/SwiggitySwerve/TowerPilot/pull/156) merged as `c710c1d1`. The live collector completed all five scheduled routines on both 2.4.7 and 2.4.8. After the first set it logged both ad and floating pickups.
+
+On 2.4.8 the collector verified two Daily Quest claims and one free Store Gift. Battle History completed with one unread row. After the Store Gift check, the battle was active with the menu closed and both collectors watching.
+
+The Event Missions checks on both versions completed with zero claims. Keep this task open for the next available mission. Check for `event_mission_claimed` with a medal count after the claim tap, then `battle_menu_completed` and a return to harvesting. The [saved frames](../logs/evidence/routine-recovery/) cover the earlier counter-reading failure.
