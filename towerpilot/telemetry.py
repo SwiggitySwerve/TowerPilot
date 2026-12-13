@@ -415,7 +415,7 @@ class MetricsStore:
         row is ("Tournament"): the events carry the farming profile's stamp (nav activates the tournament profile
         without it). Its Battle History row completes it (run_rules)."""
         ts, start = _num(record.get("ts")), self._collections.start
-        entered = self._collections.started_by == "tournament_entered"
+        entered = self._collections.started_by == "tournament_entered" and self._collections.possible_new_battle is None
         dur = round(ts - start, 1) if entered and ts is not None and start is not None else None
         stamp = {k: v for k, v in record.items() if k not in ("profile_id", "profile_name")}
         return {
@@ -438,15 +438,23 @@ class MetricsStore:
             window.restart_off_battle = True
         if event not in _RUN_ATTACH_EVENTS and event not in RUN_END_EVENTS and event not in _BATTLE_START_EVENTS:
             return
-        age = ts - window.start if ts is not None and window.start is not None else None
-        expired_legacy = session is None and window.session is None and age is not None and age > OPEN_RUN_MAX_AGE_SEC
-        if event in _BATTLE_START_EVENTS or expired_legacy:
+        if event in _BATTLE_START_EVENTS:
             self._collections = window = RunCollections()
-        elif changed_session and window.started_by is not None:
+        elif window.session is None and ts is not None and window.start is not None and ts - window.start > OPEN_RUN_MAX_AGE_SEC:
+            # Expire only the older evidence, including when this is the first record after a log upgrade.
+            self._collections = window = window.recent_legacy(ts - OPEN_RUN_MAX_AGE_SEC)
+        if changed_session and window.started_by is not None:
+            age = ts - window.start if ts is not None and window.start is not None else None
             recovered = iter_id is not None and iter_id in window.iterations
             first_live = event == "battle_live" and not window.restart_off_battle
-            if age is not None and 0 <= age <= OPEN_RUN_MAX_AGE_SEC and (recovered or first_live):
-                if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and event != "home_resume_tapped":
+            resume = event == "home_resume_tapped"
+            if ts is None and event in ("battle_live", "home_resume_tapped"):
+                # Delay the age check until a timed observation. Recovery may use this id at final stats.
+                if iter_id and (first_live or resume):
+                    window.iterations.add(iter_id)
+                return
+            if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or first_live or resume):
+                if window.restart_off_battle and event in _RUN_ATTACH_EVENTS and not resume:
                     window.possible_new_battle = ts
                 window.session, window.restarted = session, True
                 window.restart_off_battle = False
@@ -456,7 +464,9 @@ class MetricsStore:
             return
         if window.started_by is None:
             window.start, window.started_by, window.session = ts, event, session
-        if iter_id and (not window.iterations or event == "battle_live"):
+        if event == "battle_live" and ts is not None:
+            window.last_live = ts
+        if iter_id and (not window.iterations or event in ("battle_live", "home_resume_tapped")):
             # A subsequent restart can recover the original id or one assigned by an older tray.
             window.iterations.add(iter_id)
 

@@ -54,7 +54,23 @@ class RunCollections:
     restarted: bool = False
     restart_off_battle: bool = False
     possible_new_battle: float | None = None
+    last_live: float | None = None
     pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
+
+    def recent_legacy(self, cutoff: float) -> RunCollections:
+        """A sessionless log can include an old, unclosed battle and a recent one in the same interval."""
+        recent = RunCollections(restart_off_battle=self.restart_off_battle)
+        if self.last_live is not None and self.last_live >= cutoff:
+            recent.start = recent.last_live = self.last_live
+            recent.started_by = "battle_live"
+        for pickup in self.pickups:
+            ts, kind, _ = pickup
+            if ts is not None and ts < cutoff:
+                continue
+            recent.pickups.append(pickup)
+            if recent.started_by is None or (ts is not None and (recent.start is None or ts < recent.start)):
+                recent.start, recent.started_by = ts, f"{kind}_gem_collected"
+        return recent
 
     def totals(self, end: float | None, start: float | None, *, unattributed: bool = False) -> dict[str, Any]:
         bounds = {"gem_window_start": start, "gem_window_end": end}
