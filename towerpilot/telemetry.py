@@ -481,7 +481,7 @@ class MetricsStore:
         if window.started_by is None:
             window.start, window.started_by, window.session = ts, event, session
             window.legacy_start = session is None
-        if event in _CONTINUATION_EVENTS and ts is not None:
+        if event in _CONTINUATION_EVENTS and ts is not None and (window.last_live is None or ts > window.last_live):
             window.last_live = ts
         # Recovery can use any id seen during this battle, including one from a legacy pickup.
         window.observe_iteration(iter_id, ts)

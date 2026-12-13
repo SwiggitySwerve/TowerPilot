@@ -891,17 +891,20 @@ def test_untimed_pickup_stays_unknown_when_stats_recover_a_continuing_run(tmp_pa
 
 
 @pytest.mark.parametrize("observation", ["battle_live", "home_resume_tapped"])
+@pytest.mark.parametrize("late_event", [None, "battle_live", "home_resume_tapped"])
 @pytest.mark.parametrize("age", [173300, 173400, 173401])
 @pytest.mark.parametrize("final_session", ["s2", "s3"])
-def test_tournament_survives_legacy_expiry_with_only_a_timed_continuation(
-    tmp_path, observation, age, final_session,
+def test_tournament_survives_legacy_expiry_with_a_recent_continuation(
+    tmp_path, observation, late_event, age, final_session,
 ):
     path, now = tmp_path / "events.jsonl", 1_796_000_000.0
-    _write_sessions(path, now, [
+    rows = [
         (age, "ad_gem_collected", "iter-0001", None, {}),
         (600, observation, "iter-0002", "s2", {}),
-        (0, "tournament_stats_detected", "iter-0002", final_session, {}),
-    ])
+    ]
+    if late_event:
+        rows.append((172801, late_event, "iter-0002", "s2", {}))
+    _write_sessions(path, now, rows + [(0, "tournament_stats_detected", "iter-0002", final_session, {})])
     tel = Telemetry(path)
     hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tournament": True,
              "tier": 10, "wave": 200, "duration_sec": 600}]
