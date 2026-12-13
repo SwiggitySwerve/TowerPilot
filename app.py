@@ -465,14 +465,15 @@ def create_app(
     @app.route("/api/metrics")
     def api_metrics() -> Response:
         fmt = (request.args.get("format") or "json").strip().lower()
+        history = history_store.snapshot().get("runs") or []
         if fmt == "prometheus":
             return Response(
-                telemetry.to_prometheus(),
+                telemetry.to_prometheus(history=history),
                 content_type="text/plain; version=0.0.4; charset=utf-8",
             )
         if fmt == "otlp":
-            return jsonify(telemetry.to_otlp_json())
-        return jsonify(telemetry.snapshot())
+            return jsonify(telemetry.to_otlp_json(history=history))
+        return jsonify(telemetry.snapshot(history=history))
 
     @app.route("/api/run-rules", methods=["POST"])
     def api_run_rules() -> tuple[Response, int] | Response:

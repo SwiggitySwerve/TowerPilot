@@ -1,10 +1,11 @@
 """Value logged pickups, never individual taps, timer attempts or the cumulative session counter.
 
-An ad claim pays six gems and a floating pickup pays two. These totals describe logged activity.
+The calculation assumes six gems per ad and two per floating pickup. These totals describe logged activity.
 The collector does not observe the account balance before and after a tap.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -25,19 +26,43 @@ def gem_totals(ad: int, floating: int) -> dict[str, Any]:
     }
 
 
+_TOTAL_FIELDS = tuple(gem_totals(0, 0))
+RUN_GEM_FIELDS = (*_TOTAL_FIELDS, "gem_window_start", "gem_window_end", "gem_window_source")
+
+
+def timed_gem_rate(runs: list[dict[str, Any]]) -> dict[str, float | None]:
+    """Use only completed runs with both a readable gem window and a positive duration."""
+    gems, seconds = 0, 0.0
+    for run in runs:
+        duration = run.get("duration_sec")
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration):
+            continue
+        if duration > 0 and run.get("total_gems") is not None:
+            seconds += duration
+            gems += run["total_gems"]
+    return {"gems_per_hour": round(gems / (seconds / 3600), 2) if seconds >= 30 else None, "timed_duration_sec": seconds}
+
+
 @dataclass
 class RunCollections:
     """One interval in log order. Two pickups with equal timestamps are still distinct events."""
 
     start: float | None = None
     started_by: str | None = None
-    pickups: list[tuple[float, str, bool]] = field(default_factory=list)
+    session: str | None = None
+    iteration: str | None = None
+    restarted: bool = False
+    restart_off_battle: bool = False
+    pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
 
     def totals(self, end: float | None, start: float | None, *, unattributed: bool = False) -> dict[str, Any]:
+        bounds = {"gem_window_start": start, "gem_window_end": end}
+        if end is None or start is None or start > end or any(ts is None for ts, _, _ in self.pickups):
+            return {**bounds, **dict.fromkeys(_TOTAL_FIELDS)}
         counts = {"ad": 0, "floating": 0}
         for ts, kind, needs_profile in self.pickups:
             if unattributed and not needs_profile:
                 continue
-            if end is not None and ts <= end and (start is None or start <= ts):
+            if ts is not None and start <= ts <= end:
                 counts[kind] += 1
-        return {**gem_totals(**counts), "gem_window_start": start, "gem_window_end": end}
+        return {**gem_totals(**counts), **bounds}

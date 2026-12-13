@@ -11,6 +11,7 @@ import pytest
 
 from tests.support.fakes import make_collector
 from towerpilot import run_rules
+from towerpilot.gem_rules import timed_gem_rate
 from towerpilot.telemetry import (
     SCHEMA_VERSION,
     SERVICE_NAME,
@@ -554,6 +555,118 @@ def test_window_beats_a_stale_pickup_id_and_an_unfinished_run_cannot_inflate_the
     assert tel.runs_ledger()["runs"][0]["total_gems"] == 8
     farm = tel.snapshot()["by_profile"]["Farm"]
     assert farm["total_gems"] == 14 and farm["gems_per_hour"] == 8
+
+
+@pytest.mark.parametrize("attachment", ["ad_gem_attempted", "floating_gem_attempted", "home_resume_tapped", "battle_live"])
+def test_an_attachment_with_a_stale_id_cannot_split_the_current_run(tmp_path, attachment):
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, 1_796_000_000.0, [
+        (500, "home_battle_tapped", "iter-0001", "s1", {}),
+        (400, "ad_gem_collected", "iter-0001", "s1", {}),
+        (350, attachment, "iter-0000", "s1", {}),
+        (300, "floating_gem_collected", "iter-0001", "s1", {}),
+        (200, "battle_live", "iter-0002", "s2", {}),
+        (100, "run_ended", "iter-0002", "s2", {}),
+        (90, "home_battle_tapped", "iter-0002", "s2", {}),
+        (80, "ad_gem_collected", "iter-0002", "s2", {}),
+        (0, "run_ended", "iter-0002", "s2", {}),
+    ])
+    second, first = Telemetry(path).runs_ledger()["runs"]
+    assert first["total_gems"] == 8 and second["total_gems"] == 6
+
+
+@pytest.mark.parametrize("old_session", [None, "s1"])
+@pytest.mark.parametrize("age,waiting", [(200000, False), (3000, True), (3000, False)])
+def test_a_legacy_window_needs_evidence_to_join_a_later_session(tmp_path, old_session, age, waiting):
+    path = tmp_path / "events.jsonl"
+    rows = [(age, "ad_gem_collected", None, old_session, {})]
+    if waiting:
+        rows.append((1500, "battle_waiting", None, "s2", {}))
+    _write_sessions(path, 1_796_000_000.0, rows + [
+        (1000, "battle_live", "iter-0001", "s3", {}),
+        (500, "floating_gem_collected", "iter-0001", "s3", {}),
+        (0, "run_ended", "iter-0001", "s3", {"duration_exact": False}),
+    ])
+    run = Telemetry(path).runs_ledger()["runs"][0]
+    assert run["total_gems"] == (2 if waiting or age > 172800 else 8)
+
+
+@pytest.mark.parametrize("resume", ["home_resume_tapped", "battle_live"])
+def test_a_recovered_id_keeps_earlier_pickups_when_the_first_preview_is_obscured(tmp_path, resume):
+    path = tmp_path / "events.jsonl"
+    _write_sessions(path, 1_796_000_000.0, [
+        (4000, "home_battle_tapped", "iter-0069", "s1", {}),
+        (3000, "ad_gem_collected", "iter-0069", "s1", {}),
+        (2000, "battle_waiting", "iter-0069", "s2", {}),
+        (1900, resume, "iter-0069", "s2", {}),
+        (500, "floating_gem_collected", "iter-0069", "s2", {}),
+        (0, "run_ended", "iter-0069", "s2", {"duration_exact": False, "duration_sec": 1900}),
+    ])
+    run = Telemetry(path).runs_ledger()["runs"][0]
+    assert run["total_gems"] == 8 and run["gem_window_source"] == "logged"
+
+
+@pytest.mark.parametrize("missing", ["ad_gem_collected", "run_ended"])
+def test_missing_timestamps_cannot_be_reported_as_zero_or_used_for_rates(missing):
+    tel = Telemetry(None)
+    for ts, event in enumerate(("battle_live", "ad_gem_collected", "run_ended"), start=100):
+        tel.metrics.ingest({"ts": None if event == missing else ts, "iteration_id": "iter-0001", "event": event,
+                            "profile": "Farm", "duration_sec": 90})
+    run = tel.runs_ledger()["runs"][0]
+    assert run["total_gems"] is None and run["gem_breakdown"] is None
+    snap = tel.snapshot()
+    assert snap["iterations"][0]["total_gems"] is None
+    assert snap["by_profile"]["Farm"]["gems_per_hour"] is None
+    assert snap["all_time"]["total_gems"] == 6
+
+
+def test_only_the_reconcilable_runs_keep_individual_pickup_timestamps():
+    tel = Telemetry(None)
+    for index in range(1002):
+        tel.metrics.ingest({"event": "ad_gem_collected", "ts": index * 2})
+        tel.metrics.ingest({"event": "run_ended", "ts": index * 2 + 1})
+    assert len(tel.metrics._unanchored) <= 1000
+    assert tel.snapshot()["all_time"]["total_gems"] == 6012
+
+
+def test_timed_rate_rejects_invalid_durations_and_keeps_real_zero():
+    runs = [{"duration_sec": seconds, "total_gems": 6} for seconds in (True, float("inf"), float("nan"), -1, "60")]
+    runs.append({"duration_sec": 3600, "total_gems": 0})
+    assert timed_gem_rate(runs) == {"gems_per_hour": 0.0, "timed_duration_sec": 3600}
+
+
+def test_history_repair_is_shared_by_iterations_profiles_and_exporters(tmp_path, monkeypatch):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(path, now, [
+        (4000, "battle_live", "iter-0002", "s1", {}),
+        (3900, "ad_gem_collected", "iter-0002", "s1", {}),
+        (500, "floating_gem_collected", "iter-0002", "s1", {}),
+        (0, "run_ended", "iter-0002", "s1", {"tier": 10, "wave": 200, "profile": "Farm",
+                                               "duration_exact": False, "duration_sec": 4000}),
+    ])
+    history = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tier": 10, "wave": 200, "duration_sec": 1800}]
+    tel = Telemetry(path)
+    snap = tel.snapshot(history=history)
+    run = tel.runs_ledger(history=history)["runs"][0]
+    assert run["total_gems"] == snap["iterations"][0]["total_gems"] == 2
+    assert snap["iterations"][0]["duration_sec"] == 1800
+    assert snap["by_profile"]["Farm"]["gems_per_hour"] == 4.0
+    assert snap["by_profile"]["Farm"]["total_gems"] == 2
+    assert snap["all_time"]["total_gems"] == 8
+    assert 'towerpilot_profile_gems_per_hour{profile="Farm",profile_name="Farm"} 4' in tel.to_prometheus(history=history)
+    metrics = tel.to_otlp_json(history=history)["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+    rate = next(m for m in metrics if m["name"] == "towerpilot.profile.gems_per_hour")
+    assert rate["gauge"]["dataPoints"][0]["asDouble"] == 4.0
+    assert tel.snapshot()["iterations"][0]["total_gems"] == 8
+
+    from app import create_app
+
+    col, frames = make_collector()
+    col._telemetry = tel
+    monkeypatch.setattr(col.history_store, "snapshot", lambda: {"runs": history})
+    client = create_app(config_path=tmp_path / "config.yaml", frame_source=frames, collector=col).test_client()
+    assert client.get("/api/runs").get_json()["runs"][0]["total_gems"] == 2
+    assert client.get("/api/metrics").get_json()["iterations"][0]["total_gems"] == 2
 
 
 def test_history_limits_manual_tournament_without_clipping_a_logged_start(tmp_path, monkeypatch):

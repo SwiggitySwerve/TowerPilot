@@ -22,10 +22,12 @@
         "gems": 6
       }
     },
+    "gems_per_hour": 4.97,
     "holds": 0,
     "nav_taps": 0,
     "runs_completed": 3,
     "runs_restarted": 0,
+    "timed_duration_sec": 17400.0,
     "total_coins": 21300000000000.0,
     "total_collections": 6,
     "total_duration_sec": 17400.0,
@@ -56,6 +58,7 @@
       "profile_id": "farm-default",
       "profile_name": "Farming",
       "runs": 3,
+      "timed_duration_sec": 17400.0,
       "total_coins": 21300000000000.0,
       "total_collections": 6,
       "total_gems": 24
@@ -224,12 +227,14 @@
         "gems": 6
       }
     },
+    "gems_per_hour": 4.97,
     "holds": 0,
     "nav_taps": 0,
     "runs_completed": 3,
     "runs_restarted": 0,
     "session_id": "sess0001",
     "started_at": 1768471200.0,
+    "timed_duration_sec": 17400.0,
     "total_coins": 21300000000000.0,
     "total_collections": 6,
     "total_duration_sec": 17400.0,

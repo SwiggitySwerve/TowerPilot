@@ -81,6 +81,25 @@ def test_metrics_are_refetched_when_the_telemetry_signature_changes(dashboard):
     assert dashboard.page_errors == []
 
 
+def test_unknown_profile_rate_and_zero_completed_run_rate_stay_distinct(dashboard):
+    dashboard.install("base")
+    metrics = dashboard.scenario["metrics"]
+    for row in metrics["by_profile"].values():
+        row["gems_per_hour"] = None
+    metrics["all_time"].update(gem_totals(3, 1), gems_per_hour=0, timed_duration_sec=3600)
+    metrics["session"].update(gem_totals(2, 1), gems_per_hour=None, timed_duration_sec=0)
+    page = dashboard.page
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    _wait_loaded(page, "base")
+    page.click(_TAB)
+    assert page.locator("#metricGemsPerHour").inner_text() == "0/hr"
+    assert page.locator(".metric-profile-row .metric-gph").first.inner_text() == "—"
+    page.click(_SESSION)
+    assert page.locator("#metricGemsPerHour").inner_text() == "—"
+    assert dashboard.page_errors == []
+
+
 def test_telemetry_kpi_strip_profile_table_and_activity_are_compact_and_aligned(dashboard):
     dashboard.install("base")
     dashboard.scenario["metrics"]["by_profile"] = {

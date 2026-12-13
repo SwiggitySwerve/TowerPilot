@@ -22,10 +22,13 @@ from towerpilot import __version__, run_rules
 from towerpilot.gem_rules import (
     ALL_COLLECTIONS,
     BATTLE_COLLECTIONS,
+    RUN_GEM_FIELDS,
     RunCollections,
     gem_totals,
+    timed_gem_rate,
 )
 
+_RECONCILE_LIMIT = 1000
 SCHEMA_VERSION = 1
 SERVICE_NAME = "towerpilot"
 DEFAULT_EVENT_LOG_PATH = Path(__file__).resolve().parents[1] / "logs" / "events.jsonl"
@@ -244,34 +247,20 @@ class MetricsStore:
         self._session: dict[str, Any] = _empty_counters()
         self._profiles: dict[str, dict[str, Any]] = {}
         self._all_runs: list[dict[str, Any]] = []
-        self._iterations: deque[dict[str, Any]] = deque(maxlen=100)
+        self._iterations: deque[tuple[int, dict[str, Any]]] = deque(maxlen=100)
         self._collections = RunCollections()
-        self._collection_run: str | None = None
         # Only starts missing from the log can be narrowed later by Battle History. Key by row position,
         # since old logs reuse iteration ids and multiple ends can share a timestamp.
         self._unanchored: dict[int, RunCollections] = {}
         self._legacy_seq = 0
         self.max_iter_seq = 0
-        # The run open in the log (recover_open_run's rule): its first id, start, latest session and whether a tray
-        # restart came inside it. Logs from before that rule rejoined a run started by hand split it over a new id per
-        # restart; _run_ids maps each such piece to the first id, so the run keeps one row with all its gems.
-        self._open_run: str | None = None
-        self._open_run_start: float | None = None
-        self._open_run_session: str | None = None
-        self._open_run_restarted = False
-        self._open_run_by: str | None = None  # the event that opened it: a tournament's start only from its entry
-        self._run_ids: dict[str, str] = {}
-        self._battle_runs: set[str] = set()  # runs with a battle and no run end yet: a TOURNAMENT STATS rows one of them
-        # The latest session and its first battle read: a restart in a battle reads battle_live on its first tick
-        self._state_session: str | None = None
-        self._state_first: str | None = None
 
     def _ensure_profile(self, key: str, pid: str | None, pname: str | None) -> dict[str, Any]:
         b = self._profiles.get(key)
         if b is None:
             b = {
                 "profile_id": pid, "profile_name": pname or pid or key, "runs": 0, "ad_gems": 0,
-                "floating_gems": 0, "timed_gems": 0, "waves": [], "total_coins": 0.0, "cph_coins": 0.0,
+                "floating_gems": 0, "waves": [], "total_coins": 0.0, "cph_coins": 0.0,
                 "cph_sec": 0.0, "durations": [],
             }
             self._profiles[key] = b
@@ -326,10 +315,8 @@ class MetricsStore:
 
         sid = record.get("session_id") if isinstance(record.get("session_id"), str) else None
         ts = _num(record.get("ts"))
-        run_id = self._follow_open_run(event, iter_id, sid, ts)
-        if run_id and (event in _BATTLE_START_EVENTS or event in _ITER_ATTACH_EVENTS):
-            self._battle_runs.add(run_id)
-        if event == "run_ended" and run_id is not None and run_id == self._open_run:
+        self._follow_open_run(event, iter_id, sid, ts)
+        if event == "run_ended":
             record = self._restarted_run_duration(record)
 
         self._apply_counters(self._all_time, event, severity, record)
@@ -340,31 +327,17 @@ class MetricsStore:
         pname = str(record.get("profile_name") or record.get("profile") or "").strip() or None
         pkey = pid or pname
 
-        if event in _BATTLE_START_EVENTS:
-            self._collections = RunCollections(ts, event)
-            self._collection_run = run_id
-        elif event in _ITER_ATTACH_EVENTS or event in RUN_END_EVENTS:
-            # A restart that _follow_open_run refused to join begins a separate window. Legacy records
-            # without an id stay in the same interval, including a log upgraded in the middle of a run.
-            if run_id and self._collection_run and run_id != self._collection_run:
-                self._collections = RunCollections()
-            if run_id:
-                self._collection_run = run_id
-            if self._collections.start is None and event in _ITER_ATTACH_EVENTS:
-                self._collections.start = ts
-
         if event in BATTLE_COLLECTIONS:
             kind = BATTLE_COLLECTIONS[event]
-            if ts is not None:
-                self._collections.pickups.append((ts, kind, not pkey))
+            self._collections.pickups.append((ts, kind, not pkey))
             if pkey:
                 self._ensure_profile(pkey, pid, pname)[f"{kind}_gems"] += 1
-        elif event == "tournament_stats_detected" and run_id and run_id in self._battle_runs:
-            row = self._tournament_row(record, run_id)
+        elif event == "tournament_stats_detected" and self._collections.started_by is not None:
+            row = self._tournament_row(record)
             gems = self._run_totals(ts, None, tournament=True)
             self._all_runs.append({**row, **gems})
         elif event == "run_ended":
-            if not run_id:
+            if not iter_id:
                 self._legacy_seq += 1
                 iter_id = f"legacy-{self._legacy_seq:04d}"
                 self.max_iter_seq = max(self.max_iter_seq, self._legacy_seq)
@@ -383,15 +356,14 @@ class MetricsStore:
                 b = self._ensure_profile(pkey, pid, pname)
                 b["runs"] += 1
                 unassigned = self._collections.totals(ts, gems["gem_window_start"], unattributed=True)
-                b["ad_gems"] += unassigned["ad_gems"]
-                b["floating_gems"] += unassigned["floating_gems"]
+                b["ad_gems"] += unassigned["ad_gems"] or 0
+                b["floating_gems"] += unassigned["floating_gems"] or 0
                 if wave is not None:
                     b["waves"].append(wave)
                 if tc is not None and tc > 0:
                     b["total_coins"] += tc
                 if dur is not None and dur > 0:
                     b["durations"].append(dur)
-                    b["timed_gems"] += gems["total_gems"]  # the numerator must cover those same completed runs
                 if dur_exact and coins_ok and tc is not None and tc > 0 and dur is not None and dur >= 30.0:
                     b["cph_coins"] += tc
                     b["cph_sec"] += dur
@@ -399,24 +371,21 @@ class MetricsStore:
             self._all_runs.append({
                 **record, "profile": pname or pid or "", **gems, "started_at": started_at,
             })
-            self._iterations.appendleft({
+            self._iterations.appendleft((len(self._all_runs) - 1, {
                 "iteration_id": iter_id, "profile_id": pid, "profile_name": pname, "tier": tier, "wave": wave,
                 "highest_wave": high_w, "killed_by": record.get("killed_by"), "duration_sec": dur,
                 "duration_exact": dur_exact, "total_coins": tc, "total_coins_raw": record.get("total_coins_raw"),
                 "coins_per_hour": cph, "coins_per_hour_fmt": cph_fmt, **gems,
                 "ended_at": record.get("iso"),
-            })
+            }))
         if event in RUN_END_EVENTS:
             self._collections = RunCollections()
-            self._collection_run = None
-            self._battle_runs.discard(run_id)
-            self._open_run, self._open_run_start, self._open_run_session = None, None, None
-            self._open_run_restarted = False
 
     def _run_totals(self, end: float | None, exact_start: float | None, *, tournament: bool = False) -> dict[str, Any]:
+        self._unanchored.pop(len(self._all_runs) - _RECONCILE_LIMIT, None)
         window = self._collections
         logged = window.start is not None and (
-            window.started_by == "tournament_entered" if tournament else window.started_by is not None
+            window.started_by == "tournament_entered" if tournament else window.started_by in _BATTLE_START_EVENTS
         )
         start = window.start
         if not logged:
@@ -426,15 +395,15 @@ class MetricsStore:
                 start = exact_start
         return {**window.totals(end, start), "gem_window_source": "logged" if logged else "estimated"}
 
-    def _tournament_row(self, record: dict[str, Any], run_id: str) -> dict[str, Any]:
+    def _tournament_row(self, record: dict[str, Any]) -> dict[str, Any]:
         """The owner, 2026-12-09: a tournament's own ledger row, with its gems. TOURNAMENT STATS is not read (no tier,
         wave or coins; the entry's Home tier is not the tournament's). Its start is known only from nav's verified entry
         (an inexact duration: the ticket tap came a little before); a tournament entered otherwise follows a run whose
         end was not logged, so it has none; nor has one whose open run a restart closed. Labelled as its Battle History
         row is ("Tournament"): the events carry the farming profile's stamp (nav activates the tournament profile
         without it). Its Battle History row completes it (run_rules)."""
-        ts, start = _num(record.get("ts")), self._open_run_start
-        entered = run_id == self._open_run and self._open_run_by == "tournament_entered"
+        ts, start = _num(record.get("ts")), self._collections.start
+        entered = self._collections.started_by == "tournament_entered"
         dur = round(ts - start, 1) if entered and ts is not None and start is not None else None
         stamp = {k: v for k, v in record.items() if k not in ("profile_id", "profile_name")}
         return {
@@ -443,60 +412,44 @@ class MetricsStore:
             "started_at": None,
         }
 
-    def _follow_open_run(self, event: str, iter_id: str | None, session: str | None, ts: float | None) -> str | None:
-        """The id a record's gems and end count under: the first id of the run it belongs to.
+    def _follow_open_run(self, event: str, iter_id: str | None, session: str | None, ts: float | None) -> None:
+        """Only one battle can be open. A navigation start or a recorded end separates runs, even with reused ids.
 
-        A battle nav starts opens a run; with none open, the first battle_live or gem opens one (a run started by hand).
-        An id first seen in a later session than the open run's, by a battle or gem event or a run end, is that run
-        going on after a tray restart when the session's first battle read was the battle and within the age a restart
-        recovers an open run at: only nav's own battle start, or a run end, separates runs."""
-        if event in ("battle_live", "battle_waiting") and session is not None and session != self._state_session:
-            self._state_session, self._state_first = session, event
-            if event == "battle_waiting" and self._open_run_session is not None and session != self._open_run_session:
-                # A later session off battle at its first read: the run may have ended while the tray was off, so no
-                # later session joins it either
-                self._open_run, self._open_run_start, self._open_run_session = None, None, None
-                self._open_run_restarted = False
+        Within a session neither stale ids nor temporary loss of the HUD split a battle. Within the restart
+        window a recovered id survives an obscured first preview. Joining different or missing ids needs the
+        first read to be the battle.
+        """
+        window = self._collections
         if event in _BATTLE_START_EVENTS:
-            self._open_run, self._open_run_start, self._open_run_session = iter_id, ts, session
-            self._open_run_restarted, self._open_run_by = False, event
-            return iter_id
-        if event in BATTLE_COLLECTIONS and self._open_run is not None and session == self._open_run_session:
-            # A stale or missing pickup id within the same session cannot start a new battle.
-            return self._open_run
-        if iter_id is None:
-            return None
-        run_id = self._run_ids.get(iter_id, iter_id)
-        # A later session than the open run's, back in the battle at its first read (off battle, the run may have ended
-        # while the tray was off)
-        restarted = (
-            session is not None and self._open_run_session is not None and session != self._open_run_session
-            and self._state_session == session and self._state_first == "battle_live"
-        )
-        if (
-            run_id != self._open_run and self._open_run is not None and restarted
-            and (event in _ITER_ATTACH_EVENTS or event in RUN_END_EVENTS)
-            and ts is not None and self._open_run_start is not None and 0.0 <= ts - self._open_run_start <= OPEN_RUN_MAX_AGE_SEC
-        ):
-            self._run_ids[iter_id] = run_id = self._open_run
-        if run_id == self._open_run:
-            if restarted:
-                self._open_run_restarted, self._open_run_session = True, session
-        elif event in _ITER_ATTACH_EVENTS and event != "home_resume_tapped":
-            self._open_run, self._open_run_start, self._open_run_session = run_id, ts, session
-            self._open_run_restarted, self._open_run_by = False, event
-        return run_id
+            self._collections = RunCollections(ts, event, session, iter_id)
+            return
+        changed_session = session is not None and session != window.session
+        if event == "battle_waiting" and changed_session and window.started_by is not None:
+            # A restart onto the final stats may still close this run, but cannot join it to another battle.
+            window.restart_off_battle = True
+        if event not in _ITER_ATTACH_EVENTS and event not in RUN_END_EVENTS:
+            return
+        if changed_session and window.started_by is not None:
+            within_age = ts is not None and window.start is not None and 0 <= ts - window.start <= OPEN_RUN_MAX_AGE_SEC
+            recovered = iter_id is not None and iter_id == window.iteration
+            if within_age and (recovered or (event == "battle_live" and not window.restart_off_battle)):
+                window.session, window.iteration, window.restarted = session, iter_id, True
+                window.restart_off_battle = False
+            else:
+                self._collections = window = RunCollections()
+        if window.started_by is None and event in _ITER_ATTACH_EVENTS:
+            self._collections = RunCollections(ts, event, session, iter_id)
 
     def _restarted_run_duration(self, record: dict[str, Any]) -> dict[str, Any]:
         """A run through a tray restart whose start was lost (an inexact duration counted from the restart): its
         duration from the run's own start, still inexact."""
         ts, dur = _num(record.get("ts")), _num(record.get("duration_sec"))
         if (
-            not self._open_run_restarted or self._open_run_start is None or ts is None
+            not self._collections.restarted or self._collections.start is None or ts is None
             or bool(record.get("duration_exact", True))
         ):
             return record
-        full = round(ts - self._open_run_start, 1)
+        full = round(ts - self._collections.start, 1)
         return {**record, "duration_sec": full} if full > 0 and (dur is None or full > dur) else record
 
     def load_jsonl(self, path: Path | None) -> int:
@@ -521,11 +474,29 @@ class MetricsStore:
             pass
         return loaded
 
-    def _profile_summary(self) -> dict[str, dict[str, Any]]:
+    def _profile_summary(self, runs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
+        by_profile: dict[str, list[dict[str, Any]]] = {}
+        adjustments: dict[str, dict[str, int]] = {}
+        for index, row in enumerate(runs):
+            key = str(row.get("profile_id") or "").strip() or row.get("profile")
+            if not key or row.get("tournament"):
+                continue
+            by_profile.setdefault(key, []).append(row)
+            # A pickup with its own profile always counts there. Legacy ones inherit the run's profile
+            # only inside the repaired interval. The original counters remain immutable across reads.
+            window = self._unanchored.get(index)
+            if window is not None and row.get("gem_window_source") == "history":
+                end = row["gem_window_end"]
+                original = window.totals(end, self._all_runs[index]["gem_window_start"], unattributed=True)
+                corrected = window.totals(end, row["gem_window_start"], unattributed=True)
+                delta = adjustments.setdefault(key, {"ad_gems": 0, "floating_gems": 0})
+                for field in delta:
+                    delta[field] += (corrected[field] or 0) - (original[field] or 0)
         for key, b in sorted(self._profiles.items()):
             waves, durs = b["waves"], b["durations"]
-            gems, total_dur = gem_totals(b["ad_gems"], b["floating_gems"]), sum(durs)
+            delta = adjustments.get(key, {})
+            gems = gem_totals(b["ad_gems"] + delta.get("ad_gems", 0), b["floating_gems"] + delta.get("floating_gems", 0))
             cph = (b["cph_coins"] / (b["cph_sec"] / 3600.0)) if b["cph_sec"] > 0 else None
             out[key] = {
                 "profile_id": b["profile_id"], "profile_name": b["profile_name"], "runs": b["runs"],
@@ -533,15 +504,13 @@ class MetricsStore:
                 "avg_wave": int(round(sum(waves) / len(waves))) if waves else None,
                 "best_wave": max(waves) if waves else None, "total_coins": b["total_coins"],
                 "coins_per_hour": cph, "coins_per_hour_fmt": run_rules.format_coins(cph) if cph is not None else None,
-                "gems_per_hour": round(b["timed_gems"] / (total_dur / 3600.0), 2) if total_dur >= 30.0 else None,
-                "avg_duration_sec": round(total_dur / len(durs), 1) if durs else None,
+                **timed_gem_rate(by_profile.get(key, [])),
+                "avg_duration_sec": round(sum(durs) / len(durs), 1) if durs else None,
             }
         return out
 
-    def runs_ledger(self, limit: int = 50, *, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-        if not history:
-            return {"runs": self._all_runs[-limit:][::-1] if limit else [], "by_tier": run_rules.summarize_by_tier(self._all_runs)}
-        live = self._all_runs[-1000:][::-1]
+    def _history_rows(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        live = self._all_runs[-_RECONCILE_LIMIT:][::-1]
         merged = run_rules.merge_battle_history_runs(live, history)
         # The merge enriches live rows in place order, then appends date-only rows. Never assign those pickups.
         for offset, row in enumerate(merged[:len(live)]):
@@ -549,26 +518,51 @@ class MetricsStore:
             start = _num(row.get("started_at"))
             if window is not None and row.get("reconciled_from_history") and start is not None:
                 row.update(window.totals(_num(row.get("ts")), start), gem_window_source="history")
-        rows = run_rules.newest_first(merged)
+        return merged
+
+    def runs_ledger(self, limit: int = 50, *, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        if not history:
+            return {"runs": self._all_runs[-limit:][::-1] if limit else [], "by_tier": run_rules.summarize_by_tier(self._all_runs)}
+        rows = run_rules.newest_first(self._history_rows(history))
         return {"runs": rows[:limit], "by_tier": run_rules.summarize_by_tier(rows)}
 
-    def snapshot(self, *, iteration_id: str | None = None, profile_id: str | None = None, profile_name: str | None = None) -> dict[str, Any]:
+    def snapshot(
+        self, *, iteration_id: str | None = None, profile_id: str | None = None, profile_name: str | None = None,
+        history: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        runs = self._all_runs
+        if history:
+            # Keep the same position for each logged end, even if two rows have the same timestamp or id.
+            n = min(len(runs), _RECONCILE_LIMIT)
+            runs = runs[:len(runs) - n] + self._history_rows(history)[:n][::-1]
+        iterations = []
+        for index, original in self._iterations:
+            row = runs[index]
+            item = original.copy()
+            if row.get("reconciled_from_history"):
+                for field in (*RUN_GEM_FIELDS, "duration_sec", "duration_exact", "coins_per_hour", "coins_per_hour_fmt"):
+                    if field in row:
+                        item[field] = row[field]
+            iterations.append(item)
+        timed_runs = [row for row in runs if row.get("event") == "run_ended"]
         uptime = round(max(0.0, self._now_fn() - self._started_at), 1)
         return {
             "schema_version": SCHEMA_VERSION, "service": SERVICE_NAME, "session_id": self._session_id,
             "current_iteration_id": iteration_id,
             "active_profile": {"profile_id": profile_id, "profile_name": profile_name},
-            "all_time": {**self._all_time, **gem_totals(self._all_time["ad_gems"], self._all_time["floating_gems"])},
+            "all_time": {**self._all_time, **gem_totals(self._all_time["ad_gems"], self._all_time["floating_gems"]),
+                         **timed_gem_rate(timed_runs)},
             "session": {**self._session, **gem_totals(self._session["ad_gems"], self._session["floating_gems"]),
+                        **timed_gem_rate([r for r in timed_runs if r.get("session_id") == self._session_id]),
                         "session_id": self._session_id, "started_at": self._started_at, "uptime_sec": uptime},
-            "by_profile": self._profile_summary(),
-            "by_tier": run_rules.summarize_by_tier(self._all_runs),
-            "iterations": list(self._iterations),
+            "by_profile": self._profile_summary(runs),
+            "by_tier": run_rules.summarize_by_tier(runs),
+            "iterations": iterations,
         }
 
-    def to_prometheus(self) -> str:
+    def to_prometheus(self, *, history: list[dict[str, Any]] | None = None) -> str:
         """Render current metrics in Prometheus / OpenMetrics text exposition format."""
-        snap = self.snapshot()
+        snap = self.snapshot(history=history)
         lines: list[str] = []
 
         def emit(name: str, mtype: str, help_text: str, samples: list[tuple[dict[str, str], int | float]]) -> None:
@@ -602,9 +596,9 @@ class MetricsStore:
             emit("towerpilot_profile_gems_per_hour", "gauge", "Gems per hour per profile.", [({"profile": k, "profile_name": v["profile_name"]}, v["gems_per_hour"]) for k, v in by_prof.items() if v["gems_per_hour"] is not None])
         return "\n".join(lines) + "\n"
 
-    def to_otlp_json(self) -> dict[str, Any]:
+    def to_otlp_json(self, *, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Export current metrics as a standard OpenTelemetry OTLP/JSON resourceMetrics payload."""
-        snap = self.snapshot()
+        snap = self.snapshot(history=history)
         now_ns, start_ns = str(int(self._now_fn() * 1e9)), str(int(self._started_at * 1e9))
 
         def dp(val: int | float, attrs: dict[str, Any], *, is_sum: bool) -> dict[str, Any]:
@@ -767,17 +761,18 @@ class EventLogger:
         with self._lock:
             return self.metrics.runs_ledger(limit=limit, history=history)
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         with self._lock:
-            return self.metrics.snapshot(iteration_id=self._iteration_id, profile_id=self._profile_id, profile_name=self._profile_name)
+            return self.metrics.snapshot(iteration_id=self._iteration_id, profile_id=self._profile_id,
+                                         profile_name=self._profile_name, history=history)
 
-    def to_prometheus(self) -> str:
+    def to_prometheus(self, *, history: list[dict[str, Any]] | None = None) -> str:
         with self._lock:
-            return self.metrics.to_prometheus()
+            return self.metrics.to_prometheus(history=history)
 
-    def to_otlp_json(self) -> dict[str, Any]:
+    def to_otlp_json(self, *, history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         with self._lock:
-            return self.metrics.to_otlp_json()
+            return self.metrics.to_otlp_json(history=history)
 
     def _maybe_push_otlp(self, entry: dict[str, Any]) -> None:
         endpoint = (self._otlp_endpoint if self._otlp_endpoint is not None else os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")).strip()

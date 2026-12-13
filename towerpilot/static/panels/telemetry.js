@@ -28,7 +28,7 @@ function computeProfileGemsPerHourInfo(data, bucket, scope) {
   if (!matched && activeName) {
     matched = entries.find((e) => e && e.profile_name === activeName) || null;
   }
-  if (matched && Number.isFinite(Number(matched.gems_per_hour)) && Number(matched.gems_per_hour) > 0) {
+  if (matched && Number.isFinite(matched.gems_per_hour)) {
     const label = matched.profile_name || matched.profile_id || "Active profile";
     const rate = `${fmtRate(matched.gems_per_hour)}/hr`;
     return {
@@ -36,13 +36,12 @@ function computeProfileGemsPerHourInfo(data, bucket, scope) {
       tip: `Active profile: ${label}\n${rate} · ${fmtInt(matched.total_gems ?? 0)} total gems`,
     };
   }
-  if (bucket && Number(bucket.total_duration_sec) > 0 && Number(bucket.total_gems) >= 0) {
-    const gph = Number(bucket.total_gems) / (Number(bucket.total_duration_sec) / 3600);
-    const rate = `${fmtRate(gph)}/hr`;
+  if (bucket && Number.isFinite(bucket.gems_per_hour)) {
+    const rate = `${fmtRate(bucket.gems_per_hour)}/hr`;
     const scopeLabel = scope === "session" ? "Session average" : "All-time average";
     return {
       value: rate,
-      tip: `${scopeLabel}\n${rate} over ${fmtDuration(bucket.total_duration_sec)}`,
+      tip: `${scopeLabel}\n${rate} over ${fmtDuration(bucket.timed_duration_sec)}`,
     };
   }
   return { value: EM_DASH, tip: data ? "Active profile gems/hr" : undefined };
@@ -59,6 +58,7 @@ function ProfileRow({ row, profileStore }) {
   if (row.avg_duration_sec) nameTipLines.push(`Avg run: ${fmtDuration(row.avg_duration_sec)}`);
   const nameTip = nameTipLines.join("\n");
   const gemsTip = fmtGemBreakdown(row) || `${fmtInt(row.ad_gems)} ad · ${fmtInt(row.floating_gems)} floating collections`;
+  const rate = Number.isFinite(row.gems_per_hour) ? `${fmtRate(row.gems_per_hour)} g/hr` : EM_DASH;
 
   return html`<div class="metric-profile-row">
     <span class="metric-col-name has-tip tip-left" data-tip=${nameTip} aria-label=${nameTip} tabindex="0">
@@ -70,7 +70,7 @@ function ProfileRow({ row, profileStore }) {
         ? html`<span class="cph-val">${`${row.coins_per_hour_fmt}/hr`}</span>`
         : html`<span class="tier-cell-empty" aria-hidden="true">${EM_DASH}</span>`}
     </span>
-    <span class="metric-col-gph metric-gph has-tip tip-right" data-tip=${gemsTip} aria-label=${gemsTip} tabindex="0">${`${fmtRate(row.gems_per_hour ?? 0)} g/hr`}</span>
+    <span class="metric-col-gph metric-gph has-tip tip-right" data-tip=${gemsTip} aria-label=${gemsTip} tabindex="0">${rate}</span>
   </div>`;
 }
 
