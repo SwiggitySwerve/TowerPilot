@@ -731,6 +731,35 @@ def test_an_untimed_hud_after_waiting_defers_the_join_until_stats(
     assert tel.snapshot()["all_time"]["total_gems"] == 6
 
 
+@pytest.mark.parametrize("old_session", [None, "s1"])
+@pytest.mark.parametrize("hud_id", [None, "iter-0001", "iter-0002"])
+@pytest.mark.parametrize("final_id", ["iter-0001", "iter-0002"])
+@pytest.mark.parametrize("waiting", [True, False])
+def test_an_expired_battle_cannot_erase_a_new_untimed_tournament_hud(
+    tmp_path, old_session, hud_id, final_id, waiting,
+):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    rows = [
+        (180000, "battle_live", "iter-0001", old_session, {}),
+        (179000, "ad_gem_collected", "iter-0001", old_session, {}),
+    ]
+    if waiting:
+        rows.append((2100, "battle_waiting", "iter-0001", "s2", {}))
+    _write_sessions(path, now, rows + [
+        (2000, "battle_live", hud_id, "s2", {"ts": None}),
+        (0, "tournament_stats_detected", final_id, "s2", {}),
+        (-1, "tournament_stats_detected", final_id, "s2", {}),
+    ])
+    tel = Telemetry(path)
+    before, = tel.runs_ledger()["runs"]
+    assert before["iteration_id"] == final_id and before["total_gems"] is None
+    hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tournament": True,
+             "tier": 8, "wave": 200, "duration_sec": 2000}]
+    run, = tel.runs_ledger(history=hist)["runs"]
+    assert (run["iteration_id"], run["total_gems"], run["gem_window_source"]) == (final_id, 0, "history")
+    assert tel.snapshot()["all_time"]["total_gems"] == 6
+
+
 @pytest.mark.parametrize("new_id", ["iter-0001", "iter-0002"])
 def test_an_untimed_restart_hud_cannot_erase_timed_pickups(new_id):
     tel = Telemetry(None)
