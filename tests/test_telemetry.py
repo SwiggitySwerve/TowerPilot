@@ -591,8 +591,8 @@ def test_a_legacy_window_needs_evidence_to_join_a_later_session(tmp_path, old_se
     assert run["total_gems"] == (2 if waiting or age > 172800 else 8)
 
 
-@pytest.mark.parametrize("resume", ["home_resume_tapped", "battle_live"])
-def test_a_recovered_id_keeps_earlier_pickups_when_the_first_preview_is_obscured(tmp_path, resume):
+@pytest.mark.parametrize("resume,exact,duration", [("home_resume_tapped", False, 1900), ("battle_live", True, 4000)])
+def test_a_resume_or_corroborated_start_keeps_earlier_pickups_after_an_obscured_preview(tmp_path, resume, exact, duration):
     path = tmp_path / "events.jsonl"
     _write_sessions(path, 1_796_000_000.0, [
         (4000, "home_battle_tapped", "iter-0069", "s1", {}),
@@ -600,10 +600,34 @@ def test_a_recovered_id_keeps_earlier_pickups_when_the_first_preview_is_obscured
         (2000, "battle_waiting", "iter-0069", "s2", {}),
         (1900, resume, "iter-0069", "s2", {}),
         (500, "floating_gem_collected", "iter-0069", "s2", {}),
-        (0, "run_ended", "iter-0069", "s2", {"duration_exact": False, "duration_sec": 1900}),
+        (0, "run_ended", "iter-0069", "s2", {"duration_exact": exact, "duration_sec": duration}),
     ])
     run = Telemetry(path).runs_ledger()["runs"][0]
     assert run["total_gems"] == 8 and run["gem_window_source"] == "logged"
+
+
+@pytest.mark.parametrize("old_start", ["home_battle_tapped", "tournament_entered"])
+@pytest.mark.parametrize("duration,exact", [(2000, False), (2000, True), (6000, True)])
+def test_a_manual_farm_cannot_inherit_an_earlier_battle_despite_a_reused_id(tmp_path, old_start, duration, exact):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    restarted = old_start == "home_battle_tapped"
+    session = "s2" if restarted else "s1"
+    _write_sessions(path, now, [
+        (6000, old_start, "iter-0001", "s1", {}),
+        (5500, "ad_gem_collected", "iter-0001", "s1", {}),
+        (2100, "battle_waiting", "iter-0001", session, {"reason": "hud_obscured"}),
+        (2000, "battle_live", "iter-0001", session, {}),
+        (1000, "floating_gem_collected", "iter-0001", session, {}),
+        (0, "run_ended", "iter-0001", session, {"duration_exact": exact, "duration_sec": duration,
+                                                "tier": 10, "wave": 200}),
+    ])
+    tel = Telemetry(path)
+    if duration == 2000 and (exact or restarted):
+        assert tel.runs_ledger()["runs"][0]["total_gems"] == 2
+    history = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tier": 10, "wave": 200, "duration_sec": 2000}]
+    run = tel.runs_ledger(history=history)["runs"][0]
+    assert run["total_gems"] == 2 and run["gem_window_start"] == now - 2000
+    assert tel.snapshot(history=history)["iterations"][0]["total_gems"] == 2
 
 
 @pytest.mark.parametrize("missing", ["ad_gem_collected", "run_ended"])
@@ -695,6 +719,25 @@ def test_history_limits_manual_tournament_without_clipping_a_logged_start(tmp_pa
     assert rows[100]["total_gems"] == 6 and rows[100]["gem_window_start"] == now - 6000
     assert "total_gems" not in rows[42]
     assert col._telemetry.runs_ledger()["runs"][0]["total_gems"] == 8
+
+
+@pytest.mark.parametrize("context", [{"context": "home"}, {"attributes": {"context": "home"}}])
+def test_legacy_home_ad_during_restart_is_outside_the_resumed_battle(tmp_path, context):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    _write_sessions(path, now, [
+        (6000, "home_battle_tapped", "iter-0009", "s1", {}),
+        (5500, "ad_gem_collected", "iter-0009", "s1", {}),
+        (5000, "battle_waiting", "iter-0009", "s2", {}),
+        (4800, "ad_gem_collected", "iter-0009", "s2", {"profile": "Farm", **context}),
+        (3000, "home_resume_tapped", "iter-0009", "s3", {}),
+        (2000, "floating_gem_collected", "iter-0009", "s3", {}),
+        (0, "run_ended", "iter-0009", "s3", {"profile": "Farm", "duration_exact": False, "duration_sec": 3000}),
+    ])
+    tel = Telemetry(path)
+    run = tel.runs_ledger()["runs"][0]
+    assert run["gem_window_start"] == now - 6000
+    assert run["total_gems"] == tel.snapshot()["by_profile"]["Farm"]["total_gems"] == 8
+    assert tel.snapshot()["all_time"]["total_gems"] == 14
 
 
 def test_a_home_ad_gem_never_lands_in_a_run(tmp_path, monkeypatch):

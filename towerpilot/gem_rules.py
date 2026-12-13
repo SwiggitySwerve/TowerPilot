@@ -53,6 +53,7 @@ class RunCollections:
     iteration: str | None = None
     restarted: bool = False
     restart_off_battle: bool = False
+    possible_new_battle: float | None = None
     pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
 
     def totals(self, end: float | None, start: float | None, *, unattributed: bool = False) -> dict[str, Any]:

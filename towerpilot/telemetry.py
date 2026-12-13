@@ -74,7 +74,8 @@ EVENT_OTEL_MAP: dict[str, str] = {
     "tap_skipped": "towerpilot.tap.skipped",
 }
 
-_BATTLE_START_EVENTS = frozenset({"home_battle_tapped", "end_stats_retry_tapped", "tournament_entered"})
+_FARM_START_EVENTS = frozenset({"home_battle_tapped", "end_stats_retry_tapped"})
+_BATTLE_START_EVENTS = _FARM_START_EVENTS | {"tournament_entered"}
 _ITER_ATTACH_EVENTS = frozenset({
     "battle_live", "home_resume_tapped", "ad_gem_collected", "ad_gem_attempted",
     "floating_gem_collected", "floating_gem_attempted",
@@ -223,7 +224,7 @@ def recover_open_run(
     if ts > cur_now + 60.0 or (cur_now - float(ts)) > max_age_sec:
         return None
 
-    exact = latest.get("event") in ("home_battle_tapped", "end_stats_retry_tapped")
+    exact = latest.get("event") in _FARM_START_EVENTS
     attrs = latest.get("attributes") if isinstance(latest.get("attributes"), dict) else {}
     tier = _int_val(latest.get("tier"))
     if tier is None:
@@ -249,7 +250,7 @@ class MetricsStore:
         self._all_runs: list[dict[str, Any]] = []
         self._iterations: deque[tuple[int, dict[str, Any]]] = deque(maxlen=100)
         self._collections = RunCollections()
-        # Only starts missing from the log can be narrowed later by Battle History. Key by row position,
+        # Missing or ambiguous starts can be narrowed later by Battle History. Key by row position,
         # since old logs reuse iteration ids and multiple ends can share a timestamp.
         self._unanchored: dict[int, RunCollections] = {}
         self._legacy_seq = 0
@@ -305,6 +306,11 @@ class MetricsStore:
         if not isinstance(record, dict):
             return
         event = str(record.get("event") or "info").strip()
+        if event == "ad_gem_collected":
+            # Older builds stamped the open battle on Home pickups while a saved run was paused.
+            attrs = record.get("attributes")
+            if record.get("context") == "home" or (isinstance(attrs, dict) and attrs.get("context") == "home"):
+                event = "home_ad_gem_collected"
         if event == "run_ended":
             record = run_rules.repair_run_coins(record)
         severity = derive_severity(event, record.get("severity_text"))
@@ -384,14 +390,21 @@ class MetricsStore:
     def _run_totals(self, end: float | None, exact_start: float | None, *, tournament: bool = False) -> dict[str, Any]:
         self._unanchored.pop(len(self._all_runs) - _RECONCILE_LIMIT, None)
         window = self._collections
-        logged = window.start is not None and (
-            window.started_by == "tournament_entered" if tournament else window.started_by in _BATTLE_START_EVENTS
-        )
         start = window.start
-        if not logged:
-            # Manual tournaments may inherit the preceding farm's id. History supplies their missing start.
+        logged = start is not None and (
+            window.started_by == "tournament_entered" if tournament else window.started_by in _FARM_START_EVENTS
+        )
+        if not logged or window.possible_new_battle is not None:
             self._unanchored[len(self._all_runs)] = window
-            if exact_start is not None:
+            # The collector rounds elapsed time to tenths. A match supports the recovered start even
+            # after an obscured restart, but History can still show that a new battle began there.
+            same_start = exact_start is not None and start is not None and abs(exact_start - start) <= 0.1
+            if window.possible_new_battle is not None and not same_start:
+                start, logged = window.possible_new_battle, False
+            if not tournament and window.started_by == "tournament_entered":
+                # GAME STATS cannot end a tournament. Never use the ticket tap as a farm start.
+                start = None if same_start else exact_start
+            elif not logged and exact_start is not None:
                 start = exact_start
         return {**window.totals(end, start), "gem_window_source": "logged" if logged else "estimated"}
 
@@ -415,9 +428,9 @@ class MetricsStore:
     def _follow_open_run(self, event: str, iter_id: str | None, session: str | None, ts: float | None) -> None:
         """Only one battle can be open. A navigation start or a recorded end separates runs, even with reused ids.
 
-        Within a session neither stale ids nor temporary loss of the HUD split a battle. Within the restart
-        window a recovered id survives an obscured first preview. Joining different or missing ids needs the
-        first read to be the battle.
+        Within a session neither stale ids nor temporary loss of the HUD split a battle. A restart onto
+        stats can close the previous run. A restart off battle followed by a HUD with the same id may
+        be a manual start. Keep both sides until we have the duration or a matching History row.
         """
         window = self._collections
         if event in _BATTLE_START_EVENTS:
@@ -433,6 +446,8 @@ class MetricsStore:
             within_age = ts is not None and window.start is not None and 0 <= ts - window.start <= OPEN_RUN_MAX_AGE_SEC
             recovered = iter_id is not None and iter_id == window.iteration
             if within_age and (recovered or (event == "battle_live" and not window.restart_off_battle)):
+                if window.restart_off_battle and event in _ITER_ATTACH_EVENTS and event != "home_resume_tapped":
+                    window.possible_new_battle = ts
                 window.session, window.iteration, window.restarted = session, iter_id, True
                 window.restart_off_battle = False
             else:
@@ -446,6 +461,7 @@ class MetricsStore:
         ts, dur = _num(record.get("ts")), _num(record.get("duration_sec"))
         if (
             not self._collections.restarted or self._collections.start is None or ts is None
+            or self._collections.possible_new_battle is not None or self._collections.started_by == "tournament_entered"
             or bool(record.get("duration_exact", True))
         ):
             return record
