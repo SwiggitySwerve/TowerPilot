@@ -85,6 +85,7 @@ class RunCollections:
                 # Two restarts straight into battle, still without a clock reading.
                 self.pending.session = session
             else:
+                self.keep_matching_pickups(self.pending)
                 self.pending = PendingRestart(session)
         self.pending.continues |= continues
         if iteration:
@@ -95,6 +96,11 @@ class RunCollections:
         self.pickups.extend(pending.pickups)
         for iteration in pending.iterations:
             self.observe_iteration(iteration, confirmed_at)
+
+    def keep_matching_pickups(self, pending: PendingRestart) -> None:
+        """A matching id preserves missing pickup evidence without authorizing any new ids."""
+        if pending.continues or not pending.iterations.isdisjoint(self.iteration_seen_at):
+            self.pickups.extend(pending.pickups)
 
     def recent_legacy(self, cutoff: float) -> RunCollections:
         """A sessionless log can include an old, unclosed battle and a recent one in the same interval."""

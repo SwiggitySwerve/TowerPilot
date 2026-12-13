@@ -474,12 +474,14 @@ class MetricsStore:
                 window.include_restart(pending, ts)
                 if event in RUN_END_EVENTS and window.started_by is None:
                     window.started_by, window.session = "battle_live", session
+            elif joined:
+                window.keep_matching_pickups(pending)
         if event in RUN_END_EVENTS:
             return
         if window.started_by is None:
             window.start, window.started_by, window.session = ts, event, session
             window.legacy_start = session is None
-        if event == "battle_live" and ts is not None:
+        if event in _CONTINUATION_EVENTS and ts is not None:
             window.last_live = ts
         # Recovery can use any id seen during this battle, including one from a legacy pickup.
         window.observe_iteration(iter_id, ts)
