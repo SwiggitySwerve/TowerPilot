@@ -44,16 +44,27 @@ def timed_gem_rate(runs: list[dict[str, Any]]) -> dict[str, float | None]:
 
 
 @dataclass
+class PendingRestart:
+    """Observations in the new session while we still need a timestamp to check the old run's age."""
+
+    session: str
+    continues: bool = False
+    iterations: set[str] = field(default_factory=set)
+    pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
+
+
+@dataclass
 class RunCollections:
     """One interval in log order. Two pickups with equal timestamps are still distinct events."""
 
     start: float | None = None
     started_by: str | None = None
+    legacy_start: bool = False
     session: str | None = None
     iteration_seen_at: dict[str, float | None] = field(default_factory=dict)
     restarted: bool = False
     restart_off_battle: bool = False
-    deferred_session: str | None = None
+    pending: PendingRestart | None = None
     ambiguous_restart: bool = False
     possible_new_battle: float | None = None
     last_live: float | None = None
@@ -66,9 +77,31 @@ class RunCollections:
             if previous is None or (ts is not None and ts > previous):
                 self.iteration_seen_at[iteration] = ts
 
+    def defer_restart(self, session: str, iteration: str | None, continues: bool) -> None:
+        if self.pending is None:
+            self.pending = PendingRestart(session)
+        elif self.pending.session != session:
+            if self.pending.continues and continues:
+                # Two restarts straight into battle, still without a clock reading.
+                self.pending.session = session
+            else:
+                self.pending = PendingRestart(session)
+        self.pending.continues |= continues
+        if iteration:
+            self.pending.iterations.add(iteration)
+
+    def include_restart(self, pending: PendingRestart, confirmed_at: float | None) -> None:
+        """Keep the new observations even if all evidence from the old session expired."""
+        self.pickups.extend(pending.pickups)
+        for iteration in pending.iterations:
+            self.observe_iteration(iteration, confirmed_at)
+
     def recent_legacy(self, cutoff: float) -> RunCollections:
         """A sessionless log can include an old, unclosed battle and a recent one in the same interval."""
-        recent = RunCollections(restart_off_battle=self.restart_off_battle, ambiguous_restart=self.ambiguous_restart)
+        recent = RunCollections(
+            legacy_start=True, session=self.session, restart_off_battle=self.restart_off_battle,
+            ambiguous_restart=self.ambiguous_restart,
+        )
         recent.iteration_seen_at = {
             key: ts for key, ts in self.iteration_seen_at.items() if ts is not None and ts >= cutoff
         }

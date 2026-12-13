@@ -328,7 +328,8 @@ class MetricsStore:
 
         if event in BATTLE_COLLECTIONS:
             kind = BATTLE_COLLECTIONS[event]
-            self._collections.pickups.append((ts, kind, not pkey))
+            target = self._collections.pending or self._collections
+            target.pickups.append((ts, kind, not pkey))
             if pkey:
                 self._ensure_profile(pkey, pid, pname)[f"{kind}_gems"] += 1
         elif event == "tournament_stats_detected" and self._collections.started_by is not None:
@@ -426,10 +427,13 @@ class MetricsStore:
         be a manual start. Keep both sides until we have the duration or a matching History row.
         """
         window = self._collections
-        changed_session = session is not None and session != window.session
         # A later obscured frame cannot undo this session's first battle observation.
         # Read it before expiring older evidence from a sessionless log.
-        saw_battle = session is not None and window.deferred_session == session
+        pending = window.pending
+        if session is None and pending is not None and event not in _BATTLE_START_EVENTS:
+            session = pending.session
+        changed_session = session is not None and session != window.session
+        saw_battle = pending is not None and pending.session == session
         if event == "battle_waiting" and changed_session and not saw_battle and window.started_by is not None:
             # A restart onto the final stats may still close this run, but cannot join it to another battle.
             window.restart_off_battle = True
@@ -437,38 +441,44 @@ class MetricsStore:
             return
         if event in _BATTLE_START_EVENTS:
             self._collections = window = RunCollections()
-        elif window.session is None and ts is not None and window.start is not None and ts - window.start > OPEN_RUN_MAX_AGE_SEC:
-            # Expire only the older evidence, including when this is the first record after a log upgrade.
+            pending = None
+        elif window.legacy_start and ts is not None and window.start is not None and ts - window.start > OPEN_RUN_MAX_AGE_SEC:
+            # The oldest evidence can expire before or after the first session with an id.
             self._collections = window = window.recent_legacy(ts - OPEN_RUN_MAX_AGE_SEC)
-        if changed_session and window.started_by is not None:
+        # An observed continuation can itself be followed by a restart directly onto stats.
+        pending_id = pending is not None and pending.continues and iter_id is not None and iter_id in pending.iterations
+        joined = False
+        if changed_session and session is not None and window.started_by is not None:
             age = ts - window.start if ts is not None and window.start is not None else None
-            recovered = iter_id is not None and iter_id in window.iteration_seen_at
+            recovered = pending_id or (iter_id is not None and iter_id in window.iteration_seen_at)
             if event == "home_resume_tapped":
                 window.restart_off_battle = False
-            continuation = not window.restart_off_battle and (saw_battle or event in _CONTINUATION_EVENTS)
+            continuation = not window.restart_off_battle and event in _CONTINUATION_EVENTS
             if window.restart_off_battle and event in _RUN_ATTACH_EVENTS:
                 window.ambiguous_restart = True
                 window.possible_new_battle = ts
-            if ts is None and event in _CONTINUATION_EVENTS:
-                # Only the age check needs a timestamp. A HUD after waiting is still
-                # ambiguous and cannot make a new id an alias for the old battle.
-                window.deferred_session = session
-                if continuation:
-                    window.observe_iteration(iter_id, ts)
+            if ts is None and event in _RUN_ATTACH_EVENTS:
+                window.defer_restart(session, iter_id, continuation)
                 return
-            if (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or continuation):
+            if pending is not None and saw_battle:
+                continuation |= pending.continues
+            joined = (age is None or 0 <= age <= OPEN_RUN_MAX_AGE_SEC) and (recovered or continuation)
+            if joined:
                 window.session, window.restarted = session, True
-                window.deferred_session = None
                 window.restart_off_battle = False
             else:
                 self._collections = window = RunCollections()
+        if pending is not None and changed_session:
+            window.pending = None
+            if saw_battle or pending_id or (joined and pending.continues):
+                window.include_restart(pending, ts)
+                if event in RUN_END_EVENTS and window.started_by is None:
+                    window.started_by, window.session = "battle_live", session
         if event in RUN_END_EVENTS:
-            if saw_battle and window.started_by is None:
-                # History can time this battle even when none of the earlier observations belong to it.
-                self._collections = RunCollections(started_by="battle_live", session=session)
             return
         if window.started_by is None:
             window.start, window.started_by, window.session = ts, event, session
+            window.legacy_start = session is None
         if event == "battle_live" and ts is not None:
             window.last_live = ts
         # Recovery can use any id seen during this battle, including one from a legacy pickup.

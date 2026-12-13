@@ -815,6 +815,81 @@ def test_untimed_continuation_preserves_the_logged_start_at_an_inexact_end(tmp_p
     assert (run["total_gems"], run["gem_window_start"], run["gem_window_source"]) == (6, now - 1000, "logged")
 
 
+@pytest.mark.parametrize("tournament", [False, True])
+@pytest.mark.parametrize("old_session", [None, "s1"])
+@pytest.mark.parametrize("pickup_id", ["iter-0001", "iter-0002", None])
+def test_untimed_pickup_does_not_validate_the_age_of_a_restart(tmp_path, tournament, old_session, pickup_id):
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    start = "tournament_entered" if tournament else "home_battle_tapped"
+    end = "tournament_stats_detected" if tournament else "run_ended"
+    stats = {"tier": 10, "wave": 200, "duration_sec": 600, "duration_exact": False}
+    _write_sessions(path, now, [
+        (180000, start, "iter-0001", old_session, {}),
+        (179000, "ad_gem_collected", "iter-0001", old_session, {}),
+        (600, "battle_live", None, "s2", {"ts": None}),
+        (500, "floating_gem_collected", pickup_id, "s2", {"ts": None}),
+        (0, end, "iter-0002", "s2", {} if tournament else stats),
+    ])
+    tel = Telemetry(path)
+    before, = tel.runs_ledger()["runs"]
+    assert before["duration_sec"] == (None if tournament else 600)
+    assert before["total_gems"] is None
+    hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tournament": tournament, **stats}]
+    run, = tel.runs_ledger(history=hist)["runs"]
+    assert (run["iteration_id"], run["duration_sec"], run["total_gems"]) == ("iter-0002", 600, None)
+    assert tel.snapshot()["all_time"]["total_gems"] == 8
+
+
+@pytest.mark.parametrize("tournament", [False, True])
+@pytest.mark.parametrize("observation", ["battle_live", "home_resume_tapped"])
+@pytest.mark.parametrize("final_id,expected", [("iter-0003", 4), ("iter-0001", 0)])
+@pytest.mark.parametrize("age", [173300, 173301])
+def test_legacy_expiry_retains_the_resuming_sessions_id_for_a_second_restart(
+    tmp_path, tournament, observation, final_id, expected, age,
+):
+    """The legacy ad expires either at the first timed pickup or one restart later."""
+    path, now = tmp_path / "events.jsonl", 1_796_000_000.0
+    end = "tournament_stats_detected" if tournament else "run_ended"
+    stats = {"tier": 10, "wave": 200, "duration_sec": 1000, "duration_exact": True}
+    _write_sessions(path, now, [
+        (age, "ad_gem_collected", "iter-0001", None, {}),
+        (1000, "floating_gem_collected", "iter-0002", None, {}),
+        (700, observation, "iter-0003", "s2", {"ts": None}),
+        (500, "floating_gem_collected", "iter-0004", "s2", {}),
+        (0, end, final_id, "s3", {} if tournament else stats),
+    ])
+    tel = Telemetry(path)
+    if tournament and not expected:
+        assert tel.runs_ledger()["runs"] == []
+    else:
+        hist = [{"date": time.strftime("%m/%d/%Y", time.localtime(now)), "tournament": tournament, **stats}]
+        for history in (None, hist):
+            run, = tel.runs_ledger(history=history)["runs"]
+            assert (run["iteration_id"], run["total_gems"]) == (final_id, expected)
+    assert tel.snapshot()["all_time"]["total_gems"] == 10
+
+
+@pytest.mark.parametrize("another_hud", [True, False])
+@pytest.mark.parametrize("session,final_id", [("s3", "iter-0001"), ("s3", "iter-0002"), (None, "iter-0002")])
+def test_untimed_pickup_stays_unknown_when_stats_recover_a_continuing_run(tmp_path, another_hud, session, final_id):
+    path = tmp_path / "events.jsonl"
+    rows = [
+        (1000, "home_battle_tapped", "iter-0001", "s1", {}),
+        (900, "ad_gem_collected", "iter-0001", "s1", {}),
+        (700, "battle_live", "iter-0002", "s2", {"ts": None}),
+        (600, "floating_gem_collected", "iter-0002", "s2", {"ts": None}),
+    ]
+    if another_hud:
+        rows.append((500, "battle_live", "iter-0003", "s3", {"ts": None}))
+    _write_sessions(path, 1_796_000_000.0, rows + [
+        (0, "run_ended", final_id, session, {"duration_sec": 1000, "duration_exact": True}),
+    ])
+    tel = Telemetry(path)
+    run, = tel.runs_ledger()["runs"]
+    assert run["gem_window_source"] == "logged" and run["total_gems"] is None
+    assert tel.snapshot()["all_time"]["total_gems"] == 8
+
+
 @pytest.mark.parametrize("end_session,age", [("s3", 1000), ("s2", 172801)])
 def test_untimed_continuation_is_limited_to_its_session_and_maximum_age(tmp_path, end_session, age):
     path = tmp_path / "events.jsonl"
