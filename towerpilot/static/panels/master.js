@@ -62,7 +62,7 @@ function GemRow({ gem, mode, name, prefix, field, tip }) {
             <span class="tip-trigger has-tip tip-left" data-tip=${tip} aria-label=${tip} tabindex="0">
               <${Icon} name="info" size=${12} />
             </span>
-            <span id=${prefix + "Count"} class="gem-count has-tip" data-tip="Collected this session" aria-label="Collected this session" tabindex="0">${String(gem.count ?? 0)}</span>
+            <span id=${prefix + "Count"} class="gem-count has-tip" data-tip="Collections this session" aria-label="Collections this session" tabindex="0">${String(gem.count ?? 0)}</span>
           </div>
           <div id=${prefix + "Status"} class="gem-status">${gemStatus(gem, mode)}</div>
         </div>
@@ -127,7 +127,7 @@ function Master() {
       </div>
     </div>
     <div class="gem-list automation-list" aria-label="Automation Routines">
-      <${GemRow} gem=${data.ad_gems || {}} mode=${mode} name="Ad Gems" prefix="ad" field="ad_gems" tip="Taps the 5-gem ad button when visible" />
+      <${GemRow} gem=${data.ad_gems || {}} mode=${mode} name="Ad Gems" prefix="ad" field="ad_gems" tip="Taps the ad gem claim button when visible" />
       <${GemRow} gem=${data.floating_gems || {}} mode=${mode} name="Floating Gems" prefix="floating" field="floating_gems" tip="Taps floating gems drifting around the tower" />
     </div>
   `;

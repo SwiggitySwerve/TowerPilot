@@ -36,15 +36,8 @@ class RunObserverMixin:
 
     def runs_ledger(self, limit: int = 50) -> dict[str, Any]:
         with self._lock:
-            base = self._telemetry.runs_ledger(limit=1000)
             hist = self._history_store.snapshot().get("runs") or []
-            if not hist:
-                return {"runs": base["runs"][:limit], "by_tier": base["by_tier"]}
-            merged = run_rules.newest_first(run_rules.merge_battle_history_runs(base["runs"], hist))
-            return {
-                "runs": merged[:limit],
-                "by_tier": run_rules.summarize_by_tier(merged),
-            }
+            return self._telemetry.runs_ledger(limit=limit, history=hist)
 
     def _reset_live_coins(self) -> None:
         self._run_start_coins = None

@@ -53,6 +53,22 @@ export function fmtInt(val) {
   return Math.round(Number(val)).toLocaleString();
 }
 
+// The server owns both the rates and the run window. Never infer pickups from taps or a reused iteration id.
+export function fmtGemBreakdown(row) {
+  const parts = row?.gem_breakdown;
+  if (!parts?.ad || !parts.floating || row.total_gems == null) return undefined;
+  const line = (name, part) => `${name} ${fmtInt(part.collections)} × ${part.each} = ${fmtInt(part.gems)}`;
+  const lines = [
+    `${fmtInt(row.total_gems)} gems from ${fmtInt(row.total_collections)} logged ${row.total_collections === 1 ? "collection" : "collections"}`,
+    line("Ad", parts.ad), line("Floating", parts.floating),
+  ];
+  if (row.gem_window_start != null && row.gem_window_end != null) {
+    const source = { logged: "Logged start", history: "Start from Battle History" }[row.gem_window_source];
+    lines.push(source || "Estimated start", `${fmtRunWhen(row.gem_window_start)} – ${fmtRunWhen(row.gem_window_end)}`);
+  }
+  return lines.join("\n");
+}
+
 export function fmtRate(val) {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return "—";
   const n = Number(val);

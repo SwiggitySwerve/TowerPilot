@@ -10,13 +10,28 @@
     "floating_attempts": 0,
     "floating_gems": 3,
     "freezes": 0,
+    "gem_breakdown": {
+      "ad": {
+        "collections": 3,
+        "each": 6,
+        "gems": 18
+      },
+      "floating": {
+        "collections": 3,
+        "each": 2,
+        "gems": 6
+      }
+    },
+    "gems_per_hour": 4.97,
     "holds": 0,
     "nav_taps": 0,
     "runs_completed": 3,
     "runs_restarted": 0,
+    "timed_duration_sec": 17400.0,
     "total_coins": 21300000000000.0,
+    "total_collections": 6,
     "total_duration_sec": 17400.0,
-    "total_gems": 6
+    "total_gems": 24
   },
   "by_profile": {
     "farm-default": {
@@ -27,12 +42,26 @@
       "coins_per_hour": 4406896551724.139,
       "coins_per_hour_fmt": "4.41T",
       "floating_gems": 3,
-      "gems_per_hour": 1.24,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 3,
+          "each": 6,
+          "gems": 18
+        },
+        "floating": {
+          "collections": 3,
+          "each": 2,
+          "gems": 6
+        }
+      },
+      "gems_per_hour": 4.97,
       "profile_id": "farm-default",
       "profile_name": "Farming",
       "runs": 3,
+      "timed_duration_sec": 17400.0,
       "total_coins": 21300000000000.0,
-      "total_gems": 6
+      "total_collections": 6,
+      "total_gems": 24
     }
   },
   "by_tier": [
@@ -79,6 +108,21 @@
       "duration_sec": 7200.0,
       "ended_at": "2026-01-15T11:00:00",
       "floating_gems": 1,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 1,
+          "each": 6,
+          "gems": 6
+        },
+        "floating": {
+          "collections": 1,
+          "each": 2,
+          "gems": 2
+        }
+      },
+      "gem_window_end": 1768474800.0,
+      "gem_window_source": "logged",
+      "gem_window_start": 1768467600.0,
       "highest_wave": 5120,
       "iteration_id": "iter-0003",
       "killed_by": "Fast",
@@ -87,6 +131,8 @@
       "tier": 8,
       "total_coins": 9800000000000.0,
       "total_coins_raw": "9.8T",
+      "total_collections": 2,
+      "total_gems": 8,
       "wave": 5120
     },
     {
@@ -97,6 +143,21 @@
       "duration_sec": 4800.0,
       "ended_at": "2026-01-15T10:00:00",
       "floating_gems": 1,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 1,
+          "each": 6,
+          "gems": 6
+        },
+        "floating": {
+          "collections": 1,
+          "each": 2,
+          "gems": 2
+        }
+      },
+      "gem_window_end": 1768471200.0,
+      "gem_window_source": "logged",
+      "gem_window_start": 1768466400.0,
       "highest_wave": 3890,
       "iteration_id": "iter-0002",
       "killed_by": "Fast",
@@ -105,6 +166,8 @@
       "tier": 9,
       "total_coins": 5100000000000.0,
       "total_coins_raw": "5.1T",
+      "total_collections": 2,
+      "total_gems": 8,
       "wave": 3890
     },
     {
@@ -115,6 +178,21 @@
       "duration_sec": 5400.0,
       "ended_at": "2026-01-15T09:00:00",
       "floating_gems": 1,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 1,
+          "each": 6,
+          "gems": 6
+        },
+        "floating": {
+          "collections": 1,
+          "each": 2,
+          "gems": 2
+        }
+      },
+      "gem_window_end": 1768467600.0,
+      "gem_window_source": "logged",
+      "gem_window_start": 1768462200.0,
       "highest_wave": 4210,
       "iteration_id": "iter-0001",
       "killed_by": "Fast",
@@ -123,6 +201,8 @@
       "tier": 9,
       "total_coins": 6400000000000.0,
       "total_coins_raw": "6.4T",
+      "total_collections": 2,
+      "total_gems": 8,
       "wave": 4210
     }
   ],
@@ -135,15 +215,30 @@
     "floating_attempts": 0,
     "floating_gems": 3,
     "freezes": 0,
+    "gem_breakdown": {
+      "ad": {
+        "collections": 3,
+        "each": 6,
+        "gems": 18
+      },
+      "floating": {
+        "collections": 3,
+        "each": 2,
+        "gems": 6
+      }
+    },
+    "gems_per_hour": 4.97,
     "holds": 0,
     "nav_taps": 0,
     "runs_completed": 3,
     "runs_restarted": 0,
     "session_id": "sess0001",
     "started_at": 1768471200.0,
+    "timed_duration_sec": 17400.0,
     "total_coins": 21300000000000.0,
+    "total_collections": 6,
     "total_duration_sec": 17400.0,
-    "total_gems": 6,
+    "total_gems": 24,
     "uptime_sec": 7200.0
   },
   "session_id": "sess0001"

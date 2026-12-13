@@ -35,6 +35,7 @@
   ],
   "runs": [
     {
+      "ad_gems": 1,
       "attributes": {
         "coins_verified": true,
         "duration_exact": true,
@@ -50,6 +51,22 @@
       "duration_exact": true,
       "duration_sec": 7200.0,
       "event": "run_ended",
+      "floating_gems": 1,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 1,
+          "each": 6,
+          "gems": 6
+        },
+        "floating": {
+          "collections": 1,
+          "each": 2,
+          "gems": 2
+        }
+      },
+      "gem_window_end": 1768474800.0,
+      "gem_window_source": "logged",
+      "gem_window_start": 1768467600.0,
       "highest_wave": 5120,
       "iso": "2026-01-15T11:00:00",
       "iteration_id": "iter-0003",
@@ -67,10 +84,13 @@
       "time_unix_nano": 1768474800000000000,
       "total_coins": 9800000000000.0,
       "total_coins_raw": "9.8T",
+      "total_collections": 2,
+      "total_gems": 8,
       "ts": 1768474800.0,
       "wave": 5120
     },
     {
+      "ad_gems": 1,
       "attributes": {
         "coins_verified": true,
         "duration_exact": true,
@@ -86,6 +106,22 @@
       "duration_exact": true,
       "duration_sec": 4800.0,
       "event": "run_ended",
+      "floating_gems": 1,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 1,
+          "each": 6,
+          "gems": 6
+        },
+        "floating": {
+          "collections": 1,
+          "each": 2,
+          "gems": 2
+        }
+      },
+      "gem_window_end": 1768471200.0,
+      "gem_window_source": "logged",
+      "gem_window_start": 1768466400.0,
       "highest_wave": 3890,
       "iso": "2026-01-15T10:00:00",
       "iteration_id": "iter-0002",
@@ -103,10 +139,13 @@
       "time_unix_nano": 1768471200000000000,
       "total_coins": 5100000000000.0,
       "total_coins_raw": "5.1T",
+      "total_collections": 2,
+      "total_gems": 8,
       "ts": 1768471200.0,
       "wave": 3890
     },
     {
+      "ad_gems": 1,
       "attributes": {
         "coins_verified": true,
         "duration_exact": true,
@@ -122,6 +161,22 @@
       "duration_exact": true,
       "duration_sec": 5400.0,
       "event": "run_ended",
+      "floating_gems": 1,
+      "gem_breakdown": {
+        "ad": {
+          "collections": 1,
+          "each": 6,
+          "gems": 6
+        },
+        "floating": {
+          "collections": 1,
+          "each": 2,
+          "gems": 2
+        }
+      },
+      "gem_window_end": 1768467600.0,
+      "gem_window_source": "logged",
+      "gem_window_start": 1768462200.0,
       "highest_wave": 4210,
       "iso": "2026-01-15T09:00:00",
       "iteration_id": "iter-0001",
@@ -139,6 +194,8 @@
       "time_unix_nano": 1768467600000000000,
       "total_coins": 6400000000000.0,
       "total_coins_raw": "6.4T",
+      "total_collections": 2,
+      "total_gems": 8,
       "ts": 1768467600.0,
       "wave": 4210
     },

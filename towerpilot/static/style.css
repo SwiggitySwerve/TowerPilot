@@ -1674,18 +1674,28 @@
     }
 
     .ledger-head {
-      grid-template-areas: "tier wave gems . . coins rate";
+      grid-template-areas: "tier wave gems gems gems coins rate";
     }
 
     .ledger-item {
       grid-template-areas:
-        "tier wave  gems  .     .       coins   rate"
+        "tier wave  gems  gems  gems    coins   rate"
         "dur  cells cells cells profile profile when";
     }
 
     .ledger-tier { grid-area: tier; }
     .ledger-wave { grid-area: wave; }
     .ledger-gems { grid-area: gems; }
+    .ledger-pickups { display: none; }
+
+    @container ledger (360px <= width < 640px) or (width >= 760px) {
+      .ledger-pickups {
+        display: inline-block;
+        color: var(--muted);
+        margin-left: 7px;
+        font-weight: 500;
+      }
+    }
     .ledger-coins { grid-area: coins; }
     .ledger-cph { grid-area: rate; }
     .ledger-dur { grid-area: dur; }
@@ -1748,7 +1758,7 @@
       .ledger-head,
       .ledger-item {
         grid-template-columns:
-          minmax(34px, 0.6fr) minmax(40px, 0.8fr) minmax(44px, 0.8fr) minmax(52px, 1fr)
+          minmax(34px, 0.6fr) minmax(40px, 0.8fr) var(--gem-column, minmax(44px, 0.8fr)) minmax(52px, 1fr)
           minmax(46px, 0.8fr) minmax(64px, 1.1fr) minmax(72px, 1.3fr) minmax(48px, 1fr)
           minmax(60px, 1fr) minmax(76px, 1fr);
         grid-template-areas: "tier wave gems dur cells cause profile coins rate when";
@@ -1775,6 +1785,12 @@
     .ledger-more-btn {
       margin-top: 8px;
       width: 100%;
+    }
+
+    @container ledger (min-width: 760px) {
+      .ledger-head, .ledger-item {
+        --gem-column: 112px;
+      }
     }
 
     .ledger-more-btn[hidden] { display: none; }
@@ -2755,6 +2771,11 @@
       font-size: 11px;
       font-weight: 700;
       line-height: 16px;
+    }
+
+    .ledger-gem-badge:focus::after {
+      opacity: 1;
+      visibility: visible;
     }
 
     /* Profile Editor Slide-over Drawer */

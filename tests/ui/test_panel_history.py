@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+from towerpilot.gem_rules import gem_totals
+
 from .panels import PANELS
 
 pytestmark = pytest.mark.ui
@@ -60,6 +62,33 @@ def test_history_hides_with_its_tab(dashboard):
     page.wait_for_selector(f"{SELECTOR}:not([hidden])")
 
 
+@pytest.mark.parametrize("width", [1440, 1600])
+def test_gem_amount_and_both_counts_are_visible_and_a_reused_id_cannot_fill_zero(dashboard, width):
+    dashboard.install("base")
+    rows = dashboard.scenario["runs"]["runs"]
+    rows[0].update(gem_totals(49, 12))
+    rows[1].update(gem_totals(0, 0))
+    rows[1]["iteration_id"] = rows[0]["iteration_id"]
+    rows[2] = {"date": "1/15/2026", "tier": 8, "wave": 5120}
+    page = dashboard.page
+    page.set_viewport_size({"width": width, "height": 960})
+    page.goto(dashboard.base_url + "/")
+    dashboard.wait_for_render()
+    cells = page.locator("#runLedgerList .ledger-gems")
+    assert "+318g" in cells.nth(0).inner_text() and "49 / 12" in cells.nth(0).inner_text()
+    assert "+0g" in cells.nth(1).inner_text() and "0 / 0" in cells.nth(1).inner_text()
+    assert cells.nth(2).inner_text().strip() == "—"
+    # Check the text edge, excluding the tooltip which deliberately extends beyond the cell.
+    assert cells.first.evaluate("""el => {
+      const edge = el.querySelector('.ledger-pickups').getBoundingClientRect().right;
+      const after = el.parentElement.querySelectorAll('.ledger-coins, .ledger-dur');
+      return [...after].every(cell => {
+        const box = cell.getBoundingClientRect();
+        return box.top !== el.getBoundingClientRect().top || edge < box.left;
+      });
+    }""")
+
+
 def _tier(tier, profile, runs, med_wave, best_wave, avg_wave, mean, median, peak, tournament=False):
     return {
         "tier": tier, "tournament": tournament, "profile": profile, "runs": runs,
@@ -69,6 +98,9 @@ def _tier(tier, profile, runs, med_wave, best_wave, avg_wave, mean, median, peak
 
 
 def _run(ts, tier, wave, duration, coins, rate, killer=None, profile="", **extra):
+    if "ad_gems" in extra or "floating_gems" in extra:
+        extra.update(gem_totals(extra.get("ad_gems", 0), extra.get("floating_gems", 0)))
+        extra.update(gem_window_start=ts - duration, gem_window_end=ts, gem_window_source="logged")
     return {
         "ts": ts, "tier": tier, "wave": wave, "duration_sec": duration, "duration_exact": True,
         "total_coins_raw": coins, "coins_per_hour_fmt": rate, "coins_verified": True,
@@ -288,7 +320,13 @@ def test_history_details_are_instant_tips_that_nothing_clips(dashboard):
     assert wave.get_attribute("tabindex") == "0" and median.get_attribute("tabindex") == "0"  # keyboard reachable
 
     first = page.locator("#runLedgerList > li").first
-    assert first.locator(".ledger-gem-badge").get_attribute("data-tip") == "Ad: 40 + Floating: 24"
+    badge = first.locator(".ledger-gem-badge")
+    tip = badge.get_attribute("data-tip")
+    assert "288 gems from 64 logged collections" in tip
+    assert "Ad 40 × 6 = 240" in tip and "Floating 24 × 2 = 48" in tip
+    assert "Logged start" in tip and badge.get_attribute("aria-label") == tip
+    badge.focus()
+    assert badge.evaluate("el => getComputedStyle(el, '::after').content.includes('240')")
     assert first.locator(".ledger-wave").get_attribute("data-tip") == "Killed by Ranged"
     assert first.locator(".ledger-cells").inner_text() == "207Kc"
     assert first.locator(".ledger-cells").get_attribute("data-tip") == "207.16K cells"

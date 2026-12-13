@@ -421,7 +421,18 @@
                 {
                   "attrs": {},
                   "children": [
-                    "Gems"
+                    "Gems",
+                    {
+                      "attrs": {},
+                      "children": [
+                        "Ad / Float"
+                      ],
+                      "classes": [
+                        "ledger-pickups"
+                      ],
+                      "id": "",
+                      "tag": "span"
+                    }
                   ],
                   "classes": [
                     "ledger-gems"
@@ -570,10 +581,23 @@
                       "children": [
                         {
                           "attrs": {
-                            "data-tip": "Ad: 1 + Floating: 1"
+                            "aria-label": "8 gems from 2 logged collections\nAd 1 × 6 = 6\nFloating 1 × 2 = 2\nLogged start\nJan 15 09:00 – Jan 15 11:00",
+                            "data-tip": "8 gems from 2 logged collections\nAd 1 × 6 = 6\nFloating 1 × 2 = 2\nLogged start\nJan 15 09:00 – Jan 15 11:00",
+                            "tabindex": "0"
                           },
                           "children": [
-                            "+2g"
+                            "+8g",
+                            {
+                              "attrs": {},
+                              "children": [
+                                "1 / 1"
+                              ],
+                              "classes": [
+                                "ledger-pickups"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
                           ],
                           "classes": [
                             "has-tip",
@@ -773,10 +797,23 @@
                       "children": [
                         {
                           "attrs": {
-                            "data-tip": "Ad: 1 + Floating: 1"
+                            "aria-label": "8 gems from 2 logged collections\nAd 1 × 6 = 6\nFloating 1 × 2 = 2\nLogged start\nJan 15 08:40 – Jan 15 10:00",
+                            "data-tip": "8 gems from 2 logged collections\nAd 1 × 6 = 6\nFloating 1 × 2 = 2\nLogged start\nJan 15 08:40 – Jan 15 10:00",
+                            "tabindex": "0"
                           },
                           "children": [
-                            "+2g"
+                            "+8g",
+                            {
+                              "attrs": {},
+                              "children": [
+                                "1 / 1"
+                              ],
+                              "classes": [
+                                "ledger-pickups"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
                           ],
                           "classes": [
                             "has-tip",
@@ -976,10 +1013,23 @@
                       "children": [
                         {
                           "attrs": {
-                            "data-tip": "Ad: 1 + Floating: 1"
+                            "aria-label": "8 gems from 2 logged collections\nAd 1 × 6 = 6\nFloating 1 × 2 = 2\nLogged start\nJan 15 07:30 – Jan 15 09:00",
+                            "data-tip": "8 gems from 2 logged collections\nAd 1 × 6 = 6\nFloating 1 × 2 = 2\nLogged start\nJan 15 07:30 – Jan 15 09:00",
+                            "tabindex": "0"
                           },
                           "children": [
-                            "+2g"
+                            "+8g",
+                            {
+                              "attrs": {},
+                              "children": [
+                                "1 / 1"
+                              ],
+                              "classes": [
+                                "ledger-pickups"
+                              ],
+                              "id": "",
+                              "tag": "span"
+                            }
                           ],
                           "classes": [
                             "has-tip",
