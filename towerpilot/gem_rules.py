@@ -67,7 +67,7 @@ class RunCollections:
     pending: PendingRestart | None = None
     ambiguous_restart: bool = False
     possible_new_battle: float | None = None
-    last_live: float | None = None
+    legacy_live_times: list[float] = field(default_factory=list)
     pickups: list[tuple[float | None, str, bool]] = field(default_factory=list)
 
     def observe_iteration(self, iteration: str | None, ts: float | None) -> None:
@@ -76,6 +76,11 @@ class RunCollections:
             previous = self.iteration_seen_at.get(iteration)
             if previous is None or (ts is not None and ts > previous):
                 self.iteration_seen_at[iteration] = ts
+
+    def observe_live(self, ts: float | None) -> None:
+        """Keep possible starts in log order only while the original sessionless start can expire."""
+        if self.legacy_start and ts is not None and (not self.legacy_live_times or ts > self.legacy_live_times[-1]):
+            self.legacy_live_times.append(ts)
 
     def defer_restart(self, session: str, iteration: str | None, continues: bool) -> None:
         if self.pending is None:
@@ -104,15 +109,10 @@ class RunCollections:
 
     def recent_legacy(self, cutoff: float) -> RunCollections:
         """A sessionless log can include an old, unclosed battle and a recent one in the same interval."""
-        recent = RunCollections(
-            legacy_start=True, session=self.session, restart_off_battle=self.restart_off_battle,
-            ambiguous_restart=self.ambiguous_restart,
-        )
-        recent.iteration_seen_at = {
-            key: ts for key, ts in self.iteration_seen_at.items() if ts is not None and ts >= cutoff
-        }
-        if self.last_live is not None and self.last_live >= cutoff:
-            recent.start = recent.last_live = self.last_live
+        recent = RunCollections()
+        recent.legacy_live_times = [ts for ts in self.legacy_live_times if ts >= cutoff]
+        if recent.legacy_live_times:
+            recent.start = recent.legacy_live_times[0]
             recent.started_by = "battle_live"
         for pickup in self.pickups:
             ts, kind, _ = pickup
@@ -121,6 +121,20 @@ class RunCollections:
             recent.pickups.append(pickup)
             if recent.started_by is None or (ts is not None and (recent.start is None or ts < recent.start)):
                 recent.start, recent.started_by = ts, f"{kind}_gem_collected"
+        if recent.started_by is None:
+            return recent
+
+        # A surviving run keeps its restart history. A fully expired run leaves no state behind.
+        recent.legacy_start = True
+        recent.session = self.session
+        recent.iteration_seen_at = {
+            key: ts for key, ts in self.iteration_seen_at.items() if ts is not None and ts >= cutoff
+        }
+        recent.restarted = self.restarted
+        recent.restart_off_battle = self.restart_off_battle
+        if self.possible_new_battle is None or self.possible_new_battle >= cutoff:
+            recent.ambiguous_restart = self.ambiguous_restart
+            recent.possible_new_battle = self.possible_new_battle
         return recent
 
     def totals(self, end: float | None, start: float | None, *, unattributed: bool = False) -> dict[str, Any]:
