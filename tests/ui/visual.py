@@ -37,9 +37,10 @@ _STATIC = "towerpilot/static"
 # - 'master' & 'flow': dashboard polish (2026-12-06) compacts controls to single-line rows with .has-tip info triggers.
 # - 'loadout' & 'telemetry': dashboard polish (2026-12-06) compacts KPI strip, aligns per-profile grid, and adds edge-aware tooltips.
 # - 'stream': user redesign (2026-12-06) compacts docked Live Stats to an inline 2x2 footer inside a viewport-fit flex card.
+# - 'profile_drawer': contextual run setup, schedule windows and profile stats.
 # Their DOM goldens and interaction tests stay enforced; only the legacy-pixel check is skipped. Their new height would
 # shift sibling panels, so pixel_pair removes them from layout on both pages and compares the remaining panels in place.
-LEGACY_DIVERGED = frozenset({"header", "alerts", "stream", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry"})
+LEGACY_DIVERGED = frozenset({"header", "alerts", "stream", "master", "routines", "profiles", "flow", "history", "loadout", "telemetry", "profile_drawer"})
 
 
 @lru_cache(maxsize=1)
@@ -255,10 +256,5 @@ def assert_all_panels_same(pair: PixelPair, scenario: str) -> None:
     check("wiki")
     pair.each(lambda page: page.click("#closeWikiBtn"))
     pair.each(lambda page: page.wait_for_selector("#wikiDrawer[hidden]", state="attached"))
-
-    # Profiles is hidden in pixel_pair (in LEGACY_DIVERGED), so trigger its Edit button via DOM to open the drawer.
-    pair.each(lambda page: page.evaluate("() => document.querySelector('#profilesList .profile-row button[title^=\"Edit \"]').click()"))
-    pair.each(lambda page: page.wait_for_selector("#profileDrawer:not([hidden])"))
-    check("profile_drawer")
 
     assert failures == [], f"scenario {scenario}: " + "; ".join(failures)

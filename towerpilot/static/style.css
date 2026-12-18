@@ -2778,83 +2778,155 @@
       visibility: visible;
     }
 
-    /* Profile Editor Slide-over Drawer */
+    /* Profile editor. Keep the heading and actions in view while the form scrolls. */
+    .profile-drawer {
+      width: min(464px, 100vw);
+      color-scheme: dark;
+      --gutter: clamp(14px, 4vw, 22px);
+      --detail: #a2b2c9;
+    }
+
+    body:has(.profile-drawer:not([hidden])) { overflow: hidden; }
+    .profile-drawer:not([hidden]) ~ .toast { z-index: 55; bottom: 76px; max-width: calc(100vw - 32px); }
+
+    .editor-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .editor-heading, .editor-footer {
+      flex: none;
+      background: var(--surface-2);
+      padding: 14px var(--gutter);
+    }
+
+    .editor-heading { border-bottom: 1px solid var(--border-strong); }
+    .editor-heading h2 { font-size: 18px; letter-spacing: -.02em; margin: 0; }
+    .editor-heading .icon-btn { margin-left: auto; width: 32px; height: 32px; font-size: 21px; }
+    .editor-state {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--green);
+    }
+    .editor-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .editor-state.queued { color: var(--amber); }
+
     .profile-form {
-      flex: 1 1 auto;
+      flex: 1;
       min-height: 0;
       display: flex;
       flex-direction: column;
     }
 
     .profile-form-body {
-      flex: 1 1 auto;
+      flex: 1;
+      min-height: 0;
+      min-width: 0;
+      margin: 0;
+      border: 0;
       overflow-y: auto;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
+      overscroll-behavior: contain;
+      padding: 0 var(--gutter);
+      scrollbar-width: thin;
+      scrollbar-color: var(--border-strong) transparent;
     }
 
-    .drawer-two-col {
+    .profile-form-body section {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+      padding: 16px 0;
+    }
+    .profile-form-body section + section { border-top: 1px solid var(--border-strong); }
+    .profile-drawer h3 {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+    }
+    .profile-drawer h3 svg { color: var(--cyan); }
+    .profile-drawer h3 span { margin-left: auto; color: var(--detail); font-size: 12px; font-weight: 400; }
+
+    .editor-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 14px;
     }
-
-    .compact-input.select {
-      width: 100%;
-      font-family: var(--sans);
+    .editor-identity { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); }
+    .editor-times { margin-top: 10px; }
+    .profile-drawer label { display: block; font-size: 13px; font-weight: 600; }
+    .profile-drawer p, .profile-drawer label span, .editor-stats dt {
+      margin: 0;
       font-size: 12px;
-      background: var(--bg);
-      color: var(--text);
+      font-weight: 400;
+      color: var(--detail);
     }
-
-    .compact-input.num.full {
+    .profile-drawer label span { margin-left: 4px; }
+    .profile-drawer label + p, .profile-drawer input + p, .profile-drawer select + p { margin-top: 3px; }
+    .profile-drawer p.editor-warning { color: var(--amber); }
+    .profile-drawer input, .profile-drawer select {
       width: 100%;
-      text-align: left;
+      min-width: 0;
+      margin: 5px 0 0;
+      padding: 0 10px;
+      height: 36px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      font-size: 14px;
+      background: var(--bg);
+      font-variant-numeric: tabular-nums;
     }
+    .profile-drawer select { cursor: pointer; padding-left: 7px; }
+    .profile-drawer :is(input, select):hover { border-color: var(--muted); }
+    .profile-drawer :is(input, select):focus { border-color: var(--cyan); outline: 2px solid var(--cyan-dim); outline-offset: 0; }
+    .profile-drawer :is(input, select):user-invalid { border-color: var(--red); }
+    .profile-drawer .toggle-btn { flex: none; width: 54px; height: 30px; margin-left: auto; }
+    .editor-stats dl { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
+    .editor-stats dd { font: 600 14px var(--mono); margin: 4px 0 0; overflow-wrap: anywhere; }
+    .editor-stats .editor-link { margin-left: auto; }
 
-    .drawer-toggle-row {
-      padding: 2px 0;
+    .editor-footer { border-top: 1px solid var(--border-strong); }
+    .editor-footer button, .editor-confirm button, .editor-link {
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      background: transparent;
+      cursor: pointer;
     }
+    .editor-cancel { margin-left: auto; }
+    .profile-drawer .editor-link { padding: 5px 0; color: var(--detail); }
+    .editor-link:hover { text-decoration: underline; }
+    #deleteProfileBtn { color: var(--red); }
+    .editor-cancel:hover { background: var(--border-strong); }
+    #saveProfileBtn { background: var(--cyan); color: var(--bg); font-weight: 700; }
+    #confirmProfileAction { background: var(--red); color: var(--bg); }
+    #saveProfileBtn:hover, #confirmProfileAction:hover { filter: brightness(1.1); }
+    .profile-drawer button:disabled { opacity: .55; cursor: default; }
 
-    .drawer-divider {
-      height: 1px;
-      background: var(--border);
-      margin: 2px 0;
+    .editor-confirm {
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      color: var(--text);
+      width: min(360px, 94vw);
+      padding: 20px;
+      overflow-wrap: anywhere;
     }
-
-    .runtime-info-box {
-      padding: 8px 10px;
-      border-radius: 8px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
-    }
-
-    .runtime-info-box[hidden] { display: none; }
-
-    .drawer-footer {
-      padding: 12px 14px;
-      border-top: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.015);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .drawer-footer-left {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .drawer-save-btn {
-      flex: 0 0 auto;
-      min-width: 96px;
+    .editor-confirm::backdrop { background: rgba(5, 7, 12, .68); }
+    .editor-confirm p { font-size: 14px; margin: 10px 0 20px; }
+    @media (max-width: 380px) {
+      .editor-grid, .editor-row { gap: 8px; }
+      .editor-identity { grid-template-columns: 1fr 1fr; }
+      .editor-footer button, .editor-confirm button { padding-inline: 8px; }
+      .profile-drawer input, .profile-drawer select { padding-inline: 5px; font-size: 13px; }
     }
 
     /* Loadout Inventory Toolbar (sticky compact chrome) */
