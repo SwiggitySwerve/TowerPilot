@@ -405,7 +405,7 @@ def test_drawer_and_toast_helpers(harness):
     assert page.evaluate("[__a, __b, __c, __d, __e, __f]") == [
         ["farm-default", False],
         [None, True, "tier:9"],
-        ["new", False],
+        ["+new", False],
         [None, False],
         "uws",
         "cards",

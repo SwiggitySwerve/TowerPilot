@@ -19,7 +19,8 @@ export const sidebarTab = signal("runs"); // runs | loadout | telemetry
 export const loadoutSubtab = signal("cards"); // cards | modules | workshop | uws
 export const wikiRequest = signal(null); // { query, seq }: the wiki panel loads query when seq changes
 export const wikiOpen = signal(false);
-export const profileDrawer = signal(null); // profile id, "new" or null
+export const NEW_PROFILE = "+new"; // Outside the profile ID alphabet. A profile named New has ID "new".
+export const profileDrawer = signal(null); // profile ID, NEW_PROFILE or null
 export const scanRequestBusy = signal(false); // an inventory sync request is being sent (routines + loadout panels)
 
 // The inventory scan state. The status feed (and the scan mutations, which write into it) owns it; an account
@@ -74,7 +75,7 @@ export function closeAllDrawers() {
 export function openProfileDrawer(idOrNew) {
   batch(() => {
     wikiOpen.value = false;
-    profileDrawer.value = idOrNew || "new";
+    profileDrawer.value = idOrNew || NEW_PROFILE;
   });
 }
 

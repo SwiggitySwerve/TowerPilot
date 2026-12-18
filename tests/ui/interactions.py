@@ -164,6 +164,7 @@ _TOURNAMENT_EDIT_BODY = {
     "priority": 30,
     "tier": {"mode": "ignore", "value": 0},
     "presets": {"cards": None, "modules": None},
+    "window": {"enabled": True, "from": "18:00", "until": "20:00"},
     "max_runs": 1,
     "quiet_window": {"enabled": False, "from": "23:00", "until": "07:00"},
     "then": "farm-default",
@@ -590,13 +591,13 @@ INTERACTIONS: list[dict[str, Any]] = [
     _entry(
         "profile_drawer",
         "Reset Stats posts to the profile's reset URL with no body",
-        [_OPEN_TIER_PUSH, {"click": "#resetProfileStatsBtn"}],
+        [_OPEN_TIER_PUSH, {"click": "#resetProfileStatsBtn"}, {"click": "#confirmProfileAction"}],
         {"requests": [_post("/api/profiles/tier-push/reset")], "state": [_toast("Profile stats reset")]},
     ),
     _entry(
         "profile_drawer",
         "Delete sends DELETE on the profile URL",
-        [_OPEN_TIER_PUSH, {"click": "#deleteProfileBtn"}],
+        [_OPEN_TIER_PUSH, {"click": "#deleteProfileBtn"}, {"click": "#confirmProfileAction"}],
         {"requests": [_post("/api/profiles/tier-push", method="DELETE")], "state": [_toast("Profile deleted"), {"sel": "#profileDrawer", "hidden": True}]},
     ),
     _entry(
