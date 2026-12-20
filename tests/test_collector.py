@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import copy
+import random
 import time
 
 import cv2
 import numpy as np
+import pytest
 
+from tests.support.fakes import record_adb_taps
 from towerpilot import adb, detectors
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
@@ -182,21 +185,46 @@ def test_the_part_of_a_box_clear_of_the_ability_row_is_never_refused():
     assert detectors.clear_of_ability_row((18, 800, 0, 156), shape) is None  # degenerate (Neon N2, PR #155)
 
 
-def test_a_sliver_clear_of_the_ability_row_is_not_aimed_at(monkeypatch):
-    # Neon N1 (PR #155): a 2 px strip gave the sampler no inset, so jitter could carry the press off the box or
-    # into the guard; too thin for the 12px inset, it falls back to the whole box and the gate refuses as before
+@pytest.mark.parametrize("top", [1446, 1447, 1448, 1449, 1450, 1449 + detectors.REF_ABILITY_ROW_CLOSED_SHIFT])
+@pytest.mark.parametrize("high", [False, True])
+def test_ad_gem_narrow_strip_fits_the_entire_press_on_first_try(monkeypatch, top, high):
+    # Exercise both endpoints of sampling, tap jitter and drift. The preview can show the previous layout.
+    class EdgeRandom(random.Random):
+        def randint(self, a, b):
+            assert a <= b
+            return b if high else a
+
+    sent = record_adb_taps(monkeypatch)
+    hit = detectors.AdGemHit((18, top, 253, 156), (144, top + 78), "CLAIM")
+    monkeypatch.setattr(detectors, "detect_ad_gem", lambda *a, **kw: hit)
+    rng = EdgeRandom()
+    frame = _battle_frame()
+    collector = GemCollector(FakeFrames(frame), copy.deepcopy(DEFAULT_CONFIG), tapper=Tapper(rng), rng=rng)
+    aim = detectors.sample_ad_gem_point(hit.rect, frame.shape, rng=rng)
+    assert aim is not None and 30 <= aim[0] <= 258 and top + 12 <= aim[1] <= top + 143
+    assert collector._collect_ad_gem(trigger="ocr", rect=(18, 1385, 252, 156))
+    assert collector.ad_count == 1
+    (cmd,) = sent
+    x, y, ex, ey = map(int, cmd.split()[2:6])
+    for point in ((x, y), (ex, ey)):
+        assert 18 <= point[0] < 271 and top <= point[1] < top + 156
+        assert not detectors.in_ability_row(point, frame.shape)
+
+
+@pytest.mark.parametrize("top", [1451, 1468])
+def test_a_sliver_clear_of_the_ability_row_is_not_aimed_at(monkeypatch, top):
+    # A 19px strip or less cannot fit both the button inset and the full travel of the press.
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["mode"] = "ocr"
     cfg["floating_gems"]["enabled"] = False
-    hit = detectors.AdGemHit(rect=(18, 1468, 252, 156), center=(144, 1546), text="CLAIM")
+    hit = detectors.AdGemHit(rect=(18, top, 252, 156), center=(144, top + 78), text="CLAIM")
     monkeypatch.setattr(detectors, "detect_ad_gem", lambda *a, **kw: hit)
-    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
-    tapped: list[str] = []
-    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
-    for _ in range(20):
-        collector = GemCollector(FakeFrames(_battle_frame()), cfg, ad_delay_sec=(0.0, 0.0), max_taps_per_sec=1000.0)
-        collector.step_once()
-    assert tapped == []  # never aimed at the 2 px strip above the guard
+    tapped = record_adb_taps(monkeypatch)
+    collector = GemCollector(FakeFrames(_battle_frame()), cfg, ad_delay_sec=(0.0, 0.0))
+    collector.step_once()
+    assert collector.ad_status == "skipped (in_ability_row)"
+    assert collector.ad_count == 0 and collector.ad_pending_due_at is None
+    assert tapped == []
 
 
 def test_collector_ocr_triggers_floating_gem_vision(monkeypatch):
