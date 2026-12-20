@@ -18,7 +18,6 @@ _SCAN_ERROR_LOG_EVERY_SEC = 300.0  # the same Ad Gem scan error is logged again 
 _AD_COOLDOWN_SEC = 60.0
 
 _AD_DEFAULT_TAP_POINT = (120, 680)
-_AD_TAP_INSET_PX = 12  # sample_interior_point's default inset, kept whole inside the box's clear part
 
 _HOME_AD_VERIFY_SEC = 2.0
 
@@ -102,12 +101,13 @@ class HarvestMixin:
             self.ad_visible_hit = confirmed
 
         if target_rect is not None:
-            # Its box runs into the ability-row guard: aim in the part the battle tap gate allows, the full 12px inside
-            # it (a sliver too thin for that falls back to the whole box, which the gate then refuses as before)
-            clear = detectors.clear_of_ability_row(target_rect, fresh.shape)
-            pt = (
-                detectors.sample_strict_interior_point(clear, margin_px=_AD_TAP_INSET_PX, rng=self._rng) if clear else None
-            ) or detectors.sample_interior_point(target_rect, inset_px=_AD_TAP_INSET_PX, rng=self._rng)
+            pt = detectors.sample_ad_gem_point(target_rect, fresh.shape, rng=self._rng)
+            if pt is None:
+                self._fail_ad_attempt()
+                self.ad_status = "skipped (in_ability_row)"
+                self.log(f"Skipped ad_gem:{trigger}: in_ability_row", event="tap_skipped",
+                         reason=f"ad_gem:{trigger}", why="in_ability_row", rect=list(target_rect))
+                return False
         else:
             sx, sy = detectors.scale_point(_AD_DEFAULT_TAP_POINT, fresh.shape)
             pt = (int(round(sx)), int(round(sy)))

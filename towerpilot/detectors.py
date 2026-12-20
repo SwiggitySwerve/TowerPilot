@@ -24,6 +24,7 @@ REF_H = 2560
 REF_SIDE_MENU_TOGGLE = (965, 18, 95, 92)
 REF_SIDE_MENU_COLUMN = (840, 0, 240, 1100)
 REF_AD_GEM_RAIL = (0, 200, 320, 2200)
+_AD_TAP_INSET_PX = 12
 # Home shows its Ad Gem CLAIM at the top of the left rail, above Tournament/Event/Guild; scanning
 # only this band keeps any other rail control out of the candidate set.
 REF_HOME_AD_GEM_ROI = (0, 180, 320, 300)
@@ -198,6 +199,19 @@ def clear_of_ability_row(
         else:
             top = max(top, y1 + 1)
     return (x, top, w, bot - top) if bot > top else None
+
+
+def sample_ad_gem_point(
+    rect: tuple[int, int, int, int], frame_shape: tuple[int, ...], *, rng: random.Random,
+) -> tuple[int, int] | None:
+    """Keep the aim 12 px inside CLAIM and the entire press outside both guarded ability rows."""
+    # The button may have just 21 px above the guard. Only the button edge needs the full
+    # inset. Reserve the press travel on both edges after clipping, counting it only once.
+    reach = TAP_JITTER_PX + TAP_DRIFT_PX
+    pad = max(0, _AD_TAP_INSET_PX - reach)
+    x, y, w, h = rect
+    clear = clear_of_ability_row((x + pad, y + pad, w - 2 * pad, h - 2 * pad), frame_shape)
+    return sample_strict_interior_point(clear, margin_px=reach, rng=rng) if clear else None
 
 
 def in_open_side_menu(pt: tuple[int, int], frame: np.ndarray, pad: int = 10) -> bool:
