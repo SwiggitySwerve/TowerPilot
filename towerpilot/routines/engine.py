@@ -778,7 +778,7 @@ class BattleMenuRoutine:
         return False
 
     def _restore_scroll(
-        self, fresh: np.ndarray, disp: int | None, now: float, event_lines: list[tuple[int, int, str]],
+        self, fresh: np.ndarray, disp: int | None, event_lines: list[tuple[int, int, str]],
     ) -> bool:
         """One optional drag before the first return attempt. Never re-enter work or change scan evidence."""
         if (
@@ -833,7 +833,6 @@ class BattleMenuRoutine:
             # Even a lost reply may mean the drag landed. Leave on a new frame without retrying it.
             self._restore_section = "finished"
         self.detail = f"Restoring {_TASK_LABELS[self.task]} scroll position"
-        self._next_step_at = now + self._step_delay_sec
         return True
 
     def _return_tap_ready(self, fresh: np.ndarray) -> bool:
@@ -1158,6 +1157,7 @@ class BattleMenuRoutine:
                 return self._step_work(now)
 
             if self.phase in (RoutinePhase.RETURN_TO_GAME, RoutinePhase.CLOSE_MENU):
+                return_started = time.monotonic()
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
@@ -1222,7 +1222,12 @@ class BattleMenuRoutine:
                         self.phase = RoutinePhase.WORK
                         self._next_step_at = now + self._step_delay_sec
                         return True
-                if self._restore_scroll(fresh, disp, now, event_lines):
+                if self._restore_scroll(fresh, disp, event_lines):
+                    if self.active:
+                        # Capture, OCR and the blocking drag can consume the entire tick delay. Let the list
+                        # settle after release so Event Boost's price is not read mid-bounce as a new offer.
+                        elapsed = time.monotonic() - return_started
+                        self._next_step_at = now + elapsed + self._step_delay_sec
                     return self.active
                 self._restore_prev = None
                 if self.entry == RoutineEntry.HOME and not screens.is_return_bar_label(self._read_return_bar(fresh)):
