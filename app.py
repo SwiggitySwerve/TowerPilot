@@ -328,7 +328,11 @@ def create_app(
     @app.route("/api/unstick", methods=["POST"])
     def api_unstick() -> tuple[Response, int] | Response:
         # No status in either answer: building it waits on the collector lock, which the next (or a hung) tick may hold
-        result = gem_collector.unstick()
+        payload = request.get_json(silent=True) if request.get_data() else {}
+        if (not isinstance(payload, dict) or payload.keys() - {"idle_only"}
+                or not isinstance(payload.get("idle_only", False), bool)):
+            return jsonify({"error": "Expected an optional boolean idle_only"}), 400
+        result = gem_collector.unstick(idle_only=payload.get("idle_only", False))
         if result["outcome"] == "refused":
             return jsonify({"unstick": result, "error": result["message"]}), 409
         return jsonify({"unstick": result})

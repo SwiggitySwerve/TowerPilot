@@ -2,7 +2,7 @@
 // Reads only store signals; writes only through store.post / runRoutine / requestInventorySync.
 import { render } from "preact";
 import { html, fmtCountdown, accountLabels, ToggleBtn, MiniBtn, CommitInput } from "../ui.js";
-import { status, account, scan as scanSignal, scanRequestBusy, post, runRoutine, requestInventorySync } from "../store.js";
+import { status, account, scan as scanSignal, scanRequestBusy, post, runRoutine, requestInventorySync, unstick } from "../store.js";
 
 const GROUPS = [
   { group: "rewards", heading: "Rewards", label: "Reward Routines" },
@@ -244,9 +244,15 @@ function Routines() {
     results: bm.last_results && typeof bm.last_results === "object" ? bm.last_results : {},
     labels: accountLabels(snap),
   };
+  const busy = base.bmActive || base.scanBusy || scanRequestBusy.value || data?.setup_test?.active || cfg.claim_all_active;
+  const unstickTitle = !base.running ? "Turn on Gem Harvesting to recover the screen"
+    : busy ? "Wait for the active task to finish"
+    : "Release the hold, check for a stuck menu or GAME STATS, and resume Run Flow";
   return html`
     <div class="card-header">
       <span class="title">Routines</span>
+      <${MiniBtn} id="routineUnstickBtn" tone="amber" title=${unstickTitle}
+        disabled=${!base.running || busy} onClick=${() => unstick({ idleOnly: true })}>Unstick<//>
     </div>
     ${GROUPS.map(
       ({ group, heading, label }) => html`

@@ -275,19 +275,24 @@ class MenuNavigator:
             self._ctx.log(f"Screen identify OCR failed: {err}{repeats}", event="auto_restart_error", error=err)
 
     @staticmethod
-    def _dialog_shows_refusal(frame: np.ndarray, dialog: tuple[int, int, int, int]) -> bool | None:
+    def _dialog_shows_refusal(frame: np.ndarray, layout: detectors.StatsLayout) -> bool | None:
         """Whether OCR reads offer, promo, gem-price or denylisted text (screens.is_refusal_text) in the screen header
         or inside the GAME STATS dialog's own box, never the screen behind it (its CLAIM buttons). The dialog's own
         text ("GAME STATS ... HOME RETRY") is no refusal. None when this read fails: inconclusive, never a go-ahead."""
-        dx, dy, dw, dh = dialog
+        dx, dy, dw, dh = layout.dialog
         pad = max(2, int(round(16 * frame.shape[1] / detectors.REF_W)))
         hx, hy, hw, hh = detectors.scale_rect(screens.REF_SCREEN_HEADER, frame.shape)
         crops = [frame[hy : hy + hh, hx : hx + hw], frame[dy + pad : dy + dh - pad, dx + pad : dx + dw - pad]]
         try:
-            texts = ocr.read_texts(crops, scale=2.0, timeout=3.0)
+            batches = ocr.read_lines(crops, scale=2.0, timeout=3.0)
         except ocr.ERRORS:
             return None
-        return any(screens.is_refusal_text(t) for t in texts)
+        if len(batches) != 2:
+            return None
+        header, dialog = batches
+        return screens.is_refusal_text(" ".join(t for _, _, t in header)) or screens.stats_dialog_refused(
+            dialog, home_y=layout.home[1] - dy - pad, sy=frame.shape[0] / detectors.REF_H,
+        )
 
     def _read_screen(self, frame: np.ndarray, now: float) -> screens.Screen:
         """identify(), with every failed read (an OCR error, or nothing read on a GAME STATS layout) kept on the
@@ -301,7 +306,7 @@ class MenuNavigator:
             detectors.game_stats_layout(frame)
             if screen is not None and screen.name == "unknown" and not screen.facts and not screen.targets else None
         )
-        refusal = self._dialog_shows_refusal(frame, layout.dialog) if layout is not None else True
+        refusal = self._dialog_shows_refusal(frame, layout) if layout is not None else True
         if refusal is None:
             # The classifier read something it could not place and this check could not read at all: no tap from this
             # frame, and the outage clock neither starts nor resets on it

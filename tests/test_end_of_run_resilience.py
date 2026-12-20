@@ -51,6 +51,37 @@ def test_game_stats_is_recognised_by_its_layout_alone():
     assert detectors.game_stats_layout(small) is not None
 
 
+def _dissonant_frame():
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    cv2.rectangle(frame, (49, 630), (1030, 1929), _WHITE, 6)
+    cv2.rectangle(frame, (191, 1196), (529, 1325), _GREEN, 8)
+    cv2.rectangle(frame, (549, 1195), (889, 1327), _PURPLE, 8)
+    for x in (83, 549):
+        cv2.rectangle(frame, (x, 1757), (x + 447, 1903), _GREEN, 8)
+    return frame
+
+
+@pytest.mark.parametrize("make_frame", [_game_stats_frame, _dissonant_frame])
+@pytest.mark.parametrize("scale", [1.0, 0.5])
+def test_stats_title_follows_the_dialog_and_buttons_are_read_inside_the_glow(make_frame, scale):
+    frame = cv2.resize(make_frame(), None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    layout = detectors.game_stats_layout(frame)
+    top = layout.dialog[1]
+    frame[top + int(30 * scale):top + int(80 * scale), frame.shape[1] // 2] = _WHITE
+
+    def read(crops):
+        if len(crops) != 3:
+            return [""] * len(crops)
+        header, retry, home = crops
+        title = np.count_nonzero(header[:, header.shape[1] // 2, 0]) >= int(50 * scale)
+        return ["GAME STATS" if title else "STAT", "RETRY" if not retry.any() else "", "HOME" if not home.any() else "H0ME"]
+
+    seen = screens.identify(frame, ocr_fn=read)
+    assert seen.name == "game_stats"
+    assert seen.targets["home"].rect == layout.home
+    assert seen.targets["retry"].rect == layout.retry
+
+
 @pytest.mark.parametrize(
     "frame",
     [
@@ -140,6 +171,50 @@ def test_game_stats_goes_home_by_layout_once_ocr_has_failed_for_a_minute(ocr_dow
     assert '"end_stats_pixel_fallback"' in events.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("manual", [False, True])
+def test_dissonant_record_allows_only_layout_home_after_ocr_failure(ocr_down, monkeypatch, manual):
+    collector, frames, taps, cfg, _events = ocr_down
+    frames.frame = _dissonant_frame()
+    cfg["run_flow"]["auto_retry"] = True
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    rows = [(12, 270, "GAME STATS"), (938, 132, "Best Attack Dissonant Run!"),
+            (1030, 153, "Wave 6070"), (1030, 522, "Boost x5.04"), (1170, 642, "H0ME")]
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[], rows])
+    if manual:
+        collector.unstick()
+    _tick(collector)
+    assert not taps and collector.navigator._ocr_fail_since is not None
+    collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
+    _tick(collector)
+    assert [t["reason"] for t in taps] == ["run_flow:end_stats_home"]
+    assert collector.navigator._expected_next == ("home",)
+
+
+@pytest.mark.parametrize(("y", "label"), [
+    (938, "Dissonant Run"), (1170, "Best Attack Dissonant Run!"),
+    (938, "Best Attack Dissonant Run! BUY"), (938, "Best Attack Dissonant Run! 50 Gems"),
+    (938, "Best Attack Dissonant Run! SPECIAL OFFER"),
+])
+def test_dissonant_control_or_unsafe_record_never_qualifies(ocr_down, monkeypatch, y, label):
+    collector, frames, taps, _cfg, _events = ocr_down
+    frames.frame = _dissonant_frame()
+    monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
+    rows = [(12, 270, "GAME STATS"), (y, 132, label), (1030, 153, "Wave 6070"), (1030, 522, "Boost")]
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[], rows])
+    collector.unstick()
+    collector.navigator._ocr_fail_since = -1e9
+    _tick(collector)
+    assert not taps and collector.navigator._ocr_fail_since is None
+
+
+@pytest.mark.parametrize("extra", ["BUY", "50 Gems", "Dissonant Run", "CLAIM", "SPECIAL OFFER", "TOURNAMENT"])
+def test_record_does_not_hide_a_refusal_elsewhere_in_the_dialog(extra):
+    lines = [(938, 132, "Best Attack Dissonant Run!"), (1030, 153, "Wave 6070"), (1030, 522, "Boost"),
+             (1170, 642, extra)]
+    assert screens.stats_dialog_refused(lines, home_y=1111, sy=1.0)
+    assert screens.is_refusal_text("Best Attack Dissonant Run!")
+
+
 def test_the_layout_fallback_never_taps_retry_or_another_screen(ocr_down):
     collector, frames, taps, cfg, _events = ocr_down
     cfg["run_flow"] = {"auto_home": False, "auto_battle": False, "auto_retry": True, "auto_resume": False}
@@ -167,7 +242,7 @@ def test_nothing_read_on_game_stats_counts_as_an_ocr_failure(ocr_down, monkeypat
     """Sol S3: OCR that returns empty text on GAME STATS keeps the outage clock running, so HOME still comes."""
     collector, _frames, taps, _cfg, _events = ocr_down
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
-    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["" for _ in crops])
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **_kw: [[] for _ in crops])
     _tick(collector)
     assert collector.navigator._ocr_fail_since is not None and taps == []
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
@@ -192,7 +267,7 @@ def test_an_explicit_refusal_on_game_stats_is_never_unread(ocr_down, monkeypatch
     unknown screen: no layout HOME."""
     collector, _frames, taps, _cfg, _events = ocr_down
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: seen)
-    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: [dialog for _ in crops])
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **_kw: [[], [(0, 0, dialog)]])
     collector.navigator._ocr_fail_since = -1e9  # even after a long outage
     for _ in range(3):
         _tick(collector)
@@ -214,7 +289,7 @@ def test_a_failed_refusal_read_is_never_a_go_ahead(ocr_down, monkeypatch):
         raise subprocess.TimeoutExpired("winocr-warm (read)", 3.0)
 
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
-    monkeypatch.setattr(ocr, "read_texts", times_out)
+    monkeypatch.setattr(ocr, "read_lines", times_out)
     collector.navigator._ocr_fail_since = -1e9  # even after a long outage
     for _ in range(3):
         _tick(collector)
@@ -227,12 +302,12 @@ def test_a_claim_on_the_screen_behind_the_dialog_is_not_read_as_a_refusal(ocr_do
     dialog = detectors.game_stats_layout(frames.frame).dialog
     read: list[tuple[int, int]] = []
 
-    def read_texts(crops, **_kw):
+    def read_lines(crops, **_kw):
         read.extend(c.shape[:2] for c in crops)
-        return ["" for _ in crops]
+        return [[] for _ in crops]
 
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
-    monkeypatch.setattr(ocr, "read_texts", read_texts)
+    monkeypatch.setattr(ocr, "read_lines", read_lines)
     _tick(collector)
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
     _tick(collector)
@@ -244,7 +319,7 @@ def test_game_stats_read_but_its_buttons_unread_still_goes_home(ocr_down, monkey
     """Sol S3 (round 3): the dialog's own text read, HOME / RETRY not: still GAME STATS, so HOME by layout."""
     collector, _frames, taps, _cfg, _events = ocr_down
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
-    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["GAME STATS Wave 8115 Tier 10" for _ in crops])
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **_kw: [[], [(0, 0, "GAME STATS Wave 8115 Tier 10")]])
     _tick(collector)
     collector.navigator._ocr_fail_since -= nav._PIXEL_STATS_AFTER_SEC
     _tick(collector)
@@ -261,7 +336,7 @@ def test_game_stats_unread_by_ocr_saves_one_reference_frame_per_outage(ocr_down,
         lambda frame, kind, **_kw: saved.append((frame.copy(), kind)) or Path(f"{kind}.png"),
     )
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
-    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["" for _ in crops])
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **_kw: [[] for _ in crops])
     for _ in range(3):
         _tick(collector)
     assert [kind for _f, kind in saved] == ["game_stats_unread"]
@@ -281,7 +356,7 @@ def test_run_flow_off_ends_the_outage_so_the_next_saves_its_own_frame(ocr_down, 
         nav.reference_frames, "save_reference_frame", lambda _frame, kind, **_kw: saved.append(kind) or Path(f"{kind}.png"),
     )
     monkeypatch.setattr(screens, "identify", lambda _f, **_kw: screens.Screen("unknown", {}, {}))
-    monkeypatch.setattr(ocr, "read_texts", lambda crops, **_kw: ["" for _ in crops])
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **_kw: [[] for _ in crops])
     _tick(collector)
     assert saved == ["game_stats_unread"]
     flow = dict(cfg["run_flow"])

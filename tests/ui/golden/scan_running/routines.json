@@ -16,6 +16,22 @@
           ],
           "id": "",
           "tag": "span"
+        },
+        {
+          "attrs": {
+            "disabled": "",
+            "title": "Wait for the active task to finish",
+            "type": "button"
+          },
+          "children": [
+            "Unstick"
+          ],
+          "classes": [
+            "amber",
+            "mini-btn"
+          ],
+          "id": "routineUnstickBtn",
+          "tag": "button"
         }
       ],
       "classes": [

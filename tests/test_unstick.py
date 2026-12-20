@@ -83,6 +83,42 @@ def test_nothing_on_the_screen_still_answers(col):
     assert col.unstick() == {"outcome": "done", "actions": []}
 
 
+def test_routine_unstick_checks_for_new_work_under_the_collector_lock(col):
+    col.running = True
+    col._claim_queue = ["daily_quests"]
+    col._nav.hold_reason = "ticket_dialog"
+    assert col.unstick(idle_only=True)["outcome"] == "refused"
+    assert col._claim_queue == ["daily_quests"] and col._nav.hold_reason == "ticket_dialog"
+    col._claim_queue.clear()
+    assert col.unstick(idle_only=True)["outcome"] == "done"
+    assert col._unstick_escape and col._nav.hold_reason is None
+
+
+def test_routine_unstick_refuses_harvesting_off_or_invalid_options(tmp_path):
+    app = make_app(tmp_path)
+    try:
+        client = app.test_client()
+        assert client.post("/api/unstick", json={"idle_only": True}).status_code == 409
+        assert client.post("/api/unstick", json={"idle_only": "yes"}).status_code == 400
+        assert client.post("/api/unstick", data={"idle_only": "true"}).status_code == 400
+    finally:
+        app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_routine_unstick_preserves_an_in_flight_prize_check(col):
+    col.running = True
+    col._nav._expected_from, col._nav._expected_target = "tournament_prize", "claim"
+    col._nav._expected_next = ("tournament_board", "home")
+    assert col.unstick(idle_only=True)["outcome"] == "refused"
+    assert col._nav.prize_claim_pending and not col._unstick_escape
+
+
+def test_routine_unstick_cannot_acknowledge_a_concurrent_touch(col, monkeypatch):
+    col.running = True
+    monkeypatch.setattr(col, "release_user_hold", lambda: pytest.fail("only the stuck banner may release a touch"))
+    assert col.unstick(idle_only=True)["outcome"] == "done"
+
+
 def test_a_hung_tick_refuses_unstick(col, monkeypatch):
     monkeypatch.setattr(stuck_watch, "UNSTICK_LOCK_SEC", 0.1)
     held, release = threading.Event(), threading.Event()
@@ -124,7 +160,7 @@ def test_api_unstick_refused_while_a_tick_is_hung(tmp_path, monkeypatch):
     app = make_app(tmp_path)
     try:
         col = app.extensions["towerpilot"]["collector"]
-        monkeypatch.setattr(col, "unstick", lambda: {"outcome": "refused", "reason": "tick_hung", "message": "hung"})
+        monkeypatch.setattr(col, "unstick", lambda **kw: {"outcome": "refused", "reason": "tick_hung", "message": "hung"})
         res = app.test_client().post("/api/unstick", json={})
         assert res.status_code == 409 and res.get_json()["error"] == "hung" and "status" not in res.get_json()
     finally:

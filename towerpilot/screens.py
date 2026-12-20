@@ -259,6 +259,23 @@ def is_refusal_text(text: str) -> bool:
     return bool(text) and (is_forbidden_label(text) or _is_offer_text(text))
 
 
+def stats_dialog_refused(lines: Sequence[tuple[int, int, str]], *, home_y: int, sy: float) -> bool:
+    """Check the framed GAME STATS text, including both buttons. Coordinates are relative to the OCR crop."""
+    # A record caption sits about 175 px above HOME with its Wave and Boost row underneath.
+    # Exempt only that caption's DISSONANT token. A second occurrence, even on a button, still refuses.
+    details = " ".join(t for y, _, t in lines if 35 * sy <= home_y - y <= 125 * sy)
+    record = bool(re.search(r"\bWAVE\s+\d+\b", details, re.IGNORECASE) and re.search(r"\bBOOST\b", details, re.IGNORECASE))
+    checked = []
+    for y, _, text in lines:
+        if (record and 140 * sy <= home_y - y <= 215 * sy
+                and re.fullmatch(r"Best [A-Za-z]+ Dissonant Run!", text.strip(), re.IGNORECASE)):
+            text = re.sub(r"\bDissonant\b", "", text, count=1, flags=re.IGNORECASE)
+            record = False
+        checked.append(text)
+    dialog = " ".join(checked)
+    return "TOURNAMENT" in dialog.upper() or is_refusal_text(dialog)
+
+
 def has_modal_offer_text(texts: Sequence[str]) -> bool:
     """True when any text reads like a promo or offer dialog (not an Event / Guild / Daily screen's own panel)."""
     return any(_MODAL_OFFER_RE.search(t or "") is not None for t in texts)

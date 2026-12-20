@@ -2,7 +2,7 @@
 > **Status:** Active
 > **Type:** Queue
 > **Created:** 2026-12-07
-> **Updated:** 2026-12-12
+> **Updated:** 2026-12-19
 > **Tags:** backlog, queue, planning
 
 This file only orders the open work. Each row links to one task file in this folder, and the task file holds the problem, steps, files and done criteria. The [delivery flow](../.claude/skills/delivery-flow/SKILL.md) covers how a task moves from filed to landed and live-checked, and what counts as done.
@@ -14,6 +14,7 @@ This file only orders the open work. Each row links to one task file in this fol
 | # | Task | Blocked by |
 |---|---|---|
 | 1 | [Routine recovery and timing](%5B2026-12-12%5D%5BIn%20Progress%5D%20Routine%20recovery.task.md) | Next claimable Event Mission |
+| 2 | [Unstick at GAME STATS](%5B2026-12-19%5D%5BIn%20Progress%5D%20Unstick%20at%20GAME%20STATS.task.md) | - |
 
 ---
 

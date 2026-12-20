@@ -2,7 +2,7 @@
 // Setup Test and Battle Menu routine banners. Compact single-row banners with grouped left status / right actions,
 // crisp 16x16 inline SVG icons, and downward instant CSS tooltips.
 import { render } from "preact";
-import { status, profiles, post, mutate } from "../store.js";
+import { status, profiles, post, mutate, unstick } from "../store.js";
 import { postJson } from "../api.js";
 import { presentRunState } from "../run_state.js";
 import { html, ToggleBtn, MiniBtn, Icon } from "../ui.js";
@@ -37,14 +37,6 @@ function cancelRoutine() {
 
 function cancelSetupTest() {
   post("/api/setup-test", { action: "cancel" }, { success: "Setup test cancelled" });
-}
-
-// The answer carries no status (it never waits on the collector lock); the next status poll refreshes the banner.
-function unstick() {
-  post("/api/unstick", {}, { apply: "none", success: (data) => {
-    const actions = (data && data.unstick && data.unstick.actions) || [];
-    return actions.length ? `Unstuck: ${actions.join("; ")}` : "Unstuck: re-reading the screen";
-  } });
 }
 
 function Alerts() {
@@ -84,7 +76,7 @@ function Alerts() {
         <span id="stuckBannerText">${stuckText}</span>
       </div>
       <div class="alert-banner-actions">
-        <button id="unstickBtn" class="mini-btn amber has-tip tip-right" type="button" data-tip="Release hold or force-cancel stuck task and re-read screen" onClick=${unstick}>Unstick now</button>
+        <button id="unstickBtn" class="mini-btn amber has-tip tip-right" type="button" data-tip="Release hold or force-cancel stuck task and re-read screen" onClick=${() => unstick()}>Unstick now</button>
       </div>
     </div>
     <div id="runVerdict" class=${"alert-banner" + (run.line.tone ? " " + run.line.tone : "")} hidden=${!status.value}>

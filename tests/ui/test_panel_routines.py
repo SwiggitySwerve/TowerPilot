@@ -109,7 +109,13 @@ def test_a_battle_with_no_number_yet_waits_for_a_battle(dashboard):
     assert _meta(dashboard.page, "guild_rewards") == "via side menu · waits for a battle"
 
 
-# ---- Claim all now ---------------------------------------------------------------------------------------------
+# ---- Manual recovery and Claim all now -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scenario", ["harvest_off", "routine_active", "scan_running", "setup_test_active", "claim_all_running"])
+def test_routine_unstick_does_not_interrupt_an_owner_or_start_harvesting(dashboard, scenario):
+    dashboard.open(scenario)
+    expect(dashboard.page.locator("#routineUnstickBtn")).to_be_disabled()
 
 
 def test_claim_all_is_enabled_while_harvesting_and_idle(dashboard):

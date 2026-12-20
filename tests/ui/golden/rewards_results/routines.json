@@ -16,6 +16,21 @@
           ],
           "id": "",
           "tag": "span"
+        },
+        {
+          "attrs": {
+            "title": "Release the hold, check for a stuck menu or GAME STATS, and resume Run Flow",
+            "type": "button"
+          },
+          "children": [
+            "Unstick"
+          ],
+          "classes": [
+            "amber",
+            "mini-btn"
+          ],
+          "id": "routineUnstickBtn",
+          "tag": "button"
         }
       ],
       "classes": [
