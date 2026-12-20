@@ -113,14 +113,18 @@ _CURRENCY_CODES = (
 ).split()
 _AMOUNT = r"\d+(?:[.,]\d+)?"
 _CODE = "(?:" + "|".join(_CURRENCY_CODES) + ")"
-_PRICE_AMOUNT_RE = re.compile(
+_CURRENCY_AMOUNT_RE = re.compile(
     rf"(?<![A-Za-z0-9]){_CODE}\s+{_AMOUNT}(?![A-Za-z0-9])|(?<![A-Za-z0-9.,]){_AMOUNT}\s+{_CODE}(?![A-Za-z0-9])"
-    rf"|\d[.,]\d{{2}}\b"
 )
 
 
+def has_currency_price(text: str) -> bool:
+    """A currency symbol or an amount with its currency code. Bare decimals also occur in run statistics."""
+    return any(unicodedata.category(ch) == "Sc" for ch in text or "") or bool(_CURRENCY_AMOUNT_RE.search(text or ""))
+
+
 def _has_price(text: str) -> bool:
-    return any(unicodedata.category(ch) == "Sc" for ch in text or "") or bool(_PRICE_AMOUNT_RE.search(text or ""))
+    return has_currency_price(text) or bool(re.search(r"\d[.,]\d{2}\b", text or ""))
 # Text the leaderboard never shows: a dialog over it, even read partly ("T1CKET", "CANCEL 50 Gems")
 _TOURNEY_BOARD_OBSTRUCTED_RE = re.compile(
     r"T[I1l|!]CKET|\bGET\s+ANOTHER\b|\bCANCEL\b|\bBUY\b|\bOFFER\b|\bPURCHASE\b|\bPRICE\b|\$\s*\d", re.IGNORECASE
@@ -247,10 +251,14 @@ def is_forbidden_label(text: str) -> bool:
 _GEM_PRICE_EITHER_RE = re.compile(r"\bGEMS?\s+\d|\b\d[\d,.]*\s*GEMS?\b", re.IGNORECASE)  # "Gems 50" or "50 Gems"
 
 
+def has_gem_price(text: str) -> bool:
+    return bool(_GEM_PRICE_EITHER_RE.search(text or ""))
+
+
 def _is_offer_text(text: str) -> bool:
     """Promo, offer or gem-price (either word order) wording."""
     return bool(text) and (
-        _MODAL_OFFER_RE.search(text) is not None or _has_promo_text(text) or _GEM_PRICE_EITHER_RE.search(text) is not None
+        _MODAL_OFFER_RE.search(text) is not None or _has_promo_text(text) or has_gem_price(text)
     )
 
 
@@ -1430,7 +1438,7 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
     if (
         has_modal_offer_text(board_text)
         or any(_has_promo_text(text or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(text or "") for text in board_text)
-        or any(_GEM_PRICE_EITHER_RE.search(text or "") for text in (bar, rank_list, foot, button))
+        or any(has_gem_price(text) for text in (bar, rank_list, foot, button))
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
     if _is_tournament_prize_screen(bar, body, rank_list, foot, button, prizes):

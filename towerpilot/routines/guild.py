@@ -10,7 +10,7 @@ import numpy as np
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
-from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, _pt_in_rect
+from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, ScrollDrag, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
 
 # Live 2026-12-01/02: a tapped chest read unclaimed for ~6 s before its reward reveal opened; retapped about once a
@@ -164,6 +164,21 @@ def _open_members_tab(rt: WorkerContext, fresh: np.ndarray, disp: int | None, li
         return rt._abort_via_return("Guild contribution not found")
     rt._next_step_at = now + rt._step_delay_sec
     return True
+
+
+def restore_drag(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> ScrollDrag | None:
+    # The Members tab label also appears on Chat. Require the contribution bar, the separate list heading
+    # and a role in the roster. Keep the whole drag inside the list, below the chests and Leave control.
+    sx, sy = frame.shape[1] / detectors.REF_W, frame.shape[0] / detectors.REF_H
+    if not any(800 * sy <= y <= 875 * sy and _CONTRIB_RE.search(t) for y, _, t in lines):
+        return None
+    if not any(890 * sy <= y <= 960 * sy and x < 150 * sx and t.strip().upper() == "MEMBERS" for y, x, t in lines):
+        return None
+    roles = {"MEMBER", "LEADER", "OFFICER"}
+    if not any(990 * sy <= y <= 1400 * sy and 150 * sx <= x < 350 * sx and t.strip().upper() in roles for y, x, t in lines):
+        return None
+    lane = round(630 * sx)
+    return ScrollDrag("guild", (lane, round(1100 * sy)), (lane, round(2200 * sy)), 550, 5)
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:

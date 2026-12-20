@@ -14,6 +14,17 @@ from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.vision import _DANGER_OVERLAY_RE as _DANGER_RE
 
 
+@dataclass(frozen=True)
+class ScrollDrag:
+    """One drag on a verified section, with a limit for restoring its position."""
+
+    section: str
+    start: tuple[int, int]
+    end: tuple[int, int]
+    duration_ms: int
+    limit: int
+
+
 # 1080x2560 Battle Side Menu icon rects (x, y, w, h) with no Tournament icon.
 REF_MENU_DAILY = (864, 124, 92, 92)
 

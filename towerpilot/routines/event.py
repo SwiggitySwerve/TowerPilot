@@ -11,6 +11,7 @@ import numpy as np
 from towerpilot import detectors, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
+from towerpilot.routines.geometry import ScrollDrag
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit
 
 
@@ -448,6 +449,27 @@ def new_cursor() -> EventCursor:
     return EventCursor()
 
 
+def _top_drag(frame: np.ndarray, desc: list[tuple[int, str]], *, allow_fallback: bool) -> ScrollDrag | None:
+    sx, sy = frame.shape[1] / detectors.REF_W, frame.shape[0] / detectors.REF_H
+    lane = round(_REF_EVT_SWIPE_X * sx)
+    upper = [y for y, _ in desc if 400 * sy <= y <= (1400 if allow_fallback else 1800) * sy]
+    if not upper and not allow_fallback:
+        return None
+    y0 = upper[0] + round(12 * sy) if upper else round(1300 * sy)
+    return ScrollDrag("event", (lane, y0), (lane, min(y0 + round(900 * sy), round(2300 * sy))), 480, _MAX_EVT_PAGES)
+
+
+def restore_drag(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> ScrollDrag | None:
+    # A partially visible Boost track also says RELICS. Only the FREE row marks the beginning.
+    if _free_relics_row(lines, frame.shape) is not None:
+        return None
+    found = detect_event_mission_claims(lines, frame.shape)
+    if not found["on_missions"]:
+        return None
+    safe_desc = [(y, t) for y, t in found["desc"] if not _has_dangerous_overlay_text(t)]
+    return _top_drag(frame, safe_desc, allow_fallback=False)
+
+
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     """Claim completed Event Missions top-down; stop at the first COMPLETED card or the list footer.
 
@@ -570,13 +592,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt.cursor.substate = "scan"
         else:
             rt.cursor.top_swipes += 1
-            upper = [y for y, _t in found["desc"] if 400 * sy <= y <= 1400 * sy]
-            y0 = (upper[0] + grab_dy) if upper else int(round(1300 * sy))
+            drag = _top_drag(fresh, found["desc"], allow_fallback=True)
+            assert drag is not None
             rt._swipe(
-                (lane, y0),
-                (lane, min(y0 + drag_px, int(round(2300 * sy)))),
-                fresh,
-                duration_ms=480,
+                drag.start, drag.end, fresh, duration_ms=drag.duration_ms,
                 reason=f"battle_menu:scroll_event_top_{rt.cursor.top_swipes}",
                 input_display=disp,
             )

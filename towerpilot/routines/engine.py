@@ -186,6 +186,10 @@ class BattleMenuRoutine:
         self._return_attempts: int = 0
         self._return_taps_sent: int = 0
         self._return_prev: np.ndarray | None = None
+        self._restore_section = ""
+        self._restore_swipes = 0
+        self._restore_prev: np.ndarray | None = None
+        self._restore_stills = 0
         self._page: int = 0
         self._claims_done: int = 0
         self._claim_attempts: int = 0
@@ -286,6 +290,8 @@ class BattleMenuRoutine:
     @property
     def work_progress(self) -> tuple[int | str, ...]:
         """Bounded steps that advance during work. A changing OCR label or refused tap is not progress."""
+        if self.phase == RoutinePhase.RETURN_TO_GAME and self._restore_swipes and self._restore_section != "finished":
+            return self._restore_section, self._restore_swipes
         if self.phase != RoutinePhase.WORK:
             return ()
         cur = self.cursor
@@ -744,6 +750,92 @@ class BattleMenuRoutine:
             return f"forbidden or purchase prompt in bottom bar ({bar[:48]})"
         return None
 
+    def _restore_obstructed(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:
+        """A dialog over a readable overlay blocks both the drag and the return bar behind it."""
+        if screens.has_modal_offer_text([t for _, _, t in lines]):
+            return True
+        sx, sy = fresh.shape[1] / detectors.REF_W, fresh.shape[0] / detectors.REF_H
+        chest_lo, chest_hi = daily.chest_band(sy)
+        for y, x, text in lines:
+            label = text.strip().upper()
+            if label in {"OK", "0K", "SKIP", "NEXT", "YES", "NO"} or re.search(r"\b(CANCEL|CONFIRM|PURCHASE)\b", label):
+                return True
+            # Event Boost has its own price at the far right of the Missions tab, outside the scroll lane.
+            if screens.has_currency_price(text) and not (
+                self.task == "event_missions" and x >= 790 * sx and 360 * sy <= y <= 1200 * sy
+            ):
+                return True
+            # The Daily chest band has its own stricter number-only check. A dirty row cannot be scrolled.
+            if self.task == "daily_quests" and chest_lo <= y <= chest_hi:
+                continue
+            if screens.has_gem_price(text):
+                return True
+            if re.search(r"\bBUY\b", label):
+                # Mission descriptions include "Buy 80 cards" and "Buy 1 workshop upgrades".
+                mission = self.task in ("daily_quests", "event_missions") and x <= 120 * sx and y >= 380 * sy
+                if not (mission and re.match(r"BUY\s+\d+\s+\w+", label)):
+                    return True
+        return False
+
+    def _restore_scroll(
+        self, fresh: np.ndarray, disp: int | None, now: float, event_lines: list[tuple[int, int, str]],
+    ) -> bool:
+        """One optional drag before the first return attempt. Never re-enter work or change scan evidence."""
+        if (
+            self.task not in ("history", "event_missions", "guild_rewards", "daily_quests") or self._restore_section == "finished"
+            or self._cancelling or self._abort_reason_after_return or self._return_attempts or self._return_taps_sent
+            or self._waiting_dismiss or self._pending_claim or self._unrevealed_claim
+        ):
+            return False
+        if self.task == "history" and (self.cursor.swipe_refused or self._page < 2):
+            return False
+        try:
+            hdr, bar = self._read_header(fresh), self._read_return_bar(fresh)
+            if self._forbidden_overlay_text(hdr, bar) or screens.identify_rail_overlay(hdr, bar) != _HOME_RAIL_ENTRY[self.task][0]:
+                return False
+            lines = event_lines if self.task == "event_missions" else self._read_lines(
+                fresh, scale=1.0 if self.task == "history" else 1.5
+            )
+        except ocr.ERRORS:
+            return False  # an optional read must not strand a completed routine
+        if self._restore_obstructed(fresh, lines):
+            self._abort("dialog or purchase prompt over the routine screen", hand_off=False)
+            return True
+        if self.task == "history":
+            drag = history.restore_drag(fresh, lines)
+        elif self.task == "event_missions":
+            drag = event.restore_drag(fresh, lines)
+        elif self.task == "guild_rewards":
+            drag = guild.restore_drag(fresh, lines)
+        else:
+            drag = daily.restore_drag(fresh, lines, weekly_done=self._restore_section == "daily")
+        if drag is None:
+            return False
+        if self._restore_prev is not None and self._restore_section == drag.section:
+            compare = history.list_held_still if self.task == "history" else frame_compare.same_tiles
+            self._restore_stills = self._restore_stills + 1 if compare(self._restore_prev, fresh) else 0
+            if self._restore_swipes >= drag.limit or self._restore_stills >= (2 if self.task == "history" else 1):
+                if drag.section != "weekly":
+                    return False
+                # A chest row that did not move must not prevent restoring the mission list below it.
+                drag = daily.restore_drag(fresh, lines, weekly_done=True)
+                if drag is None:
+                    return False
+        if self._restore_section != drag.section:
+            self._restore_section, self._restore_swipes, self._restore_stills = drag.section, 0, 0
+        self._restore_swipes += 1
+        self._restore_prev = fresh
+        sent = self._swipe(
+            drag.start, drag.end, fresh, duration_ms=drag.duration_ms,
+            reason=f"battle_menu:restore_{drag.section}_{self._restore_swipes}", input_display=disp,
+        )
+        if sent is None:
+            # Even a lost reply may mean the drag landed. Leave on a new frame without retrying it.
+            self._restore_section = "finished"
+        self.detail = f"Restoring {_TASK_LABELS[self.task]} scroll position"
+        self._next_step_at = now + self._step_delay_sec
+        return True
+
     def _return_tap_ready(self, fresh: np.ndarray) -> bool:
         """After a sent return tap the overlay may still show while it closes: tap again only once it has held still
         across two fresh frames, so a second tap never lands on the screen coming back behind it."""
@@ -1098,11 +1190,13 @@ class BattleMenuRoutine:
                     return True
                 if self.task == store.TASK:
                     return store.step_leave(self, fresh, disp, now)  # the verified Store return bar, not the generic one
+                event_lines: list[tuple[int, int, str]] = []
                 if self.task == "event_missions":
                     # A relic box that opened as leaving began: its OK first, never the return bar under its dim. A failed
                     # full read skips this (the bar's own verified read still refuses a bar the box dims)
                     try:
-                        dialog = event.relic_dialog_over_event(self, fresh)
+                        event_lines = self._read_lines(fresh, scale=1.0)
+                        dialog = event.relic_dialog(event_lines, fresh.shape)
                     except ocr.ERRORS:
                         dialog = None
                     if dialog is not None:
@@ -1128,6 +1222,9 @@ class BattleMenuRoutine:
                         self.phase = RoutinePhase.WORK
                         self._next_step_at = now + self._step_delay_sec
                         return True
+                if self._restore_scroll(fresh, disp, now, event_lines):
+                    return self.active
+                self._restore_prev = None
                 if self.entry == RoutineEntry.HOME and not screens.is_return_bar_label(self._read_return_bar(fresh)):
                     # Mid-transition or an unexpected screen: wait, never tap blind
                     self._return_attempts += 1

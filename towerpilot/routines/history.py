@@ -16,6 +16,7 @@ import numpy as np
 from towerpilot import detectors, ocr, run_rules, screens, storage
 from towerpilot.routines.constants import _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
+from towerpilot.routines.geometry import ScrollDrag
 from towerpilot.routines.vision import _clean_amount
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -216,6 +217,10 @@ def _list_moved_by(a: np.ndarray, b: np.ndarray, shift: int) -> bool:
     animation. A wrong shift, even by one card, misaligns their text."""
     mismatch = _grey_mismatch(_list_grey(a), _list_grey(b), shift)
     return mismatch is not None and mismatch <= _LIST_ALIGNED_MAX
+
+
+def list_held_still(previous: np.ndarray, fresh: np.ndarray) -> bool:
+    return _list_moved_by(previous, fresh, 0)
 
 
 def history_page_unreadable(
@@ -468,6 +473,21 @@ def _keys_at(rt: WorkerContext, fresh: np.ndarray, scale: float) -> list[tuple[A
     return [history_entry_key(r) for r in parse_battle_history_page(lines, frame_height=fresh.shape[0])]
 
 
+def _top_drag(frame: np.ndarray) -> ScrollDrag:
+    sx, sy = frame.shape[1] / detectors.REF_W, frame.shape[0] / detectors.REF_H
+    x = round(540 * sx)
+    return ScrollDrag("history", (x, round(720 * sy)), (x, round(1920 * sy)), 550, _MAX_HISTORY_PAGES)
+
+
+def restore_drag(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> ScrollDrag | None:
+    ends = list_scroll_ends(frame)
+    if ends is not None and ends[0]:
+        return None
+    if not any(_TIER_RE.search(t) or _WAVE_RE.search(t) for _, _, t in lines):
+        return None
+    return _top_drag(frame)
+
+
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
     hdr = rt._read_header(fresh)
     bar = rt._read_return_bar(fresh)
@@ -483,16 +503,14 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         # Scroll to the top first, until the scrollbar shows it; with no scrollbar to read, until the list stops moving
         # (unconfirmed: a re-sync then merges)
         ends = list_scroll_ends(fresh)
-        still = cur.top_frame is not None and _list_moved_by(cur.top_frame, fresh, 0)
+        still = cur.top_frame is not None and list_held_still(cur.top_frame, fresh)
         cur.top_stills = cur.top_stills + 1 if still else 0
         if (ends is not None and ends[0]) or cur.top_stills >= 2 or cur.top_swipes >= _MAX_HISTORY_PAGES:
             cur.top_done, cur.top_seen = True, ends is not None and ends[0]
         else:
+            drag = _top_drag(fresh)
             sent = rt._swipe(
-                (int(round(540 * sx)), int(round(720 * sy))),
-                (int(round(540 * sx)), int(round(1920 * sy))),
-                fresh,
-                duration_ms=550,
+                drag.start, drag.end, fresh, duration_ms=drag.duration_ms,
                 reason=f"battle_menu:history_to_top_{cur.top_swipes + 1}",
                 input_display=disp,
             )

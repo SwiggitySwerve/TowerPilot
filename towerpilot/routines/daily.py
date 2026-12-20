@@ -12,6 +12,7 @@ from towerpilot import detectors, frame_compare, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.event import resolve_claim_button_rect
+from towerpilot.routines.geometry import ScrollDrag
 from towerpilot.routines.vision import (
     _estimate_token_center_x,
     _find_green_claim_buttons,
@@ -81,7 +82,7 @@ def _chest_unlocked(crop: np.ndarray) -> bool:
     )
 
 
-def _chest_band(sy: float) -> tuple[int, int]:
+def chest_band(sy: float) -> tuple[int, int]:
     """The milestone-number band, scaled: the same bounds screens.daily_chest_row_clean checks."""
     lo, hi = screens._REF_DAILY_CHEST_ROW_Y
     return int(round(lo * sy)), int(round(hi * sy))
@@ -90,7 +91,7 @@ def _chest_band(sy: float) -> tuple[int, int]:
 def _chest_row_hits(lines: list[tuple[int, int, str]], w: int, sx: float, sy: float) -> list[tuple[int, int, int]]:
     """(milestone, line y, chest centre x) for every line in the number band. Only called on a row that
     screens.daily_chest_row_clean passed, so every line there reads milestone labels only."""
-    num_y_lo, num_y_hi = _chest_band(sy)
+    num_y_lo, num_y_hi = chest_band(sy)
     chest_w = int(round(120 * sx))
     step_x = int(round(185 * sx))  # chest pitch, for a merged line like "15 20 25 30 35"
     hits: list[tuple[int, int, int]] = []
@@ -282,7 +283,42 @@ def _chest_settled(rt: WorkerContext, fresh: np.ndarray, ms: int, rect: tuple[in
 def _chest_guard_rect(rect: tuple[int, int, int, int], frame_shape: tuple[int, ...]) -> tuple[int, int, int, int]:
     """The chest box stretched down to the number band: text there is in neither the box nor the band check."""
     x, y, w, h = rect
-    return (x, y, w, max(h, _chest_band(frame_shape[0] / float(detectors.REF_H))[0] - y))
+    return (x, y, w, max(h, chest_band(frame_shape[0] / float(detectors.REF_H))[0] - y))
+
+
+def _chest_drag(frame: np.ndarray, *, toward_first: bool) -> ScrollDrag:
+    sx, sy = frame.shape[1] / detectors.REF_W, frame.shape[0] / detectors.REF_H
+    y = round(_REF_CHEST_SWIPE_Y * sy)
+    left, right = (round(v * sx) for v in _REF_CHEST_SWIPE_X)
+    start, end = (left, right) if toward_first else (right, left)
+    return ScrollDrag("weekly", (start, y), (end, y), 700, _MAX_CHEST_SWIPES)
+
+
+def restore_drag(frame: np.ndarray, lines: list[tuple[int, int, str]], *, weekly_done: bool) -> ScrollDrag | None:
+    h, w = frame.shape[:2]
+    sx, sy = w / detectors.REF_W, h / detectors.REF_H
+    if not screens.daily_chest_row_clean(lines, frame.shape):
+        return None
+    if not weekly_done:
+        # The row can still be at the far end after the week resets, before any chest is unlocked.
+        visible = {ms for ms, _, _ in _chest_row_hits(lines, w, sx, sy)}
+        if 5 not in visible and visible.intersection((30, 35)) and len(visible) >= 2:
+            return _chest_drag(frame, toward_first=True)
+    if not any(
+        490 * sy <= y <= 565 * sy and x < 150 * sx and re.fullmatch(r"\d+\s*/\s*\d+\s+Missions", t.strip(), re.I)
+        for y, x, t in lines
+    ):
+        return None
+    # Start on a left-aligned mission description below the count, clear of CLAIM and the reroll icons.
+    for y, x, text in sorted(lines):
+        if (
+            615 * sy <= y <= 1400 * sy and x < 120 * sx and len(text) >= 8
+            and re.match(r"[a-zA-Z]{3}", text) and not _has_dangerous_overlay_text(text)
+            and not text.upper().startswith(("CLAIM", "COMPLETED", "NEW MISSIONS"))
+        ):
+            lane, start = round(300 * sx), y + round(12 * sy)
+            return ScrollDrag("daily", (lane, start), (lane, start + round(850 * sy)), 550, 3)
+    return None
 
 
 def _scroll_chest_row(rt: WorkerContext, fresh: np.ndarray, disp: int | None, hdr: str, found: dict[str, Any], now: float) -> bool:
@@ -304,14 +340,13 @@ def _scroll_chest_row(rt: WorkerContext, fresh: np.ndarray, disp: int | None, hd
     if rt.cursor.chest_swipes and rt.cursor.chest_last_visible == visible:
         return False
     rt.cursor.chest_last_visible = visible
-    sx, sy = fresh.shape[1] / float(detectors.REF_W), fresh.shape[0] / float(detectors.REF_H)
-    y = int(round(_REF_CHEST_SWIPE_Y * sy))
-    left, right = (int(round(v * sx)) for v in _REF_CHEST_SWIPE_X)
-    # A finger moving right brings the low milestones in from the left, and the reverse
-    start, end = ((left, y), (right, y)) if min(missing) < min(visible) else ((right, y), (left, y))
+    drag = _chest_drag(fresh, toward_first=min(missing) < min(visible))
     rt.cursor.chest_swipes += 1
     rt.cursor.chest_prev, rt.cursor.chest_settle_waits = None, 0  # the row moves: whatever was read is stale
-    rt._swipe(start, end, fresh, duration_ms=700, reason=f"battle_menu:scroll_weekly_{rt.cursor.chest_swipes}", input_display=disp)
+    rt._swipe(
+        drag.start, drag.end, fresh, duration_ms=drag.duration_ms,
+        reason=f"battle_menu:scroll_weekly_{rt.cursor.chest_swipes}", input_display=disp,
+    )
     rt.detail = f"Scrolling Weekly Challenge toward chest {min(missing)}"
     rt._next_step_at = now + rt._step_delay_sec
     return True

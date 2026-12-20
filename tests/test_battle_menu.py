@@ -314,8 +314,9 @@ def test_battle_menu_routine_history_sync_end_to_end(tmp_path: Path, monkeypatch
         "battle_menu:close",
     ]
     # No scrollbar on these frames: two swipes toward the top until the list holds still, then two more until the page
-    # stops moving at the end of the list
-    assert len(swipes) == 4
+    # stops moving at the end of the list, then a bounded reset without a readable scrollbar.
+    assert len(swipes) == 6
+    assert swipes[-2:] == ["battle_menu:restore_history_1", "battle_menu:restore_history_2"]
     snap = hstore.snapshot()
     assert len(snap["runs"]) == 1
     assert snap["runs"][0]["wave"] == 8186
@@ -372,7 +373,7 @@ def _thumb_for(page: int, pages: int) -> tuple[float, float]:
 
 def _history_routine(
     tmp_path: Path, monkeypatch, pages: list[list[tuple[int, int, str]]], *, refuse_swipes: bool = False, frames=None,
-    start_page: int = 0, scrollbar: bool = True,
+    start_page: int = 0, scrollbar: bool = True, exit_pages=None,
 ):
     """A routine over the side menu + a Battle History list of `pages` (top first) that opens on `start_page`; a swipe
     up shows the next page, a swipe down the one before. Each page has its own frame (`frames`, else list views at
@@ -394,6 +395,8 @@ def _history_routine(
 
     def fake_tap(pt, frame, *, reason="", input_display=None):
         taps.append(reason)
+        if reason == "battle_menu:return_history" and exit_pages is not None:
+            exit_pages.append(stage["page"])
         stage["name"] = {
             "battle_menu:open": "battle_open", "battle_menu:open_history": "history",
             "battle_menu:return_history": "battle_open", "battle_menu:close": "battle_closed",
@@ -473,9 +476,11 @@ def test_history_reads_past_the_first_pages_to_the_newest_runs(tmp_path: Path, m
     # Five overlapping pages, oldest first: the newest run sits on the last page (the old reader stopped after three)
     rows = [(f"11/{20 + i}/2026", 100 + i, "1.00B") for i in range(11)]
     pages = [_history_rows(rows[2 * p : 2 * p + 3]) for p in range(5)]
-    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages)
+    exit_pages = []
+    run, hstore, _taps = _history_routine(tmp_path, monkeypatch, pages, exit_pages=exit_pages)
     routine = run()
     assert routine.phase == "done"
+    assert exit_pages == [0]
     waves = [r["wave"] for r in hstore.snapshot()["runs"]]
     assert waves == [110, 109, 108, 107, 106, 105, 104, 103, 102, 101, 100]  # every row, newest first
     assert routine.last_result["read"] == "whole list"
@@ -1896,6 +1901,7 @@ def test_event_missions_routine_claims_verifies_by_medals_and_stops_at_completed
         _EVENT_CLAIM_LINES,    # two claims visible
         after_claim,           # medals 1995 -> 2005 (verified), one claim left
         after_second,          # medals 2005 -> 2015 (verified), COMPLETED visible -> stop
+        _EVENT_TOP_LINES + [(1555, 400, "CLAIM 100")],  # back at the top, no second claim pass
     ]
     ctrl, state, frame = _event_routine(tmp_path, pages, taps, swipes)
     monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
@@ -1915,8 +1921,8 @@ def test_event_missions_routine_claims_verifies_by_medals_and_stops_at_completed
     claim_taps = [pt for pt, r in taps if r.startswith("battle_menu:claim_event")]
     assert len(claim_taps) == 2
     assert all(150 < x < 911 for x, _y in claim_taps)
-    # Scrolled exactly once (top page had nothing), and never past COMPLETED
-    assert len(swipes) == 1
+    assert [end[1] > start[1] for start, end, _ in swipes] == [False, True]
+    assert swipes[-1][0] == (540, 492)  # first mission description on the return page
     assert any(r.startswith("battle_menu:return_event_missions") for _pt, r in taps)
 
 
