@@ -136,10 +136,14 @@ def test_routine_watch_allows_long_scans_and_recovers_a_stalled_return(col):
 
 
 @pytest.mark.parametrize("entry", ["home", "battle"])
-def test_history_scrolling_to_the_top_counts_as_progress(col, monkeypatch, entry):
+@pytest.mark.parametrize("phase", ["work", "return_to_game"])
+def test_history_scrolling_to_the_top_counts_as_progress(col, monkeypatch, entry, phase):
     routine = col._battle_menu
     routine.start("history", battle_live=entry == "battle", entry=entry)
-    routine.phase = "work"
+    routine.phase = phase
+    routine._page = 10
+    monkeypatch.setattr(routine, "_read_lines", lambda *a, **kw: [(300, 90, "Tier 10 Wave 500")])
+    monkeypatch.setattr("towerpilot.screens.identify", lambda f: SimpleNamespace(name="unknown"))
     monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
     monkeypatch.setattr(routine, "_read_header", lambda f: "BATTLE HISTORY")
     monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
@@ -151,9 +155,14 @@ def test_history_scrolling_to_the_top_counts_as_progress(col, monkeypatch, entry
         y = 1050 - 50 * i
         frame[y : y + 80, 534:] = 94
         col._track_stuck(4.0 * i)
-        assert routine.phase == "work"
+        assert routine.phase == phase
         assert routine.step(frame, 4.0 * i)
-    assert routine.cursor.top_swipes == 17 and not col.notices
+    assert not col.notices
+    if phase == "work":
+        assert routine.cursor.top_swipes == 17
+    else:
+        assert routine._restore_swipes == 17 and routine._return_attempts == 0
+        assert routine.cursor.top_swipes == 0 and not routine.cursor.top_seen
 
 
 @pytest.mark.parametrize("entry", ["home", "battle"])

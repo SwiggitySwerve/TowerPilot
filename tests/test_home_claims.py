@@ -1719,3 +1719,137 @@ def test_r1_s5_the_routine_swipes_to_an_off_screen_chest_claims_it_and_a_new_run
     ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
     _run(ctrl, frame)
     assert swipes == ["battle_menu:scroll_weekly_1", "battle_menu:scroll_weekly_1"]
+
+
+def test_daily_restores_weekly_row_then_missions_without_reclaiming(tmp_path, monkeypatch):
+    left, right = [
+        [(196, 803, "completed 35/35"), *row[1:-1], _DAILY_DONE[1], (1185, 43, "Reach wave 50")]
+        for row in (_ROW_AT_LEFT_END, _ROW_AT_RIGHT_END)
+    ]
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[left, right, left], chest_art=False
+    )
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append((start, end))
+        if start[1] == end[1]:
+            state["daily_page"] += 1
+        return {"ok": True}
+
+    ctrl._swipe = swipe
+    ctrl.start("daily_quests", battle_live=False, entry="home")
+    _run(ctrl, frame)
+    assert state["daily_page"] == 2
+    assert swipes[:2] == [((850, 465), (200, 465)), ((200, 465), (850, 465))]
+    assert len(swipes) == 3 and swipes[2][0][1] < swipes[2][1][1]
+    assert [r for _, r in taps] == ["battle_menu:home_open_daily_quests", "battle_menu:return_daily_quests"]
+    assert ctrl.last_result["claimed"] == 0
+
+
+_MEMBERS_LIST = [
+    (834, 727, "Total Contribution: 0"), (915, 45, "MEMBERS"), (915, 925, "30/30"),
+    (1015, 190, "Player one"), (1075, 190, "Member"), (1168, 190, "Player two"), (1225, 190, "Leader"),
+]
+
+
+def test_guild_restores_only_inside_members_list_and_stops_when_still(tmp_path, monkeypatch):
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, guild_page=_MEMBERS_LIST)
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        assert ctrl.phase == "return_to_game" and ctrl._return_attempts == 0
+        swipes.append((start, end))
+        return {"ok": True}
+
+    ctrl._swipe = swipe
+    ctrl.start("guild_rewards", battle_live=False, entry="home")
+    _run(ctrl, frame)
+    (start, end), = swipes
+    assert 980 < start[1] < end[1] < 2380 and start[0] == end[0] < 800
+    assert state["screen"] == "home" and ctrl.last_result["claimed"] == 0
+    assert len(taps) == 2
+
+
+@pytest.mark.parametrize("case", ["cancel", "abort", "sent", "chat", "wrong", "bar", "owed", "refused"])
+def test_guild_restore_skips_unsafe_frames_and_never_retries_refusal(tmp_path, monkeypatch, case):
+    page = _GUILD_CHAT if case == "chat" else _MEMBERS_LIST
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, guild_page=page, header="EVENT" if case == "wrong" else None,
+        bar="" if case == "bar" else "Tap To Return To Game",
+    )
+    swipes = []
+    ctrl._swipe = lambda *a, **kw: swipes.append(kw["reason"])
+    ctrl.start("guild_rewards", battle_live=False, entry="home")
+    state["screen"], ctrl.phase = "guild", "return_to_game"
+    ctrl.cursor.contribution_seen = True
+    if case == "cancel":
+        ctrl.cancel()
+    if case == "abort":
+        ctrl._abort_via_return("failed")
+    if case == "sent":
+        ctrl._arm_return_tap()
+    if case == "owed":
+        ctrl._unrevealed_claim = {"reveal_due": 0}
+    _run(ctrl, frame)
+    assert len(swipes) == int(case == "refused")
+    assert not ctrl.active
+    if case == "refused":
+        assert state["screen"] == "home"
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+def test_event_restore_rechecks_each_frame_and_stops_at_the_free_row(tmp_path, monkeypatch, entry):
+    partial = [(400, 43, "RELICS"), (970, 950, "1/3"), (1010, 43, "Reach wave 60")]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, event_pages=[partial, _EVENT_PAGE])
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append((start, end))
+        state["event_page"] += 1
+        return {"ok": True}
+
+    ctrl._swipe = swipe
+    ctrl.start("event_missions", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"] = "return_to_game", "event"
+    ctrl.step(frame, 100.0)
+    assert swipes == [((540, 1022), (540, 1922))] and not taps
+    ctrl.step(frame, 102.0)
+    assert [reason for _, reason in taps] == ["battle_menu:return_event_missions"]
+    assert len(swipes) == 1
+
+
+def test_daily_restore_after_weekly_reset_stops_on_a_dirty_number_band(tmp_path, monkeypatch):
+    low = [(196, 803, "completed 0/35"), *_ROW_AT_RIGHT_END[1:]]
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, daily_pages=[low, low + [(450, 200, "BUY 10 GEMS")]], chest_art=False
+    )
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append((start, end))
+        state["daily_page"] += 1
+        return {"ok": True}
+
+    ctrl._swipe = swipe
+    ctrl.start("daily_quests", battle_live=False, entry="home")
+    _run(ctrl, frame)
+    assert swipes == [((200, 465), (850, 465))]
+    assert state["screen"] == "home" and ctrl.last_result["claimed"] == 0
+
+
+@pytest.mark.parametrize("label", [
+    "Special offer", "$4.99", "EUR 4.99", "BUY 10 GEMS", "50 GEMS", "Gems 50", "Confirm purchase?", "CANCEL",
+])
+def test_restore_on_a_dialog_never_swipes_or_taps_the_bar_underneath(tmp_path, monkeypatch, label):
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, guild_page=_MEMBERS_LIST + [(1090, 580, label)]
+    )
+    swipes = []
+    ctrl._swipe = lambda *a, **kw: swipes.append(kw["reason"])
+    ctrl.start("guild_rewards", battle_live=False, entry="home")
+    state["screen"], ctrl.phase = "guild", "return_to_game"
+    ctrl._home_overlay_verified = True
+    _run(ctrl, frame)
+    assert not swipes and not taps
+    assert ctrl.phase == "aborted" and ctrl.left_overlay is None

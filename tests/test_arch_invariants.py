@@ -165,6 +165,7 @@ EXPECTED_TAP_INVENTORY = {
     # history's step_work also scrolls the list to its top before reading (+1)
     ("step_work", "_swipe"): 6,
     ("_advance_mod_inv_page", "_swipe"): 1,
+    ("_restore_scroll", "_swipe"): 1,  # before leaving a verified History, Daily, Event or Guild overlay
     ("_scroll_chest_row", "_swipe"): 1,  # routines/daily.py: the Weekly Challenge row toward a reached chest
     # scanner
     ("_tap_validated_target", "_tap"): 1,
@@ -189,7 +190,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 14, "_swipe": 9, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 14, "_swipe": 10, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
