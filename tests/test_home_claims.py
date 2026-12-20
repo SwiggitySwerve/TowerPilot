@@ -1853,3 +1853,39 @@ def test_restore_on_a_dialog_never_swipes_or_taps_the_bar_underneath(tmp_path, m
     _run(ctrl, frame)
     assert not swipes and not taps
     assert ctrl.phase == "aborted" and ctrl.left_overlay is None
+
+
+@pytest.mark.parametrize("settles", [True, False])
+def test_event_restore_waits_after_the_drag_before_checking_the_offer(tmp_path, monkeypatch, settles):
+    # The normal Boost price bounced down past y=1200 on the way back to the top, then settled at y=1118.
+    mid = [(970, 950, "1/3"), (1010, 43, "Reach wave 60")]
+    bouncing = [(1405 if t == "$14.99" else y, x, t) for y, x, t in _EVENT_PAGE]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, event_pages=[mid, bouncing, _EVENT_PAGE])
+    ctrl._step_delay_sec = 1.0
+    clock = [100.0]
+    monkeypatch.setattr("towerpilot.routines.engine.time.monotonic", lambda: clock[0])
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append(kw["reason"])
+        clock[0] += 1.1  # by the time the input completes, a deadline based on tick start has expired
+        state["event_page"] = 1
+        return {"ok": True}
+
+    ctrl._swipe = swipe
+    ctrl.start("event_missions", battle_live=False, entry="home")
+    ctrl.phase, state["screen"] = "return_to_game", "event"
+    ctrl.step(frame, clock[0])
+    assert ctrl.next_step_at == pytest.approx(102.1)
+    clock[0] = 101.3
+    ctrl.step(frame, clock[0])
+    assert ctrl.active and not taps and ctrl._return_attempts == 0
+    if settles:
+        state["event_page"] = 2
+    clock[0] = 102.2
+    ctrl.step(frame, clock[0])
+    assert swipes == ["battle_menu:restore_event_1"]
+    if settles:
+        assert [reason for _, reason in taps] == ["battle_menu:return_event_missions"]
+    else:
+        assert ctrl.phase == "aborted" and not taps and ctrl.left_overlay is None

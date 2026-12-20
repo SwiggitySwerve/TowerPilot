@@ -510,3 +510,20 @@ def test_a_capture_outage_after_an_unknown_screen_notice_still_toasts(col):
     col._track_stuck(0.0)
     col._track_stuck(_STUCK)
     assert len(col.notices) == 1 and "capture failing" in col.notices[0]
+
+
+def test_routine_clock_starts_after_a_slow_preview(col, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("towerpilot.collector.time.monotonic", lambda: clock[0])
+    routine = col._battle_menu
+    routine.start("event_missions", battle_live=True)
+    seen = []
+
+    def delayed_preview(**kwargs):
+        clock[0] += 0.9
+        return col._frames.last_frame, "adb"
+
+    monkeypatch.setattr(col._frames, "latest_or_grab", delayed_preview)
+    monkeypatch.setattr(routine, "step", lambda frame, now: seen.append(now) or True)
+    col.step_once()
+    assert seen == [100.9]

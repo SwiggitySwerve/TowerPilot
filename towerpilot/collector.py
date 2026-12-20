@@ -565,7 +565,8 @@ class GemCollector(
             self._unidentified_since = None  # an owner holds the screen
             self._nav.restart_home_wait()
             return
-        if self._tick_routine(frame, now):
+        # Preview capture can block. Start routine timing after it so post-swipe delays survive a slow capture.
+        if self._tick_routine(frame, time.monotonic()):
             self._unidentified_since = None
             self._nav.restart_home_wait()
             # The routine started clean (start() clears left_overlay): no earlier popup episode outlives it, so its
