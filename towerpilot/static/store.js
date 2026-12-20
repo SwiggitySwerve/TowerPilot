@@ -157,6 +157,14 @@ export function post(url, body, options) {
   return mutate(() => postJson(url, body), options);
 }
 
+// The collector checks the screen on its next tick. Acknowledging the request doesn't verify recovery.
+export function unstick({ idleOnly = false } = {}) {
+  return post("/api/unstick", idleOnly ? { idle_only: true } : {}, { apply: "none", success: (data) => {
+    const actions = data?.unstick?.actions || [];
+    return "Unstick requested. " + (actions.length ? actions.join("; ") : "Checking the screen.");
+  } });
+}
+
 function applyStatus(data) {
   status.value = data;
   online.value = true;

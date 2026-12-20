@@ -208,7 +208,7 @@ class StuckWatchMixin:
             return None
         return _describe(key)
 
-    def unstick(self) -> dict[str, Any]:
+    def unstick(self, *, idle_only: bool = False) -> dict[str, Any]:
         """The person's Unstick control; see the module docstring. Refused when a tick holds the lock past
         UNSTICK_LOCK_SEC."""
         if not self._lock.acquire(timeout=UNSTICK_LOCK_SEC):
@@ -220,6 +220,14 @@ class StuckWatchMixin:
         try:
             done: list[str] = []
             key = self._owner_key()
+            if idle_only:
+                # The Routines button is available before a stall. Recheck here in case work started
+                # after the last dashboard poll. Only the stuck banner can interrupt another owner.
+                if not self.running or self._stop_event.is_set():
+                    return {"outcome": "refused", "reason": "off", "message": "Gem Harvesting is off"}
+                if (key is not None or self._scanner.queued or self._claim_queue or self._user_touch_blocks_tap()
+                        or self._nav.owns_screen() or self._nav.pending_start_ids):
+                    return {"outcome": "refused", "reason": "busy", "message": "The game is in use. Try again when idle."}
             if key is not None:
                 hard = self._user_touch_blocks_tap() or self._stuck_soft_cancelled == key[:2]
                 self._cancel_owner(key, hard=hard)
@@ -231,7 +239,7 @@ class StuckWatchMixin:
                 done.append(f"Claim all dropped ({', '.join(self._claim_queue)})")
                 self._claim_queue.clear()
                 self._claim_refused_since = None
-            if self.release_user_hold():
+            if not idle_only and self.release_user_hold():
                 done.append("pause for your touches ended")
             if self._nav.hold_reason:
                 done.append(f"hold {self._nav.hold_reason} released")
@@ -239,7 +247,7 @@ class StuckWatchMixin:
                 # No owner: an Event / Guild / Daily Missions / Battle History / Store screen (or a relic info box over
                 # the Event screen) still up is left by the popup episode's verified OK / return bar taps
                 if self.arm_unstick_escape(time.monotonic()):  # it taps only if such a screen is found
-                    done.append("menu screen or relic box check armed")
+                    done.append("Checking GAME STATS and open menus.")
             self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True)
             self._nav.last_scan = self._nav.cooldown_until = 0.0  # nav reads the screen again on the next tick
             self._stuck_key, self.stuck_reason = None, None  # the next tick starts a fresh watch

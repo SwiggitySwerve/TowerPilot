@@ -829,13 +829,27 @@ def detect_end_stats_home(
         return None
     candidates.sort(key=lambda r: (r[0], r[1]))
 
-    crops = [header_crop] + [frame[y : y + h, x : x + w] for x, y, w, h in candidates]
+    # Record rows (including Dissonant results) grow the dialog in both directions. Read its title
+    # relative to the white frame, and the labels inside the glow that can turn HOME into H0ME.
+    # The original OCR route also handles layouts without the MORE STATS / PERKS pair.
+    layout = game_stats_layout(frame) if len(candidates) == 2 else None
+    if layout is not None:
+        top = layout.dialog[1]
+        header_crop = frame[top : top + round(120 * sy), hx : hx + hw]
+        pad_x, pad_y = round(30 * sx), round(30 * sy)
+    else:
+        pad_x = pad_y = 0
+    crops = [header_crop] + [
+        frame[y + pad_y : y + h - pad_y, x + pad_x : x + w - pad_x] for x, y, w, h in candidates
+    ]
     texts = _text_reader(ocr_fn, scale=2.0, timeout=timeout)(crops)
     if len(texts) != len(crops):
         return None
 
     header_text = texts[0].upper()
     if "GAME STATS" not in header_text or "TOURNAMENT" in header_text:
+        return None
+    if layout is not None and [text.strip().upper() for text in texts[1:]] != ["RETRY", "HOME"]:
         return None
 
     home_rect: tuple[int, int, int, int] | None = None
@@ -885,7 +899,7 @@ class StatsLayout(NamedTuple):
 def game_stats_layout(frame: np.ndarray) -> StatsLayout | None:
     """HOME, RETRY and the dialog box when the frame shows the GAME STATS dialog's exact layout, from pixels only.
 
-    Used only when OCR is failing (nav's pixel fallback, and to keep routines and the popup escape off the dialog).
+    Anchors the OCR crops, guards overlays, and supplies nav's delayed HOME-only fallback if OCR fails.
     """
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3 or menu_toggle_visible(frame):
         return None
