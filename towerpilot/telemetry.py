@@ -50,6 +50,7 @@ EVENT_OTEL_MAP: dict[str, str] = {
     "ad_gem_gone": "towerpilot.gem.ad.gone",
     "floating_gem_collected": "towerpilot.gem.floating.collected",
     "floating_gem_attempted": "towerpilot.gem.floating.attempted",
+    "floating_gem_missed": "towerpilot.gem.floating.missed",
     "floating_gem_spotted": "towerpilot.gem.floating.spotted",
     "floating_gem_skipped": "towerpilot.gem.floating.skipped",
     "floating_gem_error": "towerpilot.gem.floating.error",

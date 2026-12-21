@@ -243,8 +243,106 @@ def test_collector_ocr_triggers_floating_gem_vision(monkeypatch):
     collector.step_once()
 
     assert collector.ad_count == 0
-    assert collector.fg_count == 1
+    assert collector.fg_count == 0  # tapped, not yet seen gone
     assert len(tapped) == 1
+
+
+def _floating_gem_harness(monkeypatch, *, tries_to_hit: int, fresh_reads=lambda _n: True):
+    """A gem that leaves the field on the `tries_to_hit`-th tap (0: never). `fresh_reads(n)`: whether the n-th read of a
+    fresh tap frame sees it. Returns the collector, its taps, the logged events and a tick that skips the short waits."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["mode"] = "ocr"
+    cfg["ad_gems"]["enabled"] = False
+    hit = detectors.FloatingGemHit(rect=(350, 650, 60, 60), center=(380, 680), score=0.92)
+    frames = FakeFrames(_battle_frame())
+    tapped: list[str] = []
+    state = {"fresh": 0, "just_grabbed": False}
+    grab = frames.grab_adb
+
+    def grab_adb():
+        state["just_grabbed"] = True
+        return grab()
+
+    frames.grab_adb = grab_adb
+
+    def detect(_frame):
+        fresh, state["just_grabbed"] = state["just_grabbed"], False
+        if tries_to_hit and len(tapped) >= tries_to_hit:
+            return None
+        if fresh:
+            state["fresh"] += 1
+            return hit if fresh_reads(state["fresh"]) else None
+        return hit
+
+    monkeypatch.setattr(detectors, "detect_floating_gem", detect)
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    monkeypatch.setattr(adb, "shell", lambda serial, cmd, **kw: tapped.append(cmd) or b"")
+    collector = GemCollector(frames, cfg, max_taps_per_sec=100.0)
+    events: list[str] = []
+    log = collector.log
+    monkeypatch.setattr(collector, "log", lambda msg, **kw: (events.append(kw.get("event")), log(msg, **kw)))
+
+    def tick(n: int = 1, *, after: float = 3.0):
+        for _ in range(n):
+            collector.fg_last_scan -= after
+            collector.fg_cooldown_until -= after
+            collector.step_once()
+
+    return collector, tapped, events, tick
+
+
+def test_a_missed_floating_gem_is_tapped_again_with_no_cooldown_and_counted_once(monkeypatch):
+    """Live 2026-12-21 15:51-15:53: one gem missed twice was logged as three pickups, 45 s apart."""
+    collector, tapped, events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=3)
+    tick(3)
+    assert len(tapped) == 3 and collector.fg_count == 0
+    assert events.count("floating_gem_missed") == 2
+    tick(6)
+    assert len(tapped) == 3 and collector.fg_count == 1
+    assert events.count("floating_gem_collected") == 1
+    assert collector.fg_status.startswith("cooldown")
+
+
+def test_one_blind_read_is_not_a_pickup(monkeypatch):
+    collector, tapped, _events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=2)
+    real, blind = detectors.detect_floating_gem, {"left": 2}
+    tick()
+
+    def flicker(frame):
+        if blind["left"]:
+            blind["left"] -= 1
+            return None
+        return real(frame)
+
+    monkeypatch.setattr(detectors, "detect_floating_gem", flicker)
+    tick(2)
+    assert collector.fg_count == 0 and len(tapped) == 1
+    tick()
+    assert len(tapped) == 2  # still there: tapped again
+
+
+def test_a_gem_the_fresh_frame_misses_is_read_again_before_any_guess(monkeypatch):
+    collector, tapped, _events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=1, fresh_reads=lambda n: n >= 3)
+    tick(2)
+    assert tapped == []
+    tick()
+    assert len(tapped) == 1  # aimed at the gem, not a three-tap guess along its orbit
+
+
+def test_a_gem_that_never_leaves_is_given_up_on_and_never_counted(monkeypatch):
+    collector, tapped, events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=0)
+    tick(8)
+    assert len(tapped) == 5 and collector.fg_count == 0 and "floating_gem_collected" not in events
+    assert collector.fg_status.startswith("cooldown")
+
+
+def test_a_tap_whose_result_was_never_seen_is_an_attempt(monkeypatch):
+    collector, tapped, events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=1)
+    tick()
+    collector._fg_tapped_at -= 60.0  # a routine or the run's end took the screen meanwhile
+    tick()
+    assert len(tapped) == 1 and collector.fg_count == 0
+    assert events.count("floating_gem_attempted") == 1
 
 
 def test_collector_respects_individual_enabled_toggles(monkeypatch):
@@ -434,8 +532,8 @@ def test_collector_persists_structured_trigger_events_to_jsonl(tmp_path, monkeyp
         "ad_gem_collected",
         "floating_gem_spotted",
         "tap_sent",
-        "floating_gem_collected",
         "battle_waiting",
+        "floating_gem_attempted",  # the battle was gone before the gem was seen gone
     ]
     ad_collected = next(row for row in lines if row["event"] == "ad_gem_collected")
     assert ad_collected["trigger"] == "ocr"
