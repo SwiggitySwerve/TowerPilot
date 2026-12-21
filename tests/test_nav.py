@@ -3152,6 +3152,30 @@ def test_the_login_calendar_is_claimed_then_closed_then_the_offer_under_it(tmp_p
     assert [e["prize"] for e in events if e["event"] == "holiday_calendar_claimed"] == ["150 GEMS"]
 
 
+def test_reads_between_calendar_steps_never_end_in_a_hold(tmp_path: Path, monkeypatch):
+    """Live, the HOME tap that finds the calendar is already strike 1 of 3; a reveal read mid-animation, opening and
+    closing, must not make it a hard hold with the X still to tap."""
+    sim = {"screen": "calendar"}
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, sim, {
+        ("calendar", "claim"): "reveal", ("reveal", "claim"): "claimed", ("claimed", "x"): "home",
+    })
+    collector.navigator.step_failures = 1
+    real, blurred = screens.identify, []
+
+    def identify(frame):
+        reason = tapper.calls[-1]["reason"] if tapper.calls else ""
+        if reason in ("run_flow:calendar_claim", "run_flow:calendar_dismiss") and reason not in blurred:
+            blurred.append(reason)
+            return screens.Screen("unknown", {"mid_animation": True}, {})
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", identify)
+    for _ in range(10):
+        _tick_now(collector)
+    assert len(blurred) == 2 and sim["screen"] == "home"
+    assert collector.flow_hold_reason is None and toasts == []
+
+
 def test_a_claim_that_never_works_is_left_by_the_x(tmp_path: Path, monkeypatch):
     sim = {"screen": "calendar"}
     collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, sim, {("calendar", "x"): "home"})

@@ -331,20 +331,30 @@ def reveal_dismiss(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ..
 _CALENDAR_PRIZE_RE = re.compile(r"\+?\d[\d,]*\s+[A-Z]+(?:\s+[A-Z]+)?", re.IGNORECASE)  # "150 GEMS", "25 AD TICKETS"
 
 
+def prize_reveal(
+    lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...], prize_re: re.Pattern[str],
+) -> tuple[tuple[int, int, str], tuple[int, int, str]] | None:
+    """The (prize, CLAIM) lines of a SKIP / prize / CLAIM reveal: exactly those three, each in its place, no other text."""
+    texts = [(ly, lx, " ".join(t.split())) for ly, lx, t in lines if (t or "").strip()]
+
+    def only(pattern: re.Pattern[str], ref: tuple[int, int, int, int]) -> tuple[int, int, str] | None:
+        rect = detectors.scale_rect(ref, frame_shape)
+        hits = [ln for ln in texts if pattern.fullmatch(ln[2]) and screens.box_inside(screens.ocr_label_box(*ln, frame_shape), rect)]
+        return hits[0] if len(hits) == 1 else None
+
+    skip = only(_REVEAL_SKIP_RE, REF_REWARD_SKIP_BUTTON)
+    prize = only(prize_re, REF_REWARD_PRIZE_BAND)
+    claim = only(screens.STORE_CLAIM_RE, screens.REF_STORE_REVEAL_CLAIM)
+    return (prize, claim) if len(texts) == 3 and skip and prize and claim else None
+
+
 def calendar_reveal(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> screens.Screen | None:
     """The reward reveal after nav's own calendar CLAIM, by its one way out: CLAIM when the screen reads exactly SKIP,
     one "N THINGS" prize and CLAIM, each in its place (the Store gift and free ticket reveals' layout), else the OK or
     SKIP `reveal_dismiss` accepts (a relic's). Nav asks only right after that CLAIM."""
-    texts = [(ly, lx, t.strip()) for ly, lx, t in lines if (t or "").strip()]
-
-    def inside(ln: tuple[int, int, str], ref: tuple[int, int, int, int]) -> bool:
-        return screens.box_inside(screens.ocr_label_box(*ln, frame_shape), detectors.scale_rect(ref, frame_shape))
-
-    skip = [ln for ln in texts if _REVEAL_SKIP_RE.match(ln[2]) and inside(ln, REF_REWARD_SKIP_BUTTON)]
-    claim = [ln for ln in texts if ln[2].upper() == "CLAIM" and inside(ln, screens.REF_STORE_REVEAL_CLAIM)]
-    prize = [ln for ln in texts if _CALENDAR_PRIZE_RE.fullmatch(ln[2]) and inside(ln, REF_REWARD_PRIZE_BAND)]
-    if len(texts) == 3 and len(skip) == len(claim) == len(prize) == 1 and not screens.has_currency_price(prize[0][2]):
-        label, rect, title = "CLAIM", detectors.scale_rect(screens.REF_STORE_REVEAL_CLAIM, frame_shape), prize[0][2]
+    reveal = prize_reveal(lines, frame_shape, _CALENDAR_PRIZE_RE)
+    if reveal is not None and not screens.has_currency_price(reveal[0][2]):
+        label, rect, title = "CLAIM", detectors.scale_rect(screens.REF_STORE_REVEAL_CLAIM, frame_shape), reveal[0][2]
     elif (found := reveal_dismiss(lines, frame_shape)) is not None:
         label, rect, title = found.label, found.rect, found.title
     else:

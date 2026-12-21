@@ -599,7 +599,7 @@ class MenuNavigator:
         """Log a calendar CLAIM once a later read shows it worked, and end the visit on any other screen."""
         if screen.name == "unknown":
             return
-        if self._calendar_result_unread and "claim" not in screen.targets:
+        if self._calendar_result_unread and screen.name != "holiday_calendar":
             self._calendar_result_unread = False
             prize = screen.facts.get("prize")
             self._ctx.log("Holiday Login Calendar reward claimed" + (f" ({prize})" if prize else ""),
@@ -1401,6 +1401,7 @@ class MenuNavigator:
             )
             if ok or (res or {}).get("outcome_unknown"):
                 self._calendar_claims += 1
+                self.step_failures = 0  # the HOME tap that found the calendar was a miss; its own steps get every retry
                 self._calendar_claimed_at, self._calendar_result_unread = time.monotonic(), True
             return ok
 
@@ -1970,7 +1971,8 @@ class MenuNavigator:
                     status_prefix="claiming the login calendar reward", detect_event="holiday_calendar_detected",
                     detect_msg="Holiday Login Calendar over Home -> CLAIM", execute_fn=lambda: _dispatch("calendar_claim"),
                 )
-            self._calendar_result_unread = False  # a CLAIM still offered here never worked: Home next is only its X
+            if "claim" in screen.targets:
+                self._calendar_result_unread = False  # still offered after every try: it never worked
             return self._schedule_or_execute(
                 action_key="calendar_close", target=screen.targets["close"], now=now,
                 status_prefix="closing the login calendar", detect_event="holiday_calendar_closing",
