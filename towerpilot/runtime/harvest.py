@@ -26,6 +26,14 @@ _MENU_TAP_INSET_PX = 16
 _FG_SCAN_INTERVAL_SEC = 1.5
 
 _FG_COOLDOWN_SEC = 45.0
+# A tap counts as a pickup only once the gem is seen gone: this many reads in a row without it (one read of a gem that is
+# there finds it only about 60% of the time), the first a moment after the tap. Still there: tapped again, up to the
+# limit. Live 2026-12-21: 702 logged pickups were about 533 gems, each miss waiting out the full cooldown.
+_FG_VERIFY_DELAY_SEC = 2.0
+_FG_CLEAR_READS = 5
+_FG_MAX_TRIES = 5
+_FG_VERIFY_LIMIT_SEC = 20.0  # a check takes about 10 s; not settled by then (a routine took the screen): an attempt
+_FG_REREADS = 3  # fresh frames that miss a gem the preview shows, before tapping along its orbit instead
 
 _FG_ORBIT_CENTER = (510, 805)
 
@@ -181,6 +189,11 @@ class HarvestMixin:
 
         points: list[tuple[int, int]]
         fresh_hit = detectors.detect_floating_gem(fresh) if detected is not None else None
+        if detected is not None and fresh_hit is None and self._fg_rereads < _FG_REREADS - 1:
+            self._fg_rereads += 1
+            self.fg_status = "aiming"
+            return False  # the next scan reads it again: a guess along the orbit misses more than half the time
+        self._fg_rereads = 0
         if fresh_hit is not None:
             points = [fresh_hit.center]
         else:
@@ -244,9 +257,9 @@ class HarvestMixin:
             return False
 
         now = time.monotonic()
-        self.fg_cooldown_until = now + _FG_COOLDOWN_SEC
         self.fg_next_timer_at = now + float(self._cfg["floating_gems"]["timer_interval_sec"])
         if trigger == "timer":
+            self.fg_cooldown_until = now + _FG_COOLDOWN_SEC
             self.fg_status = "timer tapped"
             self.log(
                 f"Floating Gem timer tap ({len(tapped)} tap{'s' if len(tapped) != 1 else ''})",
@@ -255,16 +268,54 @@ class HarvestMixin:
                 points=[[r["x"], r["y"]] for r in tapped],
             )
         else:
-            self.fg_count += 1
-            self.fg_status = "collected"
-            self.log(
-                f"Floating Gem collected ({trigger}, {len(tapped)} tap{'s' if len(tapped) != 1 else ''})",
-                event="floating_gem_collected",
-                trigger=trigger,
-                points=[[r["x"], r["y"]] for r in tapped],
-                count=self.fg_count,
-            )
+            self._fg_tapped_at, self._fg_clear_reads = now, 0
+            self._fg_tries += 1
+            self._fg_points += [[r["x"], r["y"]] for r in tapped]
+            self.fg_cooldown_until = now + _FG_VERIFY_DELAY_SEC
+            self.fg_status = "checking"
         return True
+
+    def _reset_fg_check(self) -> None:
+        self._fg_tapped_at: float | None = None  # a tap whose result is not settled yet
+        self._fg_clear_reads = self._fg_tries = self._fg_rereads = 0
+        self._fg_points: list[list[int]] = []
+
+    def _settle_floating_gem(self, *, collected: bool, now: float) -> None:
+        """End the check of the tapped gem: a pickup, or only an attempt."""
+        n = len(self._fg_points)
+        taps = f"{n} tap{'s' if n != 1 else ''}"
+        if collected:
+            self.fg_count += 1
+            self.log(f"Floating Gem collected (vision, {taps})", event="floating_gem_collected", trigger="vision",
+                     points=self._fg_points, count=self.fg_count)
+        else:
+            self.log(f"Floating Gem not confirmed collected (vision, {taps})", event="floating_gem_attempted",
+                     trigger="vision", points=self._fg_points)
+        self._reset_fg_check()
+        self.fg_cooldown_until = now + _FG_COOLDOWN_SEC
+        self.fg_status = "collected" if collected else "not collected"
+
+    def _check_tapped_gem(self, hit: detectors.FloatingGemHit | None, now: float) -> bool:
+        """One read after a tap: True when the gem is still there and should be tapped again."""
+        if now - self._fg_tapped_at > _FG_VERIFY_LIMIT_SEC:
+            self._settle_floating_gem(collected=False, now=now)
+            if hit is not None:
+                self.fg_cooldown_until = now  # still on the field: the next scan starts over with it
+        elif hit is None:
+            self._fg_clear_reads += 1
+            self._fg_rereads = 0
+            self.fg_status = "checking"
+            if self._fg_clear_reads >= _FG_CLEAR_READS:
+                self._settle_floating_gem(collected=True, now=now)
+        else:
+            self._fg_clear_reads = 0
+            if self._fg_rereads == 0:  # once per miss, not per read of the same one
+                self.log(f"Floating Gem still there after tap {self._fg_tries}", event="floating_gem_missed",
+                         tries=self._fg_tries, center=list(hit.center))
+            if self._fg_tries < _FG_MAX_TRIES:
+                return True
+            self._settle_floating_gem(collected=False, now=now)
+        return False
 
     def _step_ad_gems(self, frame: np.ndarray, now: float) -> None:
         ad_cfg = self._cfg["ad_gems"]
@@ -492,16 +543,23 @@ class HarvestMixin:
             if now - self.fg_last_scan >= _FG_SCAN_INTERVAL_SEC:
                 self.fg_last_scan = now
                 hit = detectors.detect_floating_gem(frame)
+                if self._fg_tapped_at is not None:
+                    if self._check_tapped_gem(hit, now):
+                        self._collect_floating_gem(trigger="vision", detected=hit)
+                    return
                 if hit is not None:
-                    self.log(
-                        f"Floating Gem spotted (score {hit.score})",
-                        event="floating_gem_spotted",
-                        score=hit.score,
-                        center=list(hit.center),
-                    )
+                    if self._fg_rereads == 0:
+                        self.log(
+                            f"Floating Gem spotted (score {hit.score})",
+                            event="floating_gem_spotted",
+                            score=hit.score,
+                            center=list(hit.center),
+                        )
                     self._collect_floating_gem(trigger="vision", detected=hit)
                     return
-            self.fg_status = "watching"
+                self._fg_rereads = 0
+            if self._fg_tapped_at is None:
+                self.fg_status = "watching"
             return
 
         if now >= self.fg_next_timer_at:

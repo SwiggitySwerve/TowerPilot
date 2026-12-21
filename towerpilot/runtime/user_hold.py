@@ -161,6 +161,8 @@ class UserHoldMixin:
         self._unidentified_since, self._unidentified_notified = None, False
         self.ad_pending_due_at, self.ad_visible_hit = None, None
         self._home_ad_due_at = self._home_ad_verify_at = None
+        if self._fg_tapped_at is not None:  # the person may take the gem, or end the run, before it is read again
+            self._settle_floating_gem(collected=False, now=time.monotonic())
         self._nav.forget_verified()
 
     def _begin_user_hold(self, now: float) -> None:

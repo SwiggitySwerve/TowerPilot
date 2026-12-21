@@ -183,6 +183,7 @@ class GemCollector(
         self.fg_next_timer_at = 0.0
         self.fg_status = "stopped" if cfg["floating_gems"]["enabled"] else "off"
         self.fg_count = 0
+        self._reset_fg_check()
 
         # Out-of-battle navigation state machine
         self._stats_logged_for_run = False
@@ -440,6 +441,7 @@ class GemCollector(
         self._last_capture_error = None
         self.ad_pending_due_at = None
         self.ad_visible_hit = None
+        self._reset_fg_check()
         self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
         self._reset_stuck_watch()
         self.frozen = False
@@ -594,6 +596,8 @@ class GemCollector(
             self.frozen = False
             self._freeze_notified = False
             self._saw_non_battle = True
+            if self._fg_tapped_at is not None:  # logged now, so it stays this run's
+                self._settle_floating_gem(collected=False, now=now)
             if self._tick_scanner(frame, now) or self._tick_info_popup(frame, now):
                 self._nav.restart_home_wait()
                 return
