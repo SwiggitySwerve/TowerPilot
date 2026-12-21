@@ -13,7 +13,7 @@ game is back in front:
 Every phase has a deadline. A failed update still brings the game back; nav then closes the dialog by its X, and no
 update is tried again for RETRY_SEC. An install still downloading then may land later and close the game, in a run too:
 until LATE_SEC the installed version is checked now and then, and the game reopened when it changes. The person's touch
-or Harvesting OFF ends it all at once, with no further input. Only a game on the default display is updated.
+ends an update at once and holds a late reopening until they are done; Harvesting OFF ends both. Only a game on the default display is updated.
 """
 from __future__ import annotations
 

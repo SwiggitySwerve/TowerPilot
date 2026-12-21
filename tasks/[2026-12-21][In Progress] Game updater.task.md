@@ -31,6 +31,8 @@ At every update dialog over Home, update the game from its Play Store page and b
 
 On this emulator `uiautomator dump` answers in about 4 seconds, the game was installed by the Play Store, and Android resolves the store link and the game's launcher entry. The Play Store page itself has not been read here: opening it would put the game in the background during a run.
 
+Two follow-ups were left out on purpose. A tray restart during the few minutes of an update forgets it, so nothing reopens the game. A start refused for an unreadable version, a second display or a touch logs nothing, though it still waits 6 hours before the next try.
+
 ---
 
 ## Architectural reasoning
