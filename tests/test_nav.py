@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from app import create_app
-from towerpilot import adb, detectors, nav, reference_frames, run_rules, screens
+from towerpilot import adb, detectors, nav, ocr, reference_frames, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.input import TapRefused
@@ -3088,3 +3088,118 @@ def test_update_popup_refuses_tap_when_tap_frame_changes(tmp_path: Path, monkeyp
         _tick_now(collector)
     assert tapper.calls == []
     assert "auto_restart_gone" in _read_events(log_path)
+
+
+def _make_calendar(*, claim: bool = True) -> screens.Screen:
+    leaves = ("home", "event_boost_offer", "update_available")
+    targets = {"close": screens.Target("close", screens.REF_CALENDAR_X, "X", leaves)}
+    if claim:
+        targets["claim"] = screens.Target(
+            "claim", screens.REF_CALENDAR_CLAIM, "CLAIM", ("holiday_calendar", "calendar_reveal", *leaves)
+        )
+    return screens.Screen("holiday_calendar", {"title": "Holiday Login Calendar"}, targets)
+
+
+def _calendar_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], after: dict[tuple[str, str], str]):
+    """A collector on a scripted game: `after` maps (screen, tapped control) to the next screen; any other tap fails."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    store = ProfileStore(tmp_path / "profiles.json")
+    store.seed_from_config(cfg)
+    monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
+    monkeypatch.setattr(adb, "visible_windows", lambda *_a, **_kw: [f"{adb.GAME_PKG}/Activity"])
+    seen = {
+        "calendar": _make_calendar, "claimed": lambda: _make_calendar(claim=False), "offer": _make_event_boost_offer,
+        "home": _make_home_screen, "reveal": lambda: screens.Screen("unknown", {}, {}),
+    }
+    monkeypatch.setattr(screens, "identify", lambda _f: seen[sim["screen"]]())
+    lines = [(358, 850, "SKIP"), (1439, 380, "150 GEMS"), (1943, 470, "CLAIM")]
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **_kw: [lines if sim["screen"] == "reveal" else [] for _ in crops])
+    controls = {
+        ("calendar", "claim"): screens.REF_CALENDAR_CLAIM, ("calendar", "x"): screens.REF_CALENDAR_X,
+        ("claimed", "x"): screens.REF_CALENDAR_X, ("reveal", "claim"): screens.REF_STORE_REVEAL_CLAIM,
+        ("offer", "x"): screens.REF_EVENT_BOOST_X,
+    }
+
+    def on_tap(rec):
+        hit = [k for k, r in controls.items() if k[0] == sim["screen"] and _point_in_rect(rec["x"], rec["y"], r)]
+        assert len(hit) == 1, (sim, rec)
+        sim["screen"] = after.get(hit[0], sim["screen"])
+
+    toasts: list[str] = []
+    tapper = SpyTapper(on_tap=on_tap)
+    collector = GemCollector(
+        SpyFrames(), cfg, tapper=tapper, flow_delay_sec=(0.0, 0.0), max_taps_per_sec=100.0, profile_store=store,
+        telemetry=Telemetry(tmp_path / "events.jsonl"), on_notify=lambda m, _t: toasts.append(m),
+    )
+    collector.running = True
+    return collector, tapper, toasts
+
+
+def test_the_login_calendar_is_claimed_then_closed_then_the_offer_under_it(tmp_path: Path, monkeypatch):
+    """The 2026-12-21 outage: the calendar opened over Home with the EVENT BOOST offer under it."""
+    sim = {"screen": "calendar"}
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, sim, {
+        ("calendar", "claim"): "reveal", ("reveal", "claim"): "claimed", ("claimed", "x"): "offer", ("offer", "x"): "home",
+    })
+    for _ in range(8):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == [
+        "run_flow:calendar_claim", "run_flow:calendar_dismiss", "run_flow:calendar_close", "run_flow:event_boost_close",
+    ]
+    assert sim["screen"] == "home" and collector.navigator.step_failures == 0 and toasts == []
+    events = [json.loads(ln) for ln in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["prize"] for e in events if e["event"] == "holiday_calendar_claimed"] == ["150 GEMS"]
+
+
+def test_reads_between_calendar_steps_never_end_in_a_hold(tmp_path: Path, monkeypatch):
+    """Live, the HOME tap that finds the calendar is already strike 1 of 3; a reveal read mid-animation, opening and
+    closing, must not make it a hard hold with the X still to tap."""
+    sim = {"screen": "calendar"}
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, sim, {
+        ("calendar", "claim"): "reveal", ("reveal", "claim"): "claimed", ("claimed", "x"): "home",
+    })
+    collector.navigator.step_failures = 1
+    real, blurred = screens.identify, []
+
+    def identify(frame):
+        reason = tapper.calls[-1]["reason"] if tapper.calls else ""
+        if reason in ("run_flow:calendar_claim", "run_flow:calendar_dismiss") and reason not in blurred:
+            blurred.append(reason)
+            return screens.Screen("unknown", {"mid_animation": True}, {})
+        return real(frame)
+
+    monkeypatch.setattr(screens, "identify", identify)
+    for _ in range(10):
+        _tick_now(collector)
+    assert len(blurred) == 2 and sim["screen"] == "home"
+    assert collector.flow_hold_reason is None and toasts == []
+
+
+def test_a_claim_that_never_works_is_left_by_the_x(tmp_path: Path, monkeypatch):
+    sim = {"screen": "calendar"}
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, sim, {("calendar", "x"): "home"})
+    for _ in range(8):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:calendar_claim"] * 3 + ["run_flow:calendar_close"]
+    assert sim["screen"] == "home"
+    assert "holiday_calendar_claimed" not in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_claim_the_preview_missed_stops_the_x(tmp_path: Path, monkeypatch):
+    """The preview read no CLAIM but the tap frame does: no X tap, and the reward is claimed next."""
+    sim = {"screen": "calendar"}
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, sim, {("calendar", "claim"): "home"})
+    reads = iter([_make_calendar(claim=False)])
+    real = screens.identify
+    monkeypatch.setattr(screens, "identify", lambda f: next(reads, None) or real(f))
+    for _ in range(3):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:calendar_claim"]
+
+
+def test_a_reveal_nav_did_not_open_is_never_tapped(tmp_path: Path, monkeypatch):
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "reveal"}, {})
+    for _ in range(4):
+        _tick_now(collector)
+    assert tapper.calls == []

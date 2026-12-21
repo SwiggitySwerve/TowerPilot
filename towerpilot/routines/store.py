@@ -19,7 +19,7 @@ import numpy as np
 from towerpilot import detectors, ocr, screens
 from towerpilot.routines.constants import _MAX_RETURN_ATTEMPTS, _MAX_REWARD_TAPS, _REWARD_WAIT_TICKS
 from towerpilot.routines.context import WorkerContext
-from towerpilot.routines.geometry import REF_MENU_STORE, REF_REWARD_PRIZE_BAND, REF_REWARD_SKIP_BUTTON
+from towerpilot.routines.geometry import REF_MENU_STORE, prize_reveal
 from towerpilot.routines.vision import _home_tap_fit, _inset_refusal
 
 TASK = "store_gift"
@@ -160,16 +160,11 @@ def _tile_text(lines: Lines, frame_shape: tuple[int, ...]) -> str:
 def store_reveal_target(lines: Lines, frame_shape: tuple[int, ...]) -> screens.Target | None:
     """The gem reveal a gift claim opens: exactly SKIP in its button, one 'N GEMS' prize in the middle band and one
     CLAIM on its button, and no other text at all. Returns the CLAIM button target."""
-    norm = _norm(lines)
-    skip_r, band, claim_r = (
-        detectors.scale_rect(r, frame_shape) for r in (REF_REWARD_SKIP_BUTTON, REF_REWARD_PRIZE_BAND, screens.REF_STORE_REVEAL_CLAIM)
-    )
-    skip = [ln for ln in norm if ln[2].upper() == "SKIP" and screens.box_inside(_box(ln, frame_shape), skip_r)]
-    prize = [ln for ln in norm if _PRIZE_RE.match(ln[2]) and screens.box_inside(_box(ln, frame_shape), band)]
-    claim = [ln for ln in norm if screens.STORE_CLAIM_RE.match(ln[2]) and screens.box_inside(_box(ln, frame_shape), claim_r)]
-    if len(skip) != 1 or len(prize) != 1 or len(claim) != 1 or len(norm) != 3:
+    reveal = prize_reveal(lines, frame_shape, _PRIZE_RE)
+    if reveal is None:
         return None
-    return screens.Target("store_reveal_claim", claim_r, "CLAIM", ("store",), label_box=_box(claim[0], frame_shape))
+    rect = detectors.scale_rect(screens.REF_STORE_REVEAL_CLAIM, frame_shape)
+    return screens.Target("store_reveal_claim", rect, "CLAIM", ("store",), label_box=_box(reveal[1], frame_shape))
 
 
 def menu_tap_point(rect: tuple[int, int, int, int]) -> tuple[int, int] | None:

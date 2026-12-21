@@ -648,8 +648,8 @@ REF_UPDATE_AVAILABLE_BUTTON = (352, 1355, 376, 131)  # the cyan "PLAY STORE" but
 REF_UPDATE_AVAILABLE_DIALOG = (125, 1005, 830, 550)  # dialog interior, inside its white frame (excludes dimmed Home)
 REF_UPDATE_AVAILABLE_X = (866, 1007, 80, 80)  # the X button (the tap rect); its glyph spans 878-933 x 1019-1074
 _UPDATE_AVAILABLE_X_CENTRE = (906, 1047)
-_UPDATE_AVAILABLE_X_ARM_PX = 18  # centre to each arm's sample, along the diagonals
-_UPDATE_AVAILABLE_X_GAP_PX = 22  # centre to the empty gap between two arms, straight up / down / left / right
+_DIALOG_X_ARM_PX = 18  # centre to each arm's sample, along the diagonals
+_DIALOG_X_GAP_PX = 22  # centre to the empty gap between two arms, straight up / down / left / right
 _UPDATE_AVAILABLE_FRAME_TOP = (180, 989, 720, 12)  # the dialog's white top border (y 993-996)
 _UPDATE_AVAILABLE_FRAME_BOTTOM = (180, 1559, 720, 12)  # its white bottom border (y 1563-1566)
 _UPDATE_AVAILABLE_FRAME_LEFT = (112, 1060, 13, 440)  # its white left border (x 117-119)
@@ -667,6 +667,18 @@ _UPDATE_AVAILABLE_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|TICK
 def update_available_layout(frame: np.ndarray) -> bool:
     """The update dialog's frame by pixels alone: a white X (four arms, empty between them) at the dialog's top right,
     inside its white four-sided frame. A forced-update variant without an X fails here and stays unknown."""
+    return _framed_dialog_layout(
+        frame, _UPDATE_AVAILABLE_X_CENTRE,
+        rows=(_UPDATE_AVAILABLE_FRAME_TOP, _UPDATE_AVAILABLE_FRAME_BOTTOM),
+        cols=(_UPDATE_AVAILABLE_FRAME_LEFT, _UPDATE_AVAILABLE_FRAME_RIGHT),
+    )
+
+
+def _framed_dialog_layout(
+    frame: np.ndarray, x_centre: tuple[int, int], *,
+    rows: Sequence[tuple[int, int, int, int]], cols: Sequence[tuple[int, int, int, int]],
+) -> bool:
+    """A white X (four arms, empty between them) centred on `x_centre`, and an unbroken white line in each border strip."""
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
         return False
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
@@ -677,22 +689,17 @@ def update_available_layout(frame: np.ndarray) -> bool:
         return frame[max(0, y) : y + h, max(0, x) : x + w].min(axis=2) > 200
 
     def share(dx: int, dy: int) -> float:
-        x = int(round((_UPDATE_AVAILABLE_X_CENTRE[0] + dx) * sx))
-        y = int(round((_UPDATE_AVAILABLE_X_CENTRE[1] + dy) * sy))
+        x = int(round((x_centre[0] + dx) * sx))
+        y = int(round((x_centre[1] + dy) * sy))
         return float(white(x - r, y - r, 2 * r + 1, 2 * r + 1).mean())
 
-    arm, gap = _UPDATE_AVAILABLE_X_ARM_PX, _UPDATE_AVAILABLE_X_GAP_PX
+    arm, gap = _DIALOG_X_ARM_PX, _DIALOG_X_GAP_PX
     arms = [share(0, 0)] + [share(dx, dy) for dx in (-arm, arm) for dy in (-arm, arm)]
     gaps = [share(0, -gap), share(0, gap), share(-gap, 0), share(gap, 0)]
     if min(arms) < 0.6 or max(gaps) > 0.15:
         return False
     sr = detectors.scale_rect
-    borders = (
-        white(*sr(_UPDATE_AVAILABLE_FRAME_TOP, frame.shape)).any(axis=0),
-        white(*sr(_UPDATE_AVAILABLE_FRAME_BOTTOM, frame.shape)).any(axis=0),
-        white(*sr(_UPDATE_AVAILABLE_FRAME_LEFT, frame.shape)).any(axis=1),
-        white(*sr(_UPDATE_AVAILABLE_FRAME_RIGHT, frame.shape)).any(axis=1),
-    )
+    borders = [white(*sr(b, frame.shape)).any(axis=0) for b in rows] + [white(*sr(b, frame.shape)).any(axis=1) for b in cols]
     return all(b.size > 0 and float(b.mean()) >= 0.9 for b in borders)
 
 
@@ -731,6 +738,48 @@ def _identify_update_popup(frame: np.ndarray, reader: Callable[[list[np.ndarray]
     if not validate_target("update_available", close, frame.shape):
         return None
     return Screen("update_available", {"title": title, "body": body, "button": button}, {"close": close})
+
+
+# The "Holiday Login Calendar" the game opens over Home (live 2026-12-21: it held Run Flow for 8.5 hours). Rule 2
+# carve-out: its free daily CLAIM, then its white X. The EVENT BOOST offer may be waiting under it.
+REF_CALENDAR_TITLE = (150, 500, 690, 140)  # "Holiday Login Calendar" on two lines, left of the X
+REF_CALENDAR_BODY = (140, 695, 800, 70)  # "Enjoy 7 days of holiday rewards!"
+REF_CALENDAR_CLAIM = (376, 1834, 328, 146)  # the green CLAIM button (the tap rect); its border spans 368-711 x 1823-1987
+REF_CALENDAR_DIALOG = (125, 495, 830, 1565)  # dialog interior, inside its white frame (excludes dimmed Home)
+REF_CALENDAR_X = (850, 520, 80, 80)  # the X button (the tap rect); its glyph spans 863-918 x 533-588
+_CALENDAR_X_CENTRE = (890, 560)
+_CALENDAR_FRAME_ROWS = ((180, 483, 720, 12), (180, 2064, 720, 12))  # white top (y 488-490) and bottom (y 2069-2071)
+_CALENDAR_FRAME_COLS = ((111, 640, 13, 1360), (956, 640, 13, 1360))  # white left (x 116-118) and right (x 961-963)
+_CALENDAR_TITLE_RE = re.compile(r"^HOLIDAY LOGIN CALENDAR$", re.IGNORECASE)
+_CALENDAR_BODY_RE = re.compile(r"^ENJOY \d+ DAYS OF HOLIDAY REWARDS ?!?$", re.IGNORECASE)
+_CALENDAR_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|COST|SPEND|UNLOCK)\b", re.IGNORECASE)
+_CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available")
+
+
+def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The Holiday Login Calendar over Home: its layout, exact title and body, Home's dimmed BATTLE header, and nothing
+    priced, offered or denylisted in the dialog. Its targets are the X and, while its button reads exactly CLAIM, that."""
+    if not _framed_dialog_layout(frame, _CALENDAR_X_CENTRE, rows=_CALENDAR_FRAME_ROWS, cols=_CALENDAR_FRAME_COLS):
+        return None
+    sr = detectors.scale_rect
+    hdr = cv2.cvtColor(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)), cv2.COLOR_BGR2GRAY)
+    hdr = cv2.cvtColor(cv2.normalize(hdr, None, 0, 255, cv2.NORM_MINMAX), cv2.COLOR_GRAY2BGR)
+    refs = (REF_CALENDAR_TITLE, REF_CALENDAR_BODY, REF_CALENDAR_CLAIM, REF_CALENDAR_DIALOG)
+    texts = reader([hdr, *(_crop(frame, sr(r, frame.shape)) for r in refs)])
+    if len(texts) < 5:
+        return None
+    header, title, body, button, dialog = (" ".join(str(t or "").split()) for t in texts[:5])
+    if not (_HOME_HEADER_RE.match(header) and _CALENDAR_TITLE_RE.match(title) and _CALENDAR_BODY_RE.match(body)):
+        return None
+    # Its own CLAIM and "Claim N more days" are the only denylisted words it may show
+    rest = re.sub(r"\bCLAIM(?:ED)?\b", " ", f"{button} {dialog}", flags=re.IGNORECASE)
+    if _has_price(rest) or is_refusal_text(rest) or _CALENDAR_REFUSED_RE.search(rest):
+        return None
+    raw = {"close": Target("close", sr(REF_CALENDAR_X, frame.shape), "X", _CALENDAR_LEAVES_TO)}
+    if button.upper() == "CLAIM":
+        raw["claim"] = Target("claim", sr(REF_CALENDAR_CLAIM, frame.shape), "CLAIM",
+                              ("holiday_calendar", "calendar_reveal", *_CALENDAR_LEAVES_TO))
+    return Screen("holiday_calendar", {"title": title}, _filter_targets("holiday_calendar", raw, frame.shape))
 
 
 # Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
@@ -935,6 +984,17 @@ def validate_target(
             target.name == "close" and target.label == "X" and target.expects == ("home",) and target.inset_px == 16
             and target.rect == detectors.scale_rect(REF_UPDATE_AVAILABLE_X, frame_shape)
         )
+    if screen_name == "holiday_calendar":
+        # Rule 2 carve-out: the login calendar's free CLAIM and its X, each at its fixed place
+        rect = {("claim", "CLAIM"): REF_CALENDAR_CLAIM, ("close", "X"): REF_CALENDAR_X}.get((target.name, target.label))
+        return rect is not None and target.inset_px == 16 and target.rect == detectors.scale_rect(rect, frame_shape)
+    if screen_name == "calendar_reveal":
+        # The reveal that CLAIM opened: CLAIM on its button, or the OK / SKIP geometry.reveal_dismiss read
+        if target.name != "dismiss" or target.inset_px != 16:
+            return False
+        if target.label == "CLAIM":
+            return target.rect == detectors.scale_rect(REF_STORE_REVEAL_CLAIM, frame_shape)
+        return target.label.strip().upper() in ("OK", "0K", "SKIP")
     if is_forbidden_label(target.label) or is_forbidden_label(target.name):
         return False
 
@@ -1607,6 +1667,9 @@ def identify(
     update = _identify_update_popup(frame, reader)
     if update is not None:
         return update
+    calendar = _identify_holiday_calendar(frame, reader)
+    if calendar is not None:
+        return calendar
     if _is_offer_text(hdr):
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:

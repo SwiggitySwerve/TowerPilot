@@ -26,6 +26,8 @@ class ScreenName(StrEnum):
     TOURNAMENT_PRIZE = "tournament_prize"  # that leaderboard once the tournament is over: its free prize CLAIM
     EVENT_BOOST_OFFER = "event_boost_offer"  # the paid EVENT BOOST offer over Home; only its X closes it
     UPDATE_AVAILABLE = "update_available"  # the UPDATE AVAILABLE dialog over Home; only its X closes it
+    HOLIDAY_CALENDAR = "holiday_calendar"  # the Holiday Login Calendar over Home: its free CLAIM, then its X
+    CALENDAR_REVEAL = "calendar_reveal"  # the reward reveal that CLAIM opened (routines/geometry.calendar_reveal)
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"

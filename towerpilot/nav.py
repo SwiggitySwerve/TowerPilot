@@ -25,6 +25,7 @@ from towerpilot.error_throttle import ErrorLogThrottle
 from towerpilot.gates import FrameRefusal, verified_frame
 from towerpilot.input import TapRefused
 from towerpilot.profiles import ProfileStore
+from towerpilot.routines import geometry
 
 _PRESET_NUM_RE = re.compile(r"preset\s*(\d+)", re.IGNORECASE)
 _MAX_STEP_FAILURES = 3
@@ -42,6 +43,8 @@ _OCR_ERROR_LOG_EVERY_SEC = 300.0  # the same identify error is logged again at m
 _HOME_START_KEYS = ("home_battle", "tournament_open")  # the taps that start the next battle from Home
 # nav not stepped this long (a scan or routine owned the screen, Harvesting was off): Home was not watched meanwhile
 _WATCH_GAP_SEC = 15.0
+_CALENDAR_MAX_CLAIMS = 3  # login calendar CLAIM taps per visit; one still offered after them is left by its X
+_CALENDAR_REVEAL_SEC = 60.0  # a reward reveal is the calendar's only this long after its CLAIM tap
 
 
 class ScreenUnread(Exception):
@@ -248,6 +251,7 @@ class MenuNavigator:
         # nav has tapped (or scheduled) the dialog's X and not yet read another screen since: its 3-tap budget is live
         self._update_popup_cycle = False
         self._update_popup_gone_since: float | None = None  # in a cycle: when its layout was last missing, unbroken
+        self._end_calendar_visit()
 
     name = "navigator"
 
@@ -299,6 +303,9 @@ class MenuNavigator:
         outage clock and logged; a real read ends the outage."""
         try:
             screen = self._identify_screen(frame)
+            if screen.name == "unknown" and not screen.facts and now - self._calendar_claimed_at <= _CALENDAR_REVEAL_SEC:
+                lines = ocr.read_lines([frame], scale=2.0, timeout=2.5)
+                screen = geometry.calendar_reveal(lines[0] if lines else [], frame.shape) or screen
         except Exception as exc:
             self._note_identify_error(exc, now)
             raise
@@ -577,9 +584,28 @@ class MenuNavigator:
             self._tourney_ticket_held = False
         self.step_failures = 0
         self._update_popup_cycle = False  # its budget went with step_failures
+        self._end_calendar_visit()
         self.pending_action = None
         self._clear_expectation()
         self._end_entry_episode()
+
+    def _end_calendar_visit(self) -> None:
+        """The login calendar is gone: its CLAIM budget starts over and no reveal is its own."""
+        self._calendar_claims = 0
+        self._calendar_claimed_at = float("-inf")
+        self._calendar_result_unread = False
+
+    def _note_calendar(self, screen: screens.Screen) -> None:
+        """Log a calendar CLAIM once a later read shows it worked, and end the visit on any other screen."""
+        if screen.name == "unknown":
+            return
+        if self._calendar_result_unread and screen.name != "holiday_calendar":
+            self._calendar_result_unread = False
+            prize = screen.facts.get("prize")
+            self._ctx.log("Holiday Login Calendar reward claimed" + (f" ({prize})" if prize else ""),
+                          event="holiday_calendar_claimed", prize=prize)
+        if screen.name not in ("holiday_calendar", "calendar_reveal"):
+            self._end_calendar_visit()
 
     def _end_entry_episode(self) -> None:
         """No entry episode: nothing nav reads next is its own tournament screen. A reservation stays in the store."""
@@ -1367,6 +1393,34 @@ class MenuNavigator:
             )
             return ok
 
+        if action_key == "calendar_claim":
+            # Rule 2 carve-out: the login calendar's free daily reward
+            ok, res, _ = self._execute_verified_tap(
+                expected_screen="holiday_calendar", target_name="claim", reason="run_flow:calendar_claim",
+                profile_id=eff_pid, cooldown_sec=self._ctx.menu_cooldown_sec,
+            )
+            if ok or (res or {}).get("outcome_unknown"):
+                self._calendar_claims += 1
+                self.step_failures = 0  # the HOME tap that found the calendar was a miss; its own steps get every retry
+                self._calendar_claimed_at, self._calendar_result_unread = time.monotonic(), True
+            return ok
+
+        if action_key == "calendar_dismiss":
+            ok, _, _ = self._execute_verified_tap(
+                expected_screen="calendar_reveal", target_name="dismiss", reason="run_flow:calendar_dismiss",
+                profile_id=eff_pid, cooldown_sec=self._ctx.menu_cooldown_sec,
+            )
+            return ok
+
+        if action_key == "calendar_close":
+            ok, _, _ = self._execute_verified_tap(
+                expected_screen="holiday_calendar", target_name="close", reason="run_flow:calendar_close",
+                profile_id=eff_pid, dst_screen="home",
+                # never past a CLAIM the preview missed
+                before_tap_fn=lambda _f, s, _t: "claim" not in s.targets or self._calendar_claims >= _CALENDAR_MAX_CLAIMS,
+            )
+            return ok
+
         if action_key == "tournament_board_return":
             if not (self._tourney_ok_tapped or self._home_since_battle is False):
                 self.pending_action = None  # the board's origin changed since it was scheduled: it is the person's
@@ -1809,6 +1863,7 @@ class MenuNavigator:
             # screen is an ordinary nav hold, kept until Unstick
             self._update_popup_held = held_from == "update_available" and screen.name in ("update_available", "unknown")
             return False
+        self._note_calendar(screen)
         if screen.name not in ("update_available", "unknown"):
             self._update_popup_cycle = False
             if self._update_popup_held:
@@ -1908,6 +1963,28 @@ class MenuNavigator:
                 action_key="update_available_close", target=screen.targets["close"], now=now,
                 status_prefix="closing the Update Available dialog", detect_event="update_available_detected",
                 detect_msg="Update Available dialog over Home -> its X", execute_fn=lambda: _dispatch("update_available_close"),
+            )
+        if screen.name == "holiday_calendar":
+            if "claim" in screen.targets and self._calendar_claims < _CALENDAR_MAX_CLAIMS:
+                return self._schedule_or_execute(
+                    action_key="calendar_claim", target=screen.targets["claim"], now=now,
+                    status_prefix="claiming the login calendar reward", detect_event="holiday_calendar_detected",
+                    detect_msg="Holiday Login Calendar over Home -> CLAIM", execute_fn=lambda: _dispatch("calendar_claim"),
+                )
+            if "claim" in screen.targets:
+                self._calendar_result_unread = False  # still offered after every try: it never worked
+            return self._schedule_or_execute(
+                action_key="calendar_close", target=screen.targets["close"], now=now,
+                status_prefix="closing the login calendar", detect_event="holiday_calendar_closing",
+                detect_msg="Holiday Login Calendar, nothing to claim -> its X", execute_fn=lambda: _dispatch("calendar_close"),
+            )
+        if screen.name == "calendar_reveal":
+            tgt = screen.targets["dismiss"]
+            return self._schedule_or_execute(
+                action_key="calendar_dismiss", target=tgt, now=now,
+                status_prefix="closing the calendar reward", detect_event="calendar_reveal_detected",
+                detect_msg=f"Login calendar reward ({screen.facts['prize']}) -> {tgt.label}",
+                execute_fn=lambda: _dispatch("calendar_dismiss"),
             )
 
         if screen.name == "unknown":
