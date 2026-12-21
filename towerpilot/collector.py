@@ -203,14 +203,15 @@ class GemCollector(
             cooldown_sec=_FLOW_COOLDOWN_SEC,
             failure_backoff_sec=_FAILURE_BACKOFF_SEC,
             paused=lambda: self._user_touch_blocks_tap(),
-            start_app_update=self._start_app_update,
+            start_app_update=lambda confirm: self._updater.start(confirm),
         )
         self._updater = AppUpdater(
             serial=lambda: self._cfg["adb"]["serial"],
             grab_frame=self._grab_verified_frame,
-            tap=self._dispatch_menu_tap,
+            tap=functools.partial(self._dispatch_menu_tap, raise_if_sent=True),
             log=self.log,
             notify=self._notify,
+            halted=lambda: self._stop_event.is_set() or self._user_touch_blocks_tap(),
         )
         self._nav = MenuNavigator(nav_ctx)
         flow_cfg = cfg.get("run_flow", {})
@@ -638,17 +639,12 @@ class GemCollector(
         self._step_claim_queue(now)
         self._step_auto_routines(now)
 
-    def _start_app_update(self, confirm: Callable[[], bool]) -> bool:
-        return self._updater.start(
-            lambda: confirm() and not self._stop_event.is_set() and not self._user_touch_blocks_tap()
-        )
-
     def _tick_updater(self) -> bool:
         """A running game update steps alone; True when it consumed the tick."""
-        if not self._updater.owns_screen():
-            return False
-        if self._user_touch_blocks_tap():
+        if self._updater.owns_screen() and self._user_touch_blocks_tap():
             self._updater.cancel("you touched the screen")
+        if not self._updater.owns_screen():
+            self._updater.step()  # an install given up on may land late: then it owns the screen from the next tick
             return False
         self._nav.nav_state = self._updater.status
         self._updater.step()

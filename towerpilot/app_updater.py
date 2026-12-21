@@ -11,7 +11,9 @@ game is back in front:
 3. launching: start the game through its launcher entry until it is in front.
 
 Every phase has a deadline. A failed update still brings the game back; nav then closes the dialog by its X, and no
-update is tried again for RETRY_SEC. The person's touch or Harvesting OFF ends it at once, with no further input.
+update is tried again for RETRY_SEC. An install still downloading then may land later and close the game, in a run too:
+until LATE_SEC the installed version is checked now and then, and the game reopened when it changes. The person's touch
+or Harvesting OFF ends it all at once, with no further input. Only a game on the default display is updated.
 """
 from __future__ import annotations
 
@@ -22,12 +24,15 @@ from collections.abc import Callable
 from typing import Any
 
 from towerpilot import adb, detectors, screens
+from towerpilot.capture import CaptureError
 from towerpilot.input import TapRefused
 
 STORE_PKG = "com.android.vending"
 RETRY_SEC = 6 * 3600.0
 _STEP_SEC = 5.0
-_PHASE_SEC = {"finding": 60.0, "installing": 420.0, "launching": 120.0}  # together inside the stuck watch's 10 min
+_PHASE_SEC = {"finding": 60.0, "installing": 360.0, "launching": 90.0}  # together well inside the stuck watch's 10 min
+LATE_SEC = 2 * 3600.0
+_LATE_CHECK_SEC = 60.0
 _OPEN_STORE_CMD = f"am start -a android.intent.action.VIEW -d 'market://details?id={adb.GAME_PKG}' {STORE_PKG}"
 _LAUNCH_CMD = f"monkey -p {adb.GAME_PKG} -c android.intent.category.LAUNCHER 1"
 _TITLE_RE = re.compile(r"The Tower\b.*")
@@ -83,8 +88,11 @@ class AppUpdater:
     def __init__(
         self, *, serial: Callable[[], str], grab_frame: Callable[[], tuple[Any, int | None]],
         tap: Callable[..., dict[str, Any] | None], log: Callable[..., Any], notify: Callable[[str, str], None],
+        halted: Callable[[], bool],
     ) -> None:
         self._serial, self._grab_frame, self._tap, self._log, self._notify = serial, grab_frame, tap, log, notify
+        self._halted = halted  # Harvesting OFF or the person's touch: no further input
+        self._late_until = float("-inf")  # an install given up on may still land until then
         self.phase: str | None = None
         self._phase_since = self._next_step_at = 0.0
         self._retry_at = float("-inf")
@@ -107,16 +115,16 @@ class AppUpdater:
         self._retry_at = now + RETRY_SEC
         try:
             self._from_version = installed_version(self._serial())
-            if self._from_version is None:
+            if self._from_version is None or self._grab_frame()[1] is not None or self._halted():
                 return False
             try:
                 adb.exec_out(self._serial(), _OPEN_STORE_CMD, timeout=10.0)
             except adb.AdbCommandUnconfirmed:
                 pass  # the store may have opened: carry on, so the game is brought back either way
-        except (OSError, adb.AdbError) as exc:
+        except (OSError, CaptureError, adb.AdbError) as exc:
             self._log(f"Game update not started: {exc}", event="app_update_failed", error=str(exc))
             return False
-        self._failure = None
+        self._failure, self._late_until = None, float("-inf")
         self._enter("finding")
         self._log("Game update available: opening its Play Store page", event="app_update_started",
                   version=self._from_version)
@@ -126,15 +134,23 @@ class AppUpdater:
         if self.phase is not None:
             self._log(f"Game update stopped ({why}) while {self.phase}", event="app_update_cancelled", phase=self.phase)
             self.phase = None
+        self._late_until = float("-inf")
 
     def step(self) -> None:
-        """One bounded look at the current phase; nothing between looks."""
+        """One bounded look at the current phase, or for an install that landed late; nothing between looks."""
         now = time.monotonic()
-        if self.phase is None or now < self._next_step_at:
+        if now < self._next_step_at or (self.phase is None and now >= self._late_until):
+            return
+        if self.phase is None:
+            self._next_step_at = now + _LATE_CHECK_SEC
+            try:
+                self._step_installing()
+            except (OSError, adb.AdbError):
+                pass
             return
         try:
             getattr(self, f"_step_{self.phase}")()
-        except (OSError, ValueError, adb.AdbError, TapRefused):
+        except (OSError, ValueError, CaptureError, adb.AdbError):
             pass  # the device or the store is busy: the next look, or the phase's deadline, settles it
         if self.phase is not None and time.monotonic() - self._phase_since >= _PHASE_SEC[self.phase]:
             self._phase_timed_out()
@@ -150,20 +166,27 @@ class AppUpdater:
             self._notify("Tower Pilot updated or tried to update the game but could not reopen it. Please open it.",
                          "Tower Pilot")
             return
-        self._failure = "no Update button found" if self.phase == "finding" else "the install did not finish"
+        if self.phase == "finding":
+            self._failure = "no Update button found"
+        else:
+            self._failure, self._late_until = "the install did not finish", time.monotonic() + LATE_SEC
         self._enter("launching")
 
     def _step_finding(self) -> None:
         serial = self._serial()
         frame, input_display = self._grab_frame()
-        if adb.foreground_blocker(adb.visible_windows(serial, timeout=5.0), game_pkg=STORE_PKG) is not None:
-            return
         dump = adb.exec_out(serial, "uiautomator dump /dev/tty", timeout=15.0).decode("utf-8", errors="replace")
         button = update_button(dump, frame.shape)
-        if button is None:
+        if button is None or input_display is not None:
+            return
+        if adb.foreground_blocker(adb.visible_windows(serial, timeout=5.0), game_pkg=STORE_PKG) is not None:
             return
         pt = detectors.sample_interior_point(button.rect, inset_px=button.inset_px)
-        if self._tap(pt, frame, reason="app_update:update", input_display=input_display) is not None:
+        try:
+            sent = self._tap(pt, frame, reason="app_update:update", input_display=input_display) is not None
+        except TapRefused:
+            sent = True  # it may have landed: wait for the install, never a second tap
+        if sent:
             self._enter("installing")
 
     def _step_installing(self) -> None:
@@ -171,12 +194,14 @@ class AppUpdater:
         if version is not None and version != self._from_version:
             self._log(f"Game updated ({self._from_version} -> {version})", event="app_updated",
                       from_version=self._from_version, version=version)
+            self._failure, self._late_until = None, float("-inf")
             self._enter("launching")
 
     def _step_launching(self) -> None:
         serial = self._serial()
         if adb.foreground_blocker(adb.visible_windows(serial, timeout=5.0)) is not None:
-            adb.exec_out(serial, _LAUNCH_CMD, timeout=10.0)
+            if not self._halted():
+                adb.exec_out(serial, _LAUNCH_CMD, timeout=10.0)
             return
         self.phase = None
         if self._failure is not None:

@@ -1958,12 +1958,13 @@ class MenuNavigator:
                 detect_msg="Event Boost offer over Home -> its X", execute_fn=lambda: _dispatch("event_boost_close"),
             )
         if screen.name == "update_available":
-            if not popup_only:
-                # The owner, 2026-12-21: update at every update popup. Only off a run: the dialog over Home, read again
-                # on a fresh frame. A refused or failed update leaves the dialog to its X below.
+            if _flow_any_enabled(flow_cfg):
+                # The owner, 2026-12-21: update at every update popup. Only off a run: the dialog over a Home whose
+                # button reads BATTLE (no saved run), read again on a fresh frame. A refused or failed update leaves the dialog to its X below.
                 def still_shown() -> bool:
                     _fresh, again = self._fresh_verified_screen()
-                    return again is not None and again.name == "update_available"
+                    return (again is not None and again.name == "update_available"
+                            and again.facts.get("home_button") == "BATTLE")
 
                 if self._ctx.start_app_update(still_shown):
                     return True

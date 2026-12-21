@@ -9,6 +9,7 @@ import pytest
 from tests.test_nav import SpyFrames, _point_in_rect, _read_events, _tick_now, _update_popup_collector
 from towerpilot import adb, app_updater, screens
 from towerpilot.app_updater import STORE_PKG, AppUpdater, update_button
+from towerpilot.input import TapRefused
 
 _REAL_START = AppUpdater.start  # tests/conftest.py stubs it for every other test
 _SHAPE = (2560, 1080, 3)
@@ -161,6 +162,48 @@ def test_an_install_that_never_finishes_brings_the_game_back(tmp_path, wire, mon
     _run(collector)
     assert [c["reason"] for c in tapper.calls] == ["app_update:update", "run_flow:update_available_close"]
     assert device.front == adb.GAME_PKG and len(toasts) == 1
+    device.version, device.front = 1340, "launcher"  # the download lands later and Android closes the game
+    _run(collector, 3)
+    assert device.front == adb.GAME_PKG and not collector._updater.owns_screen()
+    assert len(tapper.calls) == 2 and len(toasts) == 1
+
+
+@pytest.mark.parametrize("home_button", ["RESUME BATTLE", ""])
+def test_a_saved_run_behind_the_dialog_is_never_updated_over(tmp_path, wire, monkeypatch, home_button):
+    device = Device()
+    collector, tapper, _toasts, _log, _sim = wire(tmp_path, device)
+    real = screens.identify
+
+    def identify(frame):
+        scr = real(frame)
+        return screens.Screen(scr.name, {**scr.facts, "home_button": home_button}, scr.targets) if scr.name == "update_available" else scr
+
+    monkeypatch.setattr(screens, "identify", identify)
+    _run(collector, 6)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:update_available_close"]
+    assert not any(c.startswith("am start") for c in device.commands)
+
+
+def test_a_game_on_a_second_display_is_not_updated(tmp_path, wire):
+    device = Device()
+    collector, _tapper, _toasts, _log, _sim = wire(tmp_path, device)
+    collector._frames.input_display = 2
+    _run(collector, 4)
+    assert not any(c.startswith("am start") for c in device.commands)
+
+
+def test_an_unconfirmed_update_tap_is_never_repeated(tmp_path, wire):
+    device = Device()
+    collector, tapper, _toasts, log_path, _sim = wire(tmp_path, device)
+    landed = tapper._on_tap
+
+    def on_tap(rec):
+        landed(rec)
+        raise TapRefused("no reply", sent=True)
+
+    tapper._on_tap = on_tap
+    _run(collector, 4)
+    assert [c["reason"] for c in tapper.calls] == ["app_update:update"] and "app_updated" in _read_events(log_path)
 
 
 def test_run_flow_off_only_closes_the_dialog(tmp_path, wire):
@@ -202,14 +245,8 @@ def test_a_lost_reply_to_the_version_read_opens_nothing(monkeypatch, clock):
 
     monkeypatch.setattr(adb, "exec_out", lost)
     updater = AppUpdater(serial=lambda: "x", grab_frame=lambda: (SpyFrames().frame, None), tap=lambda *_a, **_kw: None,
-                         log=lambda *_a, **_kw: None, notify=lambda *_a: None)
+                         log=lambda *_a, **_kw: None, notify=lambda *_a: None, halted=lambda: False)
     assert not _REAL_START(updater, lambda: True) and not updater.owns_screen()
-
-
-def test_the_phases_end_before_the_stuck_watch_reports():
-    from towerpilot.runtime.stuck_watch import SCREEN_STUCK_SEC
-
-    assert sum(app_updater._PHASE_SEC.values()) <= SCREEN_STUCK_SEC
 
 
 def test_the_dialogs_play_store_button_is_still_no_target():

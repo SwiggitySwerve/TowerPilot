@@ -625,8 +625,7 @@ def _identify_event_boost_offer(frame: np.ndarray, reader: Callable[[list[np.nda
     if not event_boost_layout(frame):
         return None
     sr = detectors.scale_rect
-    hdr = cv2.cvtColor(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)), cv2.COLOR_BGR2GRAY)
-    hdr = cv2.cvtColor(cv2.normalize(hdr, None, 0, 255, cv2.NORM_MINMAX), cv2.COLOR_GRAY2BGR)
+    hdr = _stretched(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)))
     texts = reader([hdr, _crop(frame, sr(REF_EVENT_BOOST_TITLE, frame.shape)), _crop(frame, sr(REF_EVENT_BOOST_PANEL, frame.shape))])
     if len(texts) < 3:
         return None
@@ -662,6 +661,12 @@ _UPDATE_AVAILABLE_DIALOG_RE = re.compile(
     re.IGNORECASE,
 )
 _UPDATE_AVAILABLE_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|TICKET|GEMS?)\b", re.IGNORECASE)
+
+
+def _stretched(crop: np.ndarray) -> np.ndarray:
+    """A dimmed crop with its contrast stretched, so its text reads."""
+    gray = cv2.normalize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), None, 0, 255, cv2.NORM_MINMAX)
+    return cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
 
 def update_available_layout(frame: np.ndarray) -> bool:
@@ -711,14 +716,14 @@ def _identify_update_popup(frame: np.ndarray, reader: Callable[[list[np.ndarray]
     if not update_available_layout(frame):
         return None
     sr = detectors.scale_rect
-    hdr = cv2.cvtColor(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)), cv2.COLOR_BGR2GRAY)
-    hdr = cv2.cvtColor(cv2.normalize(hdr, None, 0, 255, cv2.NORM_MINMAX), cv2.COLOR_GRAY2BGR)
+    hdr = _stretched(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)))
     crops = [
         hdr,
         _crop(frame, sr(REF_UPDATE_AVAILABLE_TITLE, frame.shape)),
         _crop(frame, sr(REF_UPDATE_AVAILABLE_BODY, frame.shape)),
         _crop(frame, sr(REF_UPDATE_AVAILABLE_BUTTON, frame.shape)),
         _crop(frame, sr(REF_UPDATE_AVAILABLE_DIALOG, frame.shape)),
+        _stretched(_crop(frame, sr(detectors.REF_HOME_BATTLE_BTN, frame.shape))),  # Home's main button, below it
     ]
     texts = reader(crops)
     if len(texts) < 5:
@@ -737,7 +742,11 @@ def _identify_update_popup(frame: np.ndarray, reader: Callable[[list[np.ndarray]
     close = Target("close", sr(REF_UPDATE_AVAILABLE_X, frame.shape), "X", ("home",))
     if not validate_target("update_available", close, frame.shape):
         return None
-    return Screen("update_available", {"title": title, "body": body, "button": button}, {"close": close})
+    # BATTLE: no run is saved behind the dialog. RESUME BATTLE, or unread: the game update never starts
+    home_button = " ".join(str(texts[5] or "").split()).upper() if len(texts) > 5 else ""
+    return Screen(
+        "update_available", {"title": title, "body": body, "button": button, "home_button": home_button}, {"close": close}
+    )
 
 
 # The "Holiday Login Calendar" the game opens over Home (live 2026-12-21: it held Run Flow for 8.5 hours). Rule 2
@@ -762,8 +771,7 @@ def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndar
     if not _framed_dialog_layout(frame, _CALENDAR_X_CENTRE, rows=_CALENDAR_FRAME_ROWS, cols=_CALENDAR_FRAME_COLS):
         return None
     sr = detectors.scale_rect
-    hdr = cv2.cvtColor(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)), cv2.COLOR_BGR2GRAY)
-    hdr = cv2.cvtColor(cv2.normalize(hdr, None, 0, 255, cv2.NORM_MINMAX), cv2.COLOR_GRAY2BGR)
+    hdr = _stretched(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)))
     refs = (REF_CALENDAR_TITLE, REF_CALENDAR_BODY, REF_CALENDAR_CLAIM, REF_CALENDAR_DIALOG)
     texts = reader([hdr, *(_crop(frame, sr(r, frame.shape)) for r in refs)])
     if len(texts) < 5:
