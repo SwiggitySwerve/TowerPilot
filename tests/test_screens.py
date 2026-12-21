@@ -10,6 +10,7 @@ import pytest
 
 from towerpilot import detectors, screens
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
+from towerpilot.routines import geometry
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "screens_ocr.json"
 
@@ -1051,3 +1052,116 @@ def test_update_popup_needs_its_x_and_frame_by_pixels(frame_kw):
 )
 def test_update_popup_refuses_any_other_target(target):
     assert not screens.validate_target("update_available", target)
+
+
+_CALENDAR_DIALOG_TEXT = (
+    "Holiday Login X Calendar Enjoy 7 days of holiday rewards! Da 4 O Relic 150 100 25 O 150 25 150 BONUS "
+    "Claim 7 more days to earn the bonus prize CLAIM Event Ends In: 13d 14h 51m"
+)  # as read on the live frame, 2026-12-21
+
+
+def _calendar_frame(*, x: bool = True, border: bool = True) -> np.ndarray:
+    """A synthetic Holiday Login Calendar: its white frame and X."""
+    frame = _blank_frame()
+    if border:
+        cv2.rectangle(frame, (117, 489), (962, 2070), (255, 255, 255), 3)
+    if x:
+        cv2.line(frame, (866, 536), (914, 584), (255, 255, 255), 12)
+        cv2.line(frame, (914, 536), (866, 584), (255, 255, 255), 12)
+    return frame
+
+
+def _calendar_ocr(hdr="BATTLE", title="Holiday Login Calendar", body="Enjoy 7 days of holiday rewards!", button="CLAIM",
+                  dialog=_CALENDAR_DIALOG_TEXT):
+    sizes = {
+        (ref[3], ref[2]): text for ref, text in (
+            (screens.REF_SCREEN_HEADER, hdr), (screens.REF_CALENDAR_TITLE, title), (screens.REF_CALENDAR_BODY, body),
+            (screens.REF_CALENDAR_CLAIM, button), (screens.REF_CALENDAR_DIALOG, dialog),
+        )
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_the_login_calendar_over_home_offers_its_claim_and_its_x():
+    scr = screens.identify(_calendar_frame(), ocr_fn=_calendar_ocr())
+    assert scr.name == "holiday_calendar" and set(scr.targets) == {"claim", "close"}
+    assert scr.targets["claim"].rect == screens.REF_CALENDAR_CLAIM
+    assert scr.targets["close"].rect == screens.REF_CALENDAR_X
+    assert screens.plan_path("holiday_calendar", "home") is None  # only nav's own handler leaves it
+
+
+@pytest.mark.parametrize("button", ["", "CLAIMED", "CLAIM 50", "COME BACK TOMORROW"])
+def test_the_login_calendar_without_an_exact_claim_offers_only_its_x(button):
+    assert set(screens.identify(_calendar_frame(), ocr_fn=_calendar_ocr(button=button)).targets) == {"close"}
+
+
+@pytest.mark.parametrize(
+    "ocr",
+    [
+        {"title": "Holiday Sale"},
+        {"title": ""},
+        {"body": "Enjoy 7 days of holiday rewards for $4.99"},
+        {"body": ""},
+        {"hdr": ""},  # Home not read behind the dialog
+        {"hdr": "CARDS"},
+        {"button": "BUY"},
+        {"button": "50 GEMS"},
+        {"dialog": _CALENDAR_DIALOG_TEXT + " $4.99"},
+        {"dialog": _CALENDAR_DIALOG_TEXT + " EUR 5"},
+        {"dialog": _CALENDAR_DIALOG_TEXT + " Unlock all days"},
+        {"dialog": _CALENDAR_DIALOG_TEXT + " SPECIAL OFFER"},
+    ],
+)
+def test_the_login_calendar_refuses_wrong_text_and_anything_priced(ocr):
+    scr = screens.identify(_calendar_frame(), ocr_fn=_calendar_ocr(**ocr))
+    assert scr.name != "holiday_calendar" and not scr.targets
+
+
+@pytest.mark.parametrize("frame_kw", [{"x": False}, {"border": False}])
+def test_the_login_calendar_needs_its_x_and_frame_by_pixels(frame_kw):
+    assert screens.identify(_calendar_frame(**frame_kw), ocr_fn=_calendar_ocr()).name != "holiday_calendar"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        screens.Target("claim", screens.REF_CALENDAR_X, "CLAIM", ("home",)),
+        screens.Target("claim", screens.REF_CALENDAR_CLAIM, "BUY", ("home",)),
+        screens.Target("close", screens.REF_CALENDAR_CLAIM, "X", ("home",)),
+        screens.Target("close", screens.REF_CALENDAR_X, "X", ("home",), inset_px=0),
+    ],
+)
+def test_the_login_calendar_refuses_any_other_target(target):
+    assert not screens.validate_target("holiday_calendar", target)
+
+
+_SKIP_LINE = (358, 850, "SKIP")
+_REVEAL_CLAIM_LINE = (1943, 470, "CLAIM")
+
+
+@pytest.mark.parametrize("prize", ["150 GEMS", "100 MEDALS", "25 POWER STONES"])
+def test_the_calendars_reveal_is_left_by_its_claim(prize):
+    scr = geometry.calendar_reveal([_SKIP_LINE, (1439, 380, prize), _REVEAL_CLAIM_LINE], (2560, 1080, 3))
+    assert scr.name == "calendar_reveal" and scr.facts["prize"] == prize
+    assert scr.targets["dismiss"].rect == screens.REF_STORE_REVEAL_CLAIM
+
+
+def test_the_calendars_relic_reveal_is_left_by_its_ok():
+    lines = [_SKIP_LINE, (700, 380, "New Rare Relic"), (1439, 380, "Candy Cane"), (1940, 505, "OK")]
+    assert geometry.calendar_reveal(lines, (2560, 1080, 3)).targets["dismiss"].label == "OK"
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        [_REVEAL_CLAIM_LINE, (1439, 380, "150 GEMS")],  # no SKIP
+        [_SKIP_LINE, _REVEAL_CLAIM_LINE],  # no prize
+        [_SKIP_LINE, (1439, 380, "USD 5"), _REVEAL_CLAIM_LINE],
+        [_SKIP_LINE, (1439, 380, "5 USD"), _REVEAL_CLAIM_LINE],
+        [_SKIP_LINE, (1439, 380, "150 GEMS"), (1700, 380, "Get double for $1.99"), _REVEAL_CLAIM_LINE],
+        [_SKIP_LINE, (1439, 380, "150 GEMS"), (700, 470, "CLAIM")],  # not on its button
+    ],
+)
+def test_anything_else_is_not_the_calendars_reveal(lines):
+    assert geometry.calendar_reveal(lines, (2560, 1080, 3)) is None

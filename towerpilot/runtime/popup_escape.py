@@ -39,7 +39,7 @@ _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
 _KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {
     "game_stats", "tournament_stats", "tournament_board", "tournament_ticket", "tournament_join", "tournament_heat",
-    "tournament_prize", "event_boost_offer", "update_available",
+    "tournament_prize", "event_boost_offer", "update_available", "holiday_calendar", "calendar_reveal",
 }  # screens nav recognises: not a popup over the battle
 _UNIDENTIFIED_HOLD_SEC = 60.0  # an unrecognised screen this long with harvesting on is reported once
 

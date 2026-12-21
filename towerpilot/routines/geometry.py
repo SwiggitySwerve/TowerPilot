@@ -325,3 +325,31 @@ def reveal_dismiss(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ..
         return None
     ty, tx, title = max(others, key=lambda ln: len(ln[2]))
     return RevealDismiss(label, rect, title, screens.ocr_label_box(ty, tx, title, frame_shape))
+
+
+# --- The reveal the Holiday Login Calendar's CLAIM opens --------------------------------------------------------------
+_CALENDAR_PRIZE_RE = re.compile(r"\+?\d[\d,]*\s+[A-Z]+(?:\s+[A-Z]+)?", re.IGNORECASE)  # "150 GEMS", "25 AD TICKETS"
+
+
+def calendar_reveal(lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> screens.Screen | None:
+    """The reward reveal after nav's own calendar CLAIM, by its one way out: CLAIM when the screen reads exactly SKIP,
+    one "N THINGS" prize and CLAIM, each in its place (the Store gift and free ticket reveals' layout), else the OK or
+    SKIP `reveal_dismiss` accepts (a relic's). Nav asks only right after that CLAIM."""
+    texts = [(ly, lx, t.strip()) for ly, lx, t in lines if (t or "").strip()]
+
+    def inside(ln: tuple[int, int, str], ref: tuple[int, int, int, int]) -> bool:
+        return screens.box_inside(screens.ocr_label_box(*ln, frame_shape), detectors.scale_rect(ref, frame_shape))
+
+    skip = [ln for ln in texts if _REVEAL_SKIP_RE.match(ln[2]) and inside(ln, REF_REWARD_SKIP_BUTTON)]
+    claim = [ln for ln in texts if ln[2].upper() == "CLAIM" and inside(ln, screens.REF_STORE_REVEAL_CLAIM)]
+    prize = [ln for ln in texts if _CALENDAR_PRIZE_RE.fullmatch(ln[2]) and inside(ln, REF_REWARD_PRIZE_BAND)]
+    if len(texts) == 3 and len(skip) == len(claim) == len(prize) == 1 and not screens.has_currency_price(prize[0][2]):
+        label, rect, title = "CLAIM", detectors.scale_rect(screens.REF_STORE_REVEAL_CLAIM, frame_shape), prize[0][2]
+    elif (found := reveal_dismiss(lines, frame_shape)) is not None:
+        label, rect, title = found.label, found.rect, found.title
+    else:
+        return None
+    target = screens.Target("dismiss", rect, label, ("holiday_calendar", "home", "event_boost_offer", "update_available"))
+    if not screens.validate_target("calendar_reveal", target, frame_shape):
+        return None
+    return screens.Screen("calendar_reveal", {"prize": title}, {"dismiss": target})
