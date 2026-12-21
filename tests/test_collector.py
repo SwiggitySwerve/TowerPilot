@@ -339,10 +339,31 @@ def test_a_gem_that_never_leaves_is_given_up_on_and_never_counted(monkeypatch):
 def test_a_tap_whose_result_was_never_seen_is_an_attempt(monkeypatch):
     collector, tapped, events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=1)
     tick()
-    collector._fg_tapped_at -= 60.0  # a routine or the run's end took the screen meanwhile
-    tick()
+    collector._fg_tapped_at -= 30.0  # a routine took the screen meanwhile
+    tick(6)
     assert len(tapped) == 1 and collector.fg_count == 0
     assert events.count("floating_gem_attempted") == 1
+
+
+def test_a_touch_right_after_the_tap_makes_it_an_attempt(monkeypatch):
+    """The person may take the gem themselves, or end the run, while the hold keeps the bot from looking."""
+    collector, _tapped, events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=1)
+    tick()
+    collector._touch_watch.last_touch_at = time.monotonic()
+    tick()
+    assert events.count("floating_gem_attempted") == 1
+    collector._touch_watch.last_touch_at = None  # the hold is over
+    collector._user_hold_since = None
+    tick(6)
+    assert collector.fg_count == 0 and "floating_gem_collected" not in events
+
+
+def test_a_gem_still_there_after_an_interruption_is_tapped_again_without_the_cooldown(monkeypatch):
+    collector, tapped, _events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=2)
+    tick()
+    collector._fg_tapped_at -= 30.0
+    tick(2)
+    assert len(tapped) == 2
 
 
 def test_collector_respects_individual_enabled_toggles(monkeypatch):

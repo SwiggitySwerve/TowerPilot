@@ -32,7 +32,7 @@ _FG_COOLDOWN_SEC = 45.0
 _FG_VERIFY_DELAY_SEC = 2.0
 _FG_CLEAR_READS = 5
 _FG_MAX_TRIES = 5
-_FG_VERIFY_LIMIT_SEC = 45.0  # not settled by then (a routine or the run's end took the screen): only an attempt
+_FG_VERIFY_LIMIT_SEC = 20.0  # a check takes about 10 s; not settled by then (a routine took the screen): an attempt
 _FG_REREADS = 3  # fresh frames that miss a gem the preview shows, before tapping along its orbit instead
 
 _FG_ORBIT_CENTER = (510, 805)
@@ -297,12 +297,13 @@ class HarvestMixin:
 
     def _check_tapped_gem(self, hit: detectors.FloatingGemHit | None, now: float) -> bool:
         """One read after a tap: True when the gem is still there and should be tapped again."""
-        if self._fg_tapped_at is None:
-            return False
         if now - self._fg_tapped_at > _FG_VERIFY_LIMIT_SEC:
             self._settle_floating_gem(collected=False, now=now)
+            if hit is not None:
+                self.fg_cooldown_until = now  # still on the field: the next scan starts over with it
         elif hit is None:
             self._fg_clear_reads += 1
+            self._fg_rereads = 0
             self.fg_status = "checking"
             if self._fg_clear_reads >= _FG_CLEAR_READS:
                 self._settle_floating_gem(collected=True, now=now)
