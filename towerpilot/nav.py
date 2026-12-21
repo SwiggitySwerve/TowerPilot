@@ -73,6 +73,8 @@ class VerifiedTapContext:
     failure_backoff_sec: float = 5.0
     # The person is using the game (runtime/user_hold.py): a refused tap is theirs, not a failed step
     paused: Callable[[], bool] = lambda: False
+    # Take the screen to update the game from the Play Store (app_updater.py); False when it cannot or tried lately
+    start_app_update: Callable[[Callable[[], bool]], bool] = lambda _confirm: False
 
 
 def _flow_any_enabled(flow_cfg: dict[str, Any]) -> bool:
@@ -1956,6 +1958,15 @@ class MenuNavigator:
                 detect_msg="Event Boost offer over Home -> its X", execute_fn=lambda: _dispatch("event_boost_close"),
             )
         if screen.name == "update_available":
+            if not popup_only:
+                # The owner, 2026-12-21: update at every update popup. Only off a run: the dialog over Home, read again
+                # on a fresh frame. A refused or failed update leaves the dialog to its X below.
+                def still_shown() -> bool:
+                    _fresh, again = self._fresh_verified_screen()
+                    return again is not None and again.name == "update_available"
+
+                if self._ctx.start_app_update(still_shown):
+                    return True
             self._update_popup_cycle = True
             # Its X, re-identified on the tap frame; the post-condition is Home, and a dialog that stays ends in the
             # 3-strike post-condition hold like every nav tap

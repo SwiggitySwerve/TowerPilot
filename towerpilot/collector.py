@@ -18,6 +18,7 @@ from typing import Any, Callable
 import numpy as np
 
 from towerpilot import detectors, run_rules
+from towerpilot.app_updater import AppUpdater
 from towerpilot.battle_menu import BattleHistoryStore, BattleMenuRoutine
 from towerpilot.capture import FrameSource
 from towerpilot.input import Tapper
@@ -202,6 +203,14 @@ class GemCollector(
             cooldown_sec=_FLOW_COOLDOWN_SEC,
             failure_backoff_sec=_FAILURE_BACKOFF_SEC,
             paused=lambda: self._user_touch_blocks_tap(),
+            start_app_update=self._start_app_update,
+        )
+        self._updater = AppUpdater(
+            serial=lambda: self._cfg["adb"]["serial"],
+            grab_frame=self._grab_verified_frame,
+            tap=self._dispatch_menu_tap,
+            log=self.log,
+            notify=self._notify,
         )
         self._nav = MenuNavigator(nav_ctx)
         flow_cfg = cfg.get("run_flow", {})
@@ -443,6 +452,7 @@ class GemCollector(
         self.ad_visible_hit = None
         self._reset_fg_check()
         self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_hold=True, clear_home=True)
+        self._updater.cancel("Harvesting changed")
         self._reset_stuck_watch()
         self.frozen = False
         self._freeze_notified = False
@@ -550,6 +560,8 @@ class GemCollector(
         self._track_stuck(now)  # first: a capture that keeps failing is watched too
         self._track_ocr_health()
         self._expire_claim_queue(now)  # on every tick, also those an owner or a failing capture takes
+        if self._tick_updater():  # before the capture: the game, and so its picture, is gone while it installs
+            return
         try:
             frame, _backend = self._frames.latest_or_grab(max_age_sec=1.2)
         except Exception as exc:
@@ -625,6 +637,25 @@ class GemCollector(
         self._step_floating_gems(frame, now)
         self._step_claim_queue(now)
         self._step_auto_routines(now)
+
+    def _start_app_update(self, confirm: Callable[[], bool]) -> bool:
+        return self._updater.start(
+            lambda: confirm() and not self._stop_event.is_set() and not self._user_touch_blocks_tap()
+        )
+
+    def _tick_updater(self) -> bool:
+        """A running game update steps alone; True when it consumed the tick."""
+        if not self._updater.owns_screen():
+            return False
+        if self._user_touch_blocks_tap():
+            self._updater.cancel("you touched the screen")
+            return False
+        self._nav.nav_state = self._updater.status
+        self._updater.step()
+        if not self._updater.owns_screen():
+            self._nav.reset_verification(clear_presets=False, clear_tier=False, clear_home=True)
+            self._nav.nav_state = "watching"
+        return True
 
     def _tick_setup_test(self, frame: np.ndarray, now: float) -> bool:
         """The Setup Test steps first; True when it consumed the tick."""

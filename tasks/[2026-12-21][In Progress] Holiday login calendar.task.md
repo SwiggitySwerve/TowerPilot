@@ -42,3 +42,9 @@ The title and body are matched exactly, like the other two popups over Home. A g
 ## Success criteria
 
 After deployment, the next calendar logs `holiday_calendar_claimed`, then Home and a new battle with no `screen_unidentified_hold`. If the reveal is not recognised, the saved unidentified frame shows its layout.
+
+---
+
+## Release verification
+
+[PR #164](https://github.com/SwiggitySwerve/TowerPilot/pull/164) merged as `e844ae17` and went live as 2.5.0 on December 21 during a battle, with both gem collectors watching. No calendar has opened on it yet.

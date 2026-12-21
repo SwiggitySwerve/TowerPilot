@@ -6,7 +6,7 @@ import os
 import pytest
 
 from tests.support.sharding import parse_shard, shard_items
-from towerpilot import collector, ocr, reference_frames
+from towerpilot import app_updater, collector, ocr, reference_frames
 from towerpilot.runtime import touch_watch
 
 
@@ -49,3 +49,10 @@ def _no_live_touch_watch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A collector's start() never reads the real emulator's touchscreen in tests (tests/test_user_hold.py drives the
     reader and the hold with fakes)."""
     monkeypatch.setattr(touch_watch.TouchWatch, "start", lambda self: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_app_update(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test opens the Play Store on the real emulator, which the default config's serial names
+    (tests/test_app_updater.py runs the updater on a scripted device)."""
+    monkeypatch.setattr(app_updater.AppUpdater, "start", lambda self, confirm: False)

@@ -175,6 +175,8 @@ EXPECTED_TAP_INVENTORY = {
     ("_step_module_read_detail", "_tap"): 1,
     # setup_test
     ("_step_phase", "_tap"): 7,  # includes the verified NO / CANCEL decline on a refused confirm
+    # app_updater.py: the Update button on the game's own Play Store page, read from Android's view tree
+    ("_step_finding", "_tap"): 1,
     # collector dispatchers (Tapper) and nav's verified-tap context
     ("_dispatch_tap", "tap"): 1,
     ("_dispatch_menu_tap", "tap"): 1,
@@ -190,7 +192,7 @@ def test_tap_and_swipe_call_inventory():
     totals = collections.Counter()
     for (_, attr), count in inventory.items():
         totals[attr] += count
-    assert dict(totals) == {"_tap": 14, "_swipe": 10, "tap": 3, "swipe": 1}
+    assert dict(totals) == {"_tap": 15, "_swipe": 10, "tap": 3, "swipe": 1}
     # The receiver filter above must not hide a call: tap/swipe on ANY receiver
     # (tapper.tap, self.tapper.swipe, ...) has to equal the filtered count.
     any_receiver = collections.Counter()
@@ -207,13 +209,13 @@ _DISPATCHERS = {"_dispatch_tap", "_dispatch_menu_tap", "_dispatch_menu_swipe"}
 # A verbatim move may change a function-name key, never a count.
 EXPECTED_DISPATCHER_REFERENCES = {
     ("__init__", "_dispatch_menu_swipe"): 2,
-    ("__init__", "_dispatch_menu_tap"): 4,
+    ("__init__", "_dispatch_menu_tap"): 5,
     ("_collect_ad_gem", "_dispatch_tap"): 1,
     ("_collect_floating_gem", "_dispatch_tap"): 1,
     ("_collect_home_ad_gem", "_dispatch_menu_tap"): 1,
     ("_tick_info_popup", "_dispatch_menu_tap"): 1,  # runtime/popup_escape.py: an info popup over the battle
 }
-EXPECTED_DISPATCHER_TOTALS = {"_dispatch_tap": 2, "_dispatch_menu_tap": 6, "_dispatch_menu_swipe": 2}
+EXPECTED_DISPATCHER_TOTALS = {"_dispatch_tap": 2, "_dispatch_menu_tap": 7, "_dispatch_menu_swipe": 2}
 
 
 def _dispatcher_references() -> dict[tuple[str, str], int]:
