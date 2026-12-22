@@ -1,7 +1,7 @@
 # Game updater
 > **Status:** In Progress
 > **Created:** 2026-12-21
-> **Updated:** 2026-12-21
+> **Updated:** 2026-12-22
 > **Priority:** High
 > **Tags:** navigation, recovery, tournament
 
@@ -29,7 +29,7 @@ At every update dialog over Home, update the game from its Play Store page and b
 
 ## Context
 
-On this emulator `uiautomator dump` answers in about 4 seconds, the game was installed by the Play Store, and Android resolves the store link and the game's launcher entry. The Play Store page itself has not been read here: opening it would put the game in the background during a run.
+On this emulator `uiautomator dump` answers in about 4 seconds, the game was installed by the Play Store, and Android resolves the store link and the game's launcher entry. On December 22 at 02:00, between two runs, a script opened the real Play Store page without tapping. `update_button()` found the one Update button at (54, 632), 472 by 108, on a page that also lists paid gem packs. The game was back in front about 8 seconds after the page was read. The [saved page](../logs/evidence/app-updater/) keeps its view tree and picture.
 
 Two follow-ups were left out on purpose. A tray restart during the few minutes of an update forgets it, so nothing reopens the game. A start refused for an unreadable version, a second display or a touch logs nothing, though it still waits 6 hours before the next try.
 
@@ -43,4 +43,4 @@ The Play Store is an ordinary Android screen, so its view tree gives the button'
 
 ## Success criteria
 
-A read of the real Play Store page off a run finds the page's own buttons. The next update dialog logs `app_update_started`, `app_updated` and then a new battle. If the new version changes a screen nav reads, the unidentified frame shows it.
+The next update dialog logs `app_update_started`, `app_updated` and then a new battle. If the new version changes a screen nav reads, the unidentified frame shows it.
