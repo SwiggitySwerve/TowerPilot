@@ -35,15 +35,16 @@ _FG_MAX_TRIES = 5
 _FG_VERIFY_LIMIT_SEC = 20.0  # a check takes about 10 s; not settled by then (a routine took the screen): an attempt
 _FG_REREADS = 3  # fresh frames that miss a gem the preview shows, before tapping along its orbit instead
 
-# Measured 2026-12-22 on 81 sightings and one recorded pass: a circle to within 1 px, clockwise at a steady 30 deg/s
-# (88 px/s). A tap at the place the frame shows lands behind the gem by the frame's age: 48 taps missed one gem while
+# Measured 2026-12-22 on 788 logged sightings and one recorded pass: a circle to within 1 px, clockwise at a steady 30
+# deg/s (88 px/s), around one of two centres (the tower sits lower with the upgrade panel closed). A tap at the place the frame shows lands behind the gem by the frame's age: 48 taps missed one gem while
 # a loaded machine took 2-3.6 s from the picture to the tap.
 _FG_ORBIT_CENTER = (540, 800)
+_FG_ORBIT_CENTERS = (_FG_ORBIT_CENTER, (540, 800 + detectors.REF_ABILITY_ROW_CLOSED_SHIFT / 2))
 
 _FG_ORBIT_RADIUS = 169.0
 
 _FG_ORBIT_DEG_PER_SEC = 30.0
-_FG_ORBIT_TOLERANCE_PX = 12.0  # further off that circle: not the known orbit, so aimed at where it was seen
+_FG_ORBIT_TOLERANCE_PX = 12.0  # further off both circles: not a known orbit, so aimed at where it was seen
 _FG_TOUCH_DELAY_SEC = 0.05  # from sending the tap to the finger down
 
 _FG_ORBIT_ANGLE_DEG = 135.0
@@ -196,13 +197,14 @@ class HarvestMixin:
 
         points: list[tuple[int, int]]
         fresh_hit = detectors.detect_floating_gem(fresh) if detected is not None else None
-        if detected is not None and fresh_hit is None and self._fg_rereads < _FG_REREADS - 1:
+        orbits = self._gem_orbits(fresh_hit.center, fresh.shape) if fresh_hit is not None else []
+        if detected is not None and (fresh_hit is None or len(orbits) > 1) and self._fg_rereads < _FG_REREADS - 1:
             self._fg_rereads += 1
             self.fg_status = "aiming"
             return False  # the next scan reads it again: a guess along the orbit misses more than half the time
         self._fg_rereads = 0
         if fresh_hit is not None:
-            points = [self._lead_floating_gem(fresh_hit.center, fresh.shape)]
+            points = [self._lead_gem(fresh_hit.center, orbits[0]) if len(orbits) == 1 else fresh_hit.center]
         else:
             orbit_r = radius
             if detected is not None:
@@ -282,15 +284,26 @@ class HarvestMixin:
             self.fg_status = "checking"
         return True
 
-    def _lead_floating_gem(self, seen: tuple[int, int], shape: tuple[int, ...]) -> tuple[int, int]:
+    @staticmethod
+    def _gem_orbits(seen: tuple[int, int], shape: tuple[int, ...]) -> list[tuple[float, float]]:
+        """The centres of the known orbits through `seen`: both where the two circles touch (one frame cannot tell
+        them apart there, and the gem moves in opposite directions), none off them."""
+        scale = shape[1] / detectors.REF_W
+        centers = [detectors.scale_point(c, shape) for c in _FG_ORBIT_CENTERS]
+        return [
+            (cx, cy)
+            for cx, cy in centers
+            if abs(math.hypot(seen[0] - cx, seen[1] - cy) - _FG_ORBIT_RADIUS * scale) <= _FG_ORBIT_TOLERANCE_PX * scale
+        ]
+
+    def _lead_gem(self, seen: tuple[int, int], orbit: tuple[float, float]) -> tuple[int, int]:
         """Where a gem seen at `seen` on this thread's fresh ADB frame is by the time a tap sent now lands."""
         taken_at = getattr(self._frames, "adb_frame_taken_at", None)
-        cx, cy = detectors.scale_point(_FG_ORBIT_CENTER, shape)
-        scale = shape[1] / detectors.REF_W
+        if taken_at is None:
+            return seen
+        cx, cy = orbit
         dx, dy = seen[0] - cx, seen[1] - cy
         radius = math.hypot(dx, dy)
-        if taken_at is None or abs(radius - _FG_ORBIT_RADIUS * scale) > _FG_ORBIT_TOLERANCE_PX * scale:
-            return seen
         lead_sec = max(0.0, time.monotonic() - taken_at) + _FG_TOUCH_DELAY_SEC
         angle = math.atan2(dy, dx) + math.radians(_FG_ORBIT_DEG_PER_SEC * lead_sec)  # y grows downward: clockwise
         return int(round(cx + radius * math.cos(angle))), int(round(cy + radius * math.sin(angle)))

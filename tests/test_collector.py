@@ -248,13 +248,13 @@ def test_collector_ocr_triggers_floating_gem_vision(monkeypatch):
     assert len(tapped) == 1
 
 
-def _floating_gem_harness(monkeypatch, *, tries_to_hit: int, fresh_reads=lambda _n: True):
+def _floating_gem_harness(monkeypatch, *, tries_to_hit: int, fresh_reads=lambda _n: True, center=(380, 680)):
     """A gem that leaves the field on the `tries_to_hit`-th tap (0: never). `fresh_reads(n)`: whether the n-th read of a
     fresh tap frame sees it. Returns the collector, its taps, the logged events and a tick that skips the short waits."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     cfg["mode"] = "ocr"
     cfg["ad_gems"]["enabled"] = False
-    hit = detectors.FloatingGemHit(rect=(350, 650, 60, 60), center=(380, 680), score=0.92)
+    hit = detectors.FloatingGemHit(rect=(350, 650, 60, 60), center=center, score=0.92)
     frames = FakeFrames(_battle_frame())
     tapped: list[str] = []
     state = {"fresh": 0, "just_grabbed": False}
@@ -322,15 +322,16 @@ def _gem_tap(monkeypatch, *, center: tuple[int, int], frame_age: float) -> tuple
     return spy.calls[0]["x"], spy.calls[0]["y"]
 
 
+@pytest.mark.parametrize("center_y", [800.4, 1139.9])  # upgrade panel open, closed
 @pytest.mark.parametrize("frame_age", [0.3, 1.0, 2.5, 3.6])
-def test_a_floating_gem_is_tapped_where_it_will_be_not_where_the_frame_showed_it(monkeypatch, frame_age):
+def test_a_floating_gem_is_tapped_where_it_will_be_not_where_the_frame_showed_it(monkeypatch, frame_age, center_y):
     """Live 2026-12-22 06:48-07:01: 48 taps landed behind one gem while a loaded machine was slow to deliver frames."""
-    seen, orbit = math.radians(323.26), (539.5, 800.4, 168.7)  # as recorded at 08:28:18
+    orbit = (539.5, center_y, 168.7)
 
     def at(deg: float) -> tuple[float, float]:
         return orbit[0] + orbit[2] * math.cos(math.radians(deg)), orbit[1] + orbit[2] * math.sin(math.radians(deg))
 
-    shown = at(math.degrees(seen))
+    shown = at(323.26)  # as recorded at 08:28:18
     x, y = _gem_tap(monkeypatch, center=(round(shown[0]), round(shown[1])), frame_age=frame_age)
     now_at = at(323.26 + 30.1 * frame_age)
     assert math.hypot(x - now_at[0], y - now_at[1]) < 20  # the gem is 70 px wide
@@ -338,6 +339,15 @@ def test_a_floating_gem_is_tapped_where_it_will_be_not_where_the_frame_showed_it
 
 def test_a_floating_gem_off_the_known_orbit_is_tapped_where_it_was_seen(monkeypatch):
     assert _gem_tap(monkeypatch, center=(380, 680), frame_age=2.5) == (380, 680)
+
+
+def test_a_floating_gem_where_the_two_orbits_touch_is_read_again_before_a_tap(monkeypatch):
+    """There the gem moves left on one circle and right on the other, and one frame cannot tell which it is on."""
+    collector, tapped, _events, tick = _floating_gem_harness(monkeypatch, tries_to_hit=1, center=(556, 968))
+    tick(2)
+    assert tapped == []
+    tick()
+    assert len(tapped) == 1  # still not clear: tapped where it was seen
 
 
 def test_one_blind_read_is_not_a_pickup(monkeypatch):
