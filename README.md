@@ -109,6 +109,7 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 | `towerpilot/routines/` `history.py`, `daily.py`, `guild.py`, `event.py`, `store.py`, `cards.py`, `modules.py` | One module per routine: detectors, parsers, store and its `step_work` worker |
 | `towerpilot/battle_menu.py` | Compatibility facade re-exporting the names that tests, collector and app import from `towerpilot/routines/` |
 | `towerpilot/nav.py`, `towerpilot/scanner.py`, `towerpilot/setup_test.py` | Navigator, idle scanner and Setup Test controllers |
+| `towerpilot/app_updater.py` | Updates the game from its Play Store page when UPDATE AVAILABLE shows over Home, then reopens it |
 | `towerpilot/owners.py` | `ScreenOwner` protocol and `screen_free()` admission function |
 | `towerpilot/gates.py` | `verified_frame()`: the shared stop check, paired grab and foreground check before a tap |
 | `towerpilot/enums.py` | `StrEnum`s whose values equal the strings used in the status payload |

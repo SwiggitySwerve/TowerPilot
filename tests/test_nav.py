@@ -2736,7 +2736,8 @@ def _make_update_popup() -> screens.Screen:
     close = screens.Target("close", screens.REF_UPDATE_AVAILABLE_X, "X", ("home",))
     return screens.Screen(
         "update_available",
-        {"title": "UPDATE AVAILABLE", "body": "A new version of the game is available!", "button": "PLAY STORE"},
+        {"title": "UPDATE AVAILABLE", "body": "A new version of the game is available!", "button": "PLAY STORE",
+         "home_button": "BATTLE"},
         {"close": close},
     )
 
