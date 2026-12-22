@@ -27,6 +27,7 @@ USER_WAIT_NOTIFY_SEC = 600.0  # quiet but on a screen to wait at this long: one 
 _RESUME_CHECK_SEC = 3.0  # off battle, how often the screen is read while waiting for one to carry on from
 _RESUME_SCREENS = frozenset({
     "home", "game_stats", "tournament_stats", "update_available", "event_boost_offer", "holiday_calendar",
+    "welcome_back",
 })
 _PRIZE_RESUME_SCREENS = frozenset({"tournament_board", "tournament_prize"})  # nav only reads a sent CLAIM's result there
 # The dashboard's Unstick banner after a long wait (the stuck watch itself is quiet during the hold)

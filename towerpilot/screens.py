@@ -762,7 +762,7 @@ _CALENDAR_FRAME_COLS = ((111, 640, 13, 1360), (956, 640, 13, 1360))  # white lef
 _CALENDAR_TITLE_RE = re.compile(r"^HOLIDAY LOGIN CALENDAR$", re.IGNORECASE)
 _CALENDAR_BODY_RE = re.compile(r"^ENJOY \d+ DAYS OF HOLIDAY REWARDS ?!?$", re.IGNORECASE)
 _CALENDAR_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|COST|SPEND|UNLOCK)\b", re.IGNORECASE)
-_CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available")
+_CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available", "welcome_back")
 
 
 def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
@@ -788,6 +788,46 @@ def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndar
         raw["claim"] = Target("claim", sr(REF_CALENDAR_CLAIM, frame.shape), "CLAIM",
                               ("holiday_calendar", "calendar_reveal", *_CALENDAR_LEAVES_TO))
     return Screen("holiday_calendar", {"title": title}, _filter_targets("holiday_calendar", raw, frame.shape))
+
+
+# The "WELCOME BACK" dialog over Home when the game starts again on a run it saved (live 2026-12-22, after an emulator
+# crash). Its one target is Resume (Crash Auto-Resume); never End run, which ends that run, nor its X.
+REF_WELCOME_TITLE = (160, 850, 670, 95)  # "WELCOME BACK", left of the X
+REF_WELCOME_BODY = (160, 965, 760, 165)  # "Resume previous round?" over "Resumes Remaining: 25"
+REF_WELCOME_RUN = (160, 1190, 520, 160)  # "Tier 11" over "Wave 5586", left of the info icon
+REF_WELCOME_END = (230, 1450, 258, 100)  # inside the red "End run" button (never a target)
+REF_WELCOME_RESUME = (604, 1450, 236, 100)  # inside the blue "Resume" button (the tap rect); its border is 590-853 x 1435-1564
+REF_WELCOME_DIALOG = (155, 820, 770, 820)  # dialog interior, inside its white frame (excludes dimmed Home)
+_WELCOME_X_CENTRE = (878, 867)
+_WELCOME_FRAME_ROWS = ((180, 803, 720, 12), (180, 1643, 720, 12))  # white top (y 809-810) and bottom (y 1649)
+_WELCOME_FRAME_COLS = ((141, 950, 13, 650), (926, 950, 13, 650))  # white left (x 146-148) and right (x 931-933)
+_WELCOME_BODY_RE = re.compile(r"^RESUME PREVIOUS ROUND ?\? RESUMES REMAINING ?: ?([1-9]\d*)$", re.IGNORECASE)
+_WELCOME_RUN_RE = re.compile(r"^TIER (\d{1,2}) WAVE (\d[\d,]*)$", re.IGNORECASE)
+_WELCOME_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|COST|SPEND|TICKETS?|GEMS?|STONES?|ADS?)\b", re.IGNORECASE)
+
+
+def _identify_welcome_back(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The saved run's WELCOME BACK dialog over Home: its layout, exact title, its question with at least one resume
+    left, the run it names, each button reading exactly itself in its own place, Home's dimmed BATTLE header, and
+    nothing priced, offered or denylisted in the dialog."""
+    if not _framed_dialog_layout(frame, _WELCOME_X_CENTRE, rows=_WELCOME_FRAME_ROWS, cols=_WELCOME_FRAME_COLS):
+        return None
+    sr = detectors.scale_rect
+    hdr = _stretched(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)))
+    refs = (REF_WELCOME_TITLE, REF_WELCOME_BODY, REF_WELCOME_RUN, REF_WELCOME_END, REF_WELCOME_RESUME, REF_WELCOME_DIALOG)
+    texts = reader([hdr, *(_crop(frame, sr(r, frame.shape)) for r in refs)])
+    if len(texts) < 7:
+        return None
+    header, title, body, run, end, resume, dialog = (" ".join(str(t or "").split()) for t in texts[:7])
+    left, saved = _WELCOME_BODY_RE.match(body), _WELCOME_RUN_RE.match(run)
+    if not (_HOME_HEADER_RE.match(header) and title.upper() == "WELCOME BACK" and left and saved
+            and end.upper() == "END RUN" and resume.upper() == "RESUME"):
+        return None
+    if _has_price(dialog) or is_refusal_text(dialog) or _WELCOME_REFUSED_RE.search(dialog):
+        return None
+    target = Target("resume", sr(REF_WELCOME_RESUME, frame.shape), "Resume", ("battle",))
+    facts = {"tier": int(saved[1]), "wave": int(saved[2].replace(",", "")), "resumes_left": int(left[1])}
+    return Screen("welcome_back", facts, _filter_targets("welcome_back", {"resume": target}, frame.shape))
 
 
 # Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
@@ -996,6 +1036,12 @@ def validate_target(
         # Rule 2 carve-out: the login calendar's free CLAIM and its X, each at its fixed place
         rect = {("claim", "CLAIM"): REF_CALENDAR_CLAIM, ("close", "X"): REF_CALENDAR_X}.get((target.name, target.label))
         return rect is not None and target.inset_px == 16 and target.rect == detectors.scale_rect(rect, frame_shape)
+    if screen_name == "welcome_back":
+        # The saved run's Resume at its fixed place, never End run or the X
+        return (
+            target.name == "resume" and target.label == "Resume" and target.expects == ("battle",)
+            and target.inset_px == 16 and target.rect == detectors.scale_rect(REF_WELCOME_RESUME, frame_shape)
+        )
     if screen_name == "calendar_reveal":
         # The reveal that CLAIM opened: CLAIM on its button, or the OK / SKIP geometry.reveal_dismiss read
         if target.name != "dismiss" or target.inset_px != 16:
@@ -1678,6 +1724,9 @@ def identify(
     calendar = _identify_holiday_calendar(frame, reader)
     if calendar is not None:
         return calendar
+    welcome = _identify_welcome_back(frame, reader)
+    if welcome is not None:
+        return welcome
     if _is_offer_text(hdr):
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:

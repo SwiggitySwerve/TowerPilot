@@ -1054,6 +1054,76 @@ def test_update_popup_refuses_any_other_target(target):
     assert not screens.validate_target("update_available", target)
 
 
+_WELCOME_DIALOG_TEXT = "x WELCOME BACK Resume previous round? Resumes Remaining: 25 Tier 11 Wave 5586 6 End run Resume"
+
+
+def _welcome_frame(*, x: bool = True, border: bool = True) -> np.ndarray:
+    """A synthetic WELCOME BACK dialog: its white frame and X, as measured on 2026-12-22."""
+    frame = _blank_frame()
+    if border:
+        cv2.rectangle(frame, (147, 810), (932, 1649), (255, 255, 255), 3)
+    if x:
+        cv2.line(frame, (854, 843), (902, 891), (255, 255, 255), 12)
+        cv2.line(frame, (902, 843), (854, 891), (255, 255, 255), 12)
+    return frame
+
+
+def _welcome_ocr(hdr="BATTLE", title="WELCOME BACK", body="Resume previous round? Resumes Remaining: 25",
+                 run="Tier 11 Wave 5586", end="End run", resume="Resume", dialog=_WELCOME_DIALOG_TEXT):
+    sizes = {
+        (ref[3], ref[2]): text for ref, text in (
+            (screens.REF_SCREEN_HEADER, hdr), (screens.REF_WELCOME_TITLE, title), (screens.REF_WELCOME_BODY, body),
+            (screens.REF_WELCOME_RUN, run), (screens.REF_WELCOME_END, end), (screens.REF_WELCOME_RESUME, resume),
+            (screens.REF_WELCOME_DIALOG, dialog),
+        )
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_the_welcome_back_dialog_offers_only_its_resume():
+    scr = screens.identify(_welcome_frame(), ocr_fn=_welcome_ocr())
+    assert scr.name == "welcome_back" and scr.facts == {"tier": 11, "wave": 5586, "resumes_left": 25}
+    assert set(scr.targets) == {"resume"} and scr.targets["resume"].rect == screens.REF_WELCOME_RESUME
+    x, _y, _w, _h = screens.REF_WELCOME_RESUME
+    ex, _ey, ew, _eh = screens.REF_WELCOME_END
+    assert x - (ex + ew) > 100  # clear of End run
+    assert screens.plan_path("welcome_back", "battle") is None  # only nav's own handler leaves it
+
+
+@pytest.mark.parametrize(
+    "ocr",
+    [
+        {"hdr": "CARDS"}, {"title": "WELCOME"}, {"body": "End previous round? Resumes Remaining: 25"},
+        {"body": "Resume previous round? Resumes Remaining: 0"}, {"body": "Resume previous round?"}, {"run": "Tier 11"},
+        {"end": "Resume", "resume": "End run"}, {"end": ""}, {"resume": ""}, {"resume": "Resume 50"},
+        {"dialog": _WELCOME_DIALOG_TEXT + " 50 Gems"}, {"dialog": _WELCOME_DIALOG_TEXT + " $4.99"},
+        {"dialog": _WELCOME_DIALOG_TEXT + " SPECIAL OFFER"}, {"dialog": _WELCOME_DIALOG_TEXT + " BUY"},
+    ],
+)
+def test_the_welcome_back_dialog_refuses_swapped_unread_or_priced_text(ocr):
+    scr = screens.identify(_welcome_frame(), ocr_fn=_welcome_ocr(**ocr))
+    assert scr.name != "welcome_back" and not scr.targets
+
+
+@pytest.mark.parametrize("frame_kw", [{"x": False}, {"border": False}])
+def test_the_welcome_back_dialog_needs_its_x_and_frame_by_pixels(frame_kw):
+    assert screens.identify(_welcome_frame(**frame_kw), ocr_fn=_welcome_ocr()).name != "welcome_back"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        screens.Target("resume", screens.REF_WELCOME_END, "Resume", ("battle",)),
+        screens.Target("resume", screens.REF_WELCOME_RESUME, "End run", ("battle",)),
+        screens.Target("end", screens.REF_WELCOME_RESUME, "Resume", ("battle",)),
+        screens.Target("resume", screens.REF_WELCOME_RESUME, "Resume", ("home",)),
+        screens.Target("resume", screens.REF_WELCOME_RESUME, "Resume", ("battle",), inset_px=0),
+    ],
+)
+def test_the_welcome_back_dialog_refuses_any_other_target(target):
+    assert not screens.validate_target("welcome_back", target)
+
+
 _CALENDAR_DIALOG_TEXT = (
     "Holiday Login X Calendar Enjoy 7 days of holiday rewards! Da 4 O Relic 150 100 25 O 150 25 150 BONUS "
     "Claim 7 more days to earn the bonus prize CLAIM Event Ends In: 13d 14h 51m"
