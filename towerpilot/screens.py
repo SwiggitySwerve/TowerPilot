@@ -762,7 +762,7 @@ _CALENDAR_FRAME_COLS = ((111, 640, 13, 1360), (956, 640, 13, 1360))  # white lef
 _CALENDAR_TITLE_RE = re.compile(r"^HOLIDAY LOGIN CALENDAR$", re.IGNORECASE)
 _CALENDAR_BODY_RE = re.compile(r"^ENJOY \d+ DAYS OF HOLIDAY REWARDS ?!?$", re.IGNORECASE)
 _CALENDAR_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|COST|SPEND|UNLOCK)\b", re.IGNORECASE)
-_CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available", "welcome_back")
+CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available", "welcome_back")
 
 
 def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
@@ -783,10 +783,10 @@ def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndar
     rest = re.sub(r"\bCLAIM(?:ED)?\b", " ", f"{button} {dialog}", flags=re.IGNORECASE)
     if _has_price(rest) or is_refusal_text(rest) or _CALENDAR_REFUSED_RE.search(rest):
         return None
-    raw = {"close": Target("close", sr(REF_CALENDAR_X, frame.shape), "X", _CALENDAR_LEAVES_TO)}
+    raw = {"close": Target("close", sr(REF_CALENDAR_X, frame.shape), "X", CALENDAR_LEAVES_TO)}
     if button.upper() == "CLAIM":
         raw["claim"] = Target("claim", sr(REF_CALENDAR_CLAIM, frame.shape), "CLAIM",
-                              ("holiday_calendar", "calendar_reveal", *_CALENDAR_LEAVES_TO))
+                              ("holiday_calendar", "calendar_reveal", *CALENDAR_LEAVES_TO))
     return Screen("holiday_calendar", {"title": title}, _filter_targets("holiday_calendar", raw, frame.shape))
 
 

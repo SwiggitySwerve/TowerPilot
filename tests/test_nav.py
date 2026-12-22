@@ -3169,6 +3169,27 @@ def test_the_welcome_back_dialog_is_left_alone_with_auto_resume_off(tmp_path: Pa
     assert collector.status()["run_outlook"]["code"] == "auto_resume_off"
 
 
+def test_a_welcome_back_dialog_that_stays_ends_in_a_hold(tmp_path: Path, monkeypatch):
+    """Each press may spend one of the game's few resumes."""
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "welcome"}, {}, auto_resume=True)
+    for _ in range(20):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:welcome_back_resume"] * 3 and len(toasts) == 1
+    assert collector.navigator.nav_state == "holding (nav failed 3x on welcome_back)"
+
+
+def test_a_start_whose_tap_was_never_confirmed_is_settled_by_the_welcome_back_dialog(tmp_path: Path, monkeypatch):
+    sim = {"screen": "welcome"}
+    collector, tapper, _toasts = _calendar_collector(
+        tmp_path, monkeypatch, sim, {("welcome", "resume"): "loading"}, auto_resume=True,
+    )
+    collector.navigator._pending_start = ("farm-default", None)
+    for _ in range(3):
+        _tick_now(collector)
+    assert collector.navigator._pending_start is None
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:welcome_back_resume"]
+
+
 def test_resume_is_not_tapped_when_the_dialog_changed_on_the_tap_frame(tmp_path: Path, monkeypatch):
     collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "welcome"}, {}, auto_resume=True)
     reads = iter([_make_welcome_back()])

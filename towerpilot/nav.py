@@ -522,7 +522,11 @@ class MenuNavigator:
             elif self._home_since_battle is False:
                 self._home_since_battle = None
             self._tourney_ok_tapped = False
-        self.resume_pending = screen.name == "welcome_back" or (
+        self.resume_pending = self._shows_saved_run(screen)
+
+    @staticmethod
+    def _shows_saved_run(screen: screens.Screen) -> bool:
+        return screen.name == "welcome_back" or (
             screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets))
 
     def _update_popup_in_play(self, frame: np.ndarray, now: float) -> bool:
@@ -1650,15 +1654,15 @@ class MenuNavigator:
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], now: float,
     ) -> None:
         """Settle a BATTLE tap whose ADB dispatch failed, only from a fresh foreground-verified ADB frame (a preview
-        frame can trigger this, never decide it): battle, GAME STATS (Home only reaches it through a run) or Home
-        with RESUME (the run started, then paused) mean it started; Home with BATTLE and no RESUME means it did not."""
+        frame can trigger this, never decide it): battle, GAME STATS (Home only reaches it through a run) or a saved
+        run (Home with RESUME, or WELCOME BACK) mean it started; Home with BATTLE and no RESUME means it did not."""
         if self._pending_start is None or now - self.last_scan < self._ctx.scan_interval_sec:
             return
         fresh, scr = self._fresh_verified_screen()
         verified = self._last_verified_frame  # set only once the game is unobstructed in front
         if scr is None and verified is not None and self._pixel_ready(now):
             scr = self._pixel_game_stats(verified)  # the run started and ended, read by layout while OCR fails
-        resume = scr is not None and scr.name == "home" and bool(scr.facts.get("has_resume") or "resume" in scr.targets)
+        resume = scr is not None and self._shows_saved_run(scr)
         if scr is None or not (scr.name in ("battle", "game_stats") or resume or (scr.name == "home" and "battle" in scr.targets)):
             self.last_scan = now
             return
@@ -1877,7 +1881,8 @@ class MenuNavigator:
                 self.step_failures = 0
                 self.nav_state = NAV_STATE_OFF if popup_only else "watching"
         resumable = auto_resume and screen.name in ("home", "welcome_back") and "resume" in screen.targets
-        if self.hold_reason in _HARD_NAV_HOLDS and not resumable:
+        # Each press of the dialog's Resume may spend one of the game's few resumes: its own 3-strike hold stands
+        if self.hold_reason in _HARD_NAV_HOLDS and not (resumable and screen.name == "home"):
             return False
         if popup_only and screen.name != "update_available":
             self.nav_state = NAV_STATE_OFF
