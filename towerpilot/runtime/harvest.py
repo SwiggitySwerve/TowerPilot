@@ -36,8 +36,9 @@ _FG_VERIFY_LIMIT_SEC = 20.0  # a check takes about 10 s; not settled by then (a 
 _FG_REREADS = 3  # fresh frames that miss a gem the preview shows, before tapping along its orbit instead
 
 # Measured 2026-12-22 on 788 logged sightings and one recorded pass: a circle to within 1 px, clockwise at a steady 30
-# deg/s (88 px/s), around one of two centres (the tower sits lower with the upgrade panel closed). A tap at the place the frame shows lands behind the gem by the frame's age: 48 taps missed one gem while
-# a loaded machine took 2-3.6 s from the picture to the tap.
+# deg/s (88 px/s), around one of two centres, half the ability row's shift apart (so probably the upgrade panel open
+# and closed). A tap at the place the frame shows lands behind the gem by the frame's age: 48 taps missed one gem
+# while a loaded machine took 2-3.6 s from the picture to the tap.
 _FG_ORBIT_CENTER = (540, 800)
 _FG_ORBIT_CENTERS = (_FG_ORBIT_CENTER, (540, 800 + detectors.REF_ABILITY_ROW_CLOSED_SHIFT / 2))
 
