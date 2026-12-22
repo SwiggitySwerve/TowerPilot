@@ -282,6 +282,43 @@ def test_frame_source_refuses_display_lookup_failure_closed(monkeypatch):
     assert [kw["wait"] for _, kw in recovers] == [False]
 
 
+def test_an_adb_frame_is_dated_by_its_first_byte_not_by_the_end_of_its_transfer(monkeypatch):
+    """Live 2026-12-22: the picture is taken about 0.1 s into a screencap; its 11 MB then take 0.3 s to over 2 s."""
+    clock = {"now": 100.0}
+    pixels = bytes(1080 * 2560 * 4)
+    header = (1080).to_bytes(4, "little") + (2560).to_bytes(4, "little") + (1).to_bytes(4, "little") + bytes(4)
+    replies = [(0.0, b"OKAY"), (0.0, b"OKAY"), (0.1, header), (1.0, pixels[: len(pixels) // 2]),
+               (1.0, pixels[len(pixels) // 2 :]), (0.0, b"")]
+
+    class FakeSocket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def settimeout(self, _sec):
+            pass
+
+        def sendall(self, _data):
+            pass
+
+        def recv(self, _size):
+            wait, data = replies.pop(0)
+            clock["now"] += wait
+            return data
+
+    monkeypatch.setattr(adb.socket, "create_connection", lambda *_a, **_kw: FakeSocket())
+    monkeypatch.setattr(adb, "resolve_game_display", lambda _serial: (None, None))
+    monkeypatch.setattr(capture.time, "monotonic", lambda: clock["now"])
+    fs = capture.FrameSource(config.validate_config({"adb": {"serial": "127.0.0.1:16384"}}))
+    assert fs.adb_frame_taken_at is None
+    frame = fs.grab_adb()
+    assert frame.shape[:2] == (2560, 1080)
+    assert clock["now"] == pytest.approx(102.1)
+    assert fs.adb_frame_taken_at == pytest.approx(100.1)
+
+
 def test_tapper_cancels_during_rate_limit_wait(monkeypatch):
     import threading
     from towerpilot.input import TapRefused, Tapper

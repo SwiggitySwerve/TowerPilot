@@ -296,6 +296,7 @@ class FrameSource:
         self.last_error: str | None = None
         self.last_frame: np.ndarray | None = None
         self.last_frame_at: float = 0.0
+        self._adb_taken = threading.local()  # per thread: the stream may grab over ADB beside the collector
         self.last_frame_size: tuple[int, int] | None = None
 
     def reconfigure(self, cfg: dict[str, Any]) -> None:
@@ -392,6 +393,19 @@ class FrameSource:
             )
         return logical
 
+    @property
+    def adb_frame_taken_at(self) -> float | None:
+        """When this thread's last ADB frame was taken (monotonic): the picture's first byte. Its transfer after that
+        takes 0.3 s, and over 2 s on a loaded machine."""
+        return getattr(self._adb_taken, "at", None)
+
+    def _screencap(self, serial: str, cmd: str) -> bytes:
+        def taken() -> None:
+            self._adb_taken.at = time.monotonic()
+
+        self._adb_taken.at = None
+        return adb.exec_out(serial, cmd, timeout=12.0, on_output=taken)
+
     def grab_adb_with_display(self) -> tuple[np.ndarray, int | None]:
         """Capture a fresh ADB frame paired atomically with its verified logical input display."""
         with self._lock:
@@ -414,7 +428,7 @@ class FrameSource:
         raw = b""
         for attempt in (1, 2):
             try:
-                raw = adb.exec_out(serial, cmd, timeout=12.0)
+                raw = self._screencap(serial, cmd)
                 if len(raw) >= 1000:
                     break
             except (OSError, adb.AdbError) as exc:
@@ -431,7 +445,7 @@ class FrameSource:
             if new_display != display:
                 display, input_disp = new_display, new_input
                 cmd = "screencap" + (f" -d {display}" if display else "")
-                raw = adb.exec_out(serial, cmd, timeout=12.0)
+                raw = self._screencap(serial, cmd)
 
         frame = decode_raw_screencap(raw)
         h, w = frame.shape[:2]
@@ -441,7 +455,7 @@ class FrameSource:
                 new_display, new_input = self._resolve_display_pair_locked(force=True)
             if new_display is not None:
                 display, input_disp = new_display, new_input
-                raw = adb.exec_out(serial, f"screencap -d {display}", timeout=12.0)
+                raw = self._screencap(serial, f"screencap -d {display}")
                 frame = decode_raw_screencap(raw)
         return frame, input_disp
 

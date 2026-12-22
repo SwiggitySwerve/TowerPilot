@@ -35,9 +35,16 @@ _FG_MAX_TRIES = 5
 _FG_VERIFY_LIMIT_SEC = 20.0  # a check takes about 10 s; not settled by then (a routine took the screen): an attempt
 _FG_REREADS = 3  # fresh frames that miss a gem the preview shows, before tapping along its orbit instead
 
-_FG_ORBIT_CENTER = (510, 805)
+# Measured 2026-12-22 on 81 sightings and one recorded pass: a circle to within 1 px, clockwise at a steady 30 deg/s
+# (88 px/s). A tap at the place the frame shows lands behind the gem by the frame's age: 48 taps missed one gem while
+# a loaded machine took 2-3.6 s from the picture to the tap.
+_FG_ORBIT_CENTER = (540, 800)
 
-_FG_ORBIT_RADIUS = 170.0
+_FG_ORBIT_RADIUS = 169.0
+
+_FG_ORBIT_DEG_PER_SEC = 30.0
+_FG_ORBIT_TOLERANCE_PX = 12.0  # further off that circle: not the known orbit, so aimed at where it was seen
+_FG_TOUCH_DELAY_SEC = 0.05  # from sending the tap to the finger down
 
 _FG_ORBIT_ANGLE_DEG = 135.0
 
@@ -195,7 +202,7 @@ class HarvestMixin:
             return False  # the next scan reads it again: a guess along the orbit misses more than half the time
         self._fg_rereads = 0
         if fresh_hit is not None:
-            points = [fresh_hit.center]
+            points = [self._lead_floating_gem(fresh_hit.center, fresh.shape)]
         else:
             orbit_r = radius
             if detected is not None:
@@ -274,6 +281,19 @@ class HarvestMixin:
             self.fg_cooldown_until = now + _FG_VERIFY_DELAY_SEC
             self.fg_status = "checking"
         return True
+
+    def _lead_floating_gem(self, seen: tuple[int, int], shape: tuple[int, ...]) -> tuple[int, int]:
+        """Where a gem seen at `seen` on this thread's fresh ADB frame is by the time a tap sent now lands."""
+        taken_at = getattr(self._frames, "adb_frame_taken_at", None)
+        cx, cy = detectors.scale_point(_FG_ORBIT_CENTER, shape)
+        scale = shape[1] / detectors.REF_W
+        dx, dy = seen[0] - cx, seen[1] - cy
+        radius = math.hypot(dx, dy)
+        if taken_at is None or abs(radius - _FG_ORBIT_RADIUS * scale) > _FG_ORBIT_TOLERANCE_PX * scale:
+            return seen
+        lead_sec = max(0.0, time.monotonic() - taken_at) + _FG_TOUCH_DELAY_SEC
+        angle = math.atan2(dy, dx) + math.radians(_FG_ORBIT_DEG_PER_SEC * lead_sec)  # y grows downward: clockwise
+        return int(round(cx + radius * math.cos(angle))), int(round(cy + radius * math.sin(angle)))
 
     def _reset_fg_check(self) -> None:
         self._fg_tapped_at: float | None = None  # a tap whose result is not settled yet

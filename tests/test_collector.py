@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import random
 import time
 
@@ -9,7 +10,7 @@ import cv2
 import numpy as np
 import pytest
 
-from tests.support.fakes import record_adb_taps
+from tests.support.fakes import SpyTapper, record_adb_taps
 from towerpilot import adb, detectors
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
@@ -301,6 +302,42 @@ def test_a_missed_floating_gem_is_tapped_again_with_no_cooldown_and_counted_once
     assert len(tapped) == 3 and collector.fg_count == 1
     assert events.count("floating_gem_collected") == 1
     assert collector.fg_status.startswith("cooldown")
+
+
+def _gem_tap(monkeypatch, *, center: tuple[int, int], frame_age: float) -> tuple[int, int]:
+    """Where the collector taps a gem that a fresh frame `frame_age` seconds old shows at `center`."""
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    cfg["mode"] = "ocr"
+    cfg["ad_gems"]["enabled"] = False
+    cfg["safety"]["jitter_px"] = 0
+    frames = FakeFrames(_battle_frame())
+    hit = detectors.FloatingGemHit(rect=(center[0] - 35, center[1] - 35, 70, 70), center=center, score=0.9)
+    monkeypatch.setattr(detectors, "detect_floating_gem", lambda _frame: hit)
+    monkeypatch.setattr(adb, "visible_windows", lambda *a, **kw: [f"{adb.GAME_PKG}/Activity"])
+    spy = SpyTapper()
+    collector = GemCollector(frames, cfg, tapper=spy, max_taps_per_sec=100.0)
+    frames.adb_frame_taken_at = time.monotonic() - frame_age
+    collector.step_once()
+    assert len(spy.calls) == 1
+    return spy.calls[0]["x"], spy.calls[0]["y"]
+
+
+@pytest.mark.parametrize("frame_age", [0.3, 1.0, 2.5, 3.6])
+def test_a_floating_gem_is_tapped_where_it_will_be_not_where_the_frame_showed_it(monkeypatch, frame_age):
+    """Live 2026-12-22 06:48-07:01: 48 taps landed behind one gem while a loaded machine was slow to deliver frames."""
+    seen, orbit = math.radians(323.26), (539.5, 800.4, 168.7)  # as recorded at 08:28:18
+
+    def at(deg: float) -> tuple[float, float]:
+        return orbit[0] + orbit[2] * math.cos(math.radians(deg)), orbit[1] + orbit[2] * math.sin(math.radians(deg))
+
+    shown = at(math.degrees(seen))
+    x, y = _gem_tap(monkeypatch, center=(round(shown[0]), round(shown[1])), frame_age=frame_age)
+    now_at = at(323.26 + 30.1 * frame_age)
+    assert math.hypot(x - now_at[0], y - now_at[1]) < 20  # the gem is 70 px wide
+
+
+def test_a_floating_gem_off_the_known_orbit_is_tapped_where_it_was_seen(monkeypatch):
+    assert _gem_tap(monkeypatch, center=(380, 680), frame_age=2.5) == (380, 680)
 
 
 def test_one_blind_read_is_not_a_pickup(monkeypatch):
