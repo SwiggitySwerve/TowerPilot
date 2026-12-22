@@ -3092,7 +3092,7 @@ def test_update_popup_refuses_tap_when_tap_frame_changes(tmp_path: Path, monkeyp
 
 
 def _make_calendar(*, claim: bool = True) -> screens.Screen:
-    leaves = ("home", "event_boost_offer", "update_available")
+    leaves = ("home", "event_boost_offer", "update_available", "welcome_back")
     targets = {"close": screens.Target("close", screens.REF_CALENDAR_X, "X", leaves)}
     if claim:
         targets["claim"] = screens.Target(
@@ -3101,10 +3101,17 @@ def _make_calendar(*, claim: bool = True) -> screens.Screen:
     return screens.Screen("holiday_calendar", {"title": "Holiday Login Calendar"}, targets)
 
 
-def _calendar_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], after: dict[tuple[str, str], str]):
+def _make_welcome_back() -> screens.Screen:
+    resume = screens.Target("resume", screens.REF_WELCOME_RESUME, "Resume", ("battle",))
+    return screens.Screen("welcome_back", {"tier": 11, "wave": 5586, "resumes_left": 25}, {"resume": resume})
+
+
+def _calendar_collector(
+    tmp_path: Path, monkeypatch, sim: dict[str, Any], after: dict[tuple[str, str], str], *, auto_resume: bool = False,
+):
     """A collector on a scripted game: `after` maps (screen, tapped control) to the next screen; any other tap fails."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
-    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": False}
+    cfg["run_flow"] = {"auto_home": True, "auto_battle": False, "auto_retry": False, "auto_resume": auto_resume}
     store = ProfileStore(tmp_path / "profiles.json")
     store.seed_from_config(cfg)
     monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
@@ -3112,6 +3119,7 @@ def _calendar_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], after:
     seen = {
         "calendar": _make_calendar, "claimed": lambda: _make_calendar(claim=False), "offer": _make_event_boost_offer,
         "home": _make_home_screen, "reveal": lambda: screens.Screen("unknown", {}, {}),
+        "welcome": _make_welcome_back, "loading": lambda: screens.Screen("unknown", {}, {}),
     }
     monkeypatch.setattr(screens, "identify", lambda _f: seen[sim["screen"]]())
     lines = [(358, 850, "SKIP"), (1439, 380, "150 GEMS"), (1943, 470, "CLAIM")]
@@ -3119,7 +3127,7 @@ def _calendar_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], after:
     controls = {
         ("calendar", "claim"): screens.REF_CALENDAR_CLAIM, ("calendar", "x"): screens.REF_CALENDAR_X,
         ("claimed", "x"): screens.REF_CALENDAR_X, ("reveal", "claim"): screens.REF_STORE_REVEAL_CLAIM,
-        ("offer", "x"): screens.REF_EVENT_BOOST_X,
+        ("offer", "x"): screens.REF_EVENT_BOOST_X, ("welcome", "resume"): screens.REF_WELCOME_RESUME,
     }
 
     def on_tap(rec):
@@ -3135,6 +3143,59 @@ def _calendar_collector(tmp_path: Path, monkeypatch, sim: dict[str, Any], after:
     )
     collector.running = True
     return collector, tapper, toasts
+
+
+def test_a_run_saved_by_a_crash_is_resumed_after_the_calendar_over_it(tmp_path: Path, monkeypatch):
+    """Live 2026-12-22 10:32: the emulator crashed at wave 5586; the restarted game showed the calendar, then WELCOME
+    BACK, which read as unknown and held Run Flow."""
+    sim = {"screen": "claimed"}
+    collector, tapper, toasts = _calendar_collector(
+        tmp_path, monkeypatch, sim, {("claimed", "x"): "welcome", ("welcome", "resume"): "loading"}, auto_resume=True,
+    )
+    for _ in range(3):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:calendar_close", "run_flow:welcome_back_resume"]
+    assert collector.current_tier == 11 and toasts == []
+    events = [json.loads(ln) for ln in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [e["tier"] for e in events if e["event"] == "home_resume_tapped"] == [11]  # the same run goes on
+
+
+def test_the_welcome_back_dialog_is_left_alone_with_auto_resume_off(tmp_path: Path, monkeypatch):
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "welcome"}, {})
+    for _ in range(4):
+        _tick_now(collector)
+    assert tapper.calls == [] and collector.navigator.resume_pending
+    assert collector.navigator.nav_state == "watching (resume pending)"
+    assert collector.status()["run_outlook"]["code"] == "auto_resume_off"
+
+
+def test_a_welcome_back_dialog_that_stays_ends_in_a_hold(tmp_path: Path, monkeypatch):
+    """Each press may spend one of the game's few resumes."""
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "welcome"}, {}, auto_resume=True)
+    for _ in range(20):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:welcome_back_resume"] * 3 and len(toasts) == 1
+    assert collector.navigator.nav_state == "holding (nav failed 3x on welcome_back)"
+
+
+def test_a_start_whose_tap_was_never_confirmed_is_settled_by_the_welcome_back_dialog(tmp_path: Path, monkeypatch):
+    sim = {"screen": "welcome"}
+    collector, tapper, _toasts = _calendar_collector(
+        tmp_path, monkeypatch, sim, {("welcome", "resume"): "loading"}, auto_resume=True,
+    )
+    collector.navigator._pending_start = ("farm-default", None)
+    for _ in range(3):
+        _tick_now(collector)
+    assert collector.navigator._pending_start is None
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:welcome_back_resume"]
+
+
+def test_resume_is_not_tapped_when_the_dialog_changed_on_the_tap_frame(tmp_path: Path, monkeypatch):
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "welcome"}, {}, auto_resume=True)
+    reads = iter([_make_welcome_back()])
+    monkeypatch.setattr(screens, "identify", lambda _f: next(reads, screens.Screen("unknown", {}, {})))
+    _tick_now(collector)
+    assert tapper.calls == []
 
 
 def test_the_login_calendar_is_claimed_then_closed_then_the_offer_under_it(tmp_path: Path, monkeypatch):

@@ -122,7 +122,7 @@ def run_outlook(
         return out(None, "home_battle", "confirming_start", "Confirming the BATTLE start")
     if foreground_blocker:
         return out(None, "unknown", "foreground_blocked", f"Game window covered ({foreground_blocker})")
-    if screen == "home" and resume_pending:
+    if screen in ("home", "welcome_back") and resume_pending:
         if auto_resume:
             return out(True, "resume", "resume", "RESUME next")
         return out(False, "none", "auto_resume_off", "RESUME is showing and Crash Auto-Resume is off")
@@ -171,7 +171,7 @@ class MenuNavigator:
         self._identify_fn = identify_fn
 
         self.current_screen: str = "unknown"
-        self.resume_pending: bool = False  # the last identified Home showed RESUME (a paused run)
+        self.resume_pending: bool = False  # the last identified Home showed RESUME, or the WELCOME BACK dialog (a saved run)
         self.nav_state: str = NAV_STATE_OFF
         self.hold_reason: str | None = None
         self._last_hold_reason: str | None = None
@@ -522,7 +522,12 @@ class MenuNavigator:
             elif self._home_since_battle is False:
                 self._home_since_battle = None
             self._tourney_ok_tapped = False
-        self.resume_pending = screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets)
+        self.resume_pending = self._shows_saved_run(screen)
+
+    @staticmethod
+    def _shows_saved_run(screen: screens.Screen) -> bool:
+        return screen.name == "welcome_back" or (
+            screen.name == "home" and bool(screen.facts.get("has_resume") or "resume" in screen.targets))
 
     def _update_popup_in_play(self, frame: np.ndarray, now: float) -> bool:
         """With Run Flow off: the UPDATE AVAILABLE dialog's X tap scheduled or awaiting its post-condition, its pixel
@@ -1473,9 +1478,10 @@ class MenuNavigator:
             )
             return True
 
-        if action_key == "home_resume":
+        if action_key in ("home_resume", "welcome_back_resume"):
+            src, where = ("home", "Home") if action_key == "home_resume" else ("welcome_back", "WELCOME BACK")
             ok, res, scr = self._execute_verified_tap(
-                expected_screen="home", target_name="resume", reason="run_flow:home_resume",
+                expected_screen=src, target_name="resume", reason=f"run_flow:{action_key}",
                 profile_id=eff_pid, dst_screen="battle",
             )
             if not ok or res is None:
@@ -1486,7 +1492,7 @@ class MenuNavigator:
             self.nav_state = "tapped RESUME"
             on_battle_started_fn(exact=False, tier=self.current_tier, kind="home_resume")
             self._ctx.log(
-                f"Home -> RESUME tapped at {res['x']},{res['y']}",
+                f"{where} -> RESUME tapped at {res['x']},{res['y']}",
                 event="home_resume_tapped", x=res["x"], y=res["y"], tier=self.current_tier,
             )
             return True
@@ -1648,15 +1654,15 @@ class MenuNavigator:
         on_run_ended_fn: Callable[[np.ndarray], dict[str, Any] | None], now: float,
     ) -> None:
         """Settle a BATTLE tap whose ADB dispatch failed, only from a fresh foreground-verified ADB frame (a preview
-        frame can trigger this, never decide it): battle, GAME STATS (Home only reaches it through a run) or Home
-        with RESUME (the run started, then paused) mean it started; Home with BATTLE and no RESUME means it did not."""
+        frame can trigger this, never decide it): battle, GAME STATS (Home only reaches it through a run) or a saved
+        run (Home with RESUME, or WELCOME BACK) mean it started; Home with BATTLE and no RESUME means it did not."""
         if self._pending_start is None or now - self.last_scan < self._ctx.scan_interval_sec:
             return
         fresh, scr = self._fresh_verified_screen()
         verified = self._last_verified_frame  # set only once the game is unobstructed in front
         if scr is None and verified is not None and self._pixel_ready(now):
             scr = self._pixel_game_stats(verified)  # the run started and ended, read by layout while OCR fails
-        resume = scr is not None and scr.name == "home" and bool(scr.facts.get("has_resume") or "resume" in scr.targets)
+        resume = scr is not None and self._shows_saved_run(scr)
         if scr is None or not (scr.name in ("battle", "game_stats") or resume or (scr.name == "home" and "battle" in scr.targets)):
             self.last_scan = now
             return
@@ -1784,6 +1790,7 @@ class MenuNavigator:
                 "end_stats_retry": auto_retry and not must_go_home,
                 "home_battle": auto_battle and not must_go_home,
                 "home_resume": auto_resume,
+                "welcome_back_resume": auto_resume,
                 "tournament_open": auto_battle and not must_go_home,
                 "tournament_stats_ok": auto_home or must_go_home,
                 "tournament_board_return": auto_home or must_go_home,
@@ -1873,7 +1880,9 @@ class MenuNavigator:
                 self.clear_hold()
                 self.step_failures = 0
                 self.nav_state = NAV_STATE_OFF if popup_only else "watching"
-        if self.hold_reason in _HARD_NAV_HOLDS and not (auto_resume and screen.name == "home" and "resume" in screen.targets):
+        resumable = auto_resume and screen.name in ("home", "welcome_back") and "resume" in screen.targets
+        # Each press of the dialog's Resume may spend one of the game's few resumes: its own 3-strike hold stands
+        if self.hold_reason in _HARD_NAV_HOLDS and not (resumable and screen.name == "home"):
             return False
         if popup_only and screen.name != "update_available":
             self.nav_state = NAV_STATE_OFF
@@ -1895,14 +1904,18 @@ class MenuNavigator:
             self.verified_modules_preset = screen.facts["active_preset"]
 
         # Priority 1: Crash RESUME overrides holds; when auto_resume is OFF, never tap Home controls over a crashed run!
-        if auto_resume and screen.name == "home" and "resume" in screen.targets:
+        if resumable:
             self.clear_hold()
+            # RESUME BATTLE shows after a crash and after Exit Battle -> Go Home alike: name what is seen
+            action_key, seen = (
+                ("home_resume", "on Home (RESUME BATTLE)") if screen.name == "home"
+                else ("welcome_back_resume", f"in the WELCOME BACK dialog (wave {screen.facts.get('wave')})")
+            )
             return self._schedule_or_execute(
-                action_key="home_resume", target=screen.targets["resume"], now=now,
+                action_key=action_key, target=screen.targets["resume"], now=now,
                 status_prefix="tapping RESUME", detect_event="home_resume_detected",
-                # RESUME BATTLE shows after a crash and after Exit Battle -> Go Home alike: name what is seen
-                detect_msg="Saved run on Home (RESUME BATTLE) -> RESUME", tier=screen.facts.get("tier"),
-                execute_fn=lambda: _dispatch("home_resume"),
+                detect_msg=f"Saved run {seen} -> RESUME", tier=screen.facts.get("tier"),
+                execute_fn=lambda: _dispatch(action_key),
             )
         if self.resume_pending:
             self.nav_state = "watching (resume pending)"

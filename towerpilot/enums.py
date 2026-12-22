@@ -28,6 +28,7 @@ class ScreenName(StrEnum):
     UPDATE_AVAILABLE = "update_available"  # the UPDATE AVAILABLE dialog over Home; only its X closes it
     HOLIDAY_CALENDAR = "holiday_calendar"  # the Holiday Login Calendar over Home: its free CLAIM, then its X
     CALENDAR_REVEAL = "calendar_reveal"  # the reward reveal that CLAIM opened (routines/geometry.calendar_reveal)
+    WELCOME_BACK = "welcome_back"  # the saved run's WELCOME BACK dialog over Home: only its Resume, never End run
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"

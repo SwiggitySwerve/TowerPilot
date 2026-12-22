@@ -359,7 +359,7 @@ def calendar_reveal(lines: list[tuple[int, int, str]], frame_shape: tuple[int, .
         label, rect, title = found.label, found.rect, found.title
     else:
         return None
-    target = screens.Target("dismiss", rect, label, ("holiday_calendar", "home", "event_boost_offer", "update_available"))
+    target = screens.Target("dismiss", rect, label, ("holiday_calendar", *screens.CALENDAR_LEAVES_TO))
     if not screens.validate_target("calendar_reveal", target, frame_shape):
         return None
     return screens.Screen("calendar_reveal", {"prize": title}, {"dismiss": target})
