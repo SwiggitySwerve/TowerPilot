@@ -11,7 +11,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 HOST = ("127.0.0.1", 5037)
@@ -78,8 +78,11 @@ def _host_reply(payload: str, what: str, timeout: float = 10.0) -> str:
         return _recv_exact(sock, size).decode("utf-8", errors="replace")
 
 
-def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> bytes:
-    """Run a binary-safe command on `serial` via the ADB server socket.
+def exec_out(
+    serial: str, command: str, timeout: float = DEFAULT_TIMEOUT, *, on_output: Callable[[], None] | None = None
+) -> bytes:
+    """Run a binary-safe command on `serial` via the ADB server socket. `on_output` is called once, as the first output
+    arrives.
 
     A failure once the command was written (no reply to it, or a failed output read) raises
     AdbCommandUnconfirmed: the command may have run on the device.
@@ -103,6 +106,8 @@ def exec_out(serial: str, command: str, timeout: float = DEFAULT_TIMEOUT) -> byt
                 chunk = sock.recv(1 << 20)
                 if not chunk:
                     break
+                if on_output is not None and not chunks:
+                    on_output()
                 chunks.append(chunk)
         except OSError as exc:
             raise AdbCommandUnconfirmed(f"reading the output failed after the command was sent: {exc}") from exc
