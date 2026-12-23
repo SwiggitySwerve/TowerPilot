@@ -1,7 +1,7 @@
 # Holiday login calendar
-> **Status:** In Progress
+> **Status:** Done
 > **Created:** 2026-12-21
-> **Updated:** 2026-12-21
+> **Updated:** 2026-12-22
 > **Priority:** High
 > **Tags:** navigation, recovery, rewards
 
@@ -47,4 +47,4 @@ After deployment, the next calendar logs `holiday_calendar_claimed`, then Home a
 
 ## Release verification
 
-[PR #164](https://github.com/SwiggitySwerve/TowerPilot/pull/164) merged as `e844ae17` and went live as 2.5.0 on December 21 during a battle, with both gem collectors watching. No calendar has opened on it yet.
+[PR #164](https://github.com/SwiggitySwerve/TowerPilot/pull/164) merged as `e844ae17` and went live as 2.5.0 on December 21 during a battle, with both gem collectors watching. On December 22 at 10:32 the calendar opened after an emulator crash: nav claimed its reward (150 gems) and closed it by its X.
