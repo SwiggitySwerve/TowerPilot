@@ -824,7 +824,7 @@ def test_the_free_ticket_reveal_offers_only_its_claim():
     assert scr.name == "tournament_ticket" and set(scr.targets) == {"claim"}
     claim = scr.targets["claim"]
     assert (claim.rect, claim.label, claim.expects) == (
-        screens.REF_TOURNEY_TICKET_CLAIM, "CLAIM", ("tournament_join", "tournament_board"))
+        screens.REF_TOURNEY_TICKET_CLAIM, "CLAIM", ("tournament_join", "tournament_board", *screens.CALENDAR_LEAVES_TO))
     # validate_target: only this CLAIM, at this rect; never SKIP, never CLAIM elsewhere or on another screen
     assert screens.validate_target("tournament_ticket", claim)
     assert not screens.validate_target(
@@ -1122,6 +1122,73 @@ def test_the_welcome_back_dialog_needs_its_x_and_frame_by_pixels(frame_kw):
 )
 def test_the_welcome_back_dialog_refuses_any_other_target(target):
     assert not screens.validate_target("welcome_back", target)
+
+
+_FREE_TICKET_TEXT = "Free Ticket A new tournament is open, take a free ticket to compete for great prizes CLAIM"
+
+
+def _free_ticket_frame(missing: str = "") -> np.ndarray:
+    """A synthetic Free Ticket dialog: its white frame, as measured on 2026-12-22."""
+    frame = _blank_frame()
+    for side, (p1, p2) in {
+        "top": ((117, 861), (962, 864)), "bottom": ((117, 1695), (962, 1698)),
+        "left": ((117, 861), (119, 1698)), "right": ((960, 861), (962, 1698)),
+    }.items():
+        if side != missing:
+            cv2.rectangle(frame, p1, p2, (255, 255, 255), -1)
+    return frame
+
+
+def _free_ticket_ocr(hdr="BATTLE", claim="CLAIM", dialog=_FREE_TICKET_TEXT):
+    sizes = {
+        (ref[3], ref[2]): text for ref, text in (
+            (screens.REF_SCREEN_HEADER, hdr), (screens.REF_FREE_TICKET_CLAIM, claim),
+            (screens.REF_FREE_TICKET_DIALOG, dialog),
+        )
+    }
+    return lambda crops: [sizes.get(c.shape[:2], "") for c in crops]
+
+
+def test_the_free_ticket_dialog_offers_only_its_claim():
+    scr = screens.identify(_free_ticket_frame(), ocr_fn=_free_ticket_ocr())
+    assert scr.name == "free_ticket" and set(scr.targets) == {"claim"}
+    assert scr.targets["claim"].rect == screens.REF_FREE_TICKET_CLAIM
+    x, y, w, h = screens.REF_FREE_TICKET_CLAIM
+    assert 353 <= x and x + w <= 727 and 1487 <= y and y + h <= 1617  # inside the button as measured
+    assert screens.plan_path("free_ticket", "home") is None  # only nav's own handler leaves it
+
+
+@pytest.mark.parametrize(
+    "ocr",
+    [
+        {"hdr": "CARDS"}, {"hdr": ""}, {"claim": ""}, {"claim": "BUY"}, {"claim": "CLAIM 50"}, {"dialog": ""},
+        {"dialog": _FREE_TICKET_TEXT.replace("Free Ticket", "Ticket")},
+        {"dialog": _FREE_TICKET_TEXT.replace("take a free ticket", "buy a ticket")},
+        {"dialog": _FREE_TICKET_TEXT + " 50 Gems"}, {"dialog": _FREE_TICKET_TEXT + " $4.99"},
+        {"dialog": _FREE_TICKET_TEXT + " BUY"}, {"dialog": _FREE_TICKET_TEXT + " 100"},
+    ],
+)
+def test_the_free_ticket_dialog_refuses_any_other_text(ocr):
+    scr = screens.identify(_free_ticket_frame(), ocr_fn=_free_ticket_ocr(**ocr))
+    assert scr.name != "free_ticket" and not scr.targets
+
+
+@pytest.mark.parametrize("missing", ["top", "bottom", "left", "right"])
+def test_the_free_ticket_dialog_needs_its_whole_frame_by_pixels(missing):
+    assert screens.identify(_free_ticket_frame(missing), ocr_fn=_free_ticket_ocr()).name != "free_ticket"
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        screens.Target("claim", (290, 1985, 506, 155), "CLAIM", ("home",)),  # Home's BATTLE behind the dialog
+        screens.Target("claim", screens.REF_FREE_TICKET_CLAIM, "BUY", ("home",)),
+        screens.Target("battle", screens.REF_FREE_TICKET_CLAIM, "CLAIM", ("home",)),
+        screens.Target("claim", screens.REF_FREE_TICKET_CLAIM, "CLAIM", ("home",), inset_px=0),
+    ],
+)
+def test_the_free_ticket_dialog_refuses_any_other_target(target):
+    assert not screens.validate_target("free_ticket", target)
 
 
 _CALENDAR_DIALOG_TEXT = (

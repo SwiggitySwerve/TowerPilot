@@ -29,6 +29,7 @@ class ScreenName(StrEnum):
     HOLIDAY_CALENDAR = "holiday_calendar"  # the Holiday Login Calendar over Home: its free CLAIM, then its X
     CALENDAR_REVEAL = "calendar_reveal"  # the reward reveal that CLAIM opened (routines/geometry.calendar_reveal)
     WELCOME_BACK = "welcome_back"  # the saved run's WELCOME BACK dialog over Home: only its Resume, never End run
+    FREE_TICKET = "free_ticket"  # the Free Ticket dialog over Home when a tournament opens: only its CLAIM
     CARDS = "cards"
     MODULES = "modules"
     UNKNOWN = "unknown"
