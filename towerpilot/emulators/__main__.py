@@ -34,18 +34,18 @@ def read_props(serial: str) -> dict[str, str]:
     return dict(_PROP_RE.findall(adb.exec_out(serial, "getprop", timeout=8.0).decode("utf-8", errors="replace").replace("\r", "")))
 
 
-def label(serial: str, props: dict[str, str]) -> str:
+def label(serial: str, props: dict[str, str], install_dir: str = "") -> str:
     here = emulators.for_platform(platforms.current().id)
     for emulator in here:
-        if emulator.owns(props) or serial in emulator.serials():
+        if emulator.owns(props) or serial in emulator.serials(install_dir=install_dir):
             return emulator.label
     return props.get("ro.product.model") or "Android device"
 
 
-def find_devices() -> list[str]:
+def find_devices(install_dir: str = "") -> list[str]:
     """Serials that answer now: what adb lists, after offering it the addresses the emulators here say they use."""
     for emulator in emulators.for_platform(platforms.current().id):
-        for serial in emulator.serials():
+        for serial in emulator.serials(install_dir=install_dir):
             if adb.get_state(serial, track=False) != "device":
                 adb.reconnect(serial)
     return adb.devices()
@@ -103,7 +103,8 @@ def save_device(serial: str, path: Path | None = None) -> None:
     emulator's port can equal one MuMu also forwards."""
     path = path or config.CONFIG_PATH
     cfg = config.load_config(path)
-    native = any(emulator.has_preview and serial in emulator.serials()
+    install_dir = cfg["stream"]["mumu_install_dir"]
+    native = any(emulator.has_preview and serial in emulator.serials(install_dir=install_dir)
                  for emulator in emulators.for_platform(platforms.current().id))
     cfg["adb"]["serial"] = serial
     cfg["stream"]["backend"] = "auto" if native else "adb"
@@ -119,16 +120,17 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("use needs a serial from the list")
 
     cfg = config.load_config()
-    if not adb.start_server(cfg["adb"]["exe"], install_dir=cfg["stream"]["mumu_install_dir"]):
+    install_dir = cfg["stream"]["mumu_install_dir"]
+    if not adb.start_server(cfg["adb"]["exe"], install_dir=install_dir):
         print("No adb server runs and no adb program was found. Install the Android SDK platform-tools, or set adb.exe "
               "in config.yaml.")
         return 1
 
     if args.action == "list":
-        found = find_devices()
+        found = find_devices(install_dir)
         for serial in found:
             mark = "*" if serial == cfg["adb"]["serial"] else " "
-            print(f"{mark} {serial:<24} {label(serial, read_props(serial))}")
+            print(f"{mark} {serial:<24} {label(serial, read_props(serial), install_dir)}")
         print("* = configured" if found else "No device answers. Start the emulator and turn on ADB in its settings.")
         return 0 if found else 1
 
@@ -146,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from towerpilot import tray
 
-    if tray.serving(tray.DEFAULT_PORT):
+    if tray.serving(tray.parse_args([]).port):
         print("Not saved: Tower Pilot is running and would overwrite it. Quit it, then run this again.")
         return 1
     save_device(serial)

@@ -39,7 +39,7 @@ class Emulator:
         """Paths of the adb program the emulator ships. They need not exist."""
         return []
 
-    def serials(self) -> list[str]:
+    def serials(self, *, install_dir: str = "") -> list[str]:
         """TCP addresses its running or configured devices answer on. Leave out devices adb lists by itself."""
         return []
 

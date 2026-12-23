@@ -310,9 +310,9 @@ class MuMu(Emulator):
     def adb_candidates(self, *, install_dir: str = "", adb_exe: str = "") -> list[Path]:
         return [root / sub / "adb.exe" for root in install_roots(install_dir, adb_exe) for sub in ("nx_main", "shell")]
 
-    def serials(self) -> list[str]:
+    def serials(self, *, install_dir: str = "") -> list[str]:
         ports: set[int] = set()
-        for root in install_roots():
+        for root in install_roots(install_dir):
             for vm in (root / "vms").glob("MuMuPlayer*"):
                 try:
                     ports |= _main_ports(vm)

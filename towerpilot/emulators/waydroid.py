@@ -11,7 +11,7 @@ class Waydroid(Emulator):
     label = "Waydroid"
     platforms = ("linux",)
 
-    def serials(self) -> list[str]:
+    def serials(self, *, install_dir: str = "") -> list[str]:
         return ["192.168.240.112:5555"]
 
     def owns(self, props: dict[str, str]) -> bool:

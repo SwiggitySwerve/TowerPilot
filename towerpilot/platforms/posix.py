@@ -12,7 +12,8 @@ from towerpilot.platforms.base import Platform
 def _open_folder(folder: Path) -> int:
     """A descriptor for `folder` (an absolute path without links), opened one level at a time without following a link:
     a level swapped for a link fails the open, and later work through the descriptor cannot be redirected."""
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    # O_PATH (Linux) also passes a folder this user may enter but not list
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_PATH", 0)
     fd = os.open(folder.anchor, flags)
     for part in folder.parts[1:]:
         try:

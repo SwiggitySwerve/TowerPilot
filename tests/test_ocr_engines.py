@@ -1,6 +1,8 @@
 """Which text recognizer runs, and the worker protocol every engine speaks."""
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from towerpilot import ocr, ocr_engines
@@ -37,6 +39,15 @@ def test_no_engine_counts_as_failing_ocr(monkeypatch):
         with pytest.raises(ocr.ERRORS):
             ocr.read_lines([np.zeros((8, 8, 3), dtype=np.uint8)])
     assert ocr.failing()
+
+
+def test_a_module_planted_beside_the_worker_copy_is_not_imported(tmp_path):
+    """The copy runs from the shared temp folder: Python must not look for modules there."""
+    script = tmp_path / "worker.py"
+    script.write_text("import json; print(json.__file__)", encoding="utf-8")
+    (tmp_path / "json.py").write_text("print('planted')", encoding="utf-8")
+    out = subprocess.run(RapidEngine().arguments(str(script)), capture_output=True, text=True, timeout=20).stdout
+    assert out and "planted" not in out and str(tmp_path) not in out
 
 
 def test_this_machines_engine_reads_the_probe_text():

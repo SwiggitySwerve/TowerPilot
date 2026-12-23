@@ -32,7 +32,7 @@ The game (v30.0.2) installs on Android 12L (API 32) or newer only. Set the emula
 | LDPlayer 14 | Windows | Listed by adb itself; not tested |
 | Waydroid | Linux | Found at its default address; not tested. `check` fails if it shows Android no touchscreen, because Tower Pilot then cannot tell that you are playing |
 
-Nox, MEmu, LDPlayer 9 and other emulators on an older Android cannot install the game. Any other one that behaves like stock Android works by its serial alone.
+Nox, MEmu, LDPlayer 9 and other emulators on an older Android cannot install the game. Any other one that behaves like stock Android works by its serial alone, once `check` passes: a device with no touchscreen for `check` to find would be tapped while you play.
 
 ```sh
 python -m towerpilot.emulators                     # list the devices that answer

@@ -23,7 +23,7 @@ class BlueStacks(Emulator):
     def config_file(self) -> Path:
         return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "BlueStacks_nxt" / "bluestacks.conf"
 
-    def serials(self) -> list[str]:
+    def serials(self, *, install_dir: str = "") -> list[str]:
         try:
             text = self.config_file().read_text(encoding="utf-8", errors="replace")
         except OSError:

@@ -97,7 +97,7 @@ def _error_frame(message: str, width: int = 540, height: int = 960) -> bytes:
         cv2.LINE_AA,
     )
     wrapped = [message[i : i + 44] for i in range(0, min(len(message), 176), 44)] or [
-        "Check MuMu / ADB connection"
+        "Check emulator / ADB connection"
     ]
     for idx, line in enumerate(wrapped):
         cv2.putText(

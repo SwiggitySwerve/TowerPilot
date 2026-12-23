@@ -93,8 +93,9 @@ def test_mumu_serials_name_only_each_vms_own_port(monkeypatch, tmp_path: Path):
     (vm / f"{vm.name}.nemu").write_text(
         '<r><Forwarding name="ADB_PORT_OLD" proto="1" hostip="127.0.0.1" hostport="5555" guestport="5555"/></r>',
         encoding="utf-8")
-    monkeypatch.setattr(mumu, "DEFAULT_DIRS", (tmp_path,))
-    assert mumu.MuMu().serials() == ["127.0.0.1:16384"]
+    monkeypatch.setattr(mumu, "DEFAULT_DIRS", ())
+    assert mumu.MuMu().serials() == []
+    assert mumu.MuMu().serials(install_dir=str(tmp_path)) == ["127.0.0.1:16384"]  # a custom install folder
     assert mumu._vm_ports(vm) == {16384, 5555}
 
 

@@ -320,25 +320,19 @@ def run_tray(
         )
         icon = ForegroundIcon()
 
+    def _notify(message: str, title: str = TITLE) -> None:
+        try:
+            icon.notify(message, title)
+        except Exception:  # some Linux trays cannot show notifications: keep the message in the launcher log
+            print(f"{title}: {message}", flush=True)
+
     watch_stop = stopped if stopped is not None else threading.Event()
     collector = app.extensions.get("towerpilot", {}).get("collector")
     if collector is not None and hasattr(collector, "set_notifier"):
-        def _tray_notify(message: str, title: str = TITLE) -> None:
-            try:
-                icon.notify(message, title)
-            except Exception:
-                pass
-
-        collector.set_notifier(_tray_notify)
+        collector.set_notifier(_notify)
     startup = app.extensions.get("towerpilot", {}).get("startup")
     if startup is not None:
-        def _startup_notify(message: str) -> None:
-            try:
-                icon.notify(message, TITLE)
-            except Exception:
-                pass
-
-        startup.notify = _startup_notify
+        startup.notify = _notify
 
     def _watch_server() -> None:
         from towerpilot import code_identity  # imported with app at startup: its running commit is the startup one
@@ -359,13 +353,10 @@ def run_tray(
                         f"Code on disk changed: running {running}, checkout {checkout}; restart Tower Pilot to run it",
                         event="code_stale", running=code["running"], checkout=code["checkout"],
                     )
-                try:
-                    icon.notify(
-                        f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot when no "
-                        "routine, scan or Setup Test is running to run it.", TITLE,
-                    )
-                except Exception:
-                    pass
+                _notify(
+                    f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot when no "
+                    "routine, scan or Setup Test is running to run it.",
+                )
             # Lock-free: a hung tick holds the collector lock, so this is read before anything that would wait on it
             beat = collector.heartbeat() if collector is not None and hasattr(collector, "heartbeat") else {}
             stuck = beat.get("stuck")
@@ -373,13 +364,10 @@ def run_tray(
                 stuck_notified = True
                 stuck_since = time.monotonic()
                 _log_off_thread(collector, f"Collector stuck: {stuck}", event="collector_stuck", reason=stuck)
-                try:
-                    icon.notify(
-                        f"Tower Pilot is stuck ({stuck}). It restarts itself in {int(SELF_RESTART_AFTER_SEC)}s if it "
-                        "does not recover.", TITLE,
-                    )
-                except Exception:
-                    pass
+                _notify(
+                    f"Tower Pilot is stuck ({stuck}). It restarts itself in {int(SELF_RESTART_AFTER_SEC)}s if it "
+                    "does not recover.",
+                )
             elif stuck and stuck_since is not None and time.monotonic() - stuck_since >= SELF_RESTART_AFTER_SEC:
                 _log_off_thread(
                     collector, f"Restarting Tower Pilot: {stuck}", event="tray_self_restart", severity="WARN", reason=stuck,

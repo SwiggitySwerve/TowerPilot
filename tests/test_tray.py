@@ -680,3 +680,21 @@ def test_the_dashboard_serves_the_same_icon_for_its_header_and_tab(tmp_path: Pat
         assert tray_icon.convert("RGBA").getpixel((32, 32)) == (10, 200, 30, 255)  # the tray shows the same snapshot
     finally:
         app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_a_tray_that_cannot_notify_leaves_the_message_in_the_log(monkeypatch, capsys):
+    """pystray's X11 backend raises NotImplementedError from notify()."""
+    sent = []
+
+    class Icon(tray.ForegroundIcon):
+        def notify(self, message, title=""):
+            raise NotImplementedError
+
+        def run(self):
+            sent[0]("the run is held")
+
+    collector = types.SimpleNamespace(set_notifier=lambda fn: sent.append(fn) if fn else None)
+    app = types.SimpleNamespace(extensions={"towerpilot": {"collector": collector}})
+    monkeypatch.setattr(tray, "build_icon", lambda *_a, **_kw: Icon())
+    assert tray.run_tray(app, port=1, on_shutdown=lambda: None) == 0
+    assert "the run is held" in capsys.readouterr().out

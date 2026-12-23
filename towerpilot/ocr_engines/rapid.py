@@ -18,7 +18,8 @@ class RapidEngine(OcrEngine):
         return find_spec("rapidocr") is not None and find_spec("onnxruntime") is not None
 
     def arguments(self, script: str) -> list[str]:
-        return [sys.executable, "-u", script]
+        # -P: the script copy sits in the shared temp folder, where another user could plant a module it imports
+        return [sys.executable, "-P", "-u", script]
 
     def crop_scale(self, requested: float) -> float:
         return 1.0  # enlarging a crop, which WinRT needs, only slows this one down (measured 2026-12-23)
