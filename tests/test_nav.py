@@ -3195,6 +3195,16 @@ def test_a_free_ticket_screen_that_stays_ends_in_a_hold(tmp_path: Path, monkeypa
     assert [c["reason"] for c in tapper.calls] == [*first, stays, stays, stays] and len(toasts) == 1
 
 
+def test_a_free_ticket_that_comes_back_after_its_reveal_ends_in_a_hold(tmp_path: Path, monkeypatch):
+    """Each screen is an accepted result of the other's CLAIM, so only the count per visit ends the loop."""
+    after = {("free_ticket", "claim"): "ticket_reveal", ("ticket_reveal", "claim"): "free_ticket"}
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "free_ticket"}, after)
+    for _ in range(20):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:free_ticket_claim", "run_flow:free_ticket_reveal_claim"] * 3
+    assert collector.navigator.hold_reason == "nav_verify_failed" and len(toasts) == 1
+
+
 @pytest.mark.parametrize("claimed_ago", [None, 61.0])
 def test_a_ticket_reveal_nav_did_not_just_open_is_left_alone(tmp_path: Path, monkeypatch, claimed_ago):
     collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "ticket_reveal"}, {})

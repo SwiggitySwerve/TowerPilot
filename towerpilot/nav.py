@@ -44,6 +44,7 @@ _HOME_START_KEYS = ("home_battle", "tournament_open")  # the taps that start the
 # nav not stepped this long (a scan or routine owned the screen, Harvesting was off): Home was not watched meanwhile
 _WATCH_GAP_SEC = 15.0
 _CALENDAR_MAX_CLAIMS = 3  # login calendar CLAIM taps per visit; one still offered after them is left by its X
+_FREE_TICKET_MAX_CLAIMS = 3  # Free Ticket dialog CLAIM taps per visit; one that comes back after them holds
 _FREE_TICKET_REVEAL_SEC = 60.0  # outside an entry, the ticket reveal is nav's only this long after the dialog's CLAIM
 _CALENDAR_REVEAL_SEC = 60.0  # a reward reveal is the calendar's only this long after its CLAIM tap
 
@@ -254,7 +255,7 @@ class MenuNavigator:
         # nav has tapped (or scheduled) the dialog's X and not yet read another screen since: its 3-tap budget is live
         self._update_popup_cycle = False
         self._update_popup_gone_since: float | None = None  # in a cycle: when its layout was last missing, unbroken
-        self._free_ticket_claimed_at = float("-inf")  # when nav last tapped the Free Ticket dialog's CLAIM (monotonic)
+        self._end_free_ticket_visit()
         self._end_calendar_visit()
 
     name = "navigator"
@@ -594,7 +595,7 @@ class MenuNavigator:
         self.step_failures = 0
         self._update_popup_cycle = False  # its budget went with step_failures
         self._end_calendar_visit()
-        self._free_ticket_claimed_at = float("-inf")
+        self._end_free_ticket_visit()
         self.pending_action = None
         self._clear_expectation()
         self._end_entry_episode()
@@ -617,13 +618,17 @@ class MenuNavigator:
         if screen.name not in ("holiday_calendar", "calendar_reveal"):
             self._end_calendar_visit()
 
+    def _end_free_ticket_visit(self) -> None:
+        self._free_ticket_claims = 0  # the dialog's CLAIM taps this visit
+        self._free_ticket_claimed_at = float("-inf")  # the last of them (monotonic)
+
     def _own_ticket_reveal(self) -> bool:
         return time.monotonic() - self._free_ticket_claimed_at <= _FREE_TICKET_REVEAL_SEC
 
     def _note_free_ticket(self, screen: screens.Screen) -> None:
-        """Log the Free Ticket dialog's CLAIM once a later read shows it and its reveal gone; no reveal is nav's then."""
-        if self._own_ticket_reveal() and screen.name not in ("free_ticket", "tournament_ticket", "unknown"):
-            self._free_ticket_claimed_at = float("-inf")
+        """Log the Free Ticket dialog's CLAIM once a later read shows it and its reveal gone, which ends the visit."""
+        if self._free_ticket_claims and screen.name not in ("free_ticket", "tournament_ticket", "unknown"):
+            self._end_free_ticket_visit()
             self._ctx.log("Free tournament ticket claimed", event="free_ticket_claimed")
 
     def _end_entry_episode(self) -> None:
@@ -1447,6 +1452,7 @@ class MenuNavigator:
                 profile_id=eff_pid, dst_screen="home", cooldown_sec=self._ctx.menu_cooldown_sec,
             )
             if ok or (res or {}).get("outcome_unknown"):
+                self._free_ticket_claims += 1
                 self._free_ticket_claimed_at = time.monotonic()
             return ok
 
@@ -1967,7 +1973,14 @@ class MenuNavigator:
                 execute_fn=lambda: _dispatch("tournament_board_return"),
             )
         if screen.name == "free_ticket":
-            # Re-identified on the tap frame; a dialog that stays ends in the 3-strike post-condition hold
+            # Re-identified on the tap frame; one that stays ends in the 3-strike post-condition hold, one that keeps
+            # coming back after its reveal (each CLAIM verified) in this one
+            if self._free_ticket_claims >= _FREE_TICKET_MAX_CLAIMS:
+                self._set_hold(
+                    HoldReason.NAV_VERIFY_FAILED, rules, label_override="holding (free ticket still offered)",
+                    notify_msg="Navigation paused: the Free Ticket dialog is still open after 3 CLAIM taps.",
+                )
+                return False
             return self._schedule_or_execute(
                 action_key="free_ticket_claim", target=screen.targets["claim"], now=now,
                 status_prefix="claiming the free tournament ticket", detect_event="free_ticket_detected",
