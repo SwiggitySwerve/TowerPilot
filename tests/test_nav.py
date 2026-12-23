@@ -108,7 +108,7 @@ def _make_tournament_board() -> screens.Screen:
 
 def _make_tournament_ticket() -> screens.Screen:
     return screens.Screen("tournament_ticket", {}, {
-        "claim": screens.Target("claim", screens.REF_TOURNEY_TICKET_CLAIM, "CLAIM", ("tournament_join", "tournament_board")),
+        "claim": screens.Target("claim", screens.REF_TOURNEY_TICKET_CLAIM, "CLAIM", ("tournament_join", "tournament_board", *screens.CALENDAR_LEAVES_TO)),
     })
 
 
@@ -3092,7 +3092,7 @@ def test_update_popup_refuses_tap_when_tap_frame_changes(tmp_path: Path, monkeyp
 
 
 def _make_calendar(*, claim: bool = True) -> screens.Screen:
-    leaves = ("home", "event_boost_offer", "update_available", "welcome_back")
+    leaves = ("home", "event_boost_offer", "update_available", "welcome_back", "free_ticket")
     targets = {"close": screens.Target("close", screens.REF_CALENDAR_X, "X", leaves)}
     if claim:
         targets["claim"] = screens.Target(
@@ -3104,6 +3104,12 @@ def _make_calendar(*, claim: bool = True) -> screens.Screen:
 def _make_welcome_back() -> screens.Screen:
     resume = screens.Target("resume", screens.REF_WELCOME_RESUME, "Resume", ("battle",))
     return screens.Screen("welcome_back", {"tier": 11, "wave": 5586, "resumes_left": 25}, {"resume": resume})
+
+
+def _make_free_ticket() -> screens.Screen:
+    leaves = ("tournament_ticket", "holiday_calendar", "home", "event_boost_offer", "update_available", "welcome_back")
+    claim = screens.Target("claim", screens.REF_FREE_TICKET_CLAIM, "CLAIM", leaves)
+    return screens.Screen("free_ticket", {}, {"claim": claim})
 
 
 def _calendar_collector(
@@ -3120,6 +3126,7 @@ def _calendar_collector(
         "calendar": _make_calendar, "claimed": lambda: _make_calendar(claim=False), "offer": _make_event_boost_offer,
         "home": _make_home_screen, "reveal": lambda: screens.Screen("unknown", {}, {}),
         "welcome": _make_welcome_back, "loading": lambda: screens.Screen("unknown", {}, {}),
+        "free_ticket": _make_free_ticket, "ticket_reveal": _make_tournament_ticket,
     }
     monkeypatch.setattr(screens, "identify", lambda _f: seen[sim["screen"]]())
     lines = [(358, 850, "SKIP"), (1439, 380, "150 GEMS"), (1943, 470, "CLAIM")]
@@ -3128,6 +3135,8 @@ def _calendar_collector(
         ("calendar", "claim"): screens.REF_CALENDAR_CLAIM, ("calendar", "x"): screens.REF_CALENDAR_X,
         ("claimed", "x"): screens.REF_CALENDAR_X, ("reveal", "claim"): screens.REF_STORE_REVEAL_CLAIM,
         ("offer", "x"): screens.REF_EVENT_BOOST_X, ("welcome", "resume"): screens.REF_WELCOME_RESUME,
+        ("free_ticket", "claim"): screens.REF_FREE_TICKET_CLAIM,
+        ("ticket_reveal", "claim"): screens.REF_TOURNEY_TICKET_CLAIM,
     }
 
     def on_tap(rec):
@@ -3158,6 +3167,68 @@ def test_a_run_saved_by_a_crash_is_resumed_after_the_calendar_over_it(tmp_path: 
     assert collector.current_tier == 11 and toasts == []
     events = [json.loads(ln) for ln in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [e["tier"] for e in events if e["event"] == "home_resume_tapped"] == [11]  # the same run goes on
+
+
+@pytest.mark.parametrize("reveal", [False, True])
+def test_the_free_ticket_offered_over_home_is_claimed(tmp_path: Path, monkeypatch, reveal):
+    """Live 2026-12-22 18:56: a run ended after a new tournament opened, and HOME showed the game's Free Ticket dialog,
+    which read as unknown and held Run Flow. Its CLAIM may open the reveal the trophy used to open."""
+    after = {("free_ticket", "claim"): "ticket_reveal" if reveal else "home", ("ticket_reveal", "claim"): "home"}
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "free_ticket"}, after)
+    for _ in range(6):
+        _tick_now(collector)
+    expected = ["run_flow:free_ticket_claim"] + ["run_flow:free_ticket_reveal_claim"] * reveal
+    assert [c["reason"] for c in tapper.calls] == expected
+    assert collector.navigator.step_failures == 0 and collector.navigator.hold_reason is None and toasts == []
+    events = [json.loads(ln)["event"] for ln in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert events.count("free_ticket_claimed") == 1
+
+
+@pytest.mark.parametrize("shown,first", [("free_ticket", []), ("ticket_reveal", ["run_flow:free_ticket_claim"])])
+def test_a_free_ticket_screen_that_stays_ends_in_a_hold(tmp_path: Path, monkeypatch, shown, first):
+    collector, tapper, toasts = _calendar_collector(
+        tmp_path, monkeypatch, {"screen": "free_ticket"}, {("free_ticket", "claim"): shown},
+    )
+    for _ in range(20):
+        _tick_now(collector)
+    stays = "run_flow:free_ticket_reveal_claim" if first else "run_flow:free_ticket_claim"
+    assert [c["reason"] for c in tapper.calls] == [*first, stays, stays, stays] and len(toasts) == 1
+
+
+def test_a_free_ticket_that_comes_back_after_its_reveal_ends_in_a_hold(tmp_path: Path, monkeypatch):
+    """Each screen is an accepted result of the other's CLAIM, so only the count per visit ends the loop."""
+    after = {("free_ticket", "claim"): "ticket_reveal", ("ticket_reveal", "claim"): "free_ticket"}
+    collector, tapper, toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "free_ticket"}, after)
+    for _ in range(20):
+        _tick_now(collector)
+    assert [c["reason"] for c in tapper.calls] == ["run_flow:free_ticket_claim", "run_flow:free_ticket_reveal_claim"] * 3
+    assert collector.navigator.hold_reason == "nav_verify_failed" and len(toasts) == 1
+
+
+@pytest.mark.parametrize("claimed_ago", [None, 61.0])
+def test_a_ticket_reveal_nav_did_not_just_open_is_left_alone(tmp_path: Path, monkeypatch, claimed_ago):
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "ticket_reveal"}, {})
+    if claimed_ago is not None:
+        collector.navigator._free_ticket_claimed_at = time.monotonic() - claimed_ago
+    for _ in range(4):
+        _tick_now(collector)
+    assert tapper.calls == [] and collector.navigator.nav_state == "watching (tournament)"
+
+
+def test_the_free_ticket_is_left_alone_with_run_flow_off(tmp_path: Path, monkeypatch):
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "free_ticket"}, {})
+    collector._cfg["run_flow"]["auto_home"] = False
+    for _ in range(4):
+        _tick_now(collector)
+    assert tapper.calls == []
+
+
+def test_the_free_ticket_is_not_claimed_when_the_dialog_changed_on_the_tap_frame(tmp_path: Path, monkeypatch):
+    collector, tapper, _toasts = _calendar_collector(tmp_path, monkeypatch, {"screen": "free_ticket"}, {})
+    reads = iter([_make_free_ticket()])
+    monkeypatch.setattr(screens, "identify", lambda _f: next(reads, screens.Screen("unknown", {}, {})))
+    _tick_now(collector)
+    assert tapper.calls == []
 
 
 def test_the_welcome_back_dialog_is_left_alone_with_auto_resume_off(tmp_path: Path, monkeypatch):

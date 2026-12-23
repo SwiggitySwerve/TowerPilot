@@ -680,10 +680,11 @@ def update_available_layout(frame: np.ndarray) -> bool:
 
 
 def _framed_dialog_layout(
-    frame: np.ndarray, x_centre: tuple[int, int], *,
+    frame: np.ndarray, x_centre: tuple[int, int] | None, *,
     rows: Sequence[tuple[int, int, int, int]], cols: Sequence[tuple[int, int, int, int]],
 ) -> bool:
-    """A white X (four arms, empty between them) centred on `x_centre`, and an unbroken white line in each border strip."""
+    """A white X (four arms, empty between them) centred on `x_centre` (None: a dialog without one), and an unbroken
+    white line in each border strip."""
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
         return False
     sx, sy = frame.shape[1] / REF_W, frame.shape[0] / REF_H
@@ -698,11 +699,12 @@ def _framed_dialog_layout(
         y = int(round((x_centre[1] + dy) * sy))
         return float(white(x - r, y - r, 2 * r + 1, 2 * r + 1).mean())
 
-    arm, gap = _DIALOG_X_ARM_PX, _DIALOG_X_GAP_PX
-    arms = [share(0, 0)] + [share(dx, dy) for dx in (-arm, arm) for dy in (-arm, arm)]
-    gaps = [share(0, -gap), share(0, gap), share(-gap, 0), share(gap, 0)]
-    if min(arms) < 0.6 or max(gaps) > 0.15:
-        return False
+    if x_centre is not None:
+        arm, gap = _DIALOG_X_ARM_PX, _DIALOG_X_GAP_PX
+        arms = [share(0, 0)] + [share(dx, dy) for dx in (-arm, arm) for dy in (-arm, arm)]
+        gaps = [share(0, -gap), share(0, gap), share(-gap, 0), share(gap, 0)]
+        if min(arms) < 0.6 or max(gaps) > 0.15:
+            return False
     sr = detectors.scale_rect
     borders = [white(*sr(b, frame.shape)).any(axis=0) for b in rows] + [white(*sr(b, frame.shape)).any(axis=1) for b in cols]
     return all(b.size > 0 and float(b.mean()) >= 0.9 for b in borders)
@@ -762,7 +764,7 @@ _CALENDAR_FRAME_COLS = ((111, 640, 13, 1360), (956, 640, 13, 1360))  # white lef
 _CALENDAR_TITLE_RE = re.compile(r"^HOLIDAY LOGIN CALENDAR$", re.IGNORECASE)
 _CALENDAR_BODY_RE = re.compile(r"^ENJOY \d+ DAYS OF HOLIDAY REWARDS ?!?$", re.IGNORECASE)
 _CALENDAR_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASES?|PRICE|COST|SPEND|UNLOCK)\b", re.IGNORECASE)
-CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available", "welcome_back")
+CALENDAR_LEAVES_TO = ("home", "event_boost_offer", "update_available", "welcome_back", "free_ticket")
 
 
 def _identify_holiday_calendar(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
@@ -828,6 +830,36 @@ def _identify_welcome_back(frame: np.ndarray, reader: Callable[[list[np.ndarray]
     target = Target("resume", sr(REF_WELCOME_RESUME, frame.shape), "Resume", ("battle",))
     facts = {"tier": int(saved[1]), "wave": int(saved[2].replace(",", "")), "resumes_left": int(left[1])}
     return Screen("welcome_back", facts, _filter_targets("welcome_back", {"resume": target}, frame.shape))
+
+
+# The "Free Ticket" dialog the game opens over Home when a new tournament is open (live 2026-12-22: it held Run Flow
+# after End Stats -> HOME). It has no X; its one target is CLAIM. The ticket is free, and claiming enters nothing.
+REF_FREE_TICKET_DIALOG = (130, 875, 820, 810)  # dialog interior, inside its white frame (excludes dimmed Home)
+REF_FREE_TICKET_CLAIM = (370, 1500, 340, 104)  # inside the cyan CLAIM button (the tap rect); it spans 353-726 x 1487-1616
+_FREE_TICKET_FRAME_ROWS = ((180, 857, 720, 12), (180, 1691, 720, 12))  # white top (y 861-864) and bottom (y 1695-1698)
+_FREE_TICKET_FRAME_COLS = ((112, 900, 13, 750), (955, 900, 13, 750))  # white left (x 117-119) and right (x 960-962)
+_FREE_TICKET_DIALOG_RE = re.compile(
+    r"^FREE TICKET A NEW TOURNAMENT IS OPEN ?[,.]? TAKE A FREE TICKET TO COMPETE FOR GREAT PRIZES ?[.!]? CLAIM$", re.IGNORECASE
+)
+
+
+def _identify_free_ticket(frame: np.ndarray, reader: Callable[[list[np.ndarray]], list[str]]) -> Screen | None:
+    """The Free Ticket dialog over Home: its white frame, the whole dialog reading exactly its own words (so nothing
+    priced, offered or added), exactly CLAIM in its button, and Home's dimmed BATTLE header."""
+    if not _framed_dialog_layout(frame, None, rows=_FREE_TICKET_FRAME_ROWS, cols=_FREE_TICKET_FRAME_COLS):
+        return None
+    sr = detectors.scale_rect
+    hdr = _stretched(_crop(frame, sr(REF_SCREEN_HEADER, frame.shape)))
+    texts = reader([hdr, *(_crop(frame, sr(r, frame.shape)) for r in (REF_FREE_TICKET_CLAIM, REF_FREE_TICKET_DIALOG))])
+    if len(texts) < 3:
+        return None
+    header, button, dialog = (" ".join(str(t or "").split()) for t in texts[:3])
+    if not (_HOME_HEADER_RE.match(header) and button.upper() == "CLAIM" and _FREE_TICKET_DIALOG_RE.match(dialog)):
+        return None
+    # The reveal the trophy used to open for this ticket may follow, then Home or another popup waiting over it
+    claim = Target("claim", sr(REF_FREE_TICKET_CLAIM, frame.shape), "CLAIM",
+                   ("tournament_ticket", "holiday_calendar", *(s for s in CALENDAR_LEAVES_TO if s != "free_ticket")))
+    return Screen("free_ticket", {}, _filter_targets("free_ticket", {"claim": claim}, frame.shape))
 
 
 # Info popups the game opens over a live battle when a stray tap lands on its HUD: the coin multiplier opens
@@ -1041,6 +1073,12 @@ def validate_target(
         return (
             target.name == "resume" and target.label == "Resume" and target.expects == ("battle",)
             and target.inset_px == 16 and target.rect == detectors.scale_rect(REF_WELCOME_RESUME, frame_shape)
+        )
+    if screen_name == "free_ticket":
+        # Rule 2 carve-out: the Free Ticket dialog's CLAIM at its fixed place, nothing else on it
+        return (
+            target.name == "claim" and target.label == "CLAIM" and target.inset_px == 16
+            and target.rect == detectors.scale_rect(REF_FREE_TICKET_CLAIM, frame_shape)
         )
     if screen_name == "calendar_reveal":
         # The reveal that CLAIM opened: CLAIM on its button, or the OK / SKIP geometry.reveal_dismiss read
@@ -1659,7 +1697,7 @@ def _identify_tournament_ticket(
     if sorted((texts[1] or "").upper().split()) != _TOURNEY_TICKET_WORDS:
         return None
     raw = {"claim": Target("claim", detectors.scale_rect(REF_TOURNEY_TICKET_CLAIM, frame.shape), "CLAIM",
-                           ("tournament_join", "tournament_board"))}
+                           ("tournament_join", "tournament_board", *CALENDAR_LEAVES_TO))}  # Home after the dialog's CLAIM
     return Screen("tournament_ticket", {}, _filter_targets("tournament_ticket", raw, frame.shape))
 
 
@@ -1727,6 +1765,9 @@ def identify(
     welcome = _identify_welcome_back(frame, reader)
     if welcome is not None:
         return welcome
+    ticket = _identify_free_ticket(frame, reader)
+    if ticket is not None:
+        return ticket
     if _is_offer_text(hdr):
         return Screen("unknown", {"promo": True}, {})  # an explicit refusal, kept with the read that saw it
     if not hdr or "TOURNAMENT" in hdr:
