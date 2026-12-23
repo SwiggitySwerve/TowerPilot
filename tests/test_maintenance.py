@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from towerpilot.platforms import windows
 from towerpilot.runtime import maintenance
 
 _HOUR = 3600.0
@@ -171,7 +172,7 @@ def test_a_swap_after_the_file_is_opened_cannot_redirect_the_delete(tmp_path: Pa
             swaps.append(False)  # Windows refused to move a folder with an open file inside: also safe
         return real
 
-    monkeypatch.setattr(maintenance, "_handle_path_hook", swap_while_open)
+    monkeypatch.setattr(windows, "_handle_path_hook", swap_while_open)
     deleted = maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now)
     assert swaps and victim.exists()
     if swaps[0]:
@@ -196,7 +197,7 @@ def test_the_open_file_itself_cannot_be_moved_out_before_the_delete(tmp_path: Pa
             moved.append(False)
         return real
 
-    monkeypatch.setattr(maintenance, "_handle_path_hook", move_while_open)
+    monkeypatch.setattr(windows, "_handle_path_hook", move_while_open)
     assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 1
     assert moved == [False]  # the handle locks the file against moves until it is deleted
     assert not inside.exists() and not (tmp_path / "outside" / "a.png").exists()
@@ -208,7 +209,7 @@ def test_a_sibling_folder_differing_only_by_case_is_outside(tmp_path: Path, monk
     captures = tmp_path / "captures"
     inside = _png(captures / "a.png", 100, now)
     # as if a case-sensitive parent held a distinct "Captures" sibling the handle really points into
-    monkeypatch.setattr(maintenance, "_handle_path_hook", lambda real: real.parent.parent / "Captures" / real.name)
+    monkeypatch.setattr(windows, "_handle_path_hook", lambda real: real.parent.parent / "Captures" / real.name)
     assert maintenance.prune_old_captures(captures, temp_dir=tmp_path / "none", now=now) == 0
     assert inside.exists()
 
@@ -249,7 +250,6 @@ def test_a_drive_root_anchors_to_itself():
     assert maintenance._anchor(root) == root.resolve()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="reference frames are saved on Windows only")
 def test_reference_frames_write_a_png_under_a_unicode_path(tmp_path: Path, monkeypatch):
     import numpy as np
 
@@ -296,7 +296,7 @@ def test_a_folder_swapped_after_the_checks_cannot_redirect_the_write(tmp_path: P
     from towerpilot import reference_frames
 
     monkeypatch.setattr(reference_frames, "CAPTURE_ROOT", tmp_path / "logs" / "captures")
-    monkeypatch.setattr(maintenance, "_handle_path_hook", lambda real: tmp_path / "outside" / real.name)
+    monkeypatch.setattr(windows, "_handle_path_hook", lambda real: tmp_path / "outside" / real.name)
     assert reference_frames.save_reference_frame(np.zeros((8, 8, 3), dtype=np.uint8), "unidentified") is None
     assert list((tmp_path / "logs" / "captures" / "unidentified").iterdir()) == []
 

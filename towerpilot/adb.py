@@ -1,12 +1,14 @@
-"""Socket-only ADB client, MuMu display discovery, and foreground window checks.
+"""Socket-only ADB client, game display lookup, and foreground window checks.
 
 Every device command talks directly to the ADB server socket on 127.0.0.1:5037.
-Never spawns adb.exe per command (avoids console flashes and Windows socket
+Never spawns the adb program per command (avoids console flashes and Windows socket
 buffer exhaustion during long runs).
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -14,15 +16,11 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+from towerpilot import emulators, platforms
+
 HOST = ("127.0.0.1", 5037)
 DEFAULT_TIMEOUT = 15.0
 GAME_PKG = "com.TechTreeGames.TheTower"
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-DEFAULT_MUMU_DIRS = (
-    Path(r"C:\Program Files\Netease\MuMuPlayer"),
-    Path(r"C:\Program Files\Netease\MuMuPlayerGlobal-12.0"),
-    Path(r"C:\Program Files\Netease\MuMu Player 12"),
-)
 
 _OFFLINE_STALE_S = 30.0
 _offline_since: dict[tuple[tuple[str, int], str], float] = {}
@@ -223,41 +221,21 @@ def _server_refuses(timeout: float = 3.0) -> bool:
     return False
 
 
-def candidate_mumu_roots(install_dir: str = "", adb_exe: str = "") -> list[Path]:
-    """Return ordered unique candidate MuMu installation directories."""
-    roots: list[Path] = []
-    if install_dir:
-        roots.append(Path(install_dir).expanduser().resolve())
-    if adb_exe:
-        adb_path = Path(adb_exe).expanduser().resolve()
-        if adb_path.name.lower() == "adb.exe" and adb_path.parent.name.lower() in {"nx_main", "shell"}:
-            roots.append(adb_path.parent.parent)
-    for candidate in DEFAULT_MUMU_DIRS:
-        if candidate.is_dir():
-            roots.append(candidate)
-    seen: set[Path] = set()
-    unique: list[Path] = []
-    for root in roots:
-        if root not in seen:
-            seen.add(root)
-            unique.append(root)
-    return unique
+def find_adb(adb_exe: str = "", install_dir: str = "") -> Path | None:
+    """The adb program to start the server with: the configured one, an emulator's own, the Android SDK's, or PATH's."""
+    host = platforms.current()
+    candidates = [Path(adb_exe).expanduser()] if adb_exe else []
+    candidates += emulators.adb_candidates(host.id, install_dir=install_dir, adb_exe=adb_exe)
+    sdk_roots = [Path(root) for root in (os.environ.get("ANDROID_HOME"), os.environ.get("ANDROID_SDK_ROOT")) if root]
+    candidates += [root / "platform-tools" / host.adb_name for root in (*sdk_roots, *host.sdk_dirs())]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    on_path = shutil.which("adb")
+    return Path(on_path) if on_path else None
 
 
-def _resolve_adb_exe(adb_exe: str = "", mumu_install_dir: str = "") -> Path | None:
-    if adb_exe:
-        path = Path(adb_exe).expanduser()
-        if path.is_file():
-            return path
-    for root in candidate_mumu_roots(mumu_install_dir, adb_exe):
-        for sub in ("nx_main", "shell"):
-            candidate = root / sub / "adb.exe"
-            if candidate.is_file():
-                return candidate
-    return None
-
-
-def start_server(adb_exe: str = "", mumu_install_dir: str = "", timeout: float = 10.0) -> bool:
+def start_server(adb_exe: str = "", install_dir: str = "", timeout: float = 10.0) -> bool:
     """Serialized, backed-off hidden `adb start-server` when no daemon listens on 5037."""
     global _start_failed_until
     with _START_LOCK:
@@ -266,7 +244,7 @@ def start_server(adb_exe: str = "", mumu_install_dir: str = "", timeout: float =
             return False
         if not _server_refuses(timeout=1.0):
             return True
-        exe = _resolve_adb_exe(adb_exe, mumu_install_dir)
+        exe = find_adb(adb_exe, install_dir)
         if exe is None:
             _start_failed_until = time.monotonic() + _START_BACKOFF_SEC
             return False
@@ -277,7 +255,7 @@ def start_server(adb_exe: str = "", mumu_install_dir: str = "", timeout: float =
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=timeout,
-                creationflags=NO_WINDOW,
+                **platforms.current().hidden_process_kwargs(),
             )
             ok = proc.returncode == 0
         except (OSError, subprocess.SubprocessError):
@@ -293,7 +271,7 @@ def recover(
     serial: str,
     *,
     adb_exe: str = "",
-    mumu_install_dir: str = "",
+    install_dir: str = "",
     attempts: int = 2,
     settle: float = 1.5,
     wait: bool = True,
@@ -306,15 +284,15 @@ def recover(
     if not _RECOVER_LOCK.acquire(blocking=wait):
         return "recovering"
     try:
-        return _recover_locked(serial, adb_exe, mumu_install_dir, attempts, settle)
+        return _recover_locked(serial, adb_exe, install_dir, attempts, settle)
     finally:
         _RECOVER_LOCK.release()
 
 
-def _recover_locked(serial: str, adb_exe: str, mumu_install_dir: str, attempts: int, settle: float) -> str:
+def _recover_locked(serial: str, adb_exe: str, install_dir: str, attempts: int, settle: float) -> str:
     state = get_state(serial)
     if state == "no_server" and _server_refuses():
-        if start_server(adb_exe, mumu_install_dir=mumu_install_dir):
+        if start_server(adb_exe, install_dir=install_dir):
             state = get_state(serial)
     if ":" not in serial:
         return state
@@ -338,43 +316,14 @@ def _recover_locked(serial: str, adb_exe: str, mumu_install_dir: str, attempts: 
     return state
 
 
-# --- Multi-display helpers (MuMu secondary mumuscreen) -------------------
-
-def parse_screens(surfaceflinger_text: str) -> list[tuple[str, int, str]]:
-    """Return (physical_id, port, display_name) for each mumuscreen."""
-    return [
-        (did, int(port), name)
-        for did, port, name in re.findall(
-            r'Display (\d+) .*?port=(\d+).*?displayName="(mumuscreen\d+)"',
-            surfaceflinger_text,
-        )
-    ]
-
-
-def secondary_display(screens: list[tuple[str, int, str]]) -> str | None:
-    for did, port, _name in screens:
-        if port != 0:
-            return did
-    return None
-
-
-def logical_display(dumpsys_display_text: str, physical_id: str) -> int | None:
-    match = re.search(
-        r"mDisplayId=(\d+)\s*\n\s*mPrimaryDisplayDevice=[^\n(]*\(local:" + re.escape(physical_id) + r"\)",
-        dumpsys_display_text,
-    )
-    return int(match.group(1)) if match else None
-
-
 def resolve_game_display(serial: str, timeout: float = 8.0) -> tuple[str | None, int | None]:
-    """Return (physical_display_id, logical_input_display) for MuMu, or (None, None)."""
-    sf = shell(serial, "dumpsys SurfaceFlinger --display-id", timeout=timeout).decode("utf-8", errors="replace")
-    screens = parse_screens(sf)
-    physical = secondary_display(screens)
-    if physical is None:
-        return None, None
-    dd = shell(serial, "dumpsys display", timeout=timeout).decode("utf-8", errors="replace")
-    return physical, logical_display(dd, physical)
+    """(physical_display_id, logical_input_display) when the emulator draws apps on a secondary display, else
+    (None, None): the default display."""
+
+    def run(command: str) -> str:
+        return shell(serial, command, timeout=timeout).decode("utf-8", errors="replace")
+
+    return emulators.resolve_display(run)
 
 
 # --- Foreground window evidence ------------------------------------------
@@ -406,6 +355,10 @@ def visible_windows(
                 raise ValueError(f"window display id unavailable for {title}")
             if int(disp_match.group(1)) != display_id:
                 continue
+        # Stock Android keeps its navigation bar "on screen" in front of a full-screen app that hides it (Android
+        # Emulator, API 34, 2026-12-23): isOnScreen=true, isVisible=false. One that shows covers the game's bottom row.
+        if title.startswith("NavigationBar") and re.search(r"\bisVisible(?:\(\))?=false\b", block):
+            continue
         flags = re.findall(r"\bis(?:OnScreen|Visible)(?:\(\))?=(true|false)\b", block)
         if not flags:
             raise ValueError(f"window visibility unavailable for {title}")

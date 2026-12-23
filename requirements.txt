@@ -6,3 +6,6 @@ psutil>=5.9
 pystray>=0.19
 Pillow>=10.0
 pydantic>=2.7,<3
+# Text recognition where Windows' own is not available
+rapidocr>=3.10,<4; sys_platform != "win32"
+onnxruntime>=1.20; sys_platform != "win32"
