@@ -12,8 +12,7 @@ from PIL import Image
 
 from towerpilot import icon, tray
 
-# The tray's single-instance lock uses msvcrt; CI's Windows run on master covers these.
-windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the tray instance lock uses msvcrt")
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="fakes an msvcrt error")
 
 
 @pytest.fixture(autouse=True)
@@ -259,7 +258,6 @@ def test_serving_probes_api_status(monkeypatch):
     assert tray.serving(8620) is False
 
 
-@windows_only
 def test_main_single_instance_opens_browser_and_exits(monkeypatch):
     opened: list[str] = []
     factory_called = False
@@ -279,7 +277,6 @@ def test_main_single_instance_opens_browser_and_exits(monkeypatch):
     assert factory_called is False
 
 
-@windows_only
 def test_main_single_instance_background_is_silent(monkeypatch):
     opened: list[str] = []
     monkeypatch.setattr(tray, "redirect_output", lambda force=False: None)
@@ -291,7 +288,6 @@ def test_main_single_instance_background_is_silent(monkeypatch):
     assert opened == []
 
 
-@windows_only
 def test_second_launch_during_first_startup_starts_no_second_collector(monkeypatch):
     # The scheduled task can fire while a restarted tray is still building its app, so the
     # HTTP probe sees nothing; on Windows the second bind on the port also succeeds.
@@ -406,7 +402,6 @@ def test_run_tray_fallback_when_pystray_unavailable(monkeypatch):
     assert app.shutdown_calls == 1
 
 
-@windows_only
 def test_main_starts_server_autostart_and_runs_tray(monkeypatch):
     app = FakeApp(with_shutdown=True)
     opened: list[str] = []
@@ -430,7 +425,6 @@ def test_main_starts_server_autostart_and_runs_tray(monkeypatch):
     assert tray_args == {"app": app, "port": 8655, "host": "127.0.0.1"}
 
 
-@windows_only
 def test_main_startup_failure_shuts_down_and_returns_nonzero(monkeypatch):
     app = FakeApp(with_shutdown=True)
     failures: list[str] = []
@@ -446,7 +440,6 @@ def test_main_startup_failure_shuts_down_and_returns_nonzero(monkeypatch):
     assert len(failures) == 1
 
 
-@windows_only
 def test_main_resumes_persisted_running_state_without_autostart_flag(monkeypatch):
     app = FakeApp(with_shutdown=True)
     app.extensions["towerpilot"]["state"] = {"cfg": {"running": True}}
@@ -630,7 +623,6 @@ def test_relaunch_starts_a_tray_that_waits_for_the_lock_then_exits(monkeypatch):
     assert float(args[args.index("--wait-lock") + 1]) == tray.RELAUNCH_LOCK_WAIT_SEC
 
 
-@windows_only
 def test_the_replacement_tray_waits_for_the_old_one_to_release_the_lock():
     old = tray.acquire_instance_lock(8656)
     assert old is not None
@@ -644,7 +636,6 @@ def test_the_replacement_tray_waits_for_the_old_one_to_release_the_lock():
             new.close()
 
 
-@windows_only
 def test_waiting_for_the_lock_gives_up_at_its_deadline():
     old = tray.acquire_instance_lock(8657)
     try:
@@ -689,3 +680,21 @@ def test_the_dashboard_serves_the_same_icon_for_its_header_and_tab(tmp_path: Pat
         assert tray_icon.convert("RGBA").getpixel((32, 32)) == (10, 200, 30, 255)  # the tray shows the same snapshot
     finally:
         app.extensions["towerpilot"]["shutdown"]()
+
+
+def test_a_tray_that_cannot_notify_leaves_the_message_in_the_log(monkeypatch, capsys):
+    """pystray's X11 backend raises NotImplementedError from notify()."""
+    sent = []
+
+    class Icon(tray.ForegroundIcon):
+        def notify(self, message, title=""):
+            raise NotImplementedError
+
+        def run(self):
+            sent[0]("the run is held")
+
+    collector = types.SimpleNamespace(set_notifier=lambda fn: sent.append(fn) if fn else None)
+    app = types.SimpleNamespace(extensions={"towerpilot": {"collector": collector}})
+    monkeypatch.setattr(tray, "build_icon", lambda *_a, **_kw: Icon())
+    assert tray.run_tray(app, port=1, on_shutdown=lambda: None) == 0
+    assert "the run is held" in capsys.readouterr().out

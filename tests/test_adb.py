@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 
 from towerpilot import adb, capture, config
+from towerpilot.emulators import mumu
+from towerpilot.platforms.windows import WindowsPlatform
 
 
 def test_parse_screens_and_logical_display():
@@ -15,18 +17,18 @@ def test_parse_screens_and_logical_display():
         'Display 1001 (HWC display 0): port=0 pnpId=NTE displayName="mumuscreen0"\n'
         'Display 4630946492069725441 (HWC display 1): port=1 pnpId=NTE displayName="mumuscreen1"\n'
     )
-    screens = adb.parse_screens(sf)
+    screens = mumu.parse_screens(sf)
     assert screens == [
         ("1001", 0, "mumuscreen0"),
         ("4630946492069725441", 1, "mumuscreen1"),
     ]
-    assert adb.secondary_display(screens) == "4630946492069725441"
+    assert mumu.secondary_display(screens) == "4630946492069725441"
 
     dd = (
         "  mDisplayId=2\n"
         "  mPrimaryDisplayDevice=DisplayDevice(local:4630946492069725441)\n"
     )
-    assert adb.logical_display(dd, "4630946492069725441") == 2
+    assert mumu.logical_display(dd, "4630946492069725441") == 2
 
 
 def test_foreground_blocker_rules():
@@ -160,12 +162,12 @@ def test_adb_recover_starts_server_when_refused(monkeypatch):
     monkeypatch.setattr(
         adb,
         "start_server",
-        lambda adb_exe="", mumu_install_dir="": started.append((adb_exe, mumu_install_dir)) or True,
+        lambda adb_exe="", install_dir="": started.append((adb_exe, install_dir)) or True,
     )
     monkeypatch.setattr(adb, "reconnect", lambda serial: True)
 
     assert (
-        adb.recover("127.0.0.1:16384", adb_exe="C:/adb.exe", mumu_install_dir="D:/MuMu", attempts=1)
+        adb.recover("127.0.0.1:16384", adb_exe="C:/adb.exe", install_dir="D:/MuMu", attempts=1)
         == "device"
     )
     assert started == [("C:/adb.exe", "D:/MuMu")]
@@ -217,6 +219,7 @@ def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, mon
     adb_path.parent.mkdir(parents=True)
     adb_path.write_text("", encoding="utf-8")
 
+    monkeypatch.setattr(adb.platforms, "current", WindowsPlatform)  # MuMu runs on Windows only
     monkeypatch.setattr(adb, "_start_failed_until", 0.0)
     monkeypatch.setattr(adb, "_server_refuses", lambda timeout=1.0: True)
     calls = []
@@ -226,10 +229,10 @@ def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, mon
 
     monkeypatch.setattr(adb.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or FakeProc())
 
-    # First call attempts custom mumu_install_dir's bundled adb.exe and backs off on failure
-    assert adb.start_server("", mumu_install_dir=str(tmp_path)) is False
-    assert adb.start_server("", mumu_install_dir=str(tmp_path)) is False
-    assert adb.start_server("", mumu_install_dir=str(tmp_path)) is False
+    # First call attempts the configured MuMu folder's bundled adb.exe and backs off on failure
+    assert adb.start_server("", install_dir=str(tmp_path)) is False
+    assert adb.start_server("", install_dir=str(tmp_path)) is False
+    assert adb.start_server("", install_dir=str(tmp_path)) is False
     assert calls == [[str(adb_path), "start-server"]]
 
 

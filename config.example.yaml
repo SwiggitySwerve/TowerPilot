@@ -37,10 +37,10 @@ routines:
 safety:
   battle_only: true
 adb:
-  serial: "127.0.0.1:16384"
+  serial: "127.0.0.1:16384"  # MuMu's first instance; `python -m towerpilot.emulators` lists yours
   exe: ""
 stream:
-  backend: "auto"           # auto | mumu | adb
+  backend: "auto"           # auto | mumu | adb (auto: a native preview where the emulator has one)
   fps: 10.0
   quality: 80
   mumu_install_dir: ""

@@ -1,4 +1,4 @@
-"""Persistent Windows system-tray launcher for Tower Pilot.
+"""Persistent system-tray launcher for Tower Pilot.
 
 Runs the local Flask dashboard in a daemon thread and owns the main thread
 for a notification-area icon so closing the browser never stops gem
@@ -8,9 +8,9 @@ image files).
 from __future__ import annotations
 
 import argparse
-import errno
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -20,6 +20,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
+from towerpilot import platforms
 from towerpilot.icon import icon_image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,21 +73,17 @@ def acquire_instance_lock(port: int) -> TextIO | None:
 
     The HTTP probe alone races: a launch that fires while a restarted tray is not
     answering yet sees no server, and on Windows its bind on the same port succeeds,
-    so two collectors would run. Windows drops the lock when the holder exits.
+    so two collectors would run. The OS drops the lock when the holder exits.
     """
-    import msvcrt
-
     LOCK_DIR.mkdir(parents=True, exist_ok=True)
     handle = open(LOCK_DIR / f"tray-{port}.lock", "a+")
+    held = False
     try:
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    except OSError as exc:
-        handle.close()
-        if exc.errno == errno.EACCES:  # another tray holds it
-            return None
-        raise
-    return handle
+        held = platforms.current().try_lock(handle)
+    finally:
+        if not held:
+            handle.close()
+    return handle if held else None
 
 
 def wait_for_instance_lock(port: int, wait_sec: float, *, poll: float = 0.5) -> TextIO | None:
@@ -110,11 +107,8 @@ def relaunch_self(port: int, host: str = DEFAULT_HOST) -> None:
         sys.executable, "-u", "-m", "towerpilot.tray", "--background", "--host", host, "--port", str(port),
         "--wait-lock", str(int(RELAUNCH_LOCK_WAIT_SEC)),
     ]
-    flags = 0
-    if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     try:
-        subprocess.Popen(args, cwd=str(ROOT), creationflags=flags, close_fds=True)
+        subprocess.Popen(args, cwd=str(ROOT), close_fds=True, **platforms.current().detached_process_kwargs())
     except Exception:
         traceback.print_exc()
     print(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} restarting: collector hung", flush=True)
@@ -169,20 +163,14 @@ def wait_until_ready(
 
 
 def report_startup_failure(message: str, log_path: Path | None = None) -> None:
-    """Log a startup failure and show a Windows dialog when interactive."""
+    """Log a startup failure and show it to the person where the OS has a dialog for it."""
     target = log_path if log_path is not None else LOG_PATH
     full = (
         f"{message}\n\nSee the launcher log at:\n{target}\n\n"
         "Retry Start Tower Pilot after correcting the error."
     )
     print(full, file=sys.stderr, flush=True)
-    if sys.platform == "win32":
-        import ctypes
-
-        try:
-            ctypes.windll.user32.MessageBoxW(None, full, TITLE, 0x10)
-        except OSError:
-            traceback.print_exc()
+    platforms.current().alert(TITLE, full)
 
 
 def shutdown_app(app: Any) -> None:
@@ -279,6 +267,24 @@ def build_icon(
     return pystray.Icon("tower_pilot", image, f"{TITLE} - {url}", menu)
 
 
+class ForegroundIcon:
+    """Stands in for the tray icon where there is none (a server, a desktop without a tray): it holds the main thread,
+    and notifications go to the log."""
+
+    def __init__(self) -> None:
+        self._quit = threading.Event()
+
+    def notify(self, message: str, title: str = TITLE) -> None:
+        print(f"{title}: {message}", flush=True)
+
+    def run(self) -> None:
+        while not self._quit.wait(0.5):  # short waits: Windows does not deliver Ctrl+C to an endless one
+            pass
+
+    def stop(self) -> None:
+        self._quit.set()
+
+
 def run_tray(
     app: Any,
     *,
@@ -312,35 +318,21 @@ def run_tray(
             "Press Ctrl+C to quit.",
             flush=True,
         )
-        wait_event = stopped if stopped is not None else threading.Event()
+        icon = ForegroundIcon()
+
+    def _notify(message: str, title: str = TITLE) -> None:
         try:
-            while not wait_event.wait(0.5):
-                pass
-        except KeyboardInterrupt:
-            pass
-        finally:
-            _shutdown_once()
-        return 0
+            icon.notify(message, title)
+        except Exception:  # some Linux trays cannot show notifications: keep the message in the launcher log
+            print(f"{title}: {message}", flush=True)
 
     watch_stop = stopped if stopped is not None else threading.Event()
     collector = app.extensions.get("towerpilot", {}).get("collector")
     if collector is not None and hasattr(collector, "set_notifier"):
-        def _tray_notify(message: str, title: str = TITLE) -> None:
-            try:
-                icon.notify(message, title)
-            except Exception:
-                pass
-
-        collector.set_notifier(_tray_notify)
+        collector.set_notifier(_notify)
     startup = app.extensions.get("towerpilot", {}).get("startup")
     if startup is not None:
-        def _startup_notify(message: str) -> None:
-            try:
-                icon.notify(message, TITLE)
-            except Exception:
-                pass
-
-        startup.notify = _startup_notify
+        startup.notify = _notify
 
     def _watch_server() -> None:
         from towerpilot import code_identity  # imported with app at startup: its running commit is the startup one
@@ -361,13 +353,10 @@ def run_tray(
                         f"Code on disk changed: running {running}, checkout {checkout}; restart Tower Pilot to run it",
                         event="code_stale", running=code["running"], checkout=code["checkout"],
                     )
-                try:
-                    icon.notify(
-                        f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot when no "
-                        "routine, scan or Setup Test is running to run it.", TITLE,
-                    )
-                except Exception:
-                    pass
+                _notify(
+                    f"Tower Pilot's code changed on disk ({running} -> {checkout}). Restart Tower Pilot when no "
+                    "routine, scan or Setup Test is running to run it.",
+                )
             # Lock-free: a hung tick holds the collector lock, so this is read before anything that would wait on it
             beat = collector.heartbeat() if collector is not None and hasattr(collector, "heartbeat") else {}
             stuck = beat.get("stuck")
@@ -375,13 +364,10 @@ def run_tray(
                 stuck_notified = True
                 stuck_since = time.monotonic()
                 _log_off_thread(collector, f"Collector stuck: {stuck}", event="collector_stuck", reason=stuck)
-                try:
-                    icon.notify(
-                        f"Tower Pilot is stuck ({stuck}). It restarts itself in {int(SELF_RESTART_AFTER_SEC)}s if it "
-                        "does not recover.", TITLE,
-                    )
-                except Exception:
-                    pass
+                _notify(
+                    f"Tower Pilot is stuck ({stuck}). It restarts itself in {int(SELF_RESTART_AFTER_SEC)}s if it "
+                    "does not recover.",
+                )
             elif stuck and stuck_since is not None and time.monotonic() - stuck_since >= SELF_RESTART_AFTER_SEC:
                 _log_off_thread(
                     collector, f"Restarting Tower Pilot: {stuck}", event="tray_self_restart", severity="WARN", reason=stuck,
@@ -519,4 +505,7 @@ def main(
 
 
 if __name__ == "__main__":
+    # `systemctl stop` and `kill` end it like Ctrl+C, with the same cleanup; a shell's `&` starts it with Ctrl+C ignored
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, signal.default_int_handler)
     sys.exit(main())

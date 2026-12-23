@@ -93,16 +93,17 @@ def _spawning_modules() -> set[str]:
 def test_only_known_modules_spawn_processes():
     assert _spawning_modules() == {
         "towerpilot/adb.py",
-        "towerpilot/capture.py",
+        "towerpilot/emulators/mumu.py",  # the isolated MuMu renderer helper
         "towerpilot/ocr.py",
         "towerpilot/tray.py",  # relaunch_self: a fresh tray (sys.executable -m towerpilot.tray) for a hung collector
+        "towerpilot/platforms/windows.py",  # only names subprocess creation flags
     }
 
 
-def test_adb_exe_literal_only_in_adb_module():
+def test_adb_exe_literal_only_where_adb_is_located():
     offenders = []
     for path in _package_files():
-        if _rel(path) == "towerpilot/adb.py":
+        if _rel(path) == "towerpilot/platforms/windows.py" or _rel(path).startswith("towerpilot/emulators/"):
             continue
         for node in ast.walk(_parse(path)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and "adb.exe" in node.value.lower():

@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import pytest
 
+from towerpilot.ocr_engines.winrt import WinRtEngine
 from towerpilot import adb, detectors, nav, ocr, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
@@ -477,10 +478,12 @@ def test_every_routine_phase_gives_way_to_game_stats_at_its_verified_grab():
 
 
 def test_every_worker_runs_the_script_this_process_loaded(monkeypatch, tmp_path):
+    engine = WinRtEngine()
+    loaded = engine.source
     newer = tmp_path / "winocr.ps1"
     newer.write_text("Write-Output 'TP_OCR_READY'  # a newer protocol merged on disk", encoding="utf-8")
-    monkeypatch.setattr(ocr, "WINOCR_PS1", newer)
-    monkeypatch.setattr(ocr, "_snapshot_path", None)
+    monkeypatch.setattr(WinRtEngine, "script", newer)
+    monkeypatch.setattr(ocr, "_engine", engine)
     argv: list[list[str]] = []
 
     def fake_popen(args, **_kw):
@@ -491,12 +494,12 @@ def test_every_worker_runs_the_script_this_process_loaded(monkeypatch, tmp_path)
     with pytest.raises(OSError):
         ocr.WarmOCR()._start()
     script = Path(argv[0][argv[0].index("-File") + 1])
-    assert script != newer and script.read_bytes() == ocr._WINOCR_SOURCE
+    assert script != newer and script.read_bytes() == loaded
     with pytest.raises(OSError):
         ocr.WarmOCR()._start()
     assert Path(argv[1][argv[1].index("-File") + 1]) == script  # one copy per process, reused
-    ocr._remove_snapshot()
-    assert not script.exists() and ocr._snapshot_path is None
+    ocr.shutdown()
+    assert not script.exists()
 
 
 class _FakeProc:

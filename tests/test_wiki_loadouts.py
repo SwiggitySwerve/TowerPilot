@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from app import create_app
+from towerpilot.ocr_engines.winrt import WinRtEngine
 from towerpilot import adb, loadouts, ocr, wiki
 from towerpilot.input import TapRefused, Tapper
 
@@ -198,6 +199,7 @@ def test_wiki_module_page_target_and_tier_24_index():
 
 def test_ocr_read_lines_scales_coordinates_back(monkeypatch):
     crop = np.full((100, 200, 3), 255, dtype=np.uint8)
+    monkeypatch.setattr(ocr, "_engine", WinRtEngine())  # the engine that reads enlarged crops
     monkeypatch.setattr(
         ocr._WARM,
         "recognize",

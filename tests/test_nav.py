@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -2139,7 +2138,6 @@ def tournament_capture_dir(tmp_path: Path, monkeypatch):
     return root / "tournament"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="the handle-verified reference writer is Windows-only")
 def test_unidentified_frames_saved_while_tournament_queued(tmp_path: Path, monkeypatch, tournament_capture_dir):
     """With the Tournament profile queued, an unidentified screen is saved once as a reference and never tapped."""
     cfg = copy.deepcopy(DEFAULT_CONFIG)
@@ -2215,8 +2213,8 @@ def test_tournament_stats_ok_then_the_leaderboard_return_bar_reach_home(
     assert [c["reason"] for c in tapper.calls] == expected
     assert sim["screen"] == ("home" if auto_home else "tournament_stats")
     assert collector.navigator.step_failures == 0
-    if os.name == "nt":  # the handle-verified reference writer is Windows-only; with Run Flow off nav reads no screen
-        assert len(list(tournament_capture_dir.glob("*.png"))) == (1 if auto_home else 0)
+    # With Run Flow off nav reads no screen
+    assert len(list(tournament_capture_dir.glob("*.png"))) == (1 if auto_home else 0)
 
 
 def test_the_board_at_the_top_prize_after_ok_is_read_and_left_by_its_return_bar(tmp_path: Path, monkeypatch):
@@ -2509,8 +2507,7 @@ def test_a_prize_claim_that_does_not_verify_holds_with_no_further_tap(tmp_path: 
     assert len(toasts) == 1 and ("Tournament leaderboard" if after_claim == "offer" else "could not confirm") in toasts[0]
     events = _events(tmp_path)
     assert events.count("tournament_prize_unverified") == 1 and "tournament_prize_claimed" not in events
-    if os.name == "nt":  # the handle-verified reference writer is Windows-only
-        assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
+    assert len(list(tournament_capture_dir.glob("*.png"))) >= 1
     # An offer shows during the hold (one notice per attempt), then the person closes whatever showed: the
     # leaderboard after a run, still held, so no Return tap
     for screen in ("offer", "board", "board", "board"):

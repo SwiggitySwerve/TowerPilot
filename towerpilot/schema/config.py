@@ -12,10 +12,11 @@ from typing import Annotated, Any, Sequence
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, ValidationError, create_model
 from pydantic import field_validator
 
+from towerpilot import emulators
 from towerpilot.routines import registry
 
 VALID_MODES = ("ocr", "timer")
-VALID_BACKENDS = ("auto", "mumu", "adb")
+VALID_BACKENDS = ("auto", *emulators.preview_backends(), "adb")
 
 # (flag_key, default_enabled, interval_key, default_interval_min, min, max), one tuple per auto routine.
 AutoSpec = tuple[str, bool, str, int, int, int]
