@@ -1,26 +1,62 @@
 # Tower Pilot
 
-Minimal emulator stream viewer and gem collector for **The Tower** (Android emulator on Windows).
+Minimal emulator stream viewer and gem collector for **The Tower** (in an Android emulator, on Windows or Linux).
 Built as a clean, zero-bloat foundation.
 
 ## What it does
 
-- **Live emulator stream** (`/api/stream.mjpg`): fast MuMu native DLL capture (isolated helper process) with automatic fallback to socket-only ADB raw screencap.
+- **Live emulator stream** (`/api/stream.mjpg`): socket-only ADB raw screencap (up to 4 FPS) on any emulator, or MuMu's fast native capture (isolated helper process) where it is available.
 - **Gem harvesting ON/OFF** with individual toggles for **Ad Gems** and **Floating Gems**.
 - **One mode switch — OCR vs Timer**:
-  - **OCR** (`"ocr"`): scans the left HUD rail for `CLAIM` via Windows built-in WinRT OCR for Ad Gems, and uses the zero-template vision detector for Floating Gems.
+  - **OCR** (`"ocr"`): scans the left HUD rail for `CLAIM` via OCR (Windows' built-in WinRT, or RapidOCR elsewhere) for Ad Gems, and uses the zero-template vision detector for Floating Gems.
   - **Timer** (`"timer"`): taps each enabled gem type periodically using its configured `timer_interval_sec`.
 - **Battle-only safety guard**: every gem tap verifies a fresh ADB screencap showing an undimmed battle HUD (`detectors.menu_toggle_visible`), unobstructed `com.TechTreeGames.TheTower` foreground window on the paired logical display (`adb.foreground_blocker`), and excludes the ability row and open side menu.
 - **Optional run continuity (`run_flow`)**: when `auto_home` / `auto_battle` are enabled, OCR-verified taps dismiss the normal `GAME STATS` screen (`RETRY` + `HOME`, rejecting tournaments) and tap `BATTLE` on the main menu to keep farming runs going automatically. Never surrenders or cancels an active run.
 - **Structured event log**: persists trigger events (`harvest_started`, `battle_live`, `ad_gem_spotted`/`collected`/`attempted`, `floating_gem_spotted`/`collected`/`attempted`, `end_stats_home_tapped`, `home_battle_tapped`, skips, errors) to git-ignored `logs/events.jsonl`.
-- **Persistent Windows tray app**: runs windowlessly in the notification area (`towerpilot/tray.py`, supports `--background`), remembers whether harvesting was ON in `config.yaml` across restarts, and sends a tray notification if a live battle is absent for 10+ minutes.
+- **Persistent tray app**: runs in the notification area, or in the foreground where there is no tray (`towerpilot/tray.py`, supports `--background`), remembers whether harvesting was ON in `config.yaml` across restarts, and sends a tray notification if a live battle is absent for 10+ minutes.
 - **Build-free dashboard** (`towerpilot/static/`): Preact, `@preact/signals` and `htm` as vendored ES modules behind an import map, served directly by Flask — no Node.js, npm, bundler, or build step. See Frontend below.
 
 ## Unattended operation
 
 Use Windows Task Scheduler (e.g. `\TowerPilot Dashboard` running `conhost.exe --headless "<repo>\.venv\Scripts\python.exe" -u -m towerpilot.tray --background`) to keep the tray server up across logons. Harvesting ON/OFF, mode (`ocr`/`timer`), intervals, and `run_flow` toggles persist in `config.yaml`, so restarts automatically resume harvesting if it was ON.
 
+## Emulators
+
+The game (v30.0.2) installs on Android 12L (API 32) or newer only. Set the emulator to **1080x2560 portrait** and turn on ADB in its settings.
+
+| Emulator | Runs on | Status |
+|---|---|---|
+| MuMu Player 12 | Windows | In daily use, with the fast native preview |
+| Android Emulator (Android Studio / SDK) | Linux, Windows, macOS | Checked on Linux with a stand-in app showing real game screens; not yet with the game itself |
+| BlueStacks 5, Android 13 instance | Windows | Found through `bluestacks.conf`; not tested |
+| LDPlayer 14 | Windows | Listed by adb itself; not tested |
+| Waydroid | Linux | Found at its default address; not tested. `check` fails if it shows Android no touchscreen, because Tower Pilot then cannot tell that you are playing |
+
+Nox, MEmu, LDPlayer 9 and other emulators on an older Android cannot install the game. Any other one that behaves like stock Android works by its serial alone.
+
+```sh
+python -m towerpilot.emulators                     # list the devices that answer
+python -m towerpilot.emulators check emulator-5554 # Android version, screen, touches, windows, OCR, game
+python -m towerpilot.emulators use emulator-5554   # check it, then save it to config.yaml (quit Tower Pilot first)
+```
+
+The first full-screen start on stock Android shows a "Viewing full screen" notice over the game. Tower Pilot does not tap while it is there: close it once.
+
 ## Quick start
+
+### Linux and macOS
+
+Install Python 3.12 or newer with `venv`, and `adb` (your distribution's package, or the Android SDK's `platform-tools`). Then, with the emulator running:
+
+```sh
+./start-towerpilot.sh
+```
+
+It creates `.venv`, installs the dependencies and opens the dashboard. Quit it, select the emulator with `.venv/bin/python -m towerpilot.emulators use <serial>`, and start it again. Without a system tray it stays in the foreground until Ctrl+C. macOS has hooks but has not been tested.
+
+RapidOCR agreed with WinRT on 45 of 50 saved game screens (2026-12-23). The 5 it could not identify are two screens, the Free Ticket dialog and the Tournament leaderboard: Tower Pilot then holds without a tap, so close those yourself.
+
+### Windows
 
 Double-click `Start Tower Pilot.cmd` or run:
 
@@ -86,13 +122,15 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 | Path | Role |
 |---|---|
 | `app.py` | Flask factory and routes (MJPEG stream, `/api/status`, `/api/harvest`, routine and profile endpoints); the routine config patch allowlist is derived from the routine registry |
-| `towerpilot/tray.py` | Windowless Windows system-tray launcher hosting `app.create_app()` |
+| `towerpilot/tray.py` | System-tray launcher hosting `app.create_app()` |
 | `towerpilot/config.py` | `DEFAULT_CONFIG`, deep merge, legacy seeding, load/save; `validate_config` delegates to `towerpilot/schema/config.py` |
-| `towerpilot/adb.py` | Socket-only ADB client (`127.0.0.1:5037`), MuMu display discovery, foreground window check |
-| `towerpilot/capture.py` | Unified `FrameSource` (MuMu native stream + ADB raw screencap fallback) |
-| `towerpilot/mumu_worker.py` | Isolated MuMu renderer DLL helper subprocess |
+| `towerpilot/platforms/` | Operating-system hooks (`Platform`: instance lock, process flags, safe file create and delete, alerts), one module per OS |
+| `towerpilot/emulators/` | Emulator hooks (`Emulator`: adb location, addresses, game display, native preview), one module per emulator, and the `python -m towerpilot.emulators` command |
+| `towerpilot/ocr_engines/` | Text recognizers (`OcrEngine`), each with a worker process: `winrt.py` + `winocr.ps1`, `rapid.py` + `rapid_worker.py` |
+| `towerpilot/adb.py` | Socket-only ADB client (`127.0.0.1:5037`), foreground window check |
+| `towerpilot/capture.py` | Unified `FrameSource` (an emulator's native preview + ADB raw screencap) |
 | `towerpilot/input.py` | Human-like ADB socket tapper (jitter, press duration, rate cap) |
-| `towerpilot/ocr.py` + `winocr.ps1` | Persistent hidden Windows WinRT OCR reader |
+| `towerpilot/ocr.py` | OCR reads, deadlines and health over one persistent engine worker |
 | `towerpilot/detectors.py`, `towerpilot/screens.py` | Battle HUD guard and vision detectors; off-battle screen identification and tap-target validators |
 | `towerpilot/collector.py` | `GemCollector` facade: `__init__`, start/stop, reconfigure, `step_once`, the run loop; re-exports `ROUTINE_PATHS` |
 | `towerpilot/runtime/tap_gates.py` | Collector tap dispatchers and safety checks (`_dispatch_tap`, `_dispatch_menu_tap`, `_dispatch_menu_swipe`, `_tap_cfg`) |
@@ -133,6 +171,16 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 Frontend libraries are vendored (no CDN, no Node). Versions, SHA-256 hashes and the upgrade steps are in `towerpilot/static/vendor/VERSIONS.md`.
 
 `pydantic` (v2) is a runtime dependency (`requirements.txt`): the config models and the routine registry use it.
+
+## Adding an emulator, OCR engine or operating system
+
+The core never asks which one it runs on; it calls hooks whose defaults suit stock Android.
+
+- **Emulator:** subclass `Emulator` in `towerpilot/emulators/<name>.py`, override only what differs, and add an instance to `EMULATORS`. An id with `has_preview` becomes a `stream.backend` value.
+- **OCR engine:** subclass `OcrEngine` with a worker script that speaks the protocol in `towerpilot/ocr_engines/base.py`, and add it to `ENGINES`. `TOWER_PILOT_OCR=<id>` picks one by name.
+- **Operating system:** subclass `Platform` (or `PosixPlatform`) and add it to `PLATFORMS` under its `sys.platform` value.
+
+None of these hooks can tap: every tap still goes through `towerpilot/input.py` and the gates in `CLAUDE.md`.
 
 ## Adding a routine
 

@@ -9,6 +9,7 @@ import pytest
 
 from towerpilot import adb, capture, config
 from towerpilot.emulators import mumu
+from towerpilot.platforms.windows import WindowsPlatform
 
 
 def test_parse_screens_and_logical_display():
@@ -218,6 +219,7 @@ def test_adb_start_server_backs_off_and_uses_custom_mumu_dir(tmp_path: Path, mon
     adb_path.parent.mkdir(parents=True)
     adb_path.write_text("", encoding="utf-8")
 
+    monkeypatch.setattr(adb.platforms, "current", WindowsPlatform)  # MuMu runs on Windows only
     monkeypatch.setattr(adb, "_start_failed_until", 0.0)
     monkeypatch.setattr(adb, "_server_refuses", lambda timeout=1.0: True)
     calls = []

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -516,4 +517,7 @@ def main(
 
 
 if __name__ == "__main__":
+    # `systemctl stop` and `kill` end it like Ctrl+C, with the same cleanup; a shell's `&` starts it with Ctrl+C ignored
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(signum, signal.default_int_handler)
     sys.exit(main())
