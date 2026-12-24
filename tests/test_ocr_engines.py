@@ -147,3 +147,13 @@ def test_a_currency_symbol_wins_over_the_letter_it_was_misread_as(ppocr_reader):
     assert decoded("E9.99", "\u20ac", enough) == "\u20ac9.99"
     assert decoded("S0.99", "$", ppocr_worker.SYMBOL_SCORE / 2) == "S0.99"
     assert decoded("Wave 5821", "$", enough) == "Wave 5821"
+
+
+def test_compare_reports_lost_lines_and_symbols():
+    from towerpilot.ocr_engines.__main__ import compare
+
+    same = [(10, 20, "GAME STATS"), (50, 20, "$4.99")]
+    assert compare(same, [(12, 22, "GAME  STATS"), (50, 20, "$4.99")]) == []
+    assert compare(same, [(10, 20, "GAME STATS"), (50, 20, "S4.99")]) == [("$4.99", "S4.99")]
+    assert compare(same, [(50, 20, "$4.99")]) == [("GAME STATS", "")]
+    assert compare([(5, 5, "\u25cf")], []) == []

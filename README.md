@@ -126,7 +126,7 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 | `towerpilot/config.py` | `DEFAULT_CONFIG`, deep merge, legacy seeding, load/save; `validate_config` delegates to `towerpilot/schema/config.py` |
 | `towerpilot/platforms/` | Operating-system hooks (`Platform`: instance lock, process flags, safe file create and delete, alerts), one module per OS |
 | `towerpilot/emulators/` | Emulator hooks (`Emulator`: adb location, addresses, game display, native preview), one module per emulator, and the `python -m towerpilot.emulators` command |
-| `towerpilot/ocr_engines/` | Text recognizers (`OcrEngine`), each with a worker process: `winrt.py` + `winocr.ps1`, `rapid.py` + `ppocr_worker.py` |
+| `towerpilot/ocr_engines/` | Text recognizers (`OcrEngine`), each with a worker process: `winrt.py` + `winocr.ps1`, `rapid.py` + `ppocr_worker.py`; `python -m towerpilot.ocr_engines FOLDER` compares them on saved screens |
 | `towerpilot/adb.py` | Socket-only ADB client (`127.0.0.1:5037`), foreground window check |
 | `towerpilot/capture.py` | Unified `FrameSource` (an emulator's native preview + ADB raw screencap) |
 | `towerpilot/input.py` | Human-like ADB socket tapper (jitter, press duration, rate cap) |
