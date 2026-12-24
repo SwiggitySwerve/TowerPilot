@@ -10,6 +10,7 @@ import copy
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -20,6 +21,7 @@ from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.routines import geometry
 from towerpilot.routines.constants import _MAX_REWARD_TAPS
+from towerpilot.routines.engine import BattleMenuRoutine
 
 from tests.support.fakes import _CARD_BGR, _draw_event_claim_button, lose_tap_reply
 from tests.test_battle_menu import _EVENT_TOP_LINES
@@ -1853,6 +1855,21 @@ def test_restore_on_a_dialog_never_swipes_or_taps_the_bar_underneath(tmp_path, m
     _run(ctrl, frame)
     assert not swipes and not taps
     assert ctrl.phase == "aborted" and ctrl.left_overlay is None
+
+
+@pytest.mark.parametrize(("text", "x", "blocked"), [
+    ("Buy 10 battle upgrades", 43, False),
+    ("Buy IO battle upgrades", 43, False),  # live 2026-12-24: how WinRT read that mission; the screen was never left
+    ("Buy S workshop upgrades", 43, False),
+    ("Buy IO battle upgrades", 400, True),  # not where a mission's description sits
+    ("Buy IO gems", 43, True),
+    ("Buy Starter Pack", 43, True),
+    ("Buy", 43, True),
+])
+def test_a_buy_mission_is_no_purchase_prompt_however_its_count_is_read(text, x, blocked):
+    routine = SimpleNamespace(task="daily_quests")
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    assert BattleMenuRoutine._restore_obstructed(routine, frame, [(1185, x, text)]) is blocked
 
 
 @pytest.mark.parametrize("settles", [True, False])
