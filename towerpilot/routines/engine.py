@@ -771,9 +771,10 @@ class BattleMenuRoutine:
             if screens.has_gem_price(text):
                 return True
             if re.search(r"\bBUY\b", label):
-                # Mission descriptions include "Buy 80 cards" and "Buy 1 workshop upgrades".
+                # Mission descriptions include "Buy 80 cards" and "Buy 1 workshop upgrades". WinRT can read the count as
+                # letters ("Buy IO battle upgrades", live 2026-12-24), which the gem price check above cannot see.
                 mission = self.task in ("daily_quests", "event_missions") and x <= 120 * sx and y >= 380 * sy
-                if not (mission and re.match(r"BUY\s+\d+\s+\w+", label)):
+                if not (mission and re.match(r"BUY\s+[\dIOLS]+\s+(?!GEMS?\b)\w+", label)):
                     return True
         return False
 
