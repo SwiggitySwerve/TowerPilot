@@ -293,7 +293,7 @@ def read_lines(
             img = crop
             if scale != 1.0:
                 img = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-            fd, path = tempfile.mkstemp(prefix="tp_ocr_", suffix=".png")
+            fd, path = tempfile.mkstemp(prefix="tp_ocr_", suffix=active.image_suffix)
             os.close(fd)
             temp_paths.append(path)
             if not cv2.imwrite(path, img):

@@ -17,6 +17,7 @@ class OcrEngine(ABC):
     id: str
     script: Path  # the worker, one self-contained file
     startup_timeout_sec = 10.0
+    image_suffix = ".png"  # how a crop is handed to the worker
     time_factor = 1.0  # callers' read budgets are set for WinRT; a slower engine gets this many times as long
 
     # The script as this process loaded it. Every worker (and every respawn after a failure) runs a copy of these bytes,
