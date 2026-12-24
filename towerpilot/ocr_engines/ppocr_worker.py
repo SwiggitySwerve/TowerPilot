@@ -22,10 +22,9 @@ import numpy as np
 import onnxruntime
 
 THREADS = max(1, min(4, (os.cpu_count() or 2) // 2))
-# A screen is searched at the smallest scale that finds as many lines as full size did, and a crop, which is cheap, at
-# full size. The smaller search marks taller boxes: trimmed, or small text such as the "$" of a price is misread
-# (measured 2026-12-24: 248 of 272 prices right untrimmed, 269 trimmed, 272 with the second look below)
-SCREEN_SCALE = 0.625
+# A screen is searched below full size, and a crop, which is cheap, at full size. The smaller search marks taller boxes:
+# untrimmed, small text such as the "$" of a price is misread more often (measured 2026-12-24)
+SCREEN_SCALE = 0.75
 SCREEN_TRIM = 0.1  # of the box height, off the top and the bottom
 SCREEN_SIDE_TRIM = 0.1  # the same, off each end: a button's border there reads as a bracket
 CROP_PIXELS = 500_000  # an image up to this size counts as a crop
@@ -35,10 +34,11 @@ BOX_THRESHOLD = 0.5
 UNCLIP = 1.6  # the detector marks a shrunken core of each line; this grows it back (PaddleOCR's formula)
 TEXT_SCORE = 0.5
 REC_HEIGHT = 48
-# A currency symbol misread as a letter. The never-spend checks need the symbol, so such a line gets a second look
-MAYBE_PRICE = re.compile(r"(?<![A-Za-z])(?:US)?[SE5]\s?\d+[.,]\d\d(?!\d)")
-CURRENCY = re.compile("[$\u20ac\u00a3\u00a5]")
-SECOND_LOOK_TRIM = 0.05
+# A currency symbol misread as a letter or a 5. The never-spend checks need the symbol, so it wins from SYMBOL_SCORE up:
+# the model gave a drawn symbol at least 0.058 there, and look-alikes ("S5.70") at most 0.028 (measured 2026-12-24)
+MAYBE_PRICE = re.compile(r"(?<![A-Za-z\d.,])(?:US)?([SE5])\s?\d+[.,]\d\d(?!\d)")
+CURRENCY = "$\u20ac\u00a3\u00a5"
+SYMBOL_SCORE = 0.03
 CACHE_LINES = 4096
 CACHE_IMAGES = 8
 
@@ -69,6 +69,7 @@ class Reader:
         self._det = _session(det, THREADS)
         self._rec = _session(rec, 1)  # one thread per batch, THREADS batches at once
         self._chars = ["", *self._rec.get_modelmeta().custom_metadata_map["character"].split("\n"), " "]  # 0: CTC's blank
+        self._currency = [i for i, c in enumerate(self._chars) if c and c in CURRENCY]
         self._pool = ThreadPoolExecutor(THREADS)
         self._lines: OrderedDict[bytes, str] = OrderedDict()  # least recently used first
         self._images: deque[tuple[np.ndarray, list[tuple[int, int, str]]]] = deque(maxlen=CACHE_IMAGES)
@@ -110,26 +111,23 @@ class Reader:
             w = min(width, max(1, round(crop.shape[1] * REC_HEIGHT / crop.shape[0])))
             batch[i, :, :, :w] = cv2.resize(crop, (w, REC_HEIGHT)).transpose(2, 0, 1) / 127.5 - 1
         probs = self._rec.run(None, {self._rec.get_inputs()[0].name: batch})[0]
-        texts = []
-        for best, score in zip(probs.argmax(-1), probs.max(-1)):
-            keep = (best != 0) & np.insert(best[1:] != best[:-1], 0, True)
-            # Full-width punctuation (the models also know Chinese) reads as its ASCII form; no tab or line break inside
-            text = " ".join(unicodedata.normalize("NFKC", "".join(self._chars[k] for k in best[keep])).split())
-            texts.append(text if keep.any() and score[keep].mean() >= TEXT_SCORE else "")
-        return texts
+        return [self._decode(p) for p in probs]
 
-    def _read_group(self, crops: list[np.ndarray], width: int) -> list[str]:
-        """Each crop's text. A second look counts only when it shows a currency symbol, so it can add a price the first
-        one missed and never remove one."""
-        texts = self._recognize(crops, width)
-        for i, text in enumerate(texts):
-            if MAYBE_PRICE.search(text) and not CURRENCY.search(text):
-                cut = max(1, round(SECOND_LOOK_TRIM * crops[i].shape[0]))
-                tighter = crops[i][cut:-cut]
-                again = self._recognize([tighter], _batch_width(tighter))[0] if tighter.shape[0] >= 4 else ""
-                if CURRENCY.search(again):
-                    texts[i] = again
-        return texts
+    def _decode(self, probs: np.ndarray) -> str:
+        """The text of one line's (step, class) scores."""
+        best, score = probs.argmax(-1), probs.max(-1)
+        steps = np.flatnonzero((best != 0) & np.insert(best[1:] != best[:-1], 0, True))
+        if not steps.size or score[steps].mean() < TEXT_SCORE:
+            return ""
+        chars = [self._chars[k] for k in best[steps]]
+        for match in MAYBE_PRICE.finditer("".join(chars)):
+            i = match.start(1)
+            start = steps[i - 1] + 1 if i else 0
+            symbols = probs[start : steps[i + 1], self._currency].max(0)
+            if symbols.max() >= SYMBOL_SCORE:
+                chars[i] = self._chars[self._currency[symbols.argmax()]]
+        # Full-width punctuation (the models also know Chinese) reads as its ASCII form; no tab or line break inside
+        return " ".join(unicodedata.normalize("NFKC", "".join(chars)).split())
 
     def read(self, image: np.ndarray) -> list[tuple[int, int, str]]:
         """(y, x, text) of each line, top left corner."""
@@ -148,7 +146,7 @@ class Reader:
         for width, group in sorted(groups.items(), reverse=True):
             items = list(group.items())
             jobs += [(items[i : i + 4], width) for i in range(0, len(items), 4)]
-        results = self._pool.map(lambda job: self._read_group([c for _, c in job[0]], job[1]), jobs)
+        results = self._pool.map(lambda job: self._recognize([c for _, c in job[0]], job[1]), jobs)
         for (items, _), read in zip(jobs, results):
             for (key, _), text in zip(items, read):
                 texts[key] = text

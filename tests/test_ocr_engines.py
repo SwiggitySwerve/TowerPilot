@@ -125,15 +125,25 @@ def test_an_empty_or_tiny_crop_reads_as_nothing(ppocr_reader):
         assert ppocr_reader.read(np.zeros(shape, dtype=np.uint8)) == []
 
 
-def test_a_price_misread_as_a_letter_gets_a_second_look(ppocr_reader, monkeypatch):
-    """The second look can add a currency symbol, never take one away or change another line."""
-    def reads(*texts):
-        left = list(texts)
-        monkeypatch.setattr(ppocr_reader, "_recognize", lambda crops, width: [left.pop(0) for _ in crops])
-        return ppocr_reader._read_group([_label("x")] * (len(texts) - 1 or 1), 320)
+def test_a_currency_symbol_wins_over_the_letter_it_was_misread_as(ppocr_reader):
+    """A drawn symbol keeps some of the model's score when a letter beats it; text that only looks like a price does not."""
+    import numpy as np
 
-    assert reads("S4.99", "$4.99") == ["$4.99"]
-    assert reads("USS14.99", "US$14.99") == ["US$14.99"]
-    assert reads("S4.99", "4.99") == ["S4.99"]
-    for text in ("$4.99", "Wave 4821", "Attacks 5.67B/s", "1.25M"):
-        assert reads(text) == [text]
+    from towerpilot.ocr_engines import ppocr_worker
+
+    def decoded(text: str, symbol: str, score: float) -> str:
+        probs = np.zeros((2 * len(text), len(ppocr_reader._chars)), dtype=np.float32)
+        probs[:, 0] = 0.9
+        for i, char in enumerate(text):
+            probs[2 * i + 1, 0] = 0.0
+            probs[2 * i + 1, ppocr_reader._chars.index(char)] = 0.9
+        at = next(i for i, char in enumerate(text) if char in "SE5" and text[i + 1 :][:1].isdigit())
+        probs[2 * at + 1, ppocr_reader._chars.index(symbol)] = score
+        return ppocr_reader._decode(probs)
+
+    enough = ppocr_worker.SYMBOL_SCORE * 1.5
+    assert decoded("S0.99", "$", enough) == "$0.99"
+    assert decoded("USS14.99", "$", enough) == "US$14.99"
+    assert decoded("E9.99", "\u20ac", enough) == "\u20ac9.99"
+    assert decoded("S0.99", "$", ppocr_worker.SYMBOL_SCORE / 2) == "S0.99"
+    assert decoded("Wave 5821", "$", enough) == "Wave 5821"
