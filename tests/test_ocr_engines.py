@@ -69,3 +69,71 @@ def test_this_machines_engine_reads_the_probe_text():
         ocr._WARM.close()
         engine.release()
         ocr._engine, ocr._WARM = previous, warm
+
+
+@pytest.fixture(scope="module")
+def ppocr_reader():
+    """The PP-OCR worker's reader, in this process."""
+    from towerpilot.ocr_engines.rapid import model_files
+
+    if not RapidEngine().available():
+        pytest.skip("rapidocr or onnxruntime is not installed")
+    from towerpilot.ocr_engines import ppocr_worker
+
+    return ppocr_worker.Reader(*model_files())
+
+
+def _label(text: str, size: tuple[int, int] = (120, 420), at: tuple[int, int] = (40, 75)):
+    import cv2
+    import numpy as np
+
+    image = np.full((*size, 3), (60, 40, 30), dtype=np.uint8)
+    cv2.putText(image, text, at, cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 3, cv2.LINE_AA)
+    return image
+
+
+def test_the_engine_needs_its_model_files(monkeypatch):
+    from towerpilot.ocr_engines import rapid
+
+    monkeypatch.setattr(rapid, "MODELS", ("missing.onnx",))
+    assert rapid.model_files() is None
+    assert not RapidEngine().available()
+
+
+def test_a_line_is_placed_where_it_is_on_a_full_screen(ppocr_reader):
+    image = _label("Tier 11 Wave 4821", (2560, 1080), (200, 1300))
+    ((y, x, text),) = ppocr_reader.read(image)
+    assert text == "Tier 11 Wave 4821"
+    assert abs(x - 200) <= 16 and abs(y - 1265) <= 16
+
+
+def test_one_changed_character_is_read_again(ppocr_reader):
+    """Only identical pixels share a result: a price or a wave that changed is never answered from an earlier read."""
+    texts = [ppocr_reader.read(_label(t))[0][2] for t in ("Wave 4821", "Wave 4827", "Wave 4821", "$4.99", "$4.98")]
+    assert texts == ["Wave 4821", "Wave 4827", "Wave 4821", "$4.99", "$4.98"]
+
+
+def test_every_currency_symbol_survives(ppocr_reader):
+    """The never-spend checks look for these: a recognizer cut down to ASCII read a euro price as "E9.99"."""
+    assert {"$", "\u20ac", "\u00a3", "\u00a5"} <= set(ppocr_reader._chars)
+
+
+def test_an_empty_or_tiny_crop_reads_as_nothing(ppocr_reader):
+    import numpy as np
+
+    for shape in ((1, 1, 3), (8, 8, 3), (3, 900, 3), (400, 300, 3)):
+        assert ppocr_reader.read(np.zeros(shape, dtype=np.uint8)) == []
+
+
+def test_a_price_misread_as_a_letter_gets_a_second_look(ppocr_reader, monkeypatch):
+    """The second look can add a currency symbol, never take one away or change another line."""
+    def reads(*texts):
+        left = list(texts)
+        monkeypatch.setattr(ppocr_reader, "_recognize", lambda crops, width: [left.pop(0) for _ in crops])
+        return ppocr_reader._read_group([_label("x")] * (len(texts) - 1 or 1), 320)
+
+    assert reads("S4.99", "$4.99") == ["$4.99"]
+    assert reads("USS14.99", "US$14.99") == ["US$14.99"]
+    assert reads("S4.99", "4.99") == ["S4.99"]
+    for text in ("$4.99", "Wave 4821", "Attacks 5.67B/s", "1.25M"):
+        assert reads(text) == [text]
