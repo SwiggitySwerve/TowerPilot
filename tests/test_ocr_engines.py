@@ -125,28 +125,51 @@ def test_an_empty_or_tiny_crop_reads_as_nothing(ppocr_reader):
         assert ppocr_reader.read(np.zeros(shape, dtype=np.uint8)) == []
 
 
-def test_a_currency_symbol_wins_over_the_letter_it_was_misread_as(ppocr_reader):
-    """A drawn symbol keeps some of the model's score when a letter beats it; text that only looks like a price does not."""
+@pytest.mark.parametrize(
+    ("read", "at", "right", "score", "text"),
+    [
+        ("S0.99", 0, "$", 0.05, "$0.99"),
+        ("USS14.99", 2, "$", 0.05, "US$14.99"),
+        ("E9.99", 0, "\u20ac", 0.05, "\u20ac9.99"),
+        ("S5.70", 0, "$", 0.028, "S5.70"),  # as high as a drawn S gets
+        ("014", 1, "/", 0.01, "0/4"),
+        ("4812", 2, "/", 0.0001, "4812"),
+        ("8.918", 4, "B", 0.003, "8.91B"),
+        ("8.918", 4, "B", 0.0001, "8.918"),
+        ("744.729", 6, "q", 0.01, "744.72q"),
+        ("Wave 5821", 5, "$", 0.05, "Wave 5821"),
+    ],
+)
+def test_a_confused_character_is_corrected_only_by_its_own_score(ppocr_reader, read, at, right, score, text):
     import numpy as np
 
-    from towerpilot.ocr_engines import ppocr_worker
+    probs = np.zeros((2 * len(read), len(ppocr_reader._chars)), dtype=np.float32)
+    probs[::2, 0] = 0.9
+    for i, char in enumerate(read):
+        probs[2 * i + 1, ppocr_reader._chars.index(char)] = 0.9
+    probs[2 * at + 1, ppocr_reader._chars.index(right)] = score
+    assert ppocr_reader._decode(probs) == text
 
-    def decoded(text: str, symbol: str, score: float) -> str:
-        probs = np.zeros((2 * len(text), len(ppocr_reader._chars)), dtype=np.float32)
-        probs[:, 0] = 0.9
-        for i, char in enumerate(text):
-            probs[2 * i + 1, 0] = 0.0
-            probs[2 * i + 1, ppocr_reader._chars.index(char)] = 0.9
-        at = next(i for i, char in enumerate(text) if char in "SE5" and text[i + 1 :][:1].isdigit())
-        probs[2 * at + 1, ppocr_reader._chars.index(symbol)] = score
-        return ppocr_reader._decode(probs)
 
-    enough = ppocr_worker.SYMBOL_SCORE * 1.5
-    assert decoded("S0.99", "$", enough) == "$0.99"
-    assert decoded("USS14.99", "$", enough) == "US$14.99"
-    assert decoded("E9.99", "\u20ac", enough) == "\u20ac9.99"
-    assert decoded("S0.99", "$", ppocr_worker.SYMBOL_SCORE / 2) == "S0.99"
-    assert decoded("Wave 5821", "$", enough) == "Wave 5821"
+def _screen(*labels: tuple[str, tuple[int, int]]):
+    import cv2
+
+    image = _label("", (2560, 1080))
+    for text, at in labels:
+        cv2.putText(image, text, at, cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 3, cv2.LINE_AA)
+    return image
+
+
+def test_a_row_reads_left_to_right_when_a_value_starts_higher(ppocr_reader):
+    """The leaderboard's "Gems 425" must not become "425 Gems", which reads as a gem price."""
+    lines = ppocr_reader.read(_screen(("Rank 1", (60, 600)), ("Gems", (400, 604)), ("425", (700, 597)), ("Stones", (60, 700))))
+    assert [text for _, _, text in sorted(lines)] == ["Rank 1", "Gems", "425", "Stones"]
+
+
+def test_a_symbol_standing_apart_joins_its_amount(ppocr_reader):
+    lines = ppocr_reader.read(_screen(("$", (60, 600)), ("416.67K", (110, 600)), ("Wave", (60, 800)), ("4821", (200, 800))))
+    assert "$416.67K" in ["".join(text.split()) for _, _, text in lines]
+    assert not any("$" in text and "4821" in text for _, _, text in lines)
 
 
 def test_compare_reports_lost_lines_and_symbols():
@@ -157,3 +180,5 @@ def test_compare_reports_lost_lines_and_symbols():
     assert compare(same, [(10, 20, "GAME STATS"), (50, 20, "S4.99")]) == [("$4.99", "S4.99")]
     assert compare(same, [(50, 20, "$4.99")]) == [("GAME STATS", "")]
     assert compare([(5, 5, "\u25cf")], []) == []
+    assert compare([(10, 20, "Boss Stats")], [(10, 20, "Boss"), (12, 90, "Stats")]) == []
+    assert compare([(10, 20, "x2 this event")], [(10, 76, "x2 this event")]) == []

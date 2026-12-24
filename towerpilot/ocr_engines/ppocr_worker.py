@@ -34,13 +34,26 @@ BOX_THRESHOLD = 0.5
 UNCLIP = 1.6  # the detector marks a shrunken core of each line; this grows it back (PaddleOCR's formula)
 TEXT_SCORE = 0.5
 REC_HEIGHT = 48
-# A currency symbol misread as a letter or a 5. The never-spend checks need the symbol, so it wins from SYMBOL_SCORE up:
-# the model gave a drawn symbol at least 0.058 there, and look-alikes ("S5.70") at most 0.028 (measured 2026-12-24)
-MAYBE_PRICE = re.compile(r"(?<![A-Za-z\d.,])(?:US)?([SE5])\s?\d+[.,]\d\d(?!\d)")
+ROW_SHARE = 0.5  # of the lower box's height: how far apart the middles of two boxes on one line may be
 CURRENCY = "$\u20ac\u00a3\u00a5"
-SYMBOL_SCORE = 0.03
+# Characters the model confuses in the game's fonts: where a pattern's group 1 reads as the wrong one, the right one still
+# has some of the score, and wins from the given score up. Measured 2026-12-24 on drawn text, right one against look-alike:
+CONFUSED = (
+    # a price's symbol read as a letter or a 5 (at least 0.058 against 0.028); the never-spend checks need the symbol
+    (re.compile(r"(?<![A-Za-z\d.,])(?:US)?([SE5])\s?\d+[.,]\d\d(?!\d)"), CURRENCY, 0.03),
+    (re.compile(r"(?<=\d)(1)(?=\d)"), "/", 0.003),  # a counter's "0 / 4" read as "014" (0.01 against 0.0001)
+    (re.compile(r"\d\.\d\d(8)(?!\d)"), "B", 0.002),  # an amount's suffix, "8.91B" read as "8.918" (0.003 against 0.0001)
+    (re.compile(r"\d\.\d\d([9g])(?!\d)"), "q", 0.002),
+)
+# The cash counter's "$" stands apart from its amount, so it can be found as a line of its own or not at all
+SYMBOL_GAP = 1.2  # in line heights: the widest space between them
+INK = 60  # the brightness range of a strip that may hold a symbol; less is plain background
+AMOUNT = re.compile(r"\d[\d.,]*\s?[A-Za-z]{0,2}")
 CACHE_LINES = 4096
 CACHE_IMAGES = 8
+
+
+Box = tuple[int, int, int, int]  # left, top, right, bottom
 
 
 def _session(path: Path, threads: int) -> onnxruntime.InferenceSession:
@@ -64,17 +77,32 @@ def _batch_width(crop: np.ndarray) -> int:
     return max(1, -(-crop.shape[1] * REC_HEIGHT // (crop.shape[0] * 32))) * 32
 
 
+def _rows(boxes: list[Box]) -> list[list[Box]]:
+    """Boxes side by side on one visual line, left to right: their middles are close for their height."""
+    rows: list[list[Box]] = []
+    for box in sorted(boxes, key=lambda b: b[1] + b[3]):
+        for row in rows[-4:]:
+            _, top, _, bottom = row[0]
+            near = ROW_SHARE * min(bottom - top, box[3] - box[1])
+            if abs((top + bottom) - (box[1] + box[3])) / 2 < near:
+                row.append(box)
+                break
+        else:
+            rows.append([box])
+    return [sorted(row) for row in rows]
+
+
 class Reader:
     def __init__(self, det: Path, rec: Path) -> None:
         self._det = _session(det, THREADS)
         self._rec = _session(rec, 1)  # one thread per batch, THREADS batches at once
         self._chars = ["", *self._rec.get_modelmeta().custom_metadata_map["character"].split("\n"), " "]  # 0: CTC's blank
-        self._currency = [i for i, c in enumerate(self._chars) if c and c in CURRENCY]
+        self._confused = [(p, [self._chars.index(c) for c in right], least) for p, right, least in CONFUSED]
         self._pool = ThreadPoolExecutor(THREADS)
         self._lines: OrderedDict[bytes, str] = OrderedDict()  # least recently used first
         self._images: deque[tuple[np.ndarray, list[tuple[int, int, str]]]] = deque(maxlen=CACHE_IMAGES)
 
-    def boxes(self, image: np.ndarray) -> list[tuple[int, int, int, int]]:
+    def boxes(self, image: np.ndarray) -> list[Box]:
         """Each text line's (left, top, right, bottom)."""
         h, w = image.shape[:2]
         m = DET_MARGIN
@@ -120,22 +148,20 @@ class Reader:
         if not steps.size or score[steps].mean() < TEXT_SCORE:
             return ""
         chars = [self._chars[k] for k in best[steps]]
-        for match in MAYBE_PRICE.finditer("".join(chars)):
-            i = match.start(1)
-            start = steps[i - 1] + 1 if i else 0
-            symbols = probs[start : steps[i + 1], self._currency].max(0)
-            if symbols.max() >= SYMBOL_SCORE:
-                chars[i] = self._chars[self._currency[symbols.argmax()]]
-        # Full-width punctuation (the models also know Chinese) reads as its ASCII form; no tab or line break inside
-        return " ".join(unicodedata.normalize("NFKC", "".join(chars)).split())
+        for pattern, right, least in self._confused:
+            for match in pattern.finditer("".join(chars)):
+                i = match.start(1)
+                start = steps[i - 1] + 1 if i else 0
+                end = steps[i + 1] if i + 1 < len(steps) else len(probs)
+                scores = probs[start:end, right].max(0)
+                if scores.max() >= least:
+                    chars[i] = self._chars[right[scores.argmax()]]
+        # Full-width punctuation (the models also know Chinese) reads as its ASCII form, and so does the katakana that looks
+        # like a slash; no tab or line break inside
+        return " ".join(unicodedata.normalize("NFKC", "".join(chars)).replace("\u30ce", "/").split())
 
-    def read(self, image: np.ndarray) -> list[tuple[int, int, str]]:
-        """(y, x, text) of each line, top left corner."""
-        for seen, lines in self._images:
-            if seen.shape == image.shape and np.array_equal(seen[::64], image[::64]) and np.array_equal(seen, image):
-                return lines
-        boxes = self.boxes(image)
-        crops = [image[t:b, l:r] for l, t, r, b in boxes]
+    def _texts(self, crops: list[np.ndarray]) -> list[str]:
+        """Each crop's text, read only when these exact pixels were not read before."""
         keys = [_key(c) for c in crops]
         texts = {k: self._lines.pop(k, None) for k in dict.fromkeys(keys)}
         groups: dict[int, dict[bytes, np.ndarray]] = {}
@@ -153,7 +179,47 @@ class Reader:
         self._lines.update(texts)
         while len(self._lines) > CACHE_LINES:
             self._lines.popitem(last=False)
-        lines = sorted((t, l, texts[k]) for (l, t, _r, _b), k in zip(boxes, keys) if texts[k])
+        return [texts[k] for k in keys]
+
+    def _find_symbols(self, image: np.ndarray, rows: list[list[Box]], texts: dict[Box, str]) -> None:
+        """Give each amount the currency symbol standing just left of it, found as its own line or not at all."""
+        looks: dict[Box, Box] = {}
+        misread: dict[Box, Box] = {}
+        for row in rows:
+            for before, box in zip([None, *row], row):
+                left, top, right, bottom = box
+                if not AMOUNT.fullmatch(texts[box]):
+                    continue
+                reach = left - round(SYMBOL_GAP * (bottom - top))
+                if before is not None and texts[before] and before[2] > reach:
+                    if len(texts[before]) == 1 and texts[before] in CURRENCY:
+                        texts[before] += " " + texts[box]
+                        texts[box] = ""
+                    elif texts[before] in ("S", "E", "5"):  # a symbol misread on its own: read again with its amount
+                        looks[box] = (before[0], min(top, before[1]), right, max(bottom, before[3]))
+                        misread[box] = before
+                    continue
+                wider = (max(0, reach - (bottom - top)), top, right, bottom)
+                if image[top:bottom, wider[0] : left].size and np.ptp(image[top:bottom, wider[0] : left]) > INK:
+                    looks[box] = wider
+        for (box, wider), text in zip(looks.items(), self._texts([image[t:b, l:r] for l, t, r, b in looks.values()])):
+            # Only the same amount with a symbol before it counts: anything else there leaves the line as it was
+            if text[:1] and text[0] in CURRENCY and text[1:].strip() == texts[box]:
+                texts[box] = text
+                if box in misread:
+                    texts[misread[box]] = ""
+
+    def read(self, image: np.ndarray) -> list[tuple[int, int, str]]:
+        """(y, x, text) of each line, top left corner, in reading order: lines side by side share the y of the highest,
+        so that sorting by y, as callers do, keeps "Gems 425" from becoming "425 Gems", a price."""
+        for seen, lines in self._images:
+            if seen.shape == image.shape and np.array_equal(seen[::64], image[::64]) and np.array_equal(seen, image):
+                return lines
+        rows = _rows(self.boxes(image))
+        boxes = [box for row in rows for box in row]
+        texts = dict(zip(boxes, self._texts([image[t:b, l:r] for l, t, r, b in boxes])))
+        self._find_symbols(image, rows, texts)
+        lines = sorted((min(b[1] for b in row), box[0], texts[box]) for row in rows for box in row if texts[box])
         self._images.append((image, lines))
         return lines
 

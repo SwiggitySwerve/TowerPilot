@@ -25,7 +25,7 @@ from towerpilot import ocr, ocr_engines
 Line = tuple[int, int, str]  # y, x, text
 SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 REPORT = Path(__file__).resolve().parents[2] / "logs" / "ocr_compare.json"
-NEAR = (24, 30)  # pixels a line's top left corner may differ by, down and across
+NEAR = (24, 80)  # pixels a line's top left corner may differ by, down and across (an icon can be in one's box)
 
 
 def _plain(text: str) -> str:
@@ -38,9 +38,12 @@ def compare(reference: list[Line], other: list[Line]) -> list[tuple[str, str]]:
     for y, x, text in reference:
         if not any(c.isalnum() for c in text):
             continue  # a dot or an icon taken for text
-        near = [t for oy, ox, t in other if abs(oy - y) < NEAR[0] and abs(ox - x) < NEAR[1]]
-        if not any(_plain(t) == _plain(text) for t in near):
-            lost.append((text, " | ".join(near)))
+        row = sorted((ox, t) for oy, ox, t in other if abs(oy - y) < NEAR[0] and ox > x - NEAR[1])
+        # One line here can be several there
+        starts = [i for i, (ox, _) in enumerate(row) if ox < x + NEAR[1]]
+        joined = {_plain("".join(t for _, t in row[i:j])) for i in starts for j in range(i + 1, len(row) + 1)}
+        if _plain(text) not in joined:
+            lost.append((text, " | ".join(row[i][1] for i in starts)))
     return lost
 
 
