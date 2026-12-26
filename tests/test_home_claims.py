@@ -1801,8 +1801,14 @@ def test_guild_restore_skips_unsafe_frames_and_never_retries_refusal(tmp_path, m
 
 
 @pytest.mark.parametrize("entry", ["home", "battle"])
-def test_event_restore_rechecks_each_frame_and_stops_at_the_free_row(tmp_path, monkeypatch, entry):
-    partial = [(400, 43, "RELICS"), (970, 950, "1/3"), (1010, 43, "Reach wave 60")]
+@pytest.mark.parametrize(("partial", "start_y"), [
+    ([(400, 43, "RELICS"), (970, 950, "1/3"), (1010, 43, "Reach wave 60")], 1022),
+    ([
+        (376, 43, "Buy 80 cards"), (475, 369, "COMPLETED"),
+        (640, 43, "Kill 150.00K fast enemies"), (740, 369, "COMPLETED"), (2243, 265, "New missions in 15h 23m"),
+    ], 652),
+])
+def test_event_restore_rechecks_each_frame_and_stops_at_the_free_row(tmp_path, monkeypatch, entry, partial, start_y):
     ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, event_pages=[partial, _EVENT_PAGE])
     swipes = []
 
@@ -1815,10 +1821,24 @@ def test_event_restore_rechecks_each_frame_and_stops_at_the_free_row(tmp_path, m
     ctrl.start("event_missions", battle_live=entry == "battle", entry=entry)
     ctrl.phase, state["screen"] = "return_to_game", "event"
     ctrl.step(frame, 100.0)
-    assert swipes == [((540, 1022), (540, 1922))] and not taps
+    assert swipes == [((540, start_y), (540, start_y + 900))] and not taps
     ctrl.step(frame, 102.0)
     assert [reason for _, reason in taps] == ["battle_menu:return_event_missions"]
     assert len(swipes) == 1
+
+
+@pytest.mark.parametrize(("label", "marker"), [
+    ("BUY", (475, 369, "COMPLETED")),
+    ("Buy 80 gems", (475, 369, "COMPLETED")),
+    ("Buy 80 cards now", (475, 369, "COMPLETED")),
+    ("Buy 80 cards", (475, 369, "CLAIM")),
+    ("Buy 80 cards", (740, 369, "COMPLETED")),
+    ("Buy 80 cards", (475, 43, "COMPLETED")),
+])
+def test_event_restore_refuses_unverified_buy_at_top(label, marker):
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    routine = SimpleNamespace(task="event_missions")
+    assert BattleMenuRoutine._restore_obstructed(routine, frame, [(376, 43, label), marker])
 
 
 def test_daily_restore_after_weekly_reset_stops_on_a_dirty_number_band(tmp_path, monkeypatch):
