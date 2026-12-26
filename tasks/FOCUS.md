@@ -16,6 +16,7 @@ This file only orders the open work. Each row links to one task file in this fol
 | 1 | [Unstick at GAME STATS](%5B2026-12-19%5D%5BIn%20Progress%5D%20Unstick%20at%20GAME%20STATS.task.md) | - |
 | 2 | [Restore routine scroll positions](%5B2026-12-19%5D%5BIn%20Progress%5D%20Restore%20routine%20scroll%20positions.task.md) | - |
 | 3 | [Game updater](%5B2026-12-21%5D%5BIn%20Progress%5D%20Game%20updater.task.md) | Next update dialog over Home |
+| 4 | [Faster offline OCR](%5B2026-12-26%5D%5BIn%20Progress%5D%20Faster%20offline%20OCR.task.md) | Real-frame verification and deployment |
 
 ---
 

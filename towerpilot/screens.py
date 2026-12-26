@@ -1602,7 +1602,8 @@ def _identify_tournament_board(frame: np.ndarray, hdr: str, reader: Callable[[li
             facts["tournament_id"] = tournament_id
         return Screen("tournament_prize", facts, _filter_targets("tournament_prize", raw, frame.shape))
     if (
-        any(is_forbidden_label(text) for text in (bar, rank_list, foot, button))
+        any(has_currency_price(text) for text in board_text)
+        or any(is_forbidden_label(text) for text in (bar, rank_list, foot, button))
         or _unexplained_gems(body, prizes)
     ):
         return Screen("unknown", {"tournament_offer": True}, {})
@@ -1620,7 +1621,8 @@ def _tourney_overlay_text(texts: Sequence[str], *, gems: bool = True) -> bool:
     a gem price: "50 Gems" anywhere, and with `gems` "Gems 50" too (reads where no prize amount belongs)."""
     price = _GEM_PRICE_EITHER_RE if gems else _TOURNEY_NUM_GEMS_RE
     return has_modal_offer_text(texts) or any(
-        _has_promo_text(t or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(t or "") or is_forbidden_label(t or "")
+        has_currency_price(t) or _has_promo_text(t or "") or _TOURNEY_BOARD_OBSTRUCTED_RE.search(t or "")
+        or is_forbidden_label(t or "")
         or price.search(t or "")
         for t in texts
     )
