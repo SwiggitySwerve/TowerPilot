@@ -38,12 +38,16 @@ ROW_SHARE = 0.5  # of the lower box's height: how far apart the middles of two b
 CURRENCY = "$\u20ac\u00a3\u00a5"
 # Characters the model confuses in the game's fonts: where a pattern's group 1 reads as the wrong one, the right one still
 # has some of the score, and wins from the given score up. Measured 2026-12-24 on drawn text, right one against look-alike:
+SUFFIX_PREFIX = r"^(?=\$|\d+\.\d{3}/)\$?\s*\d+\.\d\d"
 CONFUSED = (
     # a price's symbol read as a letter or a 5 (at least 0.058 against 0.028); the never-spend checks need the symbol
-    (re.compile(r"(?<![A-Za-z\d.,])(?:US)?([SE5])\s?\d+[.,]\d\d(?!\d)"), CURRENCY, 0.03),
-    (re.compile(r"(?<=\d)(1)(?=\d)"), "/", 0.003),  # a counter's "0 / 4" read as "014" (0.01 against 0.0001)
-    (re.compile(r"\d\.\d\d(8)(?!\d)"), "B", 0.002),  # an amount's suffix, "8.91B" read as "8.918" (0.003 against 0.0001)
-    (re.compile(r"\d\.\d\d([9g])(?!\d)"), "q", 0.002),
+    (re.compile(r"(?<!\S)(?:US)?([SE5])\s?\d+[.,]\d\d(?!\d)"), CURRENCY, 0.03),
+    (re.compile(r"^\d+?(1)(?=\d+$)"), "/", 0.003),  # a counter's "0 / 4" read as "014" (0.01 against 0.0001)
+    # A bare decimal may be followed by a currency code or GEMS in a different box.
+    # Change a digit to a suffix only on the cash counter or before a ratio's slash.
+    (re.compile(SUFFIX_PREFIX + r"(8)(?=$|/)"), "B", 0.002),
+    (re.compile(SUFFIX_PREFIX + r"(9)(?=$|/)"), "q", 0.002),
+    (re.compile(r"\d\.\d\d(g)(?=$|/)"), "q", 0.002),
 )
 # The cash counter's "$" stands apart from its amount, so it can be found as a line of its own or not at all
 SYMBOL_GAP = 1.2  # in line heights: the widest space between them
@@ -190,8 +194,14 @@ class Reader:
                 left, top, right, bottom = box
                 if not AMOUNT.fullmatch(texts[box]):
                     continue
+                # Only the upper-left HUD cash counter can absorb a separate box. Elsewhere both
+                # positions matter: a price may straddle the edge of a guarded button or tile.
+                cash = (image.shape[0] > image.shape[1] and top < image.shape[0] * 0.05
+                        and left < image.shape[1] * 0.25 and texts[box][-1].isalpha())
                 reach = left - round(SYMBOL_GAP * (bottom - top))
                 if before is not None and texts[before] and before[2] > reach:
+                    if not cash:
+                        continue
                     if len(texts[before]) == 1 and texts[before] in CURRENCY:
                         texts[before] += " " + texts[box]
                         texts[box] = ""
@@ -210,8 +220,7 @@ class Reader:
                     texts[misread[box]] = ""
 
     def read(self, image: np.ndarray) -> list[tuple[int, int, str]]:
-        """(y, x, text) of each line, top left corner, in reading order: lines side by side share the y of the highest,
-        so that sorting by y, as callers do, keeps "Gems 425" from becoming "425 Gems", a price."""
+        """(y, x, text) of each line, top left corner, in reading order. Keep each original position for spatial tap guards."""
         for seen, lines in self._images:
             if seen.shape == image.shape and np.array_equal(seen[::64], image[::64]) and np.array_equal(seen, image):
                 return lines
@@ -219,26 +228,31 @@ class Reader:
         boxes = [box for row in rows for box in row]
         texts = dict(zip(boxes, self._texts([image[t:b, l:r] for l, t, r, b in boxes])))
         self._find_symbols(image, rows, texts)
-        lines = sorted((min(b[1] for b in row), box[0], texts[box]) for row in rows for box in row if texts[box])
+        lines = [(box[1], box[0], texts[box]) for row in rows for box in row if texts[box]]
         self._images.append((image, lines))
         return lines
 
 
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
     reader = Reader(Path(sys.argv[1]), Path(sys.argv[2]))
     print("TP_OCR_READY", flush=True)
     for line in sys.stdin:
         job_id = "unparsed"
         try:
             job = json.loads(line)
-            job_id = str(job["id"])
+            request_id = str(job["id"])
+            if not request_id.isascii() or not request_id.isdecimal():
+                raise ValueError("invalid request id")
+            job_id = request_id
             reply = []
-            for entry in job["images"]:
+            for index, entry in enumerate(job["images"]):
+                if type(entry["index"]) is not int or entry["index"] != index:
+                    raise ValueError("invalid image index")
                 image = cv2.imread(entry["path"])
                 if image is None:
                     raise ValueError(f"unreadable image {entry['path']}")
-                reply.append(f"TP_OCR_IMAGE\t{entry['index']}")
+                reply.append(f"TP_OCR_IMAGE\t{index}")
                 reply += [f"{y}\t{x}\t{text}" for y, x, text in reader.read(image)]
             print("\n".join([f"TP_OCR_BEGIN\t{job_id}", *reply, f"TP_OCR_DONE\t{job_id}"]), flush=True)
         except Exception as exc:  # one bad request must not end the worker

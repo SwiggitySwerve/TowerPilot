@@ -243,8 +243,6 @@ def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int,
                 pass
     if seen != count:
         raise OCRReplyError("Incomplete OCR batch response")
-    for bucket in rows:
-        bucket.sort()
     return rows
 
 
@@ -307,6 +305,9 @@ def read_lines(
         deadline = time.monotonic() + timeout * active.time_factor
         def validate(lines: list[str]) -> list[list[tuple[int, int, str]]]:
             rows = _parse_batch_rows(lines, len(entries))
+            if not active.reading_order:
+                for bucket in rows:
+                    bucket.sort()
             if expect is not None and expect not in " ".join(text for bucket in rows for _y, _x, text in bucket):
                 raise OCRReplyError(f"expected text {expect!r} not read")
             return rows

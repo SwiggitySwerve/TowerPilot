@@ -48,9 +48,15 @@ def compare(reference: list[Line], other: list[Line]) -> list[tuple[str, str]]:
 
 
 def _package_reader() -> Callable[[np.ndarray], list[Line]]:
+    from towerpilot.ocr_engines.rapid import model_files
+
+    models = model_files()
+    if not models:
+        raise ocr_engines.OcrUnavailable("Missing local RapidOCR models. Install requirements.txt first.")
     from rapidocr import RapidOCR
 
     engine = RapidOCR(params={
+        "Det.model_path": str(models[0]), "Rec.model_path": str(models[1]),
         "Global.log_level": "critical", "Global.use_cls": False, "Global.max_side_len": 4096,
         "Det.limit_type": "max", "Det.limit_side_len": 2560, "EngineConfig.onnxruntime.intra_op_num_threads": 4,
     })
@@ -101,6 +107,9 @@ def main(argv: list[str] | None = None) -> int:
     if unknown := set(names) - known:
         parser.error(f"unknown engine {', '.join(sorted(unknown))} (known: {', '.join(sorted(known))})")
     images = [(f, image) for f in files if (image := cv2.imread(str(f))) is not None]
+    if not images:
+        print("No readable images found")
+        return 1
     reads: dict[str, list[list[Line]]] = {}
     try:
         for name in names:
@@ -113,6 +122,9 @@ def main(argv: list[str] | None = None) -> int:
                 times.append(1000 * (time.perf_counter() - started))
             lines = sum(map(len, reads[name]))
             print(f"{name:9} {len(images)} images, {lines} lines, median {statistics.median(times):.0f} ms", flush=True)
+    except ocr_engines.OcrUnavailable as exc:
+        print(exc, file=sys.stderr)
+        return 1
     finally:
         ocr.shutdown()
     report = {}

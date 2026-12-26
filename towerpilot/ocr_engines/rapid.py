@@ -1,5 +1,5 @@
 """PaddleOCR's models on ONNX Runtime, on the CPU: any operating system. The models are the files in the `rapidocr`
-package; its code is not used, because ppocr_worker.py reads the game's screens about seven times as fast."""
+package. The worker runs them directly and caches identical reads."""
 from __future__ import annotations
 
 import sys
@@ -25,6 +25,7 @@ class RapidEngine(OcrEngine):
     id = "rapidocr"
     script = Path(__file__).with_name("ppocr_worker.py")
     startup_timeout_sec = 45.0  # it loads two models
+    reading_order = True
     image_suffix = ".bmp"  # uncompressed: a full screen takes a tenth of a PNG's time to write and read
     time_factor = 4.0
 
