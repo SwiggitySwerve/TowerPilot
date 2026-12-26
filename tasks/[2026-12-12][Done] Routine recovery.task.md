@@ -1,7 +1,7 @@
 # Routine recovery and timing
-> **Status:** In Progress
+> **Status:** Done
 > **Created:** 2026-12-12
-> **Updated:** 2026-12-12
+> **Updated:** 2026-12-26
 > **Priority:** High
 > **Tags:** routines, recovery, timing
 
@@ -52,4 +52,6 @@ Reproduce the failures offline, verify recovery on both entry paths, and run the
 
 On 2.4.8 the collector verified two Daily Quest claims and one free Store Gift. Battle History completed with one unread row. After the Store Gift check, the battle was active with the menu closed and both collectors watching.
 
-The Event Missions checks on both versions completed with zero claims. Keep this task open for the next available mission. Check for `event_mission_claimed` with a medal count after the claim tap, then `battle_menu_completed` and a return to harvesting. The [saved frames](../logs/evidence/routine-recovery/) cover the earlier counter-reading failure.
+The Event Missions checks on both versions completed with zero claims. The [saved frames](../logs/evidence/routine-recovery/) cover the earlier counter-reading failure.
+
+On December 25, 2026, the automatic Event Missions run started from battle at 20:42:57. The collector verified four medal increases after claim taps (`event_mission_claimed`). It excluded two unverified attempts from the four claims reported by `battle_menu_completed` at 20:43:27. Harvesting resumed with a floating gem pickup at 20:46:33.

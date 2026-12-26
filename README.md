@@ -8,7 +8,7 @@ Built as a clean, zero-bloat foundation.
 - **Live emulator stream** (`/api/stream.mjpg`): socket-only ADB raw screencap (up to 4 FPS) on any emulator, or MuMu's fast native capture (isolated helper process) where it is available.
 - **Gem harvesting ON/OFF** with individual toggles for **Ad Gems** and **Floating Gems**.
 - **One mode switch — OCR vs Timer**:
-  - **OCR** (`"ocr"`): scans the left HUD rail for `CLAIM` via OCR (Windows' built-in WinRT, or RapidOCR elsewhere) for Ad Gems, and uses the zero-template vision detector for Floating Gems.
+  - **OCR** (`"ocr"`): scans the left HUD rail for `CLAIM` via OCR (Windows' built-in WinRT, or PP-OCR on ONNX Runtime elsewhere) for Ad Gems, and uses the zero-template vision detector for Floating Gems.
   - **Timer** (`"timer"`): taps each enabled gem type periodically using its configured `timer_interval_sec`.
 - **Battle-only safety guard**: every gem tap verifies a fresh ADB screencap showing an undimmed battle HUD (`detectors.menu_toggle_visible`), unobstructed `com.TechTreeGames.TheTower` foreground window on the paired logical display (`adb.foreground_blocker`), and excludes the ability row and open side menu.
 - **Optional run continuity (`run_flow`)**: when `auto_home` / `auto_battle` are enabled, OCR-verified taps dismiss the normal `GAME STATS` screen (`RETRY` + `HOME`, rejecting tournaments) and tap `BATTLE` on the main menu to keep farming runs going automatically. Never surrenders or cancels an active run.
@@ -54,7 +54,7 @@ Install Python 3.12 or newer with `venv`, and `adb` (your distribution's package
 
 It creates `.venv`, installs the dependencies and opens the dashboard. Quit it, select the emulator with `.venv/bin/python -m towerpilot.emulators use <serial>`, and start it again. Without a system tray it stays in the foreground until Ctrl+C. macOS has hooks but has not been tested.
 
-RapidOCR agreed with WinRT on 45 of 50 saved game screens (2026-12-23). The 5 it could not identify are two screens, the Free Ticket dialog and the Tournament leaderboard: Tower Pilot then holds without a tap, so close those yourself.
+Tower Pilot runs the PP-OCR models bundled with `rapidocr` locally. It finds text on a smaller copy of each full screen and reads the original pixels. To compare the worker with the package on saved images, run `.venv/bin/python -m towerpilot.ocr_engines FOLDER`. The report in `logs/ocr_compare.json` contains recognized text. Keep it private.
 
 ### Windows
 
@@ -126,7 +126,7 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 | `towerpilot/config.py` | `DEFAULT_CONFIG`, deep merge, legacy seeding, load/save; `validate_config` delegates to `towerpilot/schema/config.py` |
 | `towerpilot/platforms/` | Operating-system hooks (`Platform`: instance lock, process flags, safe file create and delete, alerts), one module per OS |
 | `towerpilot/emulators/` | Emulator hooks (`Emulator`: adb location, addresses, game display, native preview), one module per emulator, and the `python -m towerpilot.emulators` command |
-| `towerpilot/ocr_engines/` | Text recognizers (`OcrEngine`), each with a worker process: `winrt.py` + `winocr.ps1`, `rapid.py` + `rapid_worker.py` |
+| `towerpilot/ocr_engines/` | Text recognizers (`OcrEngine`), each with a worker process: `winrt.py` + `winocr.ps1`, `rapid.py` + `ppocr_worker.py`; `python -m towerpilot.ocr_engines FOLDER` compares them on saved screens |
 | `towerpilot/adb.py` | Socket-only ADB client (`127.0.0.1:5037`), foreground window check |
 | `towerpilot/capture.py` | Unified `FrameSource` (an emulator's native preview + ADB raw screencap) |
 | `towerpilot/input.py` | Human-like ADB socket tapper (jitter, press duration, rate cap) |

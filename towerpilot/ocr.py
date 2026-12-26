@@ -243,8 +243,6 @@ def _parse_batch_rows(lines: list[str], count: int) -> list[list[tuple[int, int,
                 pass
     if seen != count:
         raise OCRReplyError("Incomplete OCR batch response")
-    for bucket in rows:
-        bucket.sort()
     return rows
 
 
@@ -293,7 +291,7 @@ def read_lines(
             img = crop
             if scale != 1.0:
                 img = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-            fd, path = tempfile.mkstemp(prefix="tp_ocr_", suffix=".png")
+            fd, path = tempfile.mkstemp(prefix="tp_ocr_", suffix=active.image_suffix)
             os.close(fd)
             temp_paths.append(path)
             if not cv2.imwrite(path, img):
@@ -307,6 +305,9 @@ def read_lines(
         deadline = time.monotonic() + timeout * active.time_factor
         def validate(lines: list[str]) -> list[list[tuple[int, int, str]]]:
             rows = _parse_batch_rows(lines, len(entries))
+            if not active.reading_order:
+                for bucket in rows:
+                    bucket.sort()
             if expect is not None and expect not in " ".join(text for bucket in rows for _y, _x, text in bucket):
                 raise OCRReplyError(f"expected text {expect!r} not read")
             return rows

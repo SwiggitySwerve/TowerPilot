@@ -1256,7 +1256,9 @@ def _tick(col, i=0):
     return col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC + i * popup_escape._POPUP_CHECK_SEC)
 
 
-def test_a_relic_box_over_the_event_screen_a_routine_left_is_closed_by_its_ok(relic):
+@pytest.mark.parametrize("header", ["", LIVE_EVENT_HEADER])
+def test_a_relic_box_over_the_event_screen_a_routine_left_is_closed_by_its_ok(relic, header):
+    relic._texts["header"] = header
     _obscure(relic)
     assert _tick(relic) is True
     (tap,) = relic._tapper.calls
@@ -1286,6 +1288,23 @@ def test_watchdog_handoff_does_not_renew_the_relic_ok_budget(relic, used):
         _tick(relic, tick)
     assert len(relic._tapper.calls) == 3
     assert [t["reason"] for t in relic._tapper.calls[used:]] == ["popup_escape:relic_box"] * (3 - used)
+
+
+@pytest.mark.parametrize("label", ["OK", "0K"])
+@pytest.mark.parametrize("appears", [1, 2, 3], ids=["first", "reread", "dispatch"])
+def test_rejected_relic_dialog_blocks_the_event_return_behind_it(ovl, monkeypatch, label, appears):
+    # PP-OCR can read both the header and bar through the dim. Buy prevents verifying the dialog's OK.
+    lines = [(y, x, {"Polar Village": "Lycan Essence", "0K": label}.get(t, t)) for y, x, t in RELIC_BOX_LINES]
+    assert event.relic_dialog(lines, SHAPE) is not None
+    lines.append((1200, 400, "Buy"))
+    assert event.relic_dialog(lines, SHAPE) is None
+    ovl._texts["header"] = "EVENT - HOWLING WOLF C D"
+    assert screens.identify_rail_overlay(ovl._texts["header"], LIVE_BAR) == "event"
+    reads = iter([[]] * (appears - 1) + [lines])
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [next(reads, [])])
+    _obscure(ovl)
+    assert not _tick(ovl)
+    assert ovl._tapper.calls == []
 
 
 def test_no_relic_box_tap_with_spend_text_in_it_or_no_return_bar(relic):

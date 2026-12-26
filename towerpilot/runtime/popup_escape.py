@@ -177,7 +177,7 @@ class PopupEscapeMixin:
             return False
         popup = None if from_home else self._read_info_popup(fresh, lines)  # info popups belong to the battle
         if popup is None and (left == "event" or any_overlay):
-            # A relic info box over the Event screen dims its header out of reading: closed by its OK first
+            # A verified relic box takes priority even if OCR reads the Event header through its dim.
             popup = self._read_relic_box(fresh, lines)
         if popup is None and (left is not None or any_overlay):
             # A reveal a claim opened over the overlay (a relic's "New Rare Relic", SKIP and OK): its own OK or SKIP
@@ -205,12 +205,15 @@ class PopupEscapeMixin:
                 return False
             # That OCR took time too: one more verified frame (game still in front, no battle HUD), unchanged since
             # the first read tile by tile (no dialog opened anywhere since the offer check) and at the header and bar,
-            # is the one acted on. A small offer or price button can hide inside a tile's mean, so the Store's frame is
-            # read too, between its capture and the foreground check (the game is still in front after that OCR).
-            store_read = None
-            if popup.name == "overlay_store":
-                store_read = lambda f: None if self._store_frame_clear(f, None) else "store frame not clear"  # noqa: E731
-            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event, store_read)
+            # is the one acted on. Small labels can hide inside a tile's mean. Read Store prices and
+            # Event dialog evidence again before the foreground check on the dispatch frame.
+            def final_read(frame: np.ndarray) -> str | None:
+                if popup.name in ("overlay_store", "overlay_event"):
+                    if not self._overlay_frame_clear(popup.name.removeprefix("overlay_"), frame, None):
+                        return "overlay frame not clear"
+                return None
+
+            final = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event, final_read)
             if isinstance(final, gates.FrameRefusal) or final.frame.shape != fresh.shape:
                 return False
             if detectors.side_menu_state(final.frame) in ("closed", "open"):
@@ -288,8 +291,6 @@ class PopupEscapeMixin:
 
         `lines` (the full-frame read, when there is one) must show no promo or offer dialog over the screen.
         """
-        if lines is not None and screens.has_modal_offer_text([t for _y, _x, t in lines]):
-            return None
         hdr_rect = detectors.scale_rect(REF_OVERLAY_HEADER, fresh.shape)
         bar_rect = detectors.scale_rect(screens.REF_BATTLE_RETURN_BAR, fresh.shape)
         crops = [fresh[y : y + h, x : x + w] for x, y, w, h in (hdr_rect, bar_rect)]
@@ -303,23 +304,28 @@ class PopupEscapeMixin:
         name = screens.identify_rail_overlay(header, bar)
         if name is None:
             return None
-        if name == "store" and lines is not None and not self._store_frame_clear(fresh, lines):
-            return None  # first read; the re-read compares to this, and the dispatch frame is read again
+        if (lines is not None or name == "event") and not self._overlay_frame_clear(name, fresh, lines):
+            return None
         target = screens.Target("return", bar_rect, bar, ("battle",))
         if not screens.validate_target(name, target, fresh.shape):
             return None
         return _Found(f"overlay_{name}", header, hdr_rect, target, "the return bar")
 
     @staticmethod
-    def _store_frame_clear(frame: np.ndarray, lines: list[tuple[int, int, str]] | None) -> bool:
-        """The Store's prices sit near its return bar: no offer dialog on the frame and nothing but the bar's label
-        across it (full-frame OCR, read here when `lines` is None)."""
+    def _overlay_frame_clear(name: str, frame: np.ndarray, lines: list[tuple[int, int, str]] | None) -> bool:
+        """A readable bar behind a dialog does not authorize Return. A relic's OK may be visible even
+        when the full dialog fails verification, in which case neither control is safe."""
         if lines is None:
             try:
                 lines = ocr.read_lines([frame], scale=1.0, timeout=8.0)[0]
             except ocr.ERRORS:
                 return False
-        return not screens.has_modal_offer_text([t for _y, _x, t in lines]) and screens.return_bar_clear(lines, frame.shape)
+        texts = [t for _y, _x, t in lines]
+        if screens.has_modal_offer_text(texts):
+            return False
+        if name == "event":
+            return not any(screens.EVENT_RELIC_OK_RE.match(t) for t in texts)
+        return name != "store" or screens.return_bar_clear(lines, frame.shape)
 
     def _track_unidentified_screen(self, in_battle_hud: bool, now: float, frame: np.ndarray | None = None) -> None:
         """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.
