@@ -493,6 +493,7 @@ def test_tournament_board_needs_its_exact_header_and_bar(hdr, bar, body):
         (_BOARD_BODY.replace("Gems 245", "Gems 245O"), _BOARD_LIST, _BOARD_FOOT),  # ...nor one OCR read with a letter
         ("Platinum League SPECIAL OFFER $4.99", _BOARD_LIST, _BOARD_FOOT),
         (_BOARD_BODY + " BUY", _BOARD_LIST, _BOARD_FOOT),
+        (_BOARD_BODY + " €4.99", _BOARD_LIST, _BOARD_FOOT),
     ],
 )
 def test_a_dialog_over_the_tournament_board_holds_with_no_target(body, rank_list, foot):
@@ -788,6 +789,7 @@ def test_the_heat_dialog_offers_only_its_battle(hdr):
         {"whole": _HEAT_WHOLE + " Go to Store"},
         {"button": "BATTLE Gems 50"},
         {"whole": _HEAT_WHOLE + " BUY"},
+        *({"whole": _HEAT_WHOLE + " " + price} for price in ("$€9.99", "€9.99", "4.999 USD", "USD 59.99", "£ 5")),
         {"button": "BATTLE 1 TICKET"},
     ],
 )
