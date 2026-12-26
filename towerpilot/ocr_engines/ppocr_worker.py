@@ -245,6 +245,8 @@ def main() -> None:
             if not request_id.isascii() or not request_id.isdecimal():
                 raise ValueError("invalid request id")
             job_id = request_id
+            if not isinstance(job["images"], list):
+                raise ValueError("invalid image list")
             reply = []
             for index, entry in enumerate(job["images"]):
                 if type(entry["index"]) is not int or entry["index"] != index:

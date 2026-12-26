@@ -36,7 +36,7 @@ def compare(reference: list[Line], other: list[Line]) -> list[tuple[str, str]]:
     """The reference's lines the other engine did not read the same, each with what it read there."""
     lost = []
     for y, x, text in reference:
-        if not any(c.isalnum() for c in text):
+        if not any(c.isalnum() or unicodedata.category(c) == "Sc" for c in text):
             continue  # a dot or an icon taken for text
         row = sorted((ox, t) for oy, ox, t in other if abs(oy - y) < NEAR[0] and ox > x - NEAR[1])
         # One line here can be several there
@@ -130,7 +130,10 @@ def main(argv: list[str] | None = None) -> int:
     report = {}
     for name in names[1:]:
         lost = {str(f): compare(a, b) for (f, _), a, b in zip(images, reads[names[0]], reads[name])}
-        symbols = sum(any(c in a and c not in b for c in "$\u20ac\u00a3\u00a5") for rows in lost.values() for a, b in rows)
+        symbols = sum(
+            any(unicodedata.category(c) == "Sc" and c not in b for c in a)
+            for rows in lost.values() for a, b in rows
+        )
         print(f"{name}: {sum(map(len, lost.values()))} of {names[0]}'s lines read differently, {symbols} lost a currency symbol")
         report[name] = {f: rows for f, rows in lost.items() if rows}
     REPORT.parent.mkdir(exist_ok=True)

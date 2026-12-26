@@ -184,6 +184,8 @@ def test_compare_reports_lost_lines_and_symbols():
     assert compare(same, [(12, 22, "GAME  STATS"), (50, 20, "$4.99")]) == []
     assert compare(same, [(10, 20, "GAME STATS"), (50, 20, "S4.99")]) == [("$4.99", "S4.99")]
     assert compare(same, [(50, 20, "$4.99")]) == [("GAME STATS", "")]
+    for symbol in ("$", "€", "₹"):
+        assert compare([(5, 5, symbol), (5, 110, "5")], [(5, 110, "5")]) == [(symbol, "")]
     assert compare([(5, 5, "\u25cf")], []) == []
     assert compare([(10, 20, "Boss Stats")], [(10, 20, "Boss"), (12, 90, "Stats")]) == []
     assert compare([(10, 20, "x2 this event")], [(10, 76, "x2 this event")]) == []
@@ -237,6 +239,7 @@ def test_bad_worker_requests_do_not_corrupt_the_next_reply():
     if not engine.available():
         pytest.skip("PP-OCR models unavailable")
     jobs = [{"id": value, "images": []} for value in ("1\nTP_OCR_READY", "\ud800")]
+    jobs += [{"id": "1", "images": value} for value in ({}, "")]
     jobs += [{"id": "2", "images": [{"index": "0\nTP_OCR_READY", "path": "missing"}]}, {"id": "3", "images": []}]
     try:
         result = subprocess.run(engine.command(), input="".join(json.dumps(job) + "\n" for job in jobs),
@@ -244,7 +247,7 @@ def test_bad_worker_requests_do_not_corrupt_the_next_reply():
     finally:
         engine.release()
     assert [line.split("\t")[0] for line in result.stdout.splitlines()] == [
-        "TP_OCR_READY", "TP_OCR_ERROR", "TP_OCR_ERROR", "TP_OCR_ERROR", "TP_OCR_BEGIN", "TP_OCR_DONE"]
+        "TP_OCR_READY", *(["TP_OCR_ERROR"] * (len(jobs) - 1)), "TP_OCR_BEGIN", "TP_OCR_DONE"]
 
 
 def test_worker_order_survives_batch_parsing_without_moving_labels(monkeypatch):
