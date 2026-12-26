@@ -8,7 +8,7 @@ Built as a clean, zero-bloat foundation.
 - **Live emulator stream** (`/api/stream.mjpg`): socket-only ADB raw screencap (up to 4 FPS) on any emulator, or MuMu's fast native capture (isolated helper process) where it is available.
 - **Gem harvesting ON/OFF** with individual toggles for **Ad Gems** and **Floating Gems**.
 - **One mode switch — OCR vs Timer**:
-  - **OCR** (`"ocr"`): scans the left HUD rail for `CLAIM` via OCR (Windows' built-in WinRT, or RapidOCR elsewhere) for Ad Gems, and uses the zero-template vision detector for Floating Gems.
+  - **OCR** (`"ocr"`): scans the left HUD rail for `CLAIM` via OCR (Windows' built-in WinRT, or PP-OCR on ONNX Runtime elsewhere) for Ad Gems, and uses the zero-template vision detector for Floating Gems.
   - **Timer** (`"timer"`): taps each enabled gem type periodically using its configured `timer_interval_sec`.
 - **Battle-only safety guard**: every gem tap verifies a fresh ADB screencap showing an undimmed battle HUD (`detectors.menu_toggle_visible`), unobstructed `com.TechTreeGames.TheTower` foreground window on the paired logical display (`adb.foreground_blocker`), and excludes the ability row and open side menu.
 - **Optional run continuity (`run_flow`)**: when `auto_home` / `auto_battle` are enabled, OCR-verified taps dismiss the normal `GAME STATS` screen (`RETRY` + `HOME`, rejecting tournaments) and tap `BATTLE` on the main menu to keep farming runs going automatically. Never surrenders or cancels an active run.
@@ -54,7 +54,7 @@ Install Python 3.12 or newer with `venv`, and `adb` (your distribution's package
 
 It creates `.venv`, installs the dependencies and opens the dashboard. Quit it, select the emulator with `.venv/bin/python -m towerpilot.emulators use <serial>`, and start it again. Without a system tray it stays in the foreground until Ctrl+C. macOS has hooks but has not been tested.
 
-RapidOCR agreed with WinRT on 45 of 50 saved game screens (2026-12-23). The 5 it could not identify are two screens, the Free Ticket dialog and the Tournament leaderboard: Tower Pilot then holds without a tap, so close those yourself.
+Tower Pilot runs the PP-OCR models bundled with `rapidocr` locally. It finds text on a smaller copy of each full screen and reads the original pixels. To compare the worker with the package on saved images, run `.venv/bin/python -m towerpilot.ocr_engines FOLDER`. The report in `logs/ocr_compare.json` contains recognized text. Keep it private.
 
 ### Windows
 
