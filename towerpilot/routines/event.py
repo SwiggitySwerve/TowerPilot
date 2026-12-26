@@ -459,6 +459,21 @@ def _top_drag(frame: np.ndarray, desc: list[tuple[int, str]], *, allow_fallback:
     return ScrollDrag("event", (lane, y0), (lane, min(y0 + round(900 * sy), round(2300 * sy))), 480, _MAX_EVT_PAGES)
 
 
+def completed_cards_at_top(
+    y: int, x: int, label: str, lines: list[tuple[int, int, str]], sx: float, sy: float,
+) -> bool:
+    # WinRT read the first description at y=376, just above the list, with COMPLETED at (369, 475).
+    # Only restore may disregard this line. It is never a drag or claim target.
+    return (
+        370 * sy <= y < _REF_EVT_LIST_Y[0] * sy and 30 * sx <= x <= 60 * sx
+        and re.fullmatch(r"BUY\s+[0-9]+\s+CARDS", label) is not None
+        and any(
+            90 * sy <= cy - y <= 110 * sy and 350 * sx <= cx <= 390 * sx and _norm(text) == "COMPLETED"
+            for cy, cx, text in lines
+        )
+    )
+
+
 def restore_drag(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> ScrollDrag | None:
     # A partially visible Boost track also says RELICS. Only the FREE row marks the beginning.
     if _free_relics_row(lines, frame.shape) is not None:
