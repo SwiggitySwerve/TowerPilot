@@ -1,7 +1,7 @@
 # Unstick at GAME STATS
-> **Status:** In Progress
+> **Status:** Done
 > **Created:** 2026-12-19
-> **Updated:** 2026-12-19
+> **Updated:** 2026-12-26
 > **Priority:** High
 > **Tags:** recovery, navigation, dashboard
 
@@ -40,3 +40,13 @@ The navigator already verifies the foreground, the fresh tap frame and the desti
 ## Success criteria
 
 Replay normal and Dissonant results. Verify the delayed fallback can only select HOME and still refuses offers and unsafe buttons. Check the Routines request and confirm the collector resumes a configured run.
+
+---
+
+## Verification
+
+[PR #160](https://github.com/SwiggitySwerve/TowerPilot/pull/160) merged as `d8203bb2`.
+
+On 2026-12-24, Run Flow detected GAME STATS at 12:23:22, tapped HOME at 12:23:28 and detected Home at 12:23:46. It tapped BATTLE and logged `battle_live` at 12:24:00 (`logs/events.jsonl`). This was automatic recovery.
+
+The delayed HOME-only fallback and Dissonant results were tested offline only. The [end-of-run tests](../tests/test_end_of_run_resilience.py) and [Unstick tests](../tests/test_unstick.py) passed, including refusal of unsafe controls and checks that Routines leaves active work alone.
