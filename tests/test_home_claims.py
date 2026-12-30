@@ -10,7 +10,6 @@ import copy
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -21,7 +20,7 @@ from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
 from towerpilot.routines import geometry
 from towerpilot.routines.constants import _MAX_REWARD_TAPS
-from towerpilot.routines.engine import BattleMenuRoutine
+from towerpilot.routines.overlay_prompt import prompt_over
 
 from tests.support.fakes import _CARD_BGR, _draw_event_claim_button, lose_tap_reply
 from tests.test_battle_menu import _EVENT_TOP_LINES
@@ -1175,8 +1174,8 @@ def test_r2_s1_text_inside_the_chest_box_refuses_a_home_chest_tap(tmp_path, monk
     ctrl.start("daily_quests", battle_live=False, trigger="manual", entry="home")
     _run(ctrl, frame)
 
-    assert not any("claim" in r for _pt, r in taps)
-    assert ctrl.phase == "aborted" and state["screen"] == "home"
+    assert not any("claim" in r or "return" in r for _pt, r in taps)
+    assert ctrl.phase == "aborted" and state["screen"] == "daily"  # purchase text over the screen: left to the person
 
 
 def test_r3_s1_a_chest_tap_needs_the_unlocked_glow_in_the_box(tmp_path, monkeypatch):
@@ -1955,6 +1954,62 @@ def test_a_finished_routine_leaves_whatever_its_restore_scroll_does(tmp_path, mo
     assert ctrl.left_overlay is None
 
 
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("unreadable", [1, 2, 3, None])
+def test_an_unreadable_return_bar_gets_more_looks_before_the_routine_gives_up(tmp_path, monkeypatch, entry, unreadable):
+    """From the battle one bad frame ended the routine with its screen left open; from Home it looked again."""
+    ctrl, state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, battle=entry == "battle", guild_page=_GUILD_CHAT
+    )
+    ctrl.start("guild_rewards", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified = "return_to_game", "guild", True
+    looks = []
+    grab, read = ctrl._grab, ctrl._read_return_bar
+
+    def new_look(*a, **kw):
+        looks.append(1)
+        return grab(*a, **kw)
+
+    ctrl._grab = new_look
+    ctrl._read_return_bar = lambda f: "" if unreadable is None or len(looks) <= unreadable else read(f)
+    _run(ctrl, frame)
+
+    returns = [r for _, r in taps if r == "battle_menu:return_guild_rewards"]
+    if unreadable is None:
+        assert returns == [] and ctrl.phase == "aborted" and ctrl.left_overlay == "guild"
+        assert 4 <= len(looks) <= 6
+    else:
+        assert len(returns) == 1 and ctrl.phase == "done" and ctrl.error is None
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("before", ["unreadable_bar", "cancel", "sent_tap", "aborting"])
+@pytest.mark.parametrize("label", ["$4.99", "BUY 10 GEMS", "CONFIRM", "Special offer"])
+def test_a_prompt_on_any_look_blocks_the_return_tap(tmp_path, monkeypatch, entry, before, label):
+    """The bar reads through a dialog's dim, so every look that could end in a tap checks the whole frame, not the first."""
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, battle=entry == "battle", guild_page=_GUILD_CHAT
+    )
+    ctrl.start("guild_rewards", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified = "return_to_game", "guild", True
+    if before == "unreadable_bar":
+        read = ctrl._read_return_bar
+        ctrl._read_return_bar = lambda f: ""
+        assert ctrl.step(frame, 100.0) and not taps
+        ctrl._read_return_bar = read
+    elif before == "cancel":
+        ctrl.cancel()
+    elif before == "sent_tap":
+        ctrl._arm_return_tap()
+    else:
+        ctrl._abort_via_return("failed")
+    lines = ctrl._read_lines
+    ctrl._read_lines = lambda img, **kw: [*lines(img, **kw), *([(1090, 580, label)] if img.shape == frame.shape else [])]
+    for i in range(12):
+        ctrl.step(frame, 105.0 + 5 * i)
+    assert not taps and ctrl.phase == "aborted" and ctrl.left_overlay is None
+
+
 @pytest.mark.parametrize("case", ["cancel", "abort", "sent", "chat", "wrong", "bar", "owed", "refused"])
 def test_guild_restore_skips_unsafe_frames_and_never_retries_refusal(tmp_path, monkeypatch, case):
     page = _GUILD_CHAT if case == "chat" else _MEMBERS_LIST
@@ -2019,8 +2074,7 @@ def test_event_restore_rechecks_each_frame_and_stops_at_the_free_row(tmp_path, m
 ])
 def test_event_restore_refuses_unverified_buy_at_top(label, marker):
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    routine = SimpleNamespace(task="event_missions")
-    assert BattleMenuRoutine._restore_obstruction(routine, frame, [(376, 43, label), marker])
+    assert prompt_over("event", [(376, 43, label), marker], frame.shape)
 
 
 def test_daily_restore_after_weekly_reset_stops_on_a_dirty_number_band(tmp_path, monkeypatch):
@@ -2254,9 +2308,7 @@ def test_a_prompt_that_stays_is_named_and_its_frame_saved(tmp_path, monkeypatch)
     ("Buy", 43, True),
 ])
 def test_a_buy_mission_is_no_purchase_prompt_however_its_count_is_read(text, x, blocked):
-    routine = SimpleNamespace(task="daily_quests")
-    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    assert (BattleMenuRoutine._restore_obstruction(routine, frame, [(1185, x, text)]) is not None) is blocked
+    assert (prompt_over("daily", [(1185, x, text)], (2560, 1080, 3)) is not None) is blocked
 
 
 @pytest.mark.parametrize("settles", [True, False])

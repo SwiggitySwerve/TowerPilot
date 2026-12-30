@@ -1,8 +1,8 @@
 """Every game screen Tower Pilot can name, each with its one safe way out and who may use it.
 
-The one list behind nav, the popup escape (a screen a routine left open), the person's Unstick and the hands-off hold:
-a new screen is added here once, and the sets those parts work from are derived below. It only names screens. How one is
-recognised, and every check on a tap, stays with its recogniser and `screens.validate_target`.
+The popup escape (a screen a routine left open), the person's Unstick, the hands-off hold and the status page derive their
+sets of screens from this list. It only names screens: a new one also needs its recogniser, its tap rule in
+`screens.validate_target` and, when nav leaves it, its step in nav.py.
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ KNOWN_SCREENS: dict[str, KnownScreen] = {s.name: s for s in (
     KnownScreen("guild", "the Guild screen", _RETURN, Leaver.OVERLAY),
     KnownScreen("daily", "the Daily Missions screen", _RETURN, Leaver.OVERLAY),
     KnownScreen("history", "the Battle History screen", _RETURN, Leaver.OVERLAY),
-    KnownScreen("store", "the Store", _RETURN, Leaver.OVERLAY),
+    KnownScreen("store", "the Store", f"{_RETURN}; from Home, the Battle tab", Leaver.OVERLAY),
     KnownScreen("battle_cards", "the Cards screen", _RETURN, Leaver.OVERLAY),
     KnownScreen("battle_modules", "the Modules screen", _RETURN, Leaver.OVERLAY),
     KnownScreen("store_reveal", "the Store gift reveal", "CLAIM", Leaver.ROUTINE),

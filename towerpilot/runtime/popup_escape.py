@@ -38,6 +38,7 @@ from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.event import EventCursor, relic_dialog
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER, reveal_dismiss
+from towerpilot.routines.overlay_prompt import PROMPT_OVERLAYS, prompt_over
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
 _POPUP_CHECK_SEC = 5.0  # one full-frame OCR per this many seconds while the episode lasts
@@ -132,7 +133,7 @@ class PopupEscapeMixin:
         """Close a known info popup over the battle with one verified menu tap; True when it tapped."""
         _ = frame  # the decision is made on fresh ADB frames, never on the preview
         left = self._battle_menu.left_overlay
-        any_overlay = self._unstick_escape and left is None  # Unstick: whichever overlay is up, not one routine's
+        any_overlay = self._unstick_escape  # Unstick: whichever overlay is up, even if a routine recorded another
         from_home = self._left_from_home()
         where = "Home" if from_home else "the battle"
         if left is not None and self._popup_watch_from is None:
@@ -219,9 +220,9 @@ class PopupEscapeMixin:
             # That OCR took time too: one more verified frame (game still in front, no battle HUD), unchanged since
             # the first read tile by tile (no dialog opened anywhere since the offer check) and at the header and bar,
             # is the one acted on. Small labels can hide inside a tile's mean. Read Store prices and
-            # Event dialog evidence again before the foreground check on the dispatch frame.
+            # dialog text again before the foreground check on the dispatch frame.
             def final_read(frame: np.ndarray) -> str | None:
-                if popup.name in ("overlay_store", "overlay_event"):
+                if popup.name.removeprefix("overlay_") in PROMPT_OVERLAYS | {"store"}:
                     if not self._overlay_frame_clear(popup.name.removeprefix("overlay_"), frame, None):
                         return "overlay frame not clear"
                 return None
@@ -362,8 +363,8 @@ class PopupEscapeMixin:
         texts = [t for _y, _x, t in lines]
         if screens.has_modal_offer_text(texts):
             return False
-        if name == "event":
-            return not any(screens.EVENT_RELIC_OK_RE.match(t) for t in texts)
+        if name in PROMPT_OVERLAYS:
+            return prompt_over(name, lines, frame.shape) is None  # the routines' own check; a relic's OK is one too
         return name != "store" or screens.return_bar_clear(lines, frame.shape)
 
     def _track_unidentified_screen(self, in_battle_hud: bool, now: float, frame: np.ndarray | None = None) -> None:
@@ -385,6 +386,7 @@ class PopupEscapeMixin:
             or self._nav.owns_screen()
             or self._scanner.running
             or self._scanner.queued
+            or self._claim_queue  # it gives up by itself, and the Routines panel's Unstick waits for it
             or self._setup_tester.active
             or self._battle_menu.active
         )
@@ -401,9 +403,10 @@ class PopupEscapeMixin:
         known = self._name_open_screen(frame) if frame is not None else None
         if known is not None:
             screen = KNOWN_SCREENS[known]
-            text = f"{screen.label[0].upper()}{screen.label[1:]} has been open for {held}s and harvesting waits"
+            text = f"{screen.label[0].upper()}{screen.label[1:]} is open and harvesting waits"
             self.log(text, event="screen_unidentified_hold", seconds=held, screen=known)
-            self._notify(f"{text}. Press Unstick to close it ({screen.way_out}), or close it yourself.")
+            tried = self._popup_notified  # its way out was tapped to the limit already, and that was reported
+            self._notify(f"{text}. " + ("Close it yourself." if tried else "Press Unstick to close it, or close it yourself."))
             return
         saved = save_reference_frame(frame, "unidentified") if frame is not None else None
         self.log(

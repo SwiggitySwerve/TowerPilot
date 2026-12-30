@@ -841,11 +841,11 @@ def test_the_slow_watch_reads_once_a_minute_and_keeps_the_tap_budget(ovl, monkey
     reads = []
     lines = ocr.read_lines
     monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: reads.append(1) or lines(crops, **kw))
-    ovl._popup_taps, ovl._popup_notified = popup_escape._POPUP_MAX_TAPS, True
+    ovl._popup_taps = popup_escape._POPUP_MAX_TAPS
     for i in range(600):
         ovl._tick_info_popup(blank_frame(), _LATE + i)
-    assert 9 <= len(reads) <= 11
-    assert ovl._tapper.calls == []
+    assert 9 <= len(reads) <= 30  # up to three reads a look until the spent budget is reported
+    assert ovl._tapper.calls == [] and len(ovl._notes) == 1
 
 
 @pytest.mark.parametrize("end", ["hud", "home", "stop"])
@@ -874,6 +874,34 @@ def test_unstick_reaches_no_other_screen_after_the_fast_watch(ovl):
     assert ovl.arm_unstick_escape(100.0)
     ovl._tick_info_popup(blank_frame(), _LATE)
     assert ovl._unstick_escape is False and ovl._tapper.calls == []
+
+
+@pytest.mark.parametrize("pressed_at", [100.0, _LATE + 60.0])
+def test_unstick_leaves_the_screen_that_is_up_not_the_one_recorded(ovl, pressed_at):
+    """The record is the screen a routine meant to open: a wrong one must not limit the person's Unstick."""
+    ovl._battle_menu.left_overlay = "guild"  # the Event screen is showing
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), pressed_at - 1.0)
+    assert ovl._tapper.calls == []
+    assert ovl.arm_unstick_escape(pressed_at)
+    assert ovl._tick_info_popup(blank_frame(), pressed_at + popup_escape._POPUP_SETTLE_SEC) is True
+    assert ovl._tapper.calls[0]["reason"] == "popup_escape:overlay_event"
+
+
+@pytest.mark.parametrize("header,name", [(LIVE_EVENT_HEADER, "event"), ("GUILD", "guild"), ("DAILY MISSIONS", "daily"),
+                                         ("BATTLE HISTORY", "history")])
+@pytest.mark.parametrize("label", ["$4.99", "BUY 10 GEMS", "50 GEMS", "CONFIRM", "Special offer"])
+@pytest.mark.parametrize("unstick", [False, True])
+def test_no_return_tap_behind_a_prompt(ovl, header, name, label, unstick):
+    """The bar reads through a dialog's dim: the routines' own prompt check holds here too, however long it stays."""
+    ovl._texts["header"], ovl._battle_menu.left_overlay = header, name
+    ovl._reads["lines"] = [(130, 340, header), (1090, 580, label)]
+    _obscure(ovl)
+    if unstick:
+        assert ovl.arm_unstick_escape(100.0)
+    for t in (100.0 + popup_escape._POPUP_SETTLE_SEC, 300.0, _LATE, _LATE + 3600.0):
+        ovl._tick_info_popup(blank_frame(), t)
+    assert ovl._tapper.calls == []
 
 
 def test_nothing_taps_late_once_unstick_led_to_a_known_screen(ovl):
@@ -1173,6 +1201,7 @@ def unid(monkeypatch):
     record_adb_taps(monkeypatch)
     collector, frames = make_collector({"run_flow": {"auto_home": True}}, frame=blank_frame())
     collector.running = True
+    collector._frames_obj = frames
     collector._tapper = SpyTapper()
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr(collector, "log", lambda msg, **kw: events.append((msg, kw)))
@@ -1210,6 +1239,29 @@ def test_a_known_screen_nobody_left_open_is_named_with_its_way_out(unid, monkeyp
     assert [h["screen"] for h in _holds(unid)] == ["guild"]
     assert len(unid._notes) == 1 and "The Guild screen" in unid._notes[0] and "Unstick" in unid._notes[0]
     assert saved == [] and unid._tapper.calls == []
+
+
+@pytest.mark.parametrize("recorded", [None, "event"])
+def test_unstick_does_what_the_notice_says(unid, monkeypatch, recorded):
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[(100, 300, "GUILD")]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["GUILD", "Tap To Return To Game"])
+    unid._battle_menu.left_overlay = recorded
+    unid._frames_obj.set_frame(blank_frame())
+    for t in (1000.0, 1000.0 + popup_escape._UNIDENTIFIED_HOLD_SEC):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert "Press Unstick" in unid._notes[0]
+    assert unid.arm_unstick_escape(1100.0)
+    assert unid._tick_info_popup(blank_frame(), 1100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    assert [t["reason"] for t in unid._tapper.calls] == ["popup_escape:overlay_guild"]
+
+
+def test_the_notice_never_offers_unstick_again_once_the_way_out_failed(unid, monkeypatch):
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[(100, 300, "GUILD")]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["GUILD", "Tap To Return To Game"])
+    unid._popup_notified = True
+    for t in (1000.0, 1000.0 + popup_escape._UNIDENTIFIED_HOLD_SEC):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert "The Guild screen" in unid._notes[0] and "Unstick" not in unid._notes[0]
 
 
 @pytest.mark.parametrize("lines", [[(100, 300, "SOMETHING NEW")], None])
@@ -1259,6 +1311,7 @@ def test_an_identified_screen_resets_the_unidentified_hold(unid):
     "setup",
     [
         lambda c: setattr(c._scanner, "queued", True),  # a scan owns the way Home
+        lambda c: c._claim_queue.append("guild_rewards"),  # Claim all still waits, and gives up by itself
         lambda c: setattr(c._nav, "pending_action", ("home_battle", None, 0.0)),  # nav owns the screen
         lambda c: c.__dict__.update(_popup_seen=True, _popup_watch_from=1000.0),  # the escape reports a recognised one
         lambda c: c._cfg.update(run_flow={}),  # nav is not identifying screens
