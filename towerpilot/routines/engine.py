@@ -51,6 +51,7 @@ from towerpilot.routines.geometry import (
     read_side_menu_layout,
 )
 from towerpilot.routines.history import BattleHistoryStore
+from towerpilot.routines.overlay_prompt import PROMPT_OVERLAYS, prompt_over
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
 
 
@@ -188,6 +189,7 @@ class BattleMenuRoutine:
         self._return_attempts: int = 0
         self._return_taps_sent: int = 0
         self._return_prev: np.ndarray | None = None
+        self._return_unread: str | None = None  # why the last look refused the return bar; the reason if looks run out
         self._restore_section = ""
         self._restore_swipes = 0
         self._restore_prev: np.ndarray | None = None
@@ -476,6 +478,7 @@ class BattleMenuRoutine:
         self._waiting_dismiss = False
         self._pending_claim = None
         self._return_attempts = 0
+        self._return_unread = None
         self.phase = RoutinePhase.RETURN_TO_GAME
         self.detail = f"Returning to battle ({reason})"
         return True
@@ -760,37 +763,6 @@ class BattleMenuRoutine:
             return f"forbidden or purchase prompt in bottom bar ({bar[:48]})"
         return None
 
-    def _restore_obstruction(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> str | None:
-        """The text of a dialog over a readable overlay, which blocks the drag and the return bar behind it; or None."""
-        offer = next((t for _, _, t in lines if screens.has_modal_offer_text([t])), None)
-        if offer is not None:
-            return offer
-        sx, sy = fresh.shape[1] / detectors.REF_W, fresh.shape[0] / detectors.REF_H
-        chest_lo, chest_hi = daily.chest_band(sy)
-        for y, x, text in lines:
-            label = text.strip().upper()
-            if label in {"OK", "0K", "SKIP", "NEXT", "YES", "NO"} or re.search(r"\b(CANCEL|CONFIRM|PURCHASE)\b", label):
-                return text
-            # Event Boost has its own price at the far right of the Missions tab, outside the scroll lane.
-            if screens.has_currency_price(text) and not (
-                self.task == "event_missions" and x >= 790 * sx and 360 * sy <= y <= 1200 * sy
-            ):
-                return text
-            # The Daily chest band has its own stricter number-only check. A dirty row cannot be scrolled.
-            if self.task == "daily_quests" and chest_lo <= y <= chest_hi:
-                continue
-            if screens.has_gem_price(text):
-                return text
-            if re.search(r"\bBUY\b", label):
-                if self.task == "event_missions" and event.completed_cards_at_top(y, x, label, lines, sx, sy):
-                    continue
-                # Mission descriptions include "Buy 80 cards" and "Buy 1 workshop upgrades". WinRT can read the count as
-                # letters ("Buy IO battle upgrades", live 2026-12-24), which the gem price check above cannot see.
-                mission = self.task in ("daily_quests", "event_missions") and x <= 120 * sx and y >= 380 * sy
-                if not (mission and re.match(r"BUY\s+[\dIOLS]+\s+(?!GEMS?\b)\w+", label)):
-                    return text
-        return None
-
     def _restore_look_again(self, fresh: np.ndarray, text: str | None) -> bool:
         """A prompt over the overlay: no drag or tap on this tick. A list still settling can misread as one (live
         2026-12-30: clear a second later), so only a run's repeated reads abort it. `text` None: nothing was readable."""
@@ -812,40 +784,45 @@ class BattleMenuRoutine:
     def _restore_scroll(
         self, fresh: np.ndarray, disp: int | None, event_lines: list[tuple[int, int, str]] | None, clear_owed: int,
     ) -> bool:
-        """One optional drag before the first return attempt. Never re-enter work or change scan evidence. `clear_owed`:
-        the clear reads owed when this step began."""
-        skip = (
-            self.task not in ("history", "event_missions", "guild_rewards", "daily_quests") or self._restore_section == "finished"
-            or self._cancelling or self._abort_reason_after_return or self._return_attempts or self._return_taps_sent
+        """The prompt check before every return tap, then one optional drag before the first. Never re-enter work or change
+        scan evidence. `clear_owed`: the clear reads owed when this step began."""
+        overlay = _HOME_RAIL_ENTRY.get(self.task or "", ("",))[0]
+        if overlay not in PROMPT_OVERLAYS:
+            return False
+        skip = (  # no drag; the prompt check still runs
+            self._restore_section == "finished" or self._cancelling or self._abort_reason_after_return
+            or self._return_attempts or self._return_taps_sent
             or self._waiting_dismiss or self._pending_claim or self._unrevealed_claim
             or (self.task == "history" and (self.cursor.swipe_refused or self._page < 2))
         )
         suspect = clear_owed > 0
-        if skip and not suspect:
-            return False  # a cancel ends the restore, but never the clear reads owed after a prompt
         try:
             hdr, bar = self._read_header(fresh), self._read_return_bar(fresh)
-            if self._forbidden_overlay_text(hdr, bar) or screens.identify_rail_overlay(hdr, bar) != _HOME_RAIL_ENTRY[self.task][0]:
-                return suspect and self._restore_look_again(fresh, None)
+            # The screen showing: not always the one this task meant to open
+            shown = None if self._forbidden_overlay_text(hdr, bar) else screens.identify_rail_overlay(hdr, bar)
             lines = event_lines if self.task == "event_missions" else self._read_lines(
                 fresh, scale=1.0 if self.task == "history" else 1.5
             )
         except ocr.ERRORS:
             # An optional read must not strand a completed routine, unless a prompt was just seen
             return suspect and self._restore_look_again(fresh, None)
-        if not lines:
-            if suspect:
-                return self._restore_look_again(fresh, None)
-            lines = []
-        blocked = self._restore_obstruction(fresh, lines)
+        lines = lines or []
+        if reveal_dismiss(lines, fresh.shape) is not None:
+            # A reward reveal is no prompt, and covers the bar: the popup escape closes it by its own OK or SKIP
+            self._restore_clear_owed = 0
+            self._abort("a reward reveal opened while leaving")
+            return True
+        if suspect and (shown is None or not lines):
+            return self._restore_look_again(fresh, None)
+        blocked = prompt_over(shown or overlay, lines, fresh.shape)
         if blocked is not None:
             return self._restore_look_again(fresh, blocked)
         if suspect:
             self._restore_clear_owed = clear_owed - 1
             if self._restore_clear_owed:
                 return True  # clear once: a dialog read only now and then needs a second clear look
-            if skip:
-                return False
+        if skip or shown != overlay:
+            return False  # a cancel ends the restore, but never the prompt check or the clear reads owed after one
         if self.task == "history":
             drag = history.restore_drag(fresh, lines)
         elif self.task == "event_missions":
@@ -911,8 +888,8 @@ class BattleMenuRoutine:
             return False
         bar_text = self._read_return_bar(frame)
         if "RETURN TO GAME" not in bar_text and "RETURN" not in bar_text:
-            self._abort(f"return bar not verified (saw '{bar_text[:40]}') — refusing blind tap")
-            return False
+            self._return_unread = f"return bar not verified (saw '{bar_text[:40]}') — refusing blind tap"
+            return False  # one unreadable frame: the return phase looks again, up to its own attempt limit
         scaled = detectors.scale_rect(REF_RETURN_BAR, frame.shape)
         pt = self._tap_point(scaled, 16)
         if pt is None:
@@ -1308,15 +1285,15 @@ class BattleMenuRoutine:
                     return True
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
-                    return self._abort("could not return to battle from overlay")
+                    return self._abort(self._return_unread or "could not return to battle from overlay")
                 if not self._return_tap_ready(fresh):
                     self._next_step_at = now + self._step_delay_sec
                     return True
-                ok = self._tap_verified_return_to_game(fresh, disp, reason=f"battle_menu:return_{self.task}")
+                self._return_unread = None
+                self._tap_verified_return_to_game(fresh, disp, reason=f"battle_menu:return_{self.task}")
                 if not self.active:
                     return False
-                if ok:
-                    self._next_step_at = now + self._step_delay_sec
+                self._next_step_at = now + self._step_delay_sec
                 return True
 
             return False
