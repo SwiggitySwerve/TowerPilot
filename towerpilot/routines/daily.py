@@ -222,6 +222,12 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
+        owed = rt._unrevealed_claim
+        if owed is not None and ("daily_chest", owed["key"]) in rt._seen_keys:
+            # Counted by its checkmark: its reveal still gets the rest of its time before anything else is tapped
+            if now < owed["reveal_due"]:
+                return _wait_for_reveal(rt, owed["key"], now)
+            rt._unrevealed_claim = owed = None
         if home_labels or (found["mission_claims"] and rt.entry != "home"):
             # A quest claim fills the row's bar (and may unlock a chest): a chest read before it is stale
             rt.cursor.chest_prev, rt.cursor.chest_settle_waits = None, 0
@@ -239,12 +245,6 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt.detail = f"Claiming daily quest ({rt._claim_attempts})"
                 rt._next_step_at = now + rt._step_delay_sec
             return rt.active
-        owed = rt._unrevealed_claim
-        if owed is not None and ("daily_chest", owed["key"]) in rt._seen_keys:
-            # Counted by its checkmark: its reveal still gets the rest of its time before anything else is tapped
-            if now < owed["reveal_due"]:
-                return _wait_for_reveal(rt, owed["key"], now)
-            rt._unrevealed_claim = owed = None
         # A chest that never showed proof may still open: no chest, itself included, is tapped this run
         chests = [c for c in found["chest_claims"] if owed is None and ("daily_chest", c[0]) not in rt._seen_keys]
         if chests:

@@ -765,6 +765,18 @@ def test_a_weekly_chest_with_no_checkmark_and_no_reveal_ends_unverified_without_
     _assert_weekly(ctrl, taps, events, _NOT_SKIPPED, claimed=0, unverified=1)
 
 
+@pytest.mark.parametrize("battle", [False, True])
+def test_no_quest_is_claimed_while_a_checked_chest_may_still_open(tmp_path, monkeypatch, battle):
+    with_quest = [*_DAILY_CHEST_PAGE, *_DAILY_PAGE[2:]]
+    ctrl, taps, frame, _task, _claim = _claim_routine(
+        tmp_path, monkeypatch, "weekly", battle=battle, popups=["overlay"] * 3 + ["reveal"],
+        chest_checkmark=True, daily_pages=[_DAILY_CHEST_PAGE, with_quest, _DAILY_CHEST_DONE],
+    )
+    _draw_event_claim_button(frame, 1286, 1.0)  # the fake draws only its first page's button
+    _run(ctrl, frame, steps=80)
+    assert [r for _pt, r in taps][:3] == [*_SKIPPED[:2], "battle_menu:claim_daily_quest"]
+
+
 @pytest.mark.parametrize("popups", [None, ["overlay"] * 2 + ["reveal"]], ids=["no-proof", "late-reveals"])
 def test_a_second_weekly_chest_is_tapped_only_after_the_first_proved_itself(tmp_path, monkeypatch, popups):
     page = [(196, 803, "completed 10/35"), (448, 137, "5"), (447, 323, "10"), (523, 30, "0/8 Missions")]
