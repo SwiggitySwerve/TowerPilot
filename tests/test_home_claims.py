@@ -2065,10 +2065,31 @@ def test_guild_chat_is_no_prompt(tmp_path, monkeypatch, entry, message, how):
     assert state["screen"] == "home"
 
 
-@pytest.mark.parametrize("line", [(1090, 580, "$4.99"), (1500, 300, "OK"), (900, 157, "SPECIAL OFFER"), (2360, 157, "BUY")])
+@pytest.mark.parametrize("line", [(1090, 580, "$4.99"), (1500, 300, "OK"), (900, 157, "SPECIAL OFFER"), (2360, 157, "BUY"),
+                                  (1500, 157, "CANCEL CONFIRM"), (1500, 157, "CANCEL")])
 def test_a_dialog_over_guild_chat_is_still_a_prompt(line):
     assert prompt_over("guild", [*_GUILD_CHAT, line], (2560, 1080, 3)) is not None
     assert prompt_over("guild", [*_GUILD_CHAT[:3], (900, 157, "OK")], (2560, 1080, 3)) is not None  # no composer: not Chat
+
+
+@pytest.mark.parametrize("name", ["OK", "$hadow", "$5 man", "No", "Buy low"])
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_a_guild_members_name_is_no_prompt(tmp_path, monkeypatch, name, entry, cancel):
+    page = [ln if ln[2] != "Player one" else (ln[0], ln[1], name) for ln in _MEMBERS_LIST]
+    ctrl, state, _, _, frame = _home_routine(tmp_path, monkeypatch, battle=entry == "battle", guild_page=page)
+    ctrl._swipe = lambda *a, **kw: None
+    ctrl.start("guild_rewards", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified = "return_to_game", "guild", True
+    if cancel:
+        ctrl.cancel()
+    _run(ctrl, frame)
+    assert state["screen"] == "home" and ctrl.phase != "aborted"
+
+
+@pytest.mark.parametrize("line", [(1090, 580, "OK"), (1300, 190, "OK"), (1015, 580, "$4.99"), (1100, 190, "Confirm")])
+def test_a_dialog_over_the_members_list_is_still_a_prompt(line):
+    assert prompt_over("guild", [*_MEMBERS_LIST, line], (2560, 1080, 3)) is not None
 
 
 @pytest.mark.parametrize("case", ["cancel", "abort", "sent", "chat", "wrong", "bar", "owed", "refused"])

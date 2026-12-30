@@ -16,6 +16,24 @@ PROMPT_OVERLAYS = frozenset({"event", "guild", "daily", "history"})  # the scree
 _CHAT_COMPOSER_RE = re.compile(r"^\s*TYPE\s+A\s+MESSAGE\b", re.IGNORECASE)
 _REF_CHAT_COMPOSER_Y = 2250
 _REF_CHAT_X = (137, 177)
+_BUTTONS_ONLY_RE = re.compile(r"(?:(?:CANCEL|CONFIRM|PURCHASE|BUY|YES|NO)\s+)*(?:CANCEL|CONFIRM|PURCHASE|BUY)")
+# Guild's Members list: each name has the member's role right under it, in the same column
+_ROLES = frozenset({"MEMBER", "LEADER", "OFFICER"})
+_REF_NAME_X = (150, 350)
+_REF_NAME_TO_ROLE_Y = (40, 80)
+
+
+def _guild_players_text(
+    y: int, x: int, label: str, lines: list[tuple[int, int, str]], composer_y: int | None, sx: float, sy: float
+) -> bool:
+    """A chat message or a member's name: what players wrote ("ok", "that costs $5"), not the game."""
+    if composer_y is not None and y < composer_y and _REF_CHAT_X[0] * sx <= x <= _REF_CHAT_X[1] * sx:
+        return not _BUTTONS_ONLY_RE.fullmatch(label)  # a dialog's row of buttons can start in that column
+    return _REF_NAME_X[0] * sx <= x < _REF_NAME_X[1] * sx and any(
+        _REF_NAME_TO_ROLE_Y[0] * sy <= ry - y <= _REF_NAME_TO_ROLE_Y[1] * sy and abs(rx - x) <= 25 * sx
+        and t.strip().upper() in _ROLES
+        for ry, rx, t in lines
+    )
 
 
 def prompt_over(overlay: str, lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> str | None:
@@ -31,9 +49,9 @@ def prompt_over(overlay: str, lines: list[tuple[int, int, str]], frame_shape: tu
     composer_y = next((y for y, _, t in lines if y >= _REF_CHAT_COMPOSER_Y * sy and _CHAT_COMPOSER_RE.match(t)), None)
     chest_lo, chest_hi = daily.chest_band(sy)
     for y, x, text in lines:
-        if overlay == "guild" and composer_y is not None and y < composer_y and _REF_CHAT_X[0] * sx <= x <= _REF_CHAT_X[1] * sx:
-            continue  # what a guild member wrote ("ok", "that costs $5"); a dialog's centred text and buttons still count
         label = text.strip().upper()
+        if overlay == "guild" and _guild_players_text(y, x, label, lines, composer_y, sx, sy):
+            continue
         if label in {"OK", "0K", "SKIP", "NEXT", "YES", "NO"} or re.search(r"\b(CANCEL|CONFIRM|PURCHASE)\b", label):
             return text
         # Event Boost has its own price at the far right of the Missions tab, outside the scroll lane.
