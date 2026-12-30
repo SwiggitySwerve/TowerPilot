@@ -2010,6 +2010,67 @@ def test_a_prompt_on_any_look_blocks_the_return_tap(tmp_path, monkeypatch, entry
     assert not taps and ctrl.phase == "aborted" and ctrl.left_overlay is None
 
 
+_RELIC_REVEAL = [(358, 850, "SKIP"), (1439, 224, "New Rare Relic"), (1629, 334, "Hot Chocolate"), (1945, 495, "0K")]
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("how", ["cancel", "abort", "normal"])
+@pytest.mark.parametrize("prompt_first", [False, True])
+def test_a_relic_reveal_while_leaving_goes_to_the_popup_escape(tmp_path, monkeypatch, entry, how, prompt_first):
+    """Its SKIP and OK are no prompt: left to the person, it would hold harvesting."""
+    pages = [[*_EVENT_PAGE, (1090, 580, "SKIP")], _EVENT_PAGE]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=entry == "battle", event_pages=pages)
+    monkeypatch.setitem(_POPUP_LINES, "relic_reveal", _RELIC_REVEAL)
+    ctrl.start("event_missions", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified, ctrl._claim_attempts = "return_to_game", "event", True, 1
+    if how == "cancel":
+        ctrl.cancel()
+    elif how == "abort":
+        ctrl._abort_via_return("x")
+    if prompt_first:  # the reveal's SKIP drawn before the rest of it
+        assert ctrl.step(frame, 95.0)
+    state["popup"] = "relic_reveal"
+    _run(ctrl, frame)
+    assert not taps and ctrl.phase == "aborted" and ctrl.left_overlay == "event"
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("task,actual", [
+    ("guild_rewards", "event"), ("guild_rewards", "daily"), ("history", "event"), ("history", "daily"), ("daily_quests", "event"),
+])
+def test_a_wrong_screen_is_left_by_its_own_text_rules(tmp_path, monkeypatch, entry, task, actual):
+    """Event Boost's price and "Buy 1 workshop upgrades" are those screens' own text, whichever one the task meant."""
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, battle=entry == "battle", event_pages=[[*_EVENT_DONE, (700, 850, "$4.99")]], daily_pages=[_DAILY_PAGE]
+    )
+    ctrl.start(task, battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified = "work", actual, True
+    _run(ctrl, frame)
+    assert state["screen"] == "home" and [r for _, r in taps] == [f"battle_menu:return_{task}"]
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("message", ["ok", "No", "anyone gonna buy the pack?", "that costs $5"])
+@pytest.mark.parametrize("how", ["cancel", "tab_fails"])
+def test_guild_chat_is_no_prompt(tmp_path, monkeypatch, entry, message, how):
+    chat = [*_GUILD_CHAT, (290, 57, "Members"), (900, 157, message)]
+    ctrl, state, _, _, frame = _home_routine(
+        tmp_path, monkeypatch, battle=entry == "battle", guild_page=chat, members_tab_works=False
+    )
+    ctrl.start("guild_rewards", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified = "work", "guild", True
+    if how == "cancel":
+        ctrl.cancel()
+    _run(ctrl, frame)
+    assert state["screen"] == "home"
+
+
+@pytest.mark.parametrize("line", [(1090, 580, "$4.99"), (1500, 300, "OK"), (900, 157, "SPECIAL OFFER"), (2360, 157, "BUY")])
+def test_a_dialog_over_guild_chat_is_still_a_prompt(line):
+    assert prompt_over("guild", [*_GUILD_CHAT, line], (2560, 1080, 3)) is not None
+    assert prompt_over("guild", [*_GUILD_CHAT[:3], (900, 157, "OK")], (2560, 1080, 3)) is not None  # no composer: not Chat
+
+
 @pytest.mark.parametrize("case", ["cancel", "abort", "sent", "chat", "wrong", "bar", "owed", "refused"])
 def test_guild_restore_skips_unsafe_frames_and_never_retries_refusal(tmp_path, monkeypatch, case):
     page = _GUILD_CHAT if case == "chat" else _MEMBERS_LIST
