@@ -120,6 +120,8 @@ def test_engine_defines_no_cursor_attributes_and_cursors_are_dataclasses():
         "settle_waits": 0,
         "relic_taps": 0,
         "relic_ok_taps": 0,
+        "still_read": None,
+        "still_waits": 0,
     }
     assert dataclasses.is_dataclass(guild.GuildCursor)
     assert dataclasses.asdict(guild.new_cursor()) == {"tab_taps": 0, "contribution_seen": False}
