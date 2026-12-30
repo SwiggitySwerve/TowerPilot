@@ -2,7 +2,7 @@
 > **Status:** Active
 > **Type:** Queue
 > **Created:** 2026-12-07
-> **Updated:** 2026-12-26
+> **Updated:** 2026-12-29
 > **Tags:** backlog, queue, planning
 
 This file only orders the open work. Each row links to one task file in this folder, and the task file holds the problem, steps, files and done criteria. The [delivery flow](../.claude/skills/delivery-flow/SKILL.md) covers how a task moves from filed to landed and live-checked, and what counts as done.
@@ -13,8 +13,9 @@ This file only orders the open work. Each row links to one task file in this fol
 
 | # | Task | Blocked by |
 |---|---|---|
-| 1 | [Restore routine scroll positions](%5B2026-12-19%5D%5BIn%20Progress%5D%20Restore%20routine%20scroll%20positions.task.md) | - |
-| 2 | [Game updater](%5B2026-12-21%5D%5BIn%20Progress%5D%20Game%20updater.task.md) | Next update dialog over Home |
+| 1 | [Claim timing](%5B2026-12-29%5D%5BIn%20Progress%5D%20Claim%20timing.task.md) | Next weekly chest and Event claim |
+| 2 | [Restore routine scroll positions](%5B2026-12-19%5D%5BIn%20Progress%5D%20Restore%20routine%20scroll%20positions.task.md) | - |
+| 3 | [Game updater](%5B2026-12-21%5D%5BIn%20Progress%5D%20Game%20updater.task.md) | Next update dialog over Home |
 
 ---
 
