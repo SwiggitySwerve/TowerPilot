@@ -462,13 +462,15 @@ def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
 
 
+@pytest.mark.parametrize("x,other", [(969, 864), (864, 969)])
 @pytest.mark.parametrize("beside", ["empty", "icon", "button", "coloured"])
-def test_the_slot_beside_an_icon_in_the_old_exit_row_must_not_be_the_exit_button(beside):
-    frame = draw_menu(np.zeros((2560, 1080, 3), dtype=np.uint8), TOURNAMENT_MENU)
+def test_the_slot_beside_an_icon_in_the_old_exit_row_must_not_be_the_exit_button(beside, x, other):
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    draw_framed_icon(frame, x, 649)
     if beside == "icon":
-        draw_framed_icon(frame, 864, 649, bars=0)
+        draw_framed_icon(frame, other, 649, bars=0)
     elif beside == "button":  # the Exit button's own frame spans both columns
         cv2.rectangle(frame, (866, 656), (1059, 727), (255, 255, 255), 4)
     elif beside == "coloured":
-        frame[649:741, 864:956] = (180, 40, 230)
-    assert geometry.exit_button_absent_beside(frame, (969, 649, 92, 92)) is (beside in ("empty", "icon"))
+        frame[649:741, other : other + 92] = (180, 40, 230)
+    assert geometry.exit_button_absent_beside(frame, (x, 649, 92, 92)) is (beside in ("empty", "icon"))

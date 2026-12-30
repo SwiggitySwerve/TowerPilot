@@ -112,7 +112,7 @@ REF_UNVERIFIED_MENU_ROWS = (
 # clock glyph: an arc around it everywhere but its lower-right quarter, which holds three separate bars instead; a
 # hand up and a hand left from its centre; and a dark gap between the hands and the arc.
 _ICON_PX = 92  # slots are compared at the reference size
-_WHITE_LEVEL = 150  # every channel above this: white (icon frames and glyphs; the Exit button is pink)
+_WHITE_LEVEL = 150  # every channel above this: white (icon frames and glyphs, and the Exit button's own frame around its pink)
 _LINE_FILL = 0.7  # a frame line or glyph bar: at least this much of its span white
 _EMPTY_MAX_BRIGHT = 0.02
 # Both captions the game uses for the side menu's exit control (wave 1 shows END ROUND; later waves show EXIT BATTLE).
@@ -234,13 +234,18 @@ def find_menu_icons(frame: np.ndarray, bottom: float) -> dict[str, tuple[int, in
 
 
 def exit_button_absent_beside(frame: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
-    """The slot beside this icon is empty or holds another framed icon, so the Exit button is not in this row."""
+    """The slot beside this icon is empty or holds another framed icon, so the Exit button is not in this row. The button
+    has a white frame as wide as both columns: its left half shows no right side, its right half no left side."""
     x, y, w, h = rect
     other = _ICON_COLUMNS[0] if x == _ICON_COLUMNS[1] else _ICON_COLUMNS[1]
     beside = _slot_crop(frame, (other, y, w, h))
     if (beside.max(axis=2) > _WHITE_LEVEL).mean() <= _EMPTY_MAX_BRIGHT:
         return True
-    return _icon_frame_seen(beside.min(axis=2) > _WHITE_LEVEL)
+    white = beside.min(axis=2) > _WHITE_LEVEL
+    if not _icon_frame_seen(white):
+        return False
+    lower_left = white[_ICON_PX // 2 : _ICON_PX - 10, :16]  # below any badge
+    return other == _ICON_COLUMNS[0] or bool(lower_left.mean(axis=0).max() > _LINE_FILL)
 
 
 def home_history_icon_seen(frame: np.ndarray) -> bool:
