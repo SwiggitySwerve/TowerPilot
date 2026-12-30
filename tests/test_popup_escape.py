@@ -904,6 +904,24 @@ def test_no_return_tap_behind_a_prompt(ovl, header, name, label, unstick):
     assert ovl._tapper.calls == []
 
 
+def test_guild_chat_does_not_block_the_return(ovl):
+    ovl._texts["header"], ovl._battle_menu.left_overlay = "GUILD", "guild"
+    ovl._reads["lines"] = [(114, 33, "GUILD"), (750, 157, "Korinth"), (820, 157, "ok"), (2330, 40, "Type a message...")]
+    _obscure(ovl)
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+
+
+def test_unstick_closes_a_battle_popup_whatever_was_recorded_from_home(col, monkeypatch):
+    col._battle_menu.left_overlay, col._battle_menu.entry = "event", "home"
+    _obscure(col)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+    assert col.arm_unstick_escape(200.0)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: [""] * len(crops))
+    assert col._tick_info_popup(blank_frame(), 200.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    assert col._tapper.calls[0]["reason"] == "popup_escape:coin_bonuses"
+
+
 def test_nothing_taps_late_once_unstick_led_to_a_known_screen(ovl):
     _obscure(ovl)
     ovl._unstick_escape, ovl._popup_taps, ovl._popup_verify_only = True, 1, True
