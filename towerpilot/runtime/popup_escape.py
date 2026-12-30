@@ -17,8 +17,12 @@ post-condition is Home identified on a fresh frame (nav's last read predates the
 The first ten minutes get a look every few seconds, and the same screen after that one a minute, with the same checks
 and what is left of the same tap budget, until the battle HUD or a known screen is back or harvesting stops.
 
-Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
-minute while harvesting is on is logged and notified once, and the frame is saved under logs/captures/unidentified/
+Which screens exist, their ways out and who may use them are listed in towerpilot/known_screens.py; `_READERS` below
+finds them on a frame.
+
+Separately, a screen nav cannot name (no known screen, no recognised popup or overlay, no owner) for about a minute
+while harvesting is on is logged and notified once. When it is one Unstick closes, the notice names it and says so.
+Otherwise the frame is saved under logs/captures/unidentified/
 so an escape for it can be written from the real screen: harvesting holds there with no tap.
 """
 from __future__ import annotations
@@ -29,12 +33,12 @@ import numpy as np
 
 from towerpilot import detectors, frame_compare, gates, ocr, screens
 from towerpilot.enums import RoutineEntry
+from towerpilot.known_screens import KNOWN_SCREENS, NAV_SCREENS, may_escape
 from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.event import EventCursor, relic_dialog
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER, reveal_dismiss
 from towerpilot.routines.overlay_prompt import PROMPT_OVERLAYS, prompt_over
-from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
 _POPUP_CHECK_SEC = 5.0  # one full-frame OCR per this many seconds while the episode lasts
@@ -43,11 +47,6 @@ _POPUP_SLOW_CHECK_SEC = 60.0  # a screen misread until then can still turn reada
 _POPUP_MAX_TAPS = 3
 _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
-_KNOWN_SCREENS = _OFF_BATTLE_SCREENS | {
-    "game_stats", "tournament_stats", "tournament_board", "tournament_ticket", "tournament_join", "tournament_heat",
-    "tournament_prize", "event_boost_offer", "update_available", "holiday_calendar", "calendar_reveal",
-    "welcome_back", "free_ticket",
-}  # screens nav recognises: not a popup over the battle
 _UNIDENTIFIED_HOLD_SEC = 60.0  # an unrecognised screen this long with harvesting on is reported once
 
 
@@ -60,6 +59,20 @@ class _Found(NamedTuple):
     target: screens.Target
     action: str  # what the log says the tap does
 
+    @property
+    def screen(self) -> str:
+        """Its name in known_screens."""
+        return self.name.removeprefix("overlay_")
+
+
+# The escape's recognisers in reading order, each with the known screens it can name
+_READERS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (screens.BATTLE_INFO_POPUPS, "_read_info_popup"),
+    (("tournament_heat_info",), "_read_heat_box"),
+    (("relic_box",), "_read_relic_box"),  # before the overlay: OCR can read the Event header through the box's dim
+    (("reveal",), "_read_reveal"),
+    ((*screens.RAIL_OVERLAY_HEADERS, *screens.BATTLE_OVERLAY_HEADERS), "_read_battle_overlay"),
+)
 
 _same_region = frame_compare.same_region
 _same_tiles = frame_compare.same_tiles
@@ -133,7 +146,7 @@ class PopupEscapeMixin:
         # After an Unstick tap the overlay may have been opened from Home: Home identified is a post-condition too
         home_side = from_home or (any_overlay and self._popup_taps > 0)
         start = self._popup_watch_from
-        if start is not None and self._nav.current_screen in _KNOWN_SCREENS:
+        if start is not None and self._nav.current_screen in NAV_SCREENS:
             if home_side and self._popup_taps:
                 # After a tap over Home, nav's read (of the preview) ends the tapping for good, whatever nav reads
                 # next; the post-condition is still read on a fresh ADB frame below, at once and then retried
@@ -171,7 +184,7 @@ class PopupEscapeMixin:
                 seen = screens.identify(fresh).name
             except ocr.ERRORS:
                 return False
-            if seen in _KNOWN_SCREENS or verify_only:
+            if seen in NAV_SCREENS or verify_only:
                 # Home identified is the post-condition; any other known screen, here or nav's, ends the episode too
                 if seen == "home" and self._popup_taps:
                     self.log(
@@ -186,20 +199,7 @@ class PopupEscapeMixin:
             lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
         except ocr.ERRORS:
             return False
-        over_battle = any_overlay or not from_home  # info popups belong to the battle; Unstick asks for whatever is up
-        popup = self._read_info_popup(fresh, lines) if over_battle else None
-        if popup is None and over_battle:
-            popup = self._read_heat_box(fresh, lines)
-        if popup is None and (left == "event" or any_overlay):
-            # A verified relic box takes priority even if OCR reads the Event header through its dim.
-            popup = self._read_relic_box(fresh, lines)
-        if popup is None and (left is not None or any_overlay):
-            # A reveal a claim opened over the overlay (a relic's "New Rare Relic", SKIP and OK): its own OK or SKIP
-            popup = self._read_reveal(fresh, lines)
-        if popup is None and (left is not None or any_overlay):
-            # Only the very overlay the routine opened and aborted over (any, when the person's Unstick armed it)
-            found = self._read_battle_overlay(fresh, lines)
-            popup = found if found is not None and (any_overlay or found.name == f"overlay_{left}") else None
+        popup = self._read_way_out(fresh, lines, left=left, unstick=any_overlay, from_home=from_home)
         self._popup_seen = popup is not None
         if popup is None or self._popup_notified:
             return False  # nothing known, or already reported stuck: keep only the read-only recognition going
@@ -271,6 +271,21 @@ class PopupEscapeMixin:
         )
         res = self._dispatch_menu_tap(pt, again.frame, reason=f"popup_escape:{popup.name}", input_display=again.input_display)
         return res is not None
+
+    def _read_way_out(
+        self, fresh: np.ndarray, lines: list[tuple[int, int, str]], *, left: str | None, unstick: bool, from_home: bool
+    ) -> _Found | None:
+        """The first known screen on the frame that this episode may leave (known_screens.may_escape), with its way out."""
+        def allowed(name: str) -> bool:
+            return may_escape(name, left=left, unstick=unstick, from_home=from_home)
+
+        for names, reader in _READERS:
+            if not any(allowed(name) for name in names):
+                continue
+            found = getattr(self, reader)(fresh, lines)
+            if found is not None and allowed(found.screen):
+                return found
+        return None
 
     def _read_info_popup(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
         """A known info popup with its validated empty-battlefield target, from the full-frame OCR lines."""
@@ -366,6 +381,7 @@ class PopupEscapeMixin:
             or self._nav.owns_screen()
             or self._scanner.running
             or self._scanner.queued
+            or self._claim_queue  # it gives up by itself, and the Routines panel's Unstick waits for it
             or self._setup_tester.active
             or self._battle_menu.active
         )
@@ -379,6 +395,14 @@ class PopupEscapeMixin:
             return
         self._unidentified_notified = True
         held = int(now - self._unidentified_since)
+        known = self._name_open_screen(frame) if frame is not None else None
+        if known is not None:
+            screen = KNOWN_SCREENS[known]
+            text = f"{screen.label[0].upper()}{screen.label[1:]} is open and harvesting waits"
+            self.log(text, event="screen_unidentified_hold", seconds=held, screen=known)
+            tried = self._popup_notified  # its way out was tapped to the limit already, and that was reported
+            self._notify(f"{text}. " + ("Close it yourself." if tried else "Press Unstick to close it, or close it yourself."))
+            return
         saved = save_reference_frame(frame, "unidentified") if frame is not None else None
         self.log(
             f"Unrecognised screen for {held}s with harvesting on; holding with no tap"
@@ -388,3 +412,12 @@ class PopupEscapeMixin:
             frame=str(saved) if saved is not None else None,
         )
         self._notify(f"Tower Pilot does not recognise the screen ({held}s); harvesting waits until it changes")
+
+    def _name_open_screen(self, frame: np.ndarray) -> str | None:
+        """The known screen Unstick would close here, read once for the notice; never a tap."""
+        try:
+            lines = ocr.read_lines([frame], scale=1.0, timeout=8.0)[0]
+        except ocr.ERRORS:
+            return None
+        found = self._read_way_out(frame, lines, left=None, unstick=True, from_home=False)
+        return found.screen if found is not None else None

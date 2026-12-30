@@ -1219,6 +1219,7 @@ def unid(monkeypatch):
     record_adb_taps(monkeypatch)
     collector, frames = make_collector({"run_flow": {"auto_home": True}}, frame=blank_frame())
     collector.running = True
+    collector._frames_obj = frames
     collector._tapper = SpyTapper()
     events: list[tuple[str, dict]] = []
     monkeypatch.setattr(collector, "log", lambda msg, **kw: events.append((msg, kw)))
@@ -1242,6 +1243,60 @@ def test_an_unidentified_screen_for_a_minute_is_reported_once(unid):
     unid._track_unidentified_screen(False, 1000.0 + 10 * hold)
     assert len(_holds(unid)) == 1 and len(unid._notes) == 1
     assert unid._tapper.calls == []
+
+
+def test_a_known_screen_nobody_left_open_is_named_with_its_way_out(unid, monkeypatch):
+    """The person (or a stray tap) opened the Guild screen: Tower Pilot knows it, so the notice says what closes it."""
+    saved = []
+    monkeypatch.setattr(popup_escape, "save_reference_frame", lambda *a: saved.append(a))
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[(100, 300, "GUILD")]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["GUILD", "Tap To Return To Game"])
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    for t in (1000.0, 1000.0 + hold, 1000.0 + 5 * hold):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert [h["screen"] for h in _holds(unid)] == ["guild"]
+    assert len(unid._notes) == 1 and "The Guild screen" in unid._notes[0] and "Unstick" in unid._notes[0]
+    assert saved == [] and unid._tapper.calls == []
+
+
+@pytest.mark.parametrize("recorded", [None, "event"])
+def test_unstick_does_what_the_notice_says(unid, monkeypatch, recorded):
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[(100, 300, "GUILD")]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["GUILD", "Tap To Return To Game"])
+    unid._battle_menu.left_overlay = recorded
+    unid._frames_obj.set_frame(blank_frame())
+    for t in (1000.0, 1000.0 + popup_escape._UNIDENTIFIED_HOLD_SEC):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert "Press Unstick" in unid._notes[0]
+    assert unid.arm_unstick_escape(1100.0)
+    assert unid._tick_info_popup(blank_frame(), 1100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    assert [t["reason"] for t in unid._tapper.calls] == ["popup_escape:overlay_guild"]
+
+
+def test_the_notice_never_offers_unstick_again_once_the_way_out_failed(unid, monkeypatch):
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[(100, 300, "GUILD")]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["GUILD", "Tap To Return To Game"])
+    unid._popup_notified = True
+    for t in (1000.0, 1000.0 + popup_escape._UNIDENTIFIED_HOLD_SEC):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert "The Guild screen" in unid._notes[0] and "Unstick" not in unid._notes[0]
+
+
+@pytest.mark.parametrize("lines", [[(100, 300, "SOMETHING NEW")], None])
+def test_a_screen_the_list_does_not_have_is_still_reported_with_its_frame(unid, monkeypatch, lines):
+    saved = []
+
+    def read(crops, **kw):
+        if lines is None:
+            raise ocr.ERRORS[0]("down") if isinstance(ocr.ERRORS, tuple) else ocr.ERRORS("down")
+        return [lines]
+
+    monkeypatch.setattr(popup_escape, "save_reference_frame", lambda *a: saved.append(a))
+    monkeypatch.setattr(ocr, "read_lines", read)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["", ""][: len(crops)])
+    for t in (1000.0, 1000.0 + popup_escape._UNIDENTIFIED_HOLD_SEC):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert len(saved) == 1 and "does not recognise the screen" in unid._notes[0]
 
 
 def test_no_unidentified_hold_on_a_tick_whose_recogniser_takes_the_screen(unid, monkeypatch):
@@ -1274,6 +1329,7 @@ def test_an_identified_screen_resets_the_unidentified_hold(unid):
     "setup",
     [
         lambda c: setattr(c._scanner, "queued", True),  # a scan owns the way Home
+        lambda c: c._claim_queue.append("guild_rewards"),  # Claim all still waits, and gives up by itself
         lambda c: setattr(c._nav, "pending_action", ("home_battle", None, 0.0)),  # nav owns the screen
         lambda c: c.__dict__.update(_popup_seen=True, _popup_watch_from=1000.0),  # the escape reports a recognised one
         lambda c: c._cfg.update(run_flow={}),  # nav is not identifying screens
