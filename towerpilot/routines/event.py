@@ -728,6 +728,13 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
             return rt.active
 
+    if rt.cursor.still_read is not None and not found["claims"] and rt.cursor.still_waits < _EVT_STILL_CHECKS:
+        # The CLAIM waited on dropped out of this read: look again before scrolling past it or finishing (same bound)
+        rt.cursor.still_read = None
+        rt.cursor.still_waits += 1
+        rt._next_step_at = now + _EVT_STILL_SEC
+        return True
+
     sig = tuple(t for _y, t in found["desc"])
     if (
         found["completed_seen"]

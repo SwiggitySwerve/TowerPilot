@@ -2387,6 +2387,20 @@ def test_event_missions_a_still_claim_costs_one_confirming_read(tmp_path: Path, 
     assert len(_claim_tap_ys(taps)) == 2
 
 
+def test_event_missions_one_read_that_loses_the_claim_does_not_end_the_run(tmp_path: Path, monkeypatch):
+    # OCR gave "CLAIM 1OO" on the confirming read: with the list's end in view the routine finished, claiming nothing
+    lost = [(y, x, "CLAIM 1OO" if t == "CLAIM 100" else t) for y, x, t in _claim_view(1154)]
+    good = _claim_view(1154)
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, [good, lost, good, good, _claim_view(None, 2005)])
+    _run_event(ctrl, None)
+    assert len(_claim_tap_ys(taps)) == 1 and ctrl.last_result["claimed"] == 1
+
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, [good, lost] * 20)
+    for i in range(event._EVT_STILL_CHECKS + 1):  # one that keeps coming and going is waited on no longer than the bound
+        ctrl.step(None, 100.0 + i)
+    assert _claim_tap_ys(taps) == [] and ctrl.phase == "return_to_game"
+
+
 def test_the_free_relic_claim_waits_for_the_track_to_rest(tmp_path: Path, monkeypatch):
     # It follows the scroll to the top like any CLAIM: a track read on its way down is not tapped
     end = [(2243, 268, "New missions in 15h")]
