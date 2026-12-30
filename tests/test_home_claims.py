@@ -2114,6 +2114,50 @@ def test_an_unread_look_right_after_a_prompt_is_no_clear_look(tmp_path, monkeypa
     assert ctrl.error is None and [r for _pt, r in taps] == ["battle_menu:return_event_missions"]
 
 
+@pytest.mark.parametrize("battle", [False, True])
+@pytest.mark.parametrize("bad", ["ocr_error", "empty"])
+@pytest.mark.parametrize("clear_first", [0, 1])
+@pytest.mark.parametrize("task", ["event_missions", "guild_rewards"])
+def test_a_failed_full_read_after_a_prompt_is_never_one_of_the_two_clear_looks(
+    tmp_path, monkeypatch, task, clear_first, bad, battle
+):
+    from towerpilot import ocr
+
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle)
+    swipes = []
+    ctrl._swipe_fn = lambda *a, **kw: swipes.append(kw["reason"])
+    ctrl.start(task, battle_live=battle, **({} if battle else {"entry": "home"}))
+    state["screen"], ctrl.phase = _OVERLAY[task], "return_to_game"
+    real, script = ctrl._read_lines, ["prompt", *["clear"] * clear_first, bad, bad]
+    now = {"kind": "clear"}
+
+    def read(img, **kw):
+        if img.shape != frame.shape or now["kind"] == "clear":
+            return real(img, **kw)
+        if now["kind"] == "ocr_error":
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return [] if now["kind"] == "empty" else [*real(img, **kw), (1090, 580, "50 GEMS")]
+
+    ctrl._read_lines = read
+    for i, now["kind"] in enumerate(script):
+        assert ctrl.step(frame, 100.0 + 5 * i)
+        assert not taps and not swipes, (i, now["kind"])
+    now["kind"] = "clear"
+    assert ctrl.step(frame, 150.0) and not taps and not swipes  # the first clear look of two
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_cancel_after_a_prompt_still_waits_for_two_clear_looks(tmp_path, monkeypatch, battle):
+    page = _MEMBERS_LIST + [(1090, 580, "50 GEMS")]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle, guild_page=page)
+    ctrl.start("guild_rewards", battle_live=battle, **({} if battle else {"entry": "home"}))
+    state["screen"], ctrl.phase = "guild", "return_to_game"
+    assert ctrl.step(frame, 100.0)
+    ctrl.cancel()
+    _run(ctrl, frame)
+    assert not taps and ctrl.active is False
+
+
 def test_a_prompt_that_stays_is_named_and_its_frame_saved(tmp_path, monkeypatch):
     saved = []
     monkeypatch.setattr("towerpilot.reference_frames.save_reference_frame", lambda f, kind, **kw: saved.append(kind))
