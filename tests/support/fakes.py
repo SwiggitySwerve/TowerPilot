@@ -179,3 +179,49 @@ def _draw_event_claim_button(frame: np.ndarray, label_y: int, k: float = 1.0) ->
         frame[yy : min(yy + 4, y1), x0:x1] = (35, 7, 25)
     for gx in range(s(400), s(650), s(28)):  # label glyphs cut the fill into pieces
         frame[label_y : label_y + s(36), gx : gx + s(20)] = (255, 255, 255)
+
+
+# --- the battle Side Menu's icons, drawn without game art ---------------------------------------------------------
+
+NORMAL_MENU = {"daily_quests": (864, 124), "cards": (864, 229), "modules": (969, 334), "event_missions": (864, 439),
+               "history": (864, 544), "guild_rewards": (969, 544)}
+TOURNAMENT_MENU = {**NORMAL_MENU, "guild_rewards": (864, 544), "history": (969, 649)}  # Trophy beside Guild
+HEAT_MENU = {**NORMAL_MENU, "history": (864, 649), "guild_rewards": (969, 649)}  # Heat and Trophy above them
+
+
+def draw_framed_icon(frame: np.ndarray, x: int, y: int, bars: int = 3, hands: bool = True) -> None:
+    """A white-framed side menu icon drawn like History's: a clock arc open at its lower right, hands up and left from
+    its centre, and `bars` bars in its lower right (History has three)."""
+    white = (255, 255, 255)
+    cv2.rectangle(frame, (x + 2, y + 2), (x + 89, y + 89), white, 4)
+    cx, cy = x + 48, y + 44
+    cv2.ellipse(frame, (cx, cy), (33, 33), 0, 100, 360, white, 5)
+    if hands:
+        cv2.line(frame, (cx, cy - 20), (cx, cy), white, 5)
+        cv2.line(frame, (cx - 16, cy), (cx, cy), white, 5)
+    for i in range(bars):
+        frame[y + 58 + 10 * i : y + 64 + 10 * i, x + 52 : x + 84] = 255
+
+
+def draw_menu_icon(frame: np.ndarray, task: str, x: int, y: int, *, badge: bool = False) -> None:
+    """A routine's icon at reference position (x, y): History's clock, or a frame around its shape's grid of cells."""
+    from towerpilot.routines import geometry
+
+    frame[y : y + 92, x : x + 92] = (45, 20, 25)
+    if task == "history":
+        draw_framed_icon(frame, x, y)
+    else:
+        cv2.rectangle(frame, (x + 2, y + 2), (x + 89, y + 89), (255, 255, 255), 4)
+        edges = np.linspace(14, 78, 11).round().astype(int)
+        for r, row in enumerate(geometry._ICON_SHAPES[task]):
+            for c, white in enumerate(row):
+                y0, y1, x0, x1 = edges[r], edges[r + 1], edges[c], edges[c + 1]
+                frame[y + y0 : y + y0 + round((y1 - y0) * int(white) / 9), x + x0 : x + x1] = 255
+    if badge:
+        cv2.circle(frame, (x + 9, y + 14), 17, (0, 0, 220), -1)
+
+
+def draw_menu(frame: np.ndarray, places: dict[str, tuple[int, int]] = NORMAL_MENU) -> np.ndarray:
+    for task, (x, y) in places.items():
+        draw_menu_icon(frame, task, x, y)
+    return frame

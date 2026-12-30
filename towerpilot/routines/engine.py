@@ -30,7 +30,6 @@ from towerpilot.routines.constants import (
     _STEP_DELAY_SEC,
 )
 from towerpilot.routines.geometry import (
-    _TASK_ICON_RECTS,
     REF_FORBIDDEN_EXIT,
     REF_FORBIDDEN_GUILD_LEAVE,
     REF_FORBIDDEN_GUILD_STORE,
@@ -42,13 +41,14 @@ from towerpilot.routines.geometry import (
     REF_REWARD_SKIP_BUTTON,
     REF_UNVERIFIED_MENU_ROWS,
     RevealDismiss,
+    SIDE_MENU_TASKS,
     SideMenuLayout,
     _pt_in_rect,
     _REVEAL_GEM_PRIZE_RE,
     home_history_icon_seen,
     reveal_dismiss,
+    exit_button_absent_beside,
     read_side_menu_layout,
-    tournament_menu_layout,
 )
 from towerpilot.routines.history import BattleHistoryStore
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
@@ -71,10 +71,10 @@ _REVEAL_UNREAD = "reward reveal not re-read"
 _SIDE_MENU_CAPTURE_MIN_GAP_SEC = 60.0
 _ICON_INSET_PX = 12
 
-if set(_TASK_ICON_RECTS) != set(VALID_TASKS):
+if SIDE_MENU_TASKS != set(VALID_TASKS):
     raise RuntimeError(
-        "routine registry and _TASK_ICON_RECTS disagree: "
-        f"{sorted(set(VALID_TASKS) ^ set(_TASK_ICON_RECTS))} need an icon rect in routines/geometry.py"
+        "routine registry and SIDE_MENU_TASKS disagree: "
+        f"{sorted(set(VALID_TASKS) ^ SIDE_MENU_TASKS)} need an icon shape in routines/geometry.py"
     )
 
 _TASK_LABELS: dict[str, str] = registry.labels()
@@ -553,11 +553,11 @@ class BattleMenuRoutine:
         else:
             layout = None
         unknown_reason = None
-        if layout is not None and layout.name is None:
+        if layout is not None and not layout.exit_read:
             unknown_reason = (
                 "Side Menu layout unknown (EXIT BATTLE label unreadable)"
                 if layout.exit_rect is None
-                else "Side Menu layout unknown (EXIT BATTLE position or icons unrecognized)"
+                else "Side Menu layout unknown (EXIT BATTLE read in two places)"
             )
 
         old_exit_row_icon = False
@@ -574,7 +574,7 @@ class BattleMenuRoutine:
                 return None
             rect = layout.icon_rect(task)
             if rect is None:
-                self._abort_unknown_side_menu(frame, unknown_reason or "Side Menu icon row unverified")
+                self._abort_unknown_side_menu(frame, unknown_reason or f"{_TASK_LABELS[task]} icon not seen in the Side Menu")
                 return None
             ix, iy, iw, ih = detectors.scale_rect(rect, frame.shape)
             if layout.exit_rect is not None and layout.exit_rect[1] < iy + ih:
@@ -583,11 +583,11 @@ class BattleMenuRoutine:
                 self._abort(f"refused tap inside Exit Battle on the Side Menu ({reason})")
                 return None
             pt = detectors.sample_interior_point((ix, iy, iw, ih), inset_px=_ICON_INSET_PX)
-            old_exit_row_icon = layout.name in ("tournament", "tournament_heat") and rect[1] >= REF_FORBIDDEN_EXIT[1]
+            old_exit_row_icon = rect[1] >= REF_FORBIDDEN_EXIT[1] and task != store.TASK
             # S1: one OCR read must not both move the Exit fence and lift the static one. The static fence's own
             # area, read separately on this frame, must show no Exit Battle text before an icon there may cross it.
             if old_exit_row_icon and (
-                self._static_exit_area_shows_exit(frame) or tournament_menu_layout(frame) != layout.name
+                self._static_exit_area_shows_exit(frame) or not exit_button_absent_beside(frame, rect)
             ):
                 self._abort_unknown_side_menu(frame, "Side Menu layout disputed (EXIT BATTLE still in its old row)")
                 return None
@@ -604,7 +604,7 @@ class BattleMenuRoutine:
             return None
 
         forbidden: list[tuple[int, int, int, int]] = []
-        # A verified tournament History (or Guild) icon occupies the old Exit Battle row. Only its own icon open tap can
+        # In a tournament the History (or Guild) icon, seen by its look, occupies the old Exit Battle row. Only its own icon open tap can
         # overlap the static fence on an open menu, and the frame-derived Exit Battle fence above still applies.
         guild_chest = allow_guild_750_chest and guild_guard and menu_state == "obscured"
         if not (old_exit_row_icon or guild_chest):

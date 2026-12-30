@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Callable, Literal, NamedTuple
+from typing import Callable, NamedTuple
 
 import cv2
 import numpy as np
@@ -24,19 +24,6 @@ class ScrollDrag:
     duration_ms: int
     limit: int
 
-
-# 1080x2560 Battle Side Menu icon rects (x, y, w, h) with no Tournament icon.
-REF_MENU_DAILY = (864, 124, 92, 92)
-
-REF_MENU_CARDS = (864, 229, 92, 92)
-
-REF_MENU_MODULES = (969, 334, 92, 92)
-
-REF_MENU_HISTORY = (864, 544, 92, 92)
-
-REF_MENU_GUILD = (969, 544, 92, 92)
-
-REF_MENU_EVENT = (864, 439, 92, 92)  # star icon (Event screen, opens on the Missions tab)
 
 REF_MENU_CLOSE = (969, 19, 92, 92)
 
@@ -64,31 +51,47 @@ REF_FORBIDDEN_GUILD_LEAVE = (840, 440, 240, 100)
 
 REF_FORBIDDEN_GUILD_STORE = (620, 235, 330, 105)
 
-_TASK_ICON_RECTS: dict[str, tuple[int, int, int, int]] = {
-    "history": REF_MENU_HISTORY,
-    "cards": REF_MENU_CARDS,
-    "modules": REF_MENU_MODULES,
-    "daily_quests": REF_MENU_DAILY,
-    "guild_rewards": REF_MENU_GUILD,
-    "event_missions": REF_MENU_EVENT,
-    "store_gift": REF_MENU_STORE,
+# The battle Side Menu is two columns of 92 px icon slots, a row every 105 px, below the Store cart and close X. The game
+# adds and moves icons (a tournament adds Trophy, since 2026-12-30 also Heat), so every icon but the Store's is found by
+# its own look, in whichever slot it sits, and one that is not seen is never tapped.
+_ICON_COLUMNS = (864, 969)
+_ICON_FIRST_ROW_Y = 124
+_MENU_ROW_PX = 105
+_ICON_ROWS = 10  # more rows than the menu has: the Exit fence ends the search
+# How much of each cell is white, 0 to 9, on a 10x10 grid over the icon inside its frame (measured 2026-12-30 on open
+# menus from three days; numbers, not artwork). The cells at the top left are left out: notification badges cover them.
+_ICON_SHAPES: dict[str, tuple[str, ...]] = {
+    "daily_quests": (
+        "0003333300", "0006666548", "0000000499", "8434004996", "8599559960",
+        "8459999650", "8406996091", "7400560191", "4866666870", "0345555310",
+    ),
+    "cards": (
+        "0008888820", "0009999960", "0009999970", "0899999970", "0899999970",
+        "0899999970", "0899999970", "0899999970", "0899999970", "0499999830",
+    ),
+    "modules": (
+        "0000000000", "0002893000", "0008999300", "0289879930", "0899219990",
+        "0997006980", "0399889820", "0039998200", "0003982000", "0000000000",
+    ),
+    "event_missions": (
+        "0000000000", "0000770000", "0005885000", "1589229851", "2951001592",
+        "0580001840", "0082003800", "0095555800", "0088558800", "0000000000",
+    ),
+    "guild_rewards": (
+        "0008888884", "0005555552", "0009668670", "0746775670", "0745995670",
+        "0746556670", "0837887370", "0886345870", "0145775410", "0001331000",
+    ),
 }
+_SHAPE_GRID = 10
+_SHAPE_EDGE_PX = 14
+_SHAPE_MASK = np.ones((_SHAPE_GRID, _SHAPE_GRID), dtype=bool)
+_SHAPE_MASK[:3, :3] = False
+_SHAPES = {task: np.array([[int(c) for c in row] for row in rows]) / 9.0 for task, rows in _ICON_SHAPES.items()}
+# Mean difference per cell. The same icon: at most 0.03, 0.09 at half resolution. Any other icon there: at least 0.23
+_SHAPE_MAX_DIFF = 0.12
+_SHAPE_DRIFT_PX = (0, -2, 2, -4, 4)
+SIDE_MENU_TASKS = frozenset({*_ICON_SHAPES, "history", "store_gift"})  # History by its clock, the Store by its cart
 
-_MENU_ROW_PX = REF_MENU_CARDS[1] - REF_MENU_DAILY[1]
-_TOURNAMENT_ICON_RECTS = {
-    "guild_rewards": REF_MENU_HISTORY,
-    "history": (REF_MENU_GUILD[0], REF_MENU_GUILD[1] + _MENU_ROW_PX, *REF_MENU_GUILD[2:]),
-}
-# Live 2026-12-30: a tournament menu with Heat and Trophy in row 6, above History and Guild in row 7. EXIT BATTLE sits
-# where it does with Trophy alone, so only History's own icon tells the two apart (`tournament_menu_layout`).
-_TOURNAMENT_HEAT_ICON_RECTS = {
-    "history": (REF_MENU_HISTORY[0], REF_MENU_HISTORY[1] + _MENU_ROW_PX, *REF_MENU_HISTORY[2:]),
-    "guild_rewards": (REF_MENU_GUILD[0], REF_MENU_GUILD[1] + _MENU_ROW_PX, *REF_MENU_GUILD[2:]),
-}
-# WinRT gives the top of the EXIT BATTLE text. The normal label is one icon row above the observed tournament label.
-_EXIT_TOURNAMENT_Y = 786
-_EXIT_NORMAL_Y = _EXIT_TOURNAMENT_Y - _MENU_ROW_PX
-_EXIT_ROW_TOLERANCE_PX = 16
 # The bright button extends from about y=755 to y=849 on the tournament frame. Fence the whole column there
 # and leave room for OCR variation, tap jitter and press drift.
 _EXIT_TOP_OFFSET_PX = 34
@@ -107,13 +110,9 @@ REF_UNVERIFIED_MENU_ROWS = (
 # frames 2026-12-02 and 2026-12-08, where it matched History alone among the battle side-menu and Home right-rail
 # icons, with +-4 px drift and at half resolution): a white square frame on all four sides, and inside it History's
 # clock glyph: an arc around it everywhere but its lower-right quarter, which holds three separate bars instead; a
-# hand up and a hand left from its centre; and a dark gap between the hands and the arc. For the tournament battle
-# side menu, the slot to its left must also be empty (no bright pixel in any channel): the normal layout's Exit Battle
-# / End Round button sits there.
-_TOURNAMENT_HISTORY_SLOT = _TOURNAMENT_ICON_RECTS["history"]
-_TOURNAMENT_EMPTY_SLOT = (REF_MENU_HISTORY[0], _TOURNAMENT_HISTORY_SLOT[1], *REF_MENU_HISTORY[2:])
+# hand up and a hand left from its centre; and a dark gap between the hands and the arc.
 _ICON_PX = 92  # slots are compared at the reference size
-_WHITE_LEVEL = 150  # every channel above this: white (icon frames and glyphs; the Exit button is pink)
+_WHITE_LEVEL = 150  # every channel above this: white (icon frames and glyphs, and the Exit button's own frame around its pink)
 _LINE_FILL = 0.7  # a frame line or glyph bar: at least this much of its span white
 _EMPTY_MAX_BRIGHT = 0.02
 # Both captions the game uses for the side menu's exit control (wave 1 shows END ROUND; later waves show EXIT BATTLE).
@@ -190,22 +189,63 @@ def _clock_seen(inner: np.ndarray) -> bool:
     )
 
 
-def tournament_history_slot_seen(frame: np.ndarray) -> bool:
-    """History's own icon in its tournament slot and an empty slot beside it, on this frame."""
-    icon = _slot_crop(frame, _TOURNAMENT_HISTORY_SLOT)
-    beside = _slot_crop(frame, _TOURNAMENT_EMPTY_SLOT)
-    return (
-        _history_icon_seen(icon.min(axis=2) > _WHITE_LEVEL)
-        and (beside.max(axis=2) > _WHITE_LEVEL).mean() <= _EMPTY_MAX_BRIGHT
-    )
+def _icon_frame_seen(white: np.ndarray) -> bool:
+    """An icon's white frame, by its right and bottom sides (a badge can cover the other two). The Exit button is as wide
+    as both columns, so its left half has no right side here."""
+    n, edge = _ICON_PX, 16
+    right = white[10 : n - 10, n - edge :].mean(axis=0).max()
+    bottom = white[n - edge :, 10 : n - 10].mean(axis=1).max()
+    return bool(right > _LINE_FILL and bottom > _LINE_FILL)
 
 
-def tournament_menu_layout(frame: np.ndarray) -> Literal["tournament", "tournament_heat"] | None:
-    """Which tournament icon rows this frame shows, by where History's own icon is; None when it is in neither place."""
-    if tournament_history_slot_seen(frame):
-        return "tournament"
-    icon = _slot_crop(frame, _TOURNAMENT_HEAT_ICON_RECTS["history"])
-    return "tournament_heat" if _history_icon_seen(icon.min(axis=2) > _WHITE_LEVEL) else None
+def _shape_diff(white: np.ndarray, shape: np.ndarray) -> float:
+    e, n = _SHAPE_EDGE_PX, _ICON_PX
+    best = 1.0
+    for dy in _SHAPE_DRIFT_PX:
+        for dx in _SHAPE_DRIFT_PX:
+            inner = white[e + dy : n - e + dy, e + dx : n - e + dx].astype(np.float32)
+            cells = cv2.resize(inner, (_SHAPE_GRID, _SHAPE_GRID), interpolation=cv2.INTER_AREA)
+            best = min(best, float(np.abs(cells - shape)[_SHAPE_MASK].mean()))
+    return best
+
+
+def _slot_white(frame: np.ndarray, rect: tuple[int, int, int, int]) -> np.ndarray:
+    return _slot_crop(frame, rect).min(axis=2) > _WHITE_LEVEL
+
+
+def find_menu_icons(frame: np.ndarray, bottom: float) -> dict[str, tuple[int, int, int, int]]:
+    """Each routine's icon seen in an open Side Menu above reference row `bottom`: its slot's reference rect. An icon seen
+    in no slot, or in two, is left out."""
+    seen: dict[str, list[tuple[int, int, int, int]]] = {}
+    for row in range(_ICON_ROWS):
+        y = _ICON_FIRST_ROW_Y + row * _MENU_ROW_PX
+        if y >= bottom:
+            break
+        for x in _ICON_COLUMNS:
+            rect = (x, y, _ICON_PX, _ICON_PX)
+            white = _slot_white(frame, rect)
+            if _history_icon_seen(white):
+                seen.setdefault("history", []).append(rect)
+            elif _icon_frame_seen(white):
+                for task, shape in _SHAPES.items():
+                    if _shape_diff(white, shape) <= _SHAPE_MAX_DIFF:
+                        seen.setdefault(task, []).append(rect)
+    return {task: rects[0] for task, rects in seen.items() if len(rects) == 1}
+
+
+def exit_button_absent_beside(frame: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
+    """The slot beside this icon is empty or holds another framed icon, so the Exit button is not in this row. The button
+    has a white frame as wide as both columns: its left half shows no right side, its right half no left side."""
+    x, y, w, h = rect
+    other = _ICON_COLUMNS[0] if x == _ICON_COLUMNS[1] else _ICON_COLUMNS[1]
+    beside = _slot_crop(frame, (other, y, w, h))
+    if (beside.max(axis=2) > _WHITE_LEVEL).mean() <= _EMPTY_MAX_BRIGHT:
+        return True
+    white = beside.min(axis=2) > _WHITE_LEVEL
+    if not _icon_frame_seen(white):
+        return False
+    lower_left = white[_ICON_PX // 2 : _ICON_PX - 10, :16]  # below any badge
+    return other == _ICON_COLUMNS[0] or bool(lower_left.mean(axis=0).max() > _LINE_FILL)
 
 
 def home_history_icon_seen(frame: np.ndarray) -> bool:
@@ -218,50 +258,39 @@ def home_history_icon_seen(frame: np.ndarray) -> bool:
 
 @dataclass(frozen=True)
 class SideMenuLayout:
-    name: Literal["normal", "tournament", "tournament_heat"] | None
+    icons: dict[str, tuple[int, int, int, int]]  # each routine's icon found on the frame, as a reference rect
     exit_rect: tuple[int, int, int, int] | None  # tap-frame pixels, including margin
+    exit_read: bool  # exactly one EXIT BATTLE / END ROUND label was read
 
     def icon_rect(self, task: str) -> tuple[int, int, int, int] | None:
-        """The icon's reference rect, or None if its row depends on an unreadable or unexpected layout."""
-        rect = _TASK_ICON_RECTS[task]
-        if self.name is None and rect[1] >= _UNVERIFIED_LOWER_Y:
+        """Where the task's icon is, or None when it was not seen or may touch an Exit button that was not read."""
+        rect = REF_MENU_STORE if task == "store_gift" else self.icons.get(task)
+        if rect is not None and not self.exit_read and rect[1] >= _UNVERIFIED_LOWER_Y:
             return None
-        if self.name == "tournament":
-            return _TOURNAMENT_ICON_RECTS.get(task, rect)
-        if self.name == "tournament_heat":
-            return _TOURNAMENT_HEAT_ICON_RECTS.get(task, rect)
         return rect
 
 
 def read_side_menu_layout(
     frame: np.ndarray, read_lines: Callable[[np.ndarray], list[tuple[int, int, str]]],
 ) -> SideMenuLayout:
-    """Read the Exit Battle / End Round label in a verified open Side Menu and fence its button."""
+    """Find the icons of a verified open Side Menu, read its Exit Battle / End Round label and fence that button."""
     x, y, w, h = detectors.scale_rect(detectors.REF_SIDE_MENU_COLUMN, frame.shape)
     try:
         lines = read_lines(frame[y : y + h, x : x + w])
     except ocr.ERRORS:
-        return SideMenuLayout(None, None)
+        lines = []
     label_rows = [
         y + ly
         for ly, lx, text in lines
         if 0 <= ly < h and 0 <= lx < w and " ".join(text.upper().split()) in _EXIT_LABELS
     ]
     if not label_rows:
-        return SideMenuLayout(None, None)
-
+        return SideMenuLayout(find_menu_icons(frame, _UNVERIFIED_LOWER_Y), None, False)
     sy = frame.shape[0] / detectors.REF_H
     left = max(0, x - _EXIT_FENCE_PAD_PX)
     top = max(0, min(label_rows) - round(_EXIT_TOP_OFFSET_PX * sy) - _EXIT_FENCE_PAD_PX)
     bottom = min(frame.shape[0], max(label_rows) + round(_EXIT_BOTTOM_OFFSET_PX * sy) + _EXIT_FENCE_PAD_PX)
-    rect = (left, top, x + w - left, bottom - top)
-    if len(label_rows) == 1:
-        label_y = label_rows[0] / sy
-        if abs(label_y - _EXIT_NORMAL_Y) <= _EXIT_ROW_TOLERANCE_PX:
-            return SideMenuLayout("normal", rect)
-        if abs(label_y - _EXIT_TOURNAMENT_Y) <= _EXIT_ROW_TOLERANCE_PX:
-            return SideMenuLayout(tournament_menu_layout(frame), rect)
-    return SideMenuLayout(None, rect)
+    return SideMenuLayout(find_menu_icons(frame, top / sy), (left, top, x + w - left, bottom - top), len(label_rows) == 1)
 
 
 def _pt_in_rect(pt: tuple[int, int], rect: tuple[int, int, int, int]) -> bool:

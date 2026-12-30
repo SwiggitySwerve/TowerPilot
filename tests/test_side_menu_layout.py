@@ -11,29 +11,21 @@ from towerpilot.routines import geometry
 from towerpilot.routines.engine import BattleMenuRoutine
 from towerpilot.routines.history import BattleHistoryStore
 
-
-def _draw_framed_icon(frame, x, y, bars=3, hands=True):
-    """A white-framed side menu icon drawn like History's (no game art): a clock arc open at its lower right, hands
-    up and left from its centre, and `bars` bars in its lower right (History has three)."""
-    white = (255, 255, 255)
-    cv2.rectangle(frame, (x + 2, y + 2), (x + 89, y + 89), white, 4)
-    cx, cy = x + 48, y + 44
-    cv2.ellipse(frame, (cx, cy), (33, 33), 0, 100, 360, white, 5)
-    if hands:
-        cv2.line(frame, (cx, cy - 20), (cx, cy), white, 5)
-        cv2.line(frame, (cx - 16, cy), (cx, cy), white, 5)
-    for i in range(bars):
-        frame[y + 58 + 10 * i : y + 64 + 10 * i, x + 52 : x + 84] = 255
+from tests.support.fakes import (
+    HEAT_MENU, NORMAL_MENU, TOURNAMENT_MENU, draw_framed_icon, draw_menu, draw_menu_icon,
+)
 
 
-def _draw_history_icon(frame, x, y):
-    _draw_framed_icon(frame, x, y, bars=3)
+def _redraw(menu, places):
+    """The same open menu frame, with its icons in other places."""
+    menu[120:] = 0
+    draw_menu(menu, places)
 
 
 @pytest.fixture
 def side_menu(tmp_path, monkeypatch):
     menu = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    _draw_history_icon(menu, 969, 649)  # the tournament History slot (its left neighbour stays empty)
+    draw_menu(menu)
     overlay = np.ones_like(menu)
     closed = np.full_like(menu, 2)
     state = {"frame": menu, "exit_y": 681, "exit_label": "EXIT BATTLE", "ocr_error": False, "fence_text": None}
@@ -102,18 +94,17 @@ def test_a_tournament_menu_with_heat_and_trophy_puts_guild_beside_history(side_m
     """Live 2026-12-30: Heat and Trophy fill row 6, History and Guild row 7, under the same EXIT BATTLE position as the
     one-icon layout. The Guild tap landed on Heat and opened TOURNAMENT HEAT over the battle."""
     ctrl, open_icon, state, menu, _, _, taps, _, _, _ = side_menu
-    menu[649:741, 969:1061] = 0
-    _draw_history_icon(menu, 864, 649)
-    _draw_framed_icon(menu, 969, 649, bars=0, hands=False)
+    _redraw(menu, HEAT_MENU)
+    draw_framed_icon(menu, 864, 544, bars=0, hands=False)  # Heat
     state["exit_y"] = 786
     open_icon(task)
     assert [(point, reason) for point, reason, _ in taps] == [(expected, f"battle_menu:open_{task}")], ctrl.error
 
 
 @pytest.mark.parametrize("task", ["guild_rewards", "history"])
-def test_a_tournament_menu_whose_history_is_in_neither_place_gets_no_lower_tap(side_menu, task):
+def test_an_icon_not_seen_in_the_menu_gets_no_tap(side_menu, task):
     ctrl, open_icon, state, menu, _, closed, taps, _, captures, notices = side_menu
-    menu[649:741, 969:1061] = 0
+    _redraw(menu, {t: at for t, at in HEAT_MENU.items() if t != task})
     state["exit_y"] = 786
     open_icon(task)
     _until_done(ctrl, closed)
@@ -123,8 +114,7 @@ def test_a_tournament_menu_whose_history_is_in_neither_place_gets_no_lower_tap(s
 
 def test_the_heat_layout_keeps_the_static_exit_fence_while_any_text_reads_there(side_menu):
     ctrl, open_icon, state, menu, _, closed, taps, _, _, _ = side_menu
-    menu[649:741, 969:1061] = 0
-    _draw_history_icon(menu, 864, 649)
+    _redraw(menu, HEAT_MENU)
     state["exit_y"], state["fence_text"] = 786, "EXIT BATTLE"
     for task in ("guild_rewards", "history"):
         open_icon(task)
@@ -144,6 +134,7 @@ def test_the_heat_layout_keeps_the_static_exit_fence_while_any_text_reads_there(
 )
 def test_opens_icon_from_exit_label_on_tap_frame(side_menu, exit_y, task, expected):
     ctrl, open_icon, state, menu, _, _, taps, reads, _, _ = side_menu
+    _redraw(menu, TOURNAMENT_MENU if exit_y == 786 else NORMAL_MENU)
     state["exit_y"] = exit_y
     open_icon(task)
     assert [(point, reason) for point, reason, _ in taps] == [(expected, f"battle_menu:open_{task}")]
@@ -152,32 +143,87 @@ def test_opens_icon_from_exit_label_on_tap_frame(side_menu, exit_y, task, expect
     assert ctrl.phase == RoutinePhase.WORK
 
 
-def test_unknown_exit_row_aborts_and_captures_and_notifies_once(side_menu):
+def test_an_icon_never_seen_aborts_and_captures_and_notifies_once(side_menu):
     ctrl, open_icon, state, menu, _, closed, taps, _, captures, notices = side_menu
-    state["exit_y"] = 910
+    menu[120:] = 0
     open_icon("guild_rewards")
     assert taps == [] and ctrl.phase == RoutinePhase.OPEN_TARGET
-    now = 102.0
-    while ctrl.active:
-        ctrl.step(closed, now)
-        now += 1.0
+    _until_done(ctrl, closed)
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED
-    assert "unrecognized" in ctrl.error and "EXIT BATTLE" in ctrl.error
-    open_icon("history", now=now + 2.0)
-    now += 4.0
-    while ctrl.active:
-        ctrl.step(closed, now)
-        now += 1.0
+    assert "Guild" in ctrl.error and "not seen" in ctrl.error
+    open_icon("history", now=120.0)
+    _until_done(ctrl, closed, now=122.0)
     assert taps == []
     assert len(captures) == 1 and captures[0][0] is menu and captures[0][1] == "side_menu"
-    assert len(notices) == 1 and "EXIT BATTLE" in notices[0]
+    assert len(notices) == 1 and "not seen" in notices[0]
 
 
-def test_exit_fence_rejects_an_icon_table_point_on_the_button(side_menu, monkeypatch):
+@pytest.mark.parametrize("task", sorted(NORMAL_MENU))
+def test_an_icon_is_tapped_where_it_is_in_a_menu_never_seen_before(side_menu, task):
+    """The game added a row twice in a month. Every icon shifted, one more row, EXIT BATTLE lower still."""
+    ctrl, open_icon, state, menu, _, _, taps, _, _, _ = side_menu
+    places = {"cards": (969, 124), "daily_quests": (864, 229), "event_missions": (969, 334), "modules": (864, 439),
+              "guild_rewards": (864, 754), "history": (969, 754)}
+    _redraw(menu, places)
+    draw_framed_icon(menu, 864, 544, bars=0, hands=False)
+    state["exit_y"] = 891
+    open_icon(task)
+    x, y = places[task]
+    assert [(point, reason) for point, reason, _ in taps] == [((x + 46, y + 46), f"battle_menu:open_{task}")], ctrl.error
+
+
+@pytest.mark.parametrize("task", sorted(NORMAL_MENU))
+def test_an_unknown_icon_in_an_icons_usual_place_is_never_tapped(side_menu, task):
+    ctrl, open_icon, state, menu, _, closed, taps, _, _, _ = side_menu
+    x, y = NORMAL_MENU[task]
+    menu[y : y + 92, x : x + 92] = 0
+    draw_framed_icon(menu, x, y, bars=1, hands=False)
+    open_icon(task)
+    _until_done(ctrl, closed)
+    assert taps == [] and ctrl.phase == RoutinePhase.ABORTED
+
+
+def test_an_icon_seen_twice_is_not_tapped(side_menu):
+    ctrl, open_icon, _, menu, _, closed, taps, _, _, _ = side_menu
+    draw_menu_icon(menu, "guild_rewards", 969, 229)
+    open_icon("guild_rewards")
+    _until_done(ctrl, closed)
+    assert taps == [] and ctrl.phase == RoutinePhase.ABORTED
+
+
+@pytest.mark.parametrize("places", [NORMAL_MENU, TOURNAMENT_MENU, HEAT_MENU])
+@pytest.mark.parametrize("change", ["badges", "half", "drift", "dim"])
+def test_icons_are_found_under_badges_drift_and_scaling_and_not_while_fading_in(places, change):
+    frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
+    for task, (x, y) in places.items():
+        draw_menu_icon(frame, task, x, y, badge=change == "badges" and task != "history")
+    if change == "half":
+        frame = cv2.resize(frame, (540, 1280), interpolation=cv2.INTER_AREA)
+    elif change == "drift":
+        frame = np.roll(frame, (3, -3), (0, 1))
+    elif change == "dim":
+        frame //= 3
+    found = geometry.find_menu_icons(frame, 760)
+    if change == "half":  # the drawn banner's thin stripes vanish at half size; the real one is found (2026-12-30)
+        places = {task: at for task, at in places.items() if task != "guild_rewards"}
+        found.pop("guild_rewards", None)
+    assert found == ({} if change == "dim" else {task: (x, y, 92, 92) for task, (x, y) in places.items()})
+
+
+def test_no_icon_shape_is_close_to_another():
+    shapes = geometry._SHAPES
+    for a in shapes:
+        for b in shapes:
+            if a != b:
+                diff = float(np.abs(shapes[a] - shapes[b])[geometry._SHAPE_MASK].mean())
+                assert diff > 1.8 * geometry._SHAPE_MAX_DIFF, (a, b)
+
+
+def test_exit_fence_rejects_an_icon_found_on_the_button(side_menu, monkeypatch):
     ctrl, open_icon, state, _, _, _, taps, _, _, _ = side_menu
     state["exit_y"] = 786
-    monkeypatch.setitem(geometry._TASK_ICON_RECTS, "cards", (864, 755, 92, 92))
+    monkeypatch.setattr(geometry, "find_menu_icons", lambda frame, bottom: {"cards": (864, 755, 92, 92)})
     open_icon("cards")
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED
@@ -232,33 +278,26 @@ def test_end_round_exit_label_resolves_layout_and_keeps_exit_fence(side_menu, ex
     """Live 2026-12-08 wave 1: the side menu exit button reads END ROUND instead of EXIT BATTLE."""
     ctrl, open_icon, state, menu, _, _, taps, _, _, _ = side_menu
     state["exit_label"] = "END ROUND"
+    _redraw(menu, TOURNAMENT_MENU if exit_y == 786 else NORMAL_MENU)
     state["exit_y"] = exit_y
     open_icon(task)
     assert [(point, reason) for point, reason, _ in taps] == [(expected, f"battle_menu:open_{task}")]
     assert ctrl.phase == RoutinePhase.WORK
     # The END ROUND button itself is fenced identically to EXIT BATTLE
     layout = geometry.read_side_menu_layout(menu, lambda _crop: [(exit_y, 50, "END ROUND")])
-    assert layout.name == ("normal" if exit_y == 681 else "tournament")
-    assert layout.exit_rect is not None and geometry._pt_in_rect((960, exit_y), layout.exit_rect)
+    assert layout.exit_read and layout.exit_rect is not None and geometry._pt_in_rect((960, exit_y), layout.exit_rect)
 
 
-def test_end_round_at_unrecognized_row_still_aborts_and_fences(side_menu):
-    ctrl, open_icon, state, menu, _, closed, taps, _, captures, _ = side_menu
-    state["exit_label"] = "END ROUND"
-    state["exit_y"] = 910
+def test_an_exit_label_read_twice_keeps_every_lower_icon_untapped_and_fences_both(side_menu):
+    ctrl, open_icon, state, menu, _, closed, taps, _, _, _ = side_menu
+    read = ctrl._lines_fn
+    ctrl._lines_fn = lambda crops: [read(crops)[0] + [(910, 50, "END ROUND")]] if crops[0].shape[0] > 150 else read(crops)
     open_icon("guild_rewards")
-    assert taps == [] and ctrl.phase == RoutinePhase.OPEN_TARGET
-    now = 102.0
-    while ctrl.active:
-        ctrl.step(closed, now)
-        now += 1.0
-    assert taps == []
-    assert ctrl.phase == RoutinePhase.ABORTED
-    assert "unrecognized" in ctrl.error
-    assert len(captures) == 1
-    layout = geometry.read_side_menu_layout(menu, lambda _crop: [(910, 50, "END ROUND")])
-    assert layout.name is None and layout.exit_rect is not None
-    assert geometry._pt_in_rect((960, 910), layout.exit_rect)
+    _until_done(ctrl, closed)
+    assert taps == [] and "two places" in ctrl.error
+    layout = geometry.read_side_menu_layout(menu, lambda _crop: [(681, 50, "EXIT BATTLE"), (910, 50, "END ROUND")])
+    assert not layout.exit_read
+    assert all(geometry._pt_in_rect((960, y), layout.exit_rect) for y in (681, 910))
 
 
 @pytest.mark.parametrize("first_read", [(708, 47, "E.X BATTLE"), (708, 47, "EXIT BATTLE")])
@@ -269,6 +308,7 @@ def test_unreadable_or_shifted_first_read_rereads_on_later_frame_then_opens_with
     """Mid-animation side menu (unreadable OR shifted ~27px low) re-reads on a later fresh frame and keeps the fence."""
     ctrl, _, state, menu, _, closed, taps, reads, captures, notices = side_menu
     menu_ready = menu.copy()
+    menu[:] //= 3  # still fading in: no icon reads yet
     monkeypatch.setattr(
         detectors, "side_menu_state",
         lambda frame: "open" if (frame is menu or frame is menu_ready) else "closed" if frame is closed else "obscured",
@@ -304,7 +344,7 @@ def test_reread_frame_still_enforces_exit_fence_on_the_tap_frame(side_menu, monk
     ctrl, _, state, menu, _, closed, taps, _, _, _ = side_menu
     state["exit_label"] = "END ROUND"
     state["exit_y"] = None
-    monkeypatch.setitem(geometry._TASK_ICON_RECTS, "guild_rewards", (864, 660, 92, 92))
+    monkeypatch.setattr(geometry, "find_menu_icons", lambda frame, bottom: {"guild_rewards": (864, 660, 92, 92)})
     ctrl.start("guild_rewards", battle_live=True)
     assert ctrl.step(closed, 100.0)  # OPEN_MENU -> OPEN_TARGET
     assert ctrl.step(closed, 101.0)  # read 1 unreadable -> waits
@@ -345,6 +385,7 @@ def test_a_false_tournament_row_never_lifts_the_static_exit_fence(side_menu, fen
     """Sol S1: one OCR read placing EXIT BATTLE a row low on a normal menu must not send History into the real
     button. The static fence is lifted only when its own area, read separately, shows no Exit Battle text."""
     ctrl, open_icon, state, _menu, _, _, taps, _, captures, _ = side_menu
+    _redraw(_menu, TOURNAMENT_MENU)
     state["exit_y"], state["fence_text"] = 786, fence_text  # any text read there keeps the static fence
     open_icon("history")
     assert taps == []
@@ -353,8 +394,7 @@ def test_a_false_tournament_row_never_lifts_the_static_exit_fence(side_menu, fen
 
 @pytest.mark.parametrize(
     ("exit_y", "task"),
-    [(geometry._EXIT_NORMAL_Y - geometry._EXIT_ROW_TOLERANCE_PX, "guild_rewards"),
-     (geometry._EXIT_TOURNAMENT_Y - geometry._EXIT_ROW_TOLERANCE_PX, "history")],
+    [(665, "guild_rewards"), (770, "history")],
 )
 def test_an_icon_next_to_the_exit_fence_is_tapped_only_where_it_clears_it(side_menu, monkeypatch, exit_y, task):
     """Sol S3: at the edge of an accepted row, the fence covers the icon's bottom; the press is drawn only from the
@@ -364,6 +404,7 @@ def test_an_icon_next_to_the_exit_fence_is_tapped_only_where_it_clears_it(side_m
         detectors, "sample_interior_point",
         lambda rect, **kw: (rect[0] + rect[2] // 2, rect[1] + rect[3] - kw.get("inset_px", 0) - 1),
     )
+    _redraw(_menu, TOURNAMENT_MENU if exit_y == 770 else NORMAL_MENU)
     state["exit_y"] = exit_y
     open_icon(task)
     assert len(taps) == 1, ctrl.error
@@ -374,6 +415,7 @@ def test_an_icon_next_to_the_exit_fence_is_tapped_only_where_it_clears_it(side_m
 def test_a_disputed_layout_notifies_once_across_attempts(side_menu):
     """Sol S4: the first read must not re-arm the notice before the static area rejects the layout."""
     ctrl, open_icon, state, _menu, _, _, taps, _, _, notices = side_menu
+    _redraw(_menu, TOURNAMENT_MENU)
     state["exit_y"], state["fence_text"] = 786, "EXIT BATTLE"
     for now in (100.0, 104.0):
         open_icon("history", now)
@@ -384,6 +426,7 @@ def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(s
     """Sol S1 (round 3): the old Exit area reads nothing, but its left end is the Exit Battle button, not an empty
     slot. History needs positive same-frame evidence: an icon in its slot and nothing beside it."""
     ctrl, open_icon, state, menu, _, closed, taps, _, captures, _ = side_menu
+    _redraw(menu, TOURNAMENT_MENU)
     state["exit_y"], state["fence_text"] = 786, None
     menu[660:730, 870:960:5] = 255  # the Exit Battle button's left end in the old row (about 19% bright)
     open_icon("history")
@@ -398,20 +441,20 @@ def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(s
 def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
     """Sol S1 (round 4): a bright strip, or any icon but History, in History's tournament slot keeps the fence."""
     ctrl, open_icon, state, menu, _, closed, taps, _, captures, _ = side_menu
-    menu[649:741, 969:1061] = 0
+    _redraw(menu, {t: at for t, at in TOURNAMENT_MENU.items() if t != "history"})
     if shape == "strip":
         menu[649:685, 969:1061] = 255
     elif shape == "solid":
         menu[649:741, 969:1061] = 255
     elif shape == "no_hands":
-        _draw_framed_icon(menu, 969, 649, hands=False)
+        draw_framed_icon(menu, 969, 649, hands=False)
     elif shape == "solid_block_for_the_clock":  # Sol round 5: three bars, but a filled block where the clock is
         cv2.rectangle(menu, (971, 651), (1058, 738), (255, 255, 255), 4)
         menu[663:703, 979:1019] = 255
         for i in range(3):
             menu[707 + 10 * i : 713 + 10 * i, 1021:1053] = 255  # History's own bars
     else:
-        _draw_framed_icon(menu, 969, 649, bars=0 if shape == "framed_no_bars" else 2)
+        draw_framed_icon(menu, 969, 649, bars=0 if shape == "framed_no_bars" else 2)
     state["exit_y"], state["fence_text"] = 786, None
     open_icon("history")
     _until_done(ctrl, closed)
@@ -419,17 +462,15 @@ def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
 
 
-@pytest.mark.parametrize("shift", [(0, 0), (-4, -4), (4, 4), (4, -4), (-4, 4)])
-def test_the_history_shape_is_found_with_drift_and_at_half_resolution(shift):
-    dx, dy = shift
+@pytest.mark.parametrize("x,other", [(969, 864), (864, 969)])
+@pytest.mark.parametrize("beside", ["empty", "icon", "button", "coloured"])
+def test_the_slot_beside_an_icon_in_the_old_exit_row_must_not_be_the_exit_button(beside, x, other):
     frame = np.zeros((2560, 1080, 3), dtype=np.uint8)
-    _draw_history_icon(frame, 969 + dx, 649 + dy)
-    assert geometry.tournament_history_slot_seen(frame)
-    if shift == (0, 0):  # a smaller emulator frame, scaled to the reference slot
-        assert geometry.tournament_history_slot_seen(cv2.resize(frame, (540, 1280), interpolation=cv2.INTER_AREA))
-    beside = frame.copy()
-    beside[660:730, 870:960:5] = 255  # anything in the slot to its left (the normal layout's Exit Battle button)
-    assert not geometry.tournament_history_slot_seen(beside)
-    pink = frame.copy()
-    pink[649:741, 864:956] = (180, 40, 230)  # a coloured slot beside it is not empty either (Sol round 5)
-    assert not geometry.tournament_history_slot_seen(pink)
+    draw_framed_icon(frame, x, 649)
+    if beside == "icon":
+        draw_framed_icon(frame, other, 649, bars=0)
+    elif beside == "button":  # the Exit button's own frame spans both columns
+        cv2.rectangle(frame, (866, 656), (1059, 727), (255, 255, 255), 4)
+    elif beside == "coloured":
+        frame[649:741, other : other + 92] = (180, 40, 230)
+    assert geometry.exit_button_absent_beside(frame, (x, 649, 92, 92)) is (beside in ("empty", "icon"))

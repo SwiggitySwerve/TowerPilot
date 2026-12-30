@@ -425,7 +425,6 @@ EXPECTED_IMPORT_SURFACE = {
         "_HOME_RAIL_ENTRY",
         "_HOME_TAP_MARGIN_PX",
         "_MAX_FAILURES",
-        "_TASK_ICON_RECTS",
         "_TASK_LABELS",
         "_home_tap_fit",
         "_unlocked_glow_ratio",

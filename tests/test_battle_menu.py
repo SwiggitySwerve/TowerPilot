@@ -15,7 +15,7 @@ import pytest
 from towerpilot.routines import daily, event
 
 from app import create_app
-from tests.support.fakes import _CARD_BGR, _draw_event_claim_button
+from tests.support.fakes import _CARD_BGR, _draw_event_claim_button, draw_menu
 from towerpilot import battle_menu, detectors, loadouts, run_rules, screens
 from towerpilot.collector import GemCollector
 from towerpilot.config import DEFAULT_CONFIG
@@ -32,6 +32,7 @@ def _battle_frame(*, menu_open: bool = False) -> np.ndarray:
         cv2.rectangle(frame, (x + 20, y + by), (x + w - 20, y + by + 7), (250, 250, 250), -1)
     if menu_open:
         cv2.rectangle(frame, (860, 15), (1065, 730), (220, 220, 220), 2)
+        draw_menu(frame)
     return frame
 
 
