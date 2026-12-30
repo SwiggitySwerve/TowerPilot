@@ -43,6 +43,7 @@ def test_the_derived_sets():
         ("guild", False, False, STRAY | {"reveal", "guild"}),
         ("guild", False, True, {"reveal", "guild"}),
         ("battle_cards", False, False, STRAY | {"reveal", "battle_cards"}),
+        ("guild", True, True, STRAY | {"relic_box", "reveal"} | OVERLAYS),
         (None, True, False, STRAY | {"relic_box", "reveal"} | OVERLAYS),
     ],
 )

@@ -1,4 +1,4 @@
-"""A dialog or purchase prompt over an Event / Guild / Daily Missions / Battle History screen, from its full-frame text.
+"""A dialog or purchase prompt over a screen left by its return bar, from its full-frame text.
 
 One check for everything that may tap such a screen's return bar: the bar can still be read through a dialog's dim.
 """
@@ -12,14 +12,27 @@ from towerpilot.routines import daily, event
 PROMPT_OVERLAYS = frozenset({"event", "guild", "daily", "history"})  # the screens whose own text these rules know
 
 
+# Guild's Chat tab: its composer line at the bottom, and the column every sender and message starts in (live 2026-12-09)
+_CHAT_COMPOSER_RE = re.compile(r"^\s*TYPE\s+A\s+MESSAGE\b", re.IGNORECASE)
+_REF_CHAT_COMPOSER_Y = 2250
+_REF_CHAT_X = (137, 177)
+
+
 def prompt_over(overlay: str, lines: list[tuple[int, int, str]], frame_shape: tuple[int, ...]) -> str | None:
-    """The text of a dialog over a readable overlay, which blocks a drag and the return bar behind it; or None."""
+    """The text of a dialog over a readable overlay, which blocks a drag and the return bar behind it; or None.
+    `overlay` is the screen showing (screens.identify_rail_overlay). One whose own text can show prices (Cards, Modules,
+    the Store) is only refused for an offer, or for text over the Store's bar."""
     offer = next((t for _, _, t in lines if screens.has_modal_offer_text([t])), None)
     if offer is not None:
         return offer
     sx, sy = frame_shape[1] / detectors.REF_W, frame_shape[0] / detectors.REF_H
+    if overlay not in PROMPT_OVERLAYS:
+        return "text over the return bar" if overlay == "store" and not screens.return_bar_clear(lines, frame_shape) else None
+    composer_y = next((y for y, _, t in lines if y >= _REF_CHAT_COMPOSER_Y * sy and _CHAT_COMPOSER_RE.match(t)), None)
     chest_lo, chest_hi = daily.chest_band(sy)
     for y, x, text in lines:
+        if overlay == "guild" and composer_y is not None and y < composer_y and _REF_CHAT_X[0] * sx <= x <= _REF_CHAT_X[1] * sx:
+            continue  # what a guild member wrote ("ok", "that costs $5"); a dialog's centred text and buttons still count
         label = text.strip().upper()
         if label in {"OK", "0K", "SKIP", "NEXT", "YES", "NO"} or re.search(r"\b(CANCEL|CONFIRM|PURCHASE)\b", label):
             return text

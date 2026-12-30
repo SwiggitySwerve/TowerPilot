@@ -360,12 +360,7 @@ class PopupEscapeMixin:
                 lines = ocr.read_lines([frame], scale=1.0, timeout=8.0)[0]
             except ocr.ERRORS:
                 return False
-        texts = [t for _y, _x, t in lines]
-        if screens.has_modal_offer_text(texts):
-            return False
-        if name in PROMPT_OVERLAYS:
-            return prompt_over(name, lines, frame.shape) is None  # the routines' own check; a relic's OK is one too
-        return name != "store" or screens.return_bar_clear(lines, frame.shape)
+        return prompt_over(name, lines, frame.shape) is None  # the routines' own check; a relic's OK is one too
 
     def _track_unidentified_screen(self, in_battle_hud: bool, now: float, frame: np.ndarray | None = None) -> None:
         """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.

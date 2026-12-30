@@ -16,7 +16,7 @@ class Leaver(StrEnum):
     NAV = "nav"  # Run Flow, by its own rules for that screen
     ROUTINE = "routine"  # only the routine that opened it, while it runs
     # The popup escape (runtime/popup_escape.py):
-    STRAY = "stray"  # over the battle, whoever opened it; never in an episode that started from Home
+    STRAY = "stray"  # over the battle, whoever opened it, or on Unstick; not after a routine started from Home
     EVENT_BOX = "event_box"  # over an Event screen a routine left open, or on Unstick
     OVER_OVERLAY = "over_overlay"  # over any screen a routine left open, or on Unstick
     OVERLAY = "overlay"  # only the very screen a routine left open, or whichever is up on Unstick
@@ -97,7 +97,7 @@ def may_escape(name: str, *, left: str | None, unstick: bool, from_home: bool) -
     close whichever is up, `from_home` that the routine had opened its screen from Home."""
     leaver = KNOWN_SCREENS[name].leaver
     if leaver is Leaver.STRAY:
-        return not from_home
+        return unstick or not from_home
     if leaver is Leaver.EVENT_BOX:
         return unstick or left == "event"
     if leaver is Leaver.OVER_OVERLAY:
