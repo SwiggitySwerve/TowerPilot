@@ -2107,9 +2107,11 @@ def test_an_unread_look_right_after_a_prompt_is_no_clear_look(tmp_path, monkeypa
             raise ocr.OCRReplyError("Incomplete OCR batch response")
         return ""
 
+    assert ctrl.step(frame, 105.0) and not taps  # one clear look
     ctrl._read_header = unread
-    assert ctrl.step(frame, 105.0) and not taps
+    assert ctrl.step(frame, 110.0) and not taps
     ctrl._read_header = real
+    assert ctrl.step(frame, 115.0) and not taps  # the count starts again
     _run(ctrl, frame)
     assert ctrl.error is None and [r for _pt, r in taps] == ["battle_menu:return_event_missions"]
 
@@ -2148,14 +2150,68 @@ def test_a_failed_full_read_after_a_prompt_is_never_one_of_the_two_clear_looks(
 
 @pytest.mark.parametrize("battle", [False, True])
 def test_a_cancel_after_a_prompt_still_waits_for_two_clear_looks(tmp_path, monkeypatch, battle):
-    page = _MEMBERS_LIST + [(1090, 580, "50 GEMS")]
-    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle, guild_page=page)
-    ctrl.start("guild_rewards", battle_live=battle, **({} if battle else {"entry": "home"}))
-    state["screen"], ctrl.phase = "guild", "return_to_game"
+    prompt = [*_EVENT_PAGE, (1090, 580, "50 GEMS")]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle, event_pages=[prompt, _EVENT_PAGE])
+    ctrl.start("event_missions", battle_live=battle, **({} if battle else {"entry": "home"}))
+    state["screen"], ctrl.phase = "event", "return_to_game"
     assert ctrl.step(frame, 100.0)
     ctrl.cancel()
+    assert ctrl.step(frame, 105.0) and not taps  # the prompt is still up
+    state["event_page"] = 1
+    assert ctrl.step(frame, 110.0) and not taps  # one clear look
     _run(ctrl, frame)
-    assert not taps and ctrl.active is False
+    assert [r for _pt, r in taps] == ["battle_menu:return_event_missions"] and ctrl.active is False
+
+
+@pytest.mark.parametrize("battle", [False, True])
+@pytest.mark.parametrize("how", ["reward_ocr_error", "relic_box", "capture"])
+def test_a_step_that_ends_before_the_check_restarts_the_two_clear_looks(tmp_path, monkeypatch, how, battle):
+    from towerpilot import ocr
+
+    task = "guild_rewards" if how == "reward_ocr_error" else "event_missions"
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle)
+    swipes = []
+    ctrl._swipe_fn = lambda *a, **kw: swipes.append(kw["reason"])
+    ctrl.start(task, battle_live=battle, **({} if battle else {"entry": "home"}))
+    state["screen"], ctrl.phase = _OVERLAY[task], "return_to_game"
+    ctrl._claim_attempts = 1  # a Guild run that claimed checks for a late reveal first
+    real, now = ctrl._read_lines, {"kind": "prompt"}
+
+    def read(img, **kw):
+        if img.shape == frame.shape and now["kind"] == "prompt":
+            return [*real(img, **kw), (1090, 580, "50 GEMS")]
+        if img.shape == frame.shape and now["kind"] == "bad" and how == "reward_ocr_error":
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return real(img, **kw)
+
+    def closes(rt, *a):
+        rt._next_step_at = 0.0
+        return True
+
+    ctrl._read_lines = read
+    monkeypatch.setattr("towerpilot.routines.event.relic_dialog", lambda *a: "box" if how == "relic_box" and now["kind"] == "bad" else None)
+    monkeypatch.setattr("towerpilot.routines.event.close_relic_dialog", closes)
+    grab = ctrl._verified_grab_and_fg
+    ctrl._verified_grab_and_fg = lambda: None if how == "capture" and now["kind"] == "bad" else grab()
+    for i, now["kind"] in enumerate(["prompt", "clear", "bad", "clear"]):
+        assert ctrl.step(frame, 100.0 + 5 * i)
+        assert not taps and not swipes, (i, now["kind"])
+    assert ctrl.step(frame, 130.0) and (taps or swipes)
+
+
+def test_looks_that_never_settle_after_a_prompt_are_bounded(tmp_path, monkeypatch):
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, event_pages=[[*_EVENT_PAGE, (1090, 580, "50 GEMS")], _EVENT_PAGE]
+    )
+    ctrl.start("event_missions", battle_live=False, entry="home")
+    state["screen"], ctrl.phase = "event", "return_to_game"
+    assert ctrl.step(frame, 100.0)
+    state["event_page"], grab = 1, ctrl._verified_grab_and_fg
+    for i in range(60):
+        ctrl._verified_grab_and_fg = (lambda: None) if i % 2 else grab
+        if not ctrl.step(frame, 105.0 + 5 * i):
+            break
+    assert not taps and ctrl.phase == "aborted" and "50 GEMS" in ctrl.error
 
 
 def test_a_prompt_that_stays_is_named_and_its_frame_saved(tmp_path, monkeypatch):

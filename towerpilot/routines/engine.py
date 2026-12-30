@@ -55,6 +55,7 @@ from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fi
 
 
 VALID_TASKS = registry.task_ids()
+_RESTORE_OWED_STEPS = 20  # steps a run may spend owing clear reads after a prompt read, before it aborts
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar
@@ -193,6 +194,8 @@ class BattleMenuRoutine:
         self._restore_stills = 0
         self._restore_blocked_reads = 0  # this run's reads that showed a prompt over the overlay
         self._restore_clear_owed = 0  # clear reads still needed after one, before any drag or return tap
+        self._restore_owed_steps = 0  # steps spent owing them
+        self._restore_prompt = ""  # what that read showed
         self._page: int = 0
         self._claims_done: int = 0
         self._claim_attempts: int = 0
@@ -784,52 +787,57 @@ class BattleMenuRoutine:
                     return text
         return None
 
-    def _restore_look_again(self, fresh: np.ndarray, text: str) -> bool:
+    def _restore_look_again(self, fresh: np.ndarray, text: str | None) -> bool:
         """A prompt over the overlay: no drag or tap on this tick. A list still settling can misread as one (live
-        2026-12-30: clear a second later), so only a run's repeated reads abort it."""
+        2026-12-30: clear a second later), so only a run's repeated reads abort it. `text` None: nothing was readable."""
+        self._restore_prompt = text or self._restore_prompt
         self._restore_clear_owed = 2
         self._restore_blocked_reads += 1
         self._log(
-            f"Text over {_TASK_LABELS[self.task]} reads as a prompt ({text[:48]}); looking again",
-            event="battle_menu_restore_blocked", task=self.task, text=text[:80], reads=self._restore_blocked_reads,
+            f"Text over {_TASK_LABELS[self.task]} reads as a prompt ({(text or 'unreadable')[:48]}); looking again",
+            event="battle_menu_restore_blocked", task=self.task, text=(text or "")[:80], reads=self._restore_blocked_reads,
         )
         if self._restore_blocked_reads >= _MAX_FAILURES:
             reference_frames.save_reference_frame(fresh, "restore_blocked", keep=6)
-            self._abort(f"dialog or purchase prompt over the routine screen (read '{text[:48]}')", hand_off=False)
+            self._abort_restore_blocked()
         return True
 
+    def _abort_restore_blocked(self) -> bool:
+        return self._abort(f"dialog or purchase prompt over the routine screen (read '{self._restore_prompt[:48]}')", hand_off=False)
+
     def _restore_scroll(
-        self, fresh: np.ndarray, disp: int | None, event_lines: list[tuple[int, int, str]] | None,
+        self, fresh: np.ndarray, disp: int | None, event_lines: list[tuple[int, int, str]] | None, clear_owed: int,
     ) -> bool:
-        """One optional drag before the first return attempt. Never re-enter work or change scan evidence."""
+        """One optional drag before the first return attempt. Never re-enter work or change scan evidence. `clear_owed`:
+        the clear reads owed when this step began."""
         skip = (
             self.task not in ("history", "event_missions", "guild_rewards", "daily_quests") or self._restore_section == "finished"
             or self._cancelling or self._abort_reason_after_return or self._return_attempts or self._return_taps_sent
             or self._waiting_dismiss or self._pending_claim or self._unrevealed_claim
             or (self.task == "history" and (self.cursor.swipe_refused or self._page < 2))
         )
-        suspect = self._restore_clear_owed > 0
+        suspect = clear_owed > 0
         if skip and not suspect:
             return False  # a cancel ends the restore, but never the clear reads owed after a prompt
         try:
             hdr, bar = self._read_header(fresh), self._read_return_bar(fresh)
             if self._forbidden_overlay_text(hdr, bar) or screens.identify_rail_overlay(hdr, bar) != _HOME_RAIL_ENTRY[self.task][0]:
-                return suspect and self._restore_look_again(fresh, f"{hdr} / {bar}")
+                return suspect and self._restore_look_again(fresh, None)
             lines = event_lines if self.task == "event_missions" else self._read_lines(
                 fresh, scale=1.0 if self.task == "history" else 1.5
             )
         except ocr.ERRORS:
             # An optional read must not strand a completed routine, unless a prompt was just seen
-            return suspect and self._restore_look_again(fresh, "unreadable")
+            return suspect and self._restore_look_again(fresh, None)
         if not lines:
             if suspect:
-                return self._restore_look_again(fresh, "unreadable")
+                return self._restore_look_again(fresh, None)
             lines = []
         blocked = self._restore_obstruction(fresh, lines)
         if blocked is not None:
             return self._restore_look_again(fresh, blocked)
         if suspect:
-            self._restore_clear_owed -= 1
+            self._restore_clear_owed = clear_owed - 1
             if self._restore_clear_owed:
                 return True  # clear once: a dialog read only now and then needs a second clear look
             if skip:
@@ -1203,6 +1211,14 @@ class BattleMenuRoutine:
 
             if self.phase in (RoutinePhase.RETURN_TO_GAME, RoutinePhase.CLOSE_MENU):
                 return_started = time.monotonic()
+                clear_owed = self._restore_clear_owed
+                if clear_owed:
+                    # Only a clear read below lowers it: a step that ends before one (a failed capture, a reveal, a relic
+                    # box) starts the two over
+                    self._restore_clear_owed = 2
+                    self._restore_owed_steps += 1
+                    if self._restore_owed_steps > _RESTORE_OWED_STEPS:
+                        return self._abort_restore_blocked()
                 grabbed = self._verified_grab_and_fg()
                 if grabbed is None:
                     return self.active
@@ -1271,7 +1287,7 @@ class BattleMenuRoutine:
                         self.phase = RoutinePhase.WORK
                         self._next_step_at = now + self._step_delay_sec
                         return True
-                if self._restore_scroll(fresh, disp, event_lines):
+                if self._restore_scroll(fresh, disp, event_lines, clear_owed):
                     if self.active:
                         # Capture, OCR and the blocking drag can consume the entire tick delay. Let the list
                         # settle after release so Event Boost's price is not read mid-bounce as a new offer.
