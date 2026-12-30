@@ -798,27 +798,30 @@ class BattleMenuRoutine:
         suspect = clear_owed > 0
         try:
             hdr, bar = self._read_header(fresh), self._read_return_bar(fresh)
-            shown = not self._forbidden_overlay_text(hdr, bar) and screens.identify_rail_overlay(hdr, bar) == overlay
-            if suspect and not shown:
-                return self._restore_look_again(fresh, None)
+            # The screen showing: not always the one this task meant to open
+            shown = None if self._forbidden_overlay_text(hdr, bar) else screens.identify_rail_overlay(hdr, bar)
             lines = event_lines if self.task == "event_missions" else self._read_lines(
                 fresh, scale=1.0 if self.task == "history" else 1.5
             )
         except ocr.ERRORS:
             # An optional read must not strand a completed routine, unless a prompt was just seen
             return suspect and self._restore_look_again(fresh, None)
-        if not lines:
-            if suspect:
-                return self._restore_look_again(fresh, None)
-            lines = []
-        blocked = prompt_over(overlay, lines, fresh.shape)
+        lines = lines or []
+        if reveal_dismiss(lines, fresh.shape) is not None:
+            # A reward reveal is no prompt, and covers the bar: the popup escape closes it by its own OK or SKIP
+            self._restore_clear_owed = 0
+            self._abort("a reward reveal opened while leaving")
+            return True
+        if suspect and (shown is None or not lines):
+            return self._restore_look_again(fresh, None)
+        blocked = prompt_over(shown or overlay, lines, fresh.shape)
         if blocked is not None:
             return self._restore_look_again(fresh, blocked)
         if suspect:
             self._restore_clear_owed = clear_owed - 1
             if self._restore_clear_owed:
                 return True  # clear once: a dialog read only now and then needs a second clear look
-        if skip or not shown:
+        if skip or shown != overlay:
             return False  # a cancel ends the restore, but never the prompt check or the clear reads owed after one
         if self.task == "history":
             drag = history.restore_drag(fresh, lines)
