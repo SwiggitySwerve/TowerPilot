@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from towerpilot import detectors, frame_compare, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _REVEAL_WAIT_SEC
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.event import resolve_claim_button_rect
 from towerpilot.routines.geometry import ScrollDrag
@@ -205,13 +205,29 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             if rt._confirm_pending_claim(kind="daily_quest", still_present=still, frame=fresh):
                 return True
         elif pk == "daily_chest":
-            # Positive evidence only: the tapped chest box now shows the claimed checkmark
-            x, y, w, h = rt._pending_claim.get("rect") or (0, 0, 0, 0)
+            # Positive evidence only: its reward reveal (the engine SKIPs and counts it, ending this pending claim), or
+            # the tapped chest box showing the claimed checkmark
+            pending = rt._pending_claim
+            x, y, w, h = pending.get("rect") or (0, 0, 0, 0)
             still = _green_checkmark_ratio(fresh[y : y + h, x : x + w]) < _CHEST_CLAIMED_GREEN_MIN
+            waited = now >= pending["reveal_due"]
+            if still and not (waited and pending.get("rechecked")):
+                # The overlay can still read before the chest opens: wait as for a Guild chest, with no other tap and
+                # one more look once the time is out
+                pending["rechecked"] = waited
+                return _wait_for_reveal(rt, pending["key"], now)
+            # Counted or not, its reveal may still open: owed to this chest
+            rt._unrevealed_claim = dict(pending)
             if rt._confirm_pending_claim(kind="daily_chest", still_present=still, frame=fresh):
                 return True
 
     if rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
+        owed = rt._unrevealed_claim
+        if owed is not None and ("daily_chest", owed["key"]) in rt._seen_keys:
+            # Counted by its checkmark: its reveal still gets the rest of its time before anything else is tapped
+            if now < owed["reveal_due"]:
+                return _wait_for_reveal(rt, owed["key"], now)
+            rt._unrevealed_claim = owed = None
         if home_labels or (found["mission_claims"] and rt.entry != "home"):
             # A quest claim fills the row's bar (and may unlock a chest): a chest read before it is stale
             rt.cursor.chest_prev, rt.cursor.chest_settle_waits = None, 0
@@ -229,8 +245,10 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
                 rt.detail = f"Claiming daily quest ({rt._claim_attempts})"
                 rt._next_step_at = now + rt._step_delay_sec
             return rt.active
-        if found["chest_claims"]:
-            ms, rect = found["chest_claims"][0]
+        # A chest that never showed proof may still open: no chest, itself included, is tapped this run
+        chests = [c for c in found["chest_claims"] if owed is None and ("daily_chest", c[0]) not in rt._seen_keys]
+        if chests:
+            ms, rect = chests[0]
             if screens.text_in_rect(lines, _chest_guard_rect(rect, fresh.shape), fresh.shape):
                 return rt._abort_via_return("unexpected text in the Weekly Challenge row; not tapping a chest")
             if not _chest_settled(rt, fresh, ms, rect, now):
@@ -247,18 +265,33 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             )
             if rt._tap_maybe_sent:  # sent, or its reply lost: either may have opened the chest
                 rt._claim_attempts += 1
-                rt._pending_claim = {"kind": "daily_chest", "key": ms, "rect": rect}
+                rt._pending_claim = {
+                    "kind": "daily_chest",
+                    "key": ms,
+                    "rect": rect,
+                    "reveal_due": now + _REVEAL_WAIT_SEC,
+                    "reveal_proves": True,
+                }
                 rt.cursor.chest_seen.add(ms)  # found: no swipe goes looking for it again this run
                 rt._waiting_dismiss = True
                 rt._failures = 0
                 rt.detail = f"Claiming weekly chest ({ms})"
                 rt._next_step_at = now + rt._step_delay_sec
             return rt.active
-        if _scroll_chest_row(rt, fresh, disp, hdr, found, now):
+        if owed is None and _scroll_chest_row(rt, fresh, disp, hdr, found, now):
             return True
     rt.phase = "return_to_game"
     rt._failures = 0
     rt._next_step_at = now + 0.4
+    return True
+
+
+def _wait_for_reveal(rt: WorkerContext, ms: int, now: float) -> bool:
+    """Own the tick with no tap; the engine checks for the chest's reveal first on each next one."""
+    rt._waiting_dismiss = True
+    rt._failures = 0  # this tick's reads succeeded
+    rt.detail = f"Waiting for Weekly chest ({ms}) to open"
+    rt._next_step_at = now + rt._step_delay_sec
     return True
 
 

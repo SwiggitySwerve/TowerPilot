@@ -2174,12 +2174,13 @@ def test_event_missions_recovers_medals_joined_to_the_title_on_both_reads(tmp_pa
     ctrl._lines_fn = with_medal_crop
     ctrl.start("event_missions", battle_live=entry == "battle", entry=entry)
     ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    ctrl.step(frame, 99.0)  # the confirming read: a CLAIM is tapped once it holds still
     ctrl.step(frame, 100.0)
     assert [r for _, r in taps] == ["battle_menu:claim_event_mission"]
     assert ctrl._pending_claim["medals_before"] == 2870
     ctrl.step(frame, 102.0)
     assert ctrl._claims_done == 1 and ctrl._pending_claim is None
-    assert ctrl.phase == "return_to_game" and crops == [0, 1]
+    assert ctrl.phase == "return_to_game" and crops == [0, 0, 1]  # both reads before the tap, then the verify
 
 
 @pytest.mark.parametrize("texts", [[], ["290B"], ["2026 2933"], ["100", "200"], ["2,93"], ["$2933"]])
@@ -2222,7 +2223,7 @@ def test_stopping_at_the_refusal_limit_is_not_a_failed_run(tmp_path, monkeypatch
     ctrl._tap = refuse
     ctrl.start("event_missions", battle_live=True)
     ctrl.phase, ctrl.cursor.substate = "work", "scan"
-    for i in range(4):
+    for i in range(5):  # the confirming read, then four refused taps
         ctrl.step(frame, 100.0 + 2 * i)
     ctrl.cancel(hard=True)  # collector stop cleanup
     assert len(attempts) == 4 and ctrl.phase == "idle"
@@ -2269,6 +2270,150 @@ def test_event_missions_routine_does_not_count_claim_when_medals_do_not_rise(tmp
     assert ctrl.active is False
     assert ctrl.last_result["claimed"] == 0
     assert len([r for _pt, r in taps if r.startswith("battle_menu:claim_event")]) == 1
+
+
+def _claim_view(y: int | None, medals: int = 1995) -> list[tuple[int, int, str]]:
+    """One read of the Missions list with its CLAIM label at `y` (None: claimed out)."""
+    card = [(1665, 369, "COMPLETED")] if y is None else [(y - 127, 987, "1/3"), (y, 399, "CLAIM 100")]
+    return [(105, 866, f"a {medals}"), (114, 33, "EVENT - HOWLING WOLF"), *card, (2243, 268, "New missions in 15h")]
+
+
+def _gliding_event(tmp_path: Path, monkeypatch, reads: list, *, shine: bool = False):
+    """Each fresh grab is the next read (the last one repeats), its CLAIM button drawn under its label. `shine` changes
+    the button's pixels on every grab without moving it."""
+    taps: list = []
+    ctrl, state, _frame = _event_routine(tmp_path, [_EVENT_TOP_LINES], taps, [])
+    seen = {"n": 0, "lines": reads[0]}
+    base_lines = ctrl._lines_fn
+
+    def grab():
+        lines = reads[min(seen["n"], len(reads) - 1)]
+        seen["n"] += 1
+        seen["lines"] = lines
+        frame = np.full((2560, 1080, 3), _CARD_BGR, dtype=np.uint8)
+        for y, x, t in lines:
+            if screens.EVENT_CLAIM_LABEL_RE.match(t) and x > 300:
+                _draw_event_claim_button(frame, y)
+                if shine and seen["n"] % 2:  # its border flares, the fill unchanged
+                    border = frame[y - 7 : y + 71, 148:912]
+                    border[(border == (169, 39, 113)).all(axis=2)] = (255, 130, 255)
+        return frame, None
+
+    ctrl._grab = grab
+    ctrl._lines_fn = lambda imgs: [seen["lines"]] if imgs[0].shape[:2] == (2560, 1080) else base_lines(imgs)
+    monkeypatch.setattr(detectors, "side_menu_state", lambda f: "closed" if state["closed"] else "obscured")
+    ctrl.start("event_missions", battle_live=True)
+    ctrl.phase, ctrl.cursor.substate = "work", "scan"
+    return ctrl, taps, seen
+
+
+def _claim_tap_ys(taps: list) -> list[int]:
+    return [pt[1] for pt, r in taps if r == "battle_menu:claim_event_mission"]
+
+
+def _on_button(tap_y: int, label_y: int) -> bool:
+    return label_y - 13 + 16 <= tap_y <= label_y + 77 - 16
+
+
+def test_event_missions_claim_after_a_scroll_waits_for_the_list_to_rest(tmp_path: Path, monkeypatch):
+    # Live from 2026-12-12: 25 of 26 claims tapped just after a scroll missed, the list still gliding under them
+    top = _EVENT_TOP_LINES
+    reads = [top, _claim_view(1601), _claim_view(1300), _claim_view(1154), _claim_view(1154), _claim_view(None, 2005)]
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, reads)
+    _run_event(ctrl, None)
+
+    assert [r for _pt, r in taps][0:1] == ["battle_menu:claim_event_mission"]
+    ys = _claim_tap_ys(taps)
+    assert len(ys) == 1 and _on_button(ys[0], 1154)
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 1
+
+
+def test_event_missions_claim_after_a_claim_waits_out_the_reflow(tmp_path: Path, monkeypatch):
+    # The claimed card's next stage slides in: the next CLAIM is read on its way up (1145 -> 906)
+    reads = [
+        _claim_view(1145), _claim_view(1145),
+        _claim_view(1145, 2005), _claim_view(1030, 2005), _claim_view(906, 2005), _claim_view(906, 2005),
+        _claim_view(None, 2015),
+    ]
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, reads)
+    _run_event(ctrl, None)
+
+    ys = _claim_tap_ys(taps)
+    assert len(ys) == 2 and _on_button(ys[0], 1145) and _on_button(ys[1], 906)
+    assert ctrl.error is None and ctrl.last_result["claimed"] == 2
+
+
+def test_event_missions_never_taps_a_list_that_never_rests(tmp_path: Path, monkeypatch):
+    reads = [_claim_view(y) for y in (900, 1300) * 20]
+    ctrl, taps, seen = _gliding_event(tmp_path, monkeypatch, reads)
+    for i in range(event._EVT_STILL_CHECKS):
+        assert ctrl.step(None, 100.0 + i)
+        assert ctrl.phase == "work" and ctrl._failures == 0
+    ctrl.step(None, 110.0)
+
+    assert _claim_tap_ys(taps) == [] and ctrl._claim_attempts == 0
+    assert ctrl.phase == "return_to_game"
+    assert "never held still" in ctrl._abort_reason_after_return
+    assert seen["n"] == event._EVT_STILL_CHECKS + 1
+
+
+def test_event_missions_claims_a_resting_button_whose_pixels_keep_changing(tmp_path: Path, monkeypatch):
+    # A shine or pulse on a button that does not move must not stop claiming for good: tapped once the waits are spent
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, [_claim_view(1154)], shine=True)
+    for i in range(event._EVT_STILL_CHECKS):
+        ctrl.step(None, 100.0 + i)
+    assert taps == []
+    ctrl.step(None, 110.0)
+
+    ys = _claim_tap_ys(taps)
+    assert len(ys) == 1 and _on_button(ys[0], 1154)
+
+
+def test_event_missions_a_still_claim_costs_one_confirming_read(tmp_path: Path, monkeypatch):
+    # The medal count-up wait overlaps it: the second claim goes out on the first read with a steady counter
+    reads = [
+        _claim_view(1145), _claim_view(1145),
+        _claim_view(1145, 2005), _claim_view(1145, 2005),
+        _claim_view(None, 2015),
+    ]
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, reads)
+    ctrl.step(None, 100.0)
+    assert taps == [] and ctrl._next_step_at == 100.0 + event._EVT_STILL_SEC
+    ctrl.step(None, 101.0)
+    assert len(_claim_tap_ys(taps)) == 1
+    ctrl.step(None, 103.0)  # verified by the risen counter, which was still moving
+    assert ctrl._claims_done == 1 and len(_claim_tap_ys(taps)) == 1
+    ctrl.step(None, 104.0)
+    assert len(_claim_tap_ys(taps)) == 2
+
+
+def test_event_missions_one_read_that_loses_the_claim_does_not_end_the_run(tmp_path: Path, monkeypatch):
+    # OCR gave "CLAIM 1OO" on the confirming read: with the list's end in view the routine finished, claiming nothing
+    lost = [(y, x, "CLAIM 1OO" if t == "CLAIM 100" else t) for y, x, t in _claim_view(1154)]
+    good = _claim_view(1154)
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, [good, lost, good, good, _claim_view(None, 2005)])
+    _run_event(ctrl, None)
+    assert len(_claim_tap_ys(taps)) == 1 and ctrl.last_result["claimed"] == 1
+
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, [good, lost] * 20)
+    for i in range(event._EVT_STILL_CHECKS + 1):  # one that keeps coming and going is waited on no longer than the bound
+        ctrl.step(None, 100.0 + i)
+    assert _claim_tap_ys(taps) == [] and ctrl.phase == "return_to_game"
+
+
+def test_the_free_relic_claim_waits_for_the_track_to_rest(tmp_path: Path, monkeypatch):
+    # It follows the scroll to the top like any CLAIM: a track read on its way down is not tapped
+    end = [(2243, 268, "New missions in 15h")]
+    gliding = [(y - 300 if y < 900 else y, x, t) for y, x, t in _EVENT_RELIC_LINES] + end
+    resting = _EVENT_RELIC_LINES + end
+    ctrl, taps, _seen = _gliding_event(tmp_path, monkeypatch, [gliding, resting, resting])
+    ctrl.step(None, 100.0)
+    ctrl.step(None, 101.0)
+    assert taps == []
+    ctrl.step(None, 102.0)
+
+    assert [r for _pt, r in taps] == ["battle_menu:claim_event_relic"]
+    assert 439 <= taps[0][0][1] <= 499
 
 
 def test_event_missions_routine_scrolls_to_top_when_opened_mid_list(tmp_path: Path, monkeypatch):

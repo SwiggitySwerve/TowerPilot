@@ -8,7 +8,7 @@ from typing import Any, NamedTuple
 import cv2
 import numpy as np
 
-from towerpilot import detectors, screens
+from towerpilot import detectors, frame_compare, screens
 from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import ScrollDrag
@@ -48,6 +48,13 @@ _EVT_CLAIM_RE = screens.EVENT_CLAIM_LABEL_RE  # one definition: the Home-entry t
 _EVT_VERIFY_CHECKS = 4   # extra 0.8s re-reads for the animated medal counter to rise after a claim
 
 _EVT_SETTLE_CHECKS = 5   # max 0.6s waits for the counter to stop moving before the next claim
+
+# A CLAIM is tapped only once it holds still: the list glides on after a scroll and reflows after a claim (live from
+# 2026-12-12: 25 of 26 claims tapped just after a scroll missed, the button found ~500 px further on by the retry)
+_EVT_STILL_SEC = 0.5
+_EVT_STILL_CHECKS = 6
+_REF_EVT_STILL_PX = 8    # how far the label may read from where it did and still be in the same place
+_REF_EVT_STILL_BOX = (142, -13, 776, 90)  # a mission button with its border: x, y from the label's top, w, h
 
 _EVT_PURCHASE_RE = re.compile(r"(\$\s*\d|\bEVENT\s+BOOST\b|\bPURCHASE)", re.IGNORECASE)
 
@@ -436,6 +443,13 @@ class EventCursor:
     settle_waits: int = 0
     relic_taps: int = 0      # FREE RELICS CLAIM taps this run (one)
     relic_ok_taps: int = 0   # relic info box OK taps this run
+    # The CLAIM last read: (which, label y, label x, rect, its pixels)
+    still_read: tuple[tuple[str, ...], int, int, tuple[int, int, int, int], np.ndarray] | None = None
+    still_waits: int = 0
+
+    def forget_claim_read(self) -> None:
+        """A scroll, tab change or claim: what was read says nothing about where the next CLAIM is."""
+        self.still_read, self.still_waits = None, 0
 
     def reserve_relic_ok(self) -> bool:
         """The routine and automatic recovery share one limit, including attempts with a lost reply."""
@@ -483,6 +497,40 @@ def restore_drag(frame: np.ndarray, lines: list[tuple[int, int, str]]) -> Scroll
         return None
     safe_desc = [(y, t) for y, t in found["desc"] if not _has_dangerous_overlay_text(t)]
     return _top_drag(frame, safe_desc, allow_fallback=False)
+
+
+def _compare_claim_read(
+    rt: WorkerContext, fresh: np.ndarray, kind: str, line: tuple[int, int, str], rect: tuple[int, int, int, int]
+) -> tuple[bool, bool]:
+    """Remember this CLAIM read; (same label in the same place as the last one, with the same pixels there)."""
+    ly, lx, text = line
+    which = (kind, *re.findall(r"\d+", text))  # the reward, not the medal icon OCR reads as a changing letter
+    x, y, w, h = rect
+    prev = rt.cursor.still_read
+    rt.cursor.still_read = (which, ly, lx, rect, fresh[y : y + h, x : x + w].copy())
+    if prev is None or prev[0] != which:
+        return False, False
+    tol = _REF_EVT_STILL_PX * fresh.shape[0] / float(detectors.REF_H)
+    if abs(ly - prev[1]) > tol or abs(lx - prev[2]) > tol:
+        return False, False
+    px, py, pw, ph = prev[3]
+    return True, frame_compare.same_region(prev[4], fresh[py : py + ph, px : px + pw], (0, 0, pw, ph))
+
+
+def _wait_for_still_claim(rt: WorkerContext, placed: bool, pixels: bool, now: float) -> bool | None:
+    """None: the CLAIM held still, tap it. Otherwise the step's result: look again shortly, or give up.
+
+    Once the waits are spent, a button that stays in place with changing pixels (a shine) is tapped, so an animation
+    cannot stop claiming for good; one still changing place is never tapped, and the routine returns."""
+    if placed and (pixels or rt.cursor.still_waits >= _EVT_STILL_CHECKS):
+        rt.cursor.still_waits = 0
+        return None
+    if rt.cursor.still_waits >= _EVT_STILL_CHECKS:
+        return rt._abort_via_return("Event CLAIM never held still; not tapping")
+    rt.cursor.still_waits += 1
+    rt.detail = "Waiting for the Event CLAIM to hold still"
+    rt._next_step_at = now + _EVT_STILL_SEC
+    return True
 
 
 def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float) -> bool:
@@ -567,6 +615,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             tab_target = screens.Target("missions_tab", tab_rect, "MISSIONS", ("event",))
             if rt._safe_tap(pt, fresh, reason="battle_menu:event_missions_tab", input_display=disp, target=tab_target) is None:
                 return rt.active
+            rt.cursor.forget_claim_read()
             rt.detail = "Opening Event Missions tab"
             rt._next_step_at = now + rt._step_delay_sec
             return True
@@ -585,6 +634,9 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
     ):
         # A free relic earned on the track (Rule 2 carve-out): its CLAIM box, once per run, verified by the row
         (ly, lx, text), rect = relic
+        waiting = _wait_for_still_claim(rt, *_compare_claim_read(rt, fresh, "relic", relic[0], rect), now)
+        if waiting is not None:
+            return waiting
         rt.cursor.relic_taps += 1
         pt = rt._tap_point(rect, 12)
         if pt is None:
@@ -592,6 +644,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         target = screens.Target("relic_claim", rect, text.strip(), ("event",))
         rt._safe_tap(pt, fresh, reason="battle_menu:claim_event_relic", input_display=disp, target=target)
         if rt._tap_maybe_sent:
+            rt.cursor.forget_claim_read()
             rt._claim_attempts += 1
             rt._pending_claim = {"kind": "event_relic", "key": (ly, lx)}
             rt._waiting_dismiss = True  # its result (a relic box, a reveal) is owned by the post-claim step
@@ -609,6 +662,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt.cursor.top_swipes += 1
             drag = _top_drag(fresh, found["desc"], allow_fallback=True)
             assert drag is not None
+            rt.cursor.forget_claim_read()
             rt._swipe(
                 drag.start, drag.end, fresh, duration_ms=drag.duration_ms,
                 reason=f"battle_menu:scroll_event_top_{rt.cursor.top_swipes}",
@@ -619,6 +673,18 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             return True
 
     if found["claims"] and rt._claim_attempts < _MAX_CLAIMS_PER_RUN:
+        ly, lx, text = found["claim_labels"][0]
+        claim_lane = found["claims"][0]
+        label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
+        list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
+        tap_rect = None
+        in_view = ly + int(round(_REF_EVT_BTN_BELOW_LABEL * sy)) <= int(round(_REF_EVT_LIST_VIEW_BOTTOM * sy))
+        # Read on every step, the count-up's included, so the two waits overlap
+        placed = pixels = False
+        if in_view:
+            bx, by, bw, bh = _REF_EVT_STILL_BOX
+            box = (round(bx * sx), max(0, ly + round(by * sy)), round(bw * sx), round(bh * sy))
+            placed, pixels = _compare_claim_read(rt, fresh, "mission", (ly, lx, text), box)
         # Let the previous claim's count-up finish, so it cannot verify this claim
         moving = medals is not None and prev_medals is not None and medals != prev_medals
         if moving and rt.cursor.settle_waits < _EVT_SETTLE_CHECKS:
@@ -626,12 +692,11 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             rt._next_step_at = now + 0.6
             return True
         rt.cursor.settle_waits = 0
-        ly, lx, text = found["claim_labels"][0]
-        claim_lane = found["claims"][0]
-        label_box = screens.ocr_label_box(ly, lx, text, fresh.shape)
-        list_lo, list_hi = int(round(_REF_EVT_LIST_Y[0] * sy)), int(round(_REF_EVT_LIST_Y[1] * sy))
-        tap_rect = None
-        if ly + int(round(_REF_EVT_BTN_BELOW_LABEL * sy)) <= int(round(_REF_EVT_LIST_VIEW_BOTTOM * sy)):
+        if in_view:
+            # Before the button check, so a read taken mid-glide cannot abort the routine either
+            waiting = _wait_for_still_claim(rt, placed, pixels, now)
+            if waiting is not None:
+                return waiting
             # From either entry, tap the real CLAIM button under this label, only when the label is its only text (in
             # battle it was a lane guessed from the label: live 2026-12-10 it hit the relic beside a non-mission
             # CLAIM). A button that would reach past the list's view is cut off there: scrolled into view below
@@ -655,12 +720,20 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
             claim_target = screens.Target("event_claim", tap_rect, text, ("event",), label_box=label_box)
             rt._safe_tap(pt, fresh, reason="battle_menu:claim_event_mission", input_display=disp, target=claim_target)
             if rt._tap_maybe_sent:  # sent, or its reply lost: either may have claimed, verified alike
+                rt.cursor.forget_claim_read()
                 rt._claim_attempts += 1
                 rt._pending_claim = {"kind": "event_mission", "medals_before": medals}
                 rt._waiting_dismiss = True
                 rt.detail = f"Claiming event mission ({rt._claim_attempts})"
                 rt._next_step_at = now + max(rt._step_delay_sec, 1.2)
             return rt.active
+
+    if rt.cursor.still_read is not None and not found["claims"] and rt.cursor.still_waits < _EVT_STILL_CHECKS:
+        # The CLAIM waited on dropped out of this read: look again before scrolling past it or finishing (same bound)
+        rt.cursor.still_read = None
+        rt.cursor.still_waits += 1
+        rt._next_step_at = now + _EVT_STILL_SEC
+        return True
 
     sig = tuple(t for _y, t in found["desc"])
     if (
@@ -676,6 +749,7 @@ def step_work(rt: WorkerContext, fresh: np.ndarray, disp: int | None, now: float
         return True
 
     rt.cursor.last_sig = sig
+    rt.cursor.forget_claim_read()
     lower = [y for y, _t in found["desc"] if 1500 * sy <= y <= 2300 * sy]
     y0 = (lower[-1] + grab_dy) if lower else int(round(2200 * sy))
     rt._swipe(
