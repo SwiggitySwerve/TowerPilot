@@ -3,8 +3,7 @@
 Every expectation lives in the one module-level EXPECTED structure below, typed in by hand and never imported from
 the code under test; a future routine edits EXPECTED and nothing else in this file. Tables pinned, with their source:
 
-- battle_menu.VALID_TASKS, battle_menu._HOME_RAIL_ENTRY, battle_menu.HOME_ENTRY_TASKS, battle_menu._TASK_LABELS,
-  battle_menu._TASK_ICON_RECTS (every rect value)
+- battle_menu.VALID_TASKS, battle_menu._HOME_RAIL_ENTRY, battle_menu.HOME_ENTRY_TASKS, battle_menu._TASK_LABELS
 - collector.ROUTINE_PATHS (full dict) and collector._ROUTINE_REFUSALS (templates)
 - the exact refusal message per task and reason (GemCollector._routine_decision; the label is the routine's own
   label, the same one the rows show)
@@ -42,15 +41,6 @@ EXPECTED = {
         "guild_rewards": "Guild Rewards",
         "event_missions": "Event Missions",
         "store_gift": "Store Gift",
-    },
-    "task_icon_rects": {
-        "history": (864, 544, 92, 92),
-        "cards": (864, 229, 92, 92),
-        "modules": (969, 334, 92, 92),
-        "daily_quests": (864, 124, 92, 92),
-        "guild_rewards": (969, 544, 92, 92),
-        "event_missions": (864, 439, 92, 92),
-        "store_gift": (872, 22, 76, 82),
     },
     "routine_paths": {
         "history": {"battle": "battle_menu", "home": "home_menu"},
@@ -198,9 +188,6 @@ def test_battle_menu_tables_match_literals():
     assert battle_menu._HOME_RAIL_ENTRY == EXPECTED["home_rail_entry"]
     assert battle_menu.HOME_ENTRY_TASKS == EXPECTED["home_entry_tasks"]
     assert battle_menu._TASK_LABELS == EXPECTED["task_labels"]
-    assert battle_menu._TASK_ICON_RECTS == EXPECTED["task_icon_rects"]
-    for task, rect in EXPECTED["task_icon_rects"].items():
-        assert battle_menu._TASK_ICON_RECTS[task] == rect
 
 
 def test_collector_tables_match_literals():

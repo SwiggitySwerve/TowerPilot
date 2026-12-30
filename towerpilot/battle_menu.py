@@ -19,7 +19,6 @@ from towerpilot.routines.engine import (
 )
 from towerpilot.routines.event import detect_event_claim_button, detect_event_mission_claims
 from towerpilot.routines.geometry import (
-    _TASK_ICON_RECTS,
     REF_FORBIDDEN_EXIT,
     REF_FORBIDDEN_GUILD_LEAVE,
     REF_FORBIDDEN_GUILD_STORE,
