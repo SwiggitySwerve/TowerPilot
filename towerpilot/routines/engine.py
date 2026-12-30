@@ -139,7 +139,8 @@ class BattleMenuRoutine:
         self._grab = grab_verified_frame
         self._check_fg = check_foreground
         self._tap = tap
-        self._swipe = swipe
+        self._swipe_fn = swipe
+        self._swipe_ended_at: float | None = None  # monotonic, this step's last swipe
         self._log = log
         self._history_store = history_store
         self._account_store = account_store
@@ -838,6 +839,12 @@ class BattleMenuRoutine:
         self.detail = f"Restoring {_TASK_LABELS[self.task]} scroll position"
         return True
 
+    def _swipe(self, *args: Any, **kwargs: Any) -> dict[str, Any] | None:
+        try:
+            return self._swipe_fn(*args, **kwargs)
+        finally:
+            self._swipe_ended_at = time.monotonic()  # a lost reply may still have moved the list
+
     def _return_tap_ready(self, fresh: np.ndarray) -> bool:
         """After a sent return tap the overlay may still show while it closes: tap again only once it has held still
         across two fresh frames, so a second tap never lands on the screen coming back behind it."""
@@ -1157,7 +1164,13 @@ class BattleMenuRoutine:
                 return self._step_verify_home_target(now)
 
             if self.phase == RoutinePhase.WORK:
-                return self._step_work(now)
+                work_started, self._swipe_ended_at = time.monotonic(), None
+                active = self._step_work(now)
+                if active and self._swipe_ended_at is not None:
+                    # Capture, OCR and the blocking swipe can consume the whole delay: count it from the swipe's end, so
+                    # the next read is not taken while the list still glides
+                    self._next_step_at += self._swipe_ended_at - work_started
+                return active
 
             if self.phase in (RoutinePhase.RETURN_TO_GAME, RoutinePhase.CLOSE_MENU):
                 return_started = time.monotonic()

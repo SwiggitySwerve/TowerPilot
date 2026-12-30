@@ -2054,3 +2054,25 @@ def test_event_restore_waits_after_the_drag_before_checking_the_offer(tmp_path, 
         assert [reason for _, reason in taps] == ["battle_menu:return_event_missions"]
     else:
         assert ctrl.phase == "aborted" and not taps and ctrl.left_overlay is None
+
+
+def test_a_work_scroll_starts_its_settle_delay_when_the_swipe_ends(tmp_path, monkeypatch):
+    # Live 2026-12-12/28: capture, OCR and the blocking swipe used up a delay counted from the tick's start, so the
+    # next read came mid-glide and 25 of 26 Event claims right after a scroll missed
+    mid = [(970, 950, "1/3"), (1010, 43, "Reach wave 60")]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, event_pages=[mid, _EVENT_PAGE])
+    clock = [100.0]
+    monkeypatch.setattr("towerpilot.routines.engine.time.monotonic", lambda: clock[0])
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append(kw["reason"])
+        clock[0] += 1.1
+        return {"ok": True}
+
+    ctrl._swipe_fn = swipe
+    ctrl.start("event_missions", battle_live=False, entry="home")
+    ctrl.phase, state["screen"] = "work", "event"
+    ctrl.step(frame, 100.0)
+    assert swipes == ["battle_menu:scroll_event_top_1"]
+    assert ctrl.next_step_at == pytest.approx(101.1 + 0.8)
