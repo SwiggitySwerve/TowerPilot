@@ -23,6 +23,7 @@ class ScreenName(StrEnum):
     TOURNAMENT_TICKET = "tournament_ticket"  # the free ticket reveal the Home trophy may open
     TOURNAMENT_JOIN = "tournament_join"  # the pre-join screen (BATTLE opens the Heat dialog)
     TOURNAMENT_HEAT = "tournament_heat"  # the TOURNAMENT HEAT dialog (its BATTLE spends the ticket)
+    TOURNAMENT_HEAT_INFO = "tournament_heat_info"  # the same box over a tournament battle: only its X closes it
     TOURNAMENT_PRIZE = "tournament_prize"  # that leaderboard once the tournament is over: its free prize CLAIM
     EVENT_BOOST_OFFER = "event_boost_offer"  # the paid EVENT BOOST offer over Home; only its X closes it
     UPDATE_AVAILABLE = "update_available"  # the UPDATE AVAILABLE dialog over Home; only its X closes it

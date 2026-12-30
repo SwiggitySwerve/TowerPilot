@@ -88,6 +88,50 @@ def side_menu(tmp_path, monkeypatch):
     return ctrl, open_icon, state, menu, overlay, closed, taps, reads, captures, notices
 
 
+def _until_done(ctrl, closed, now=102.0):
+    """An unproven icon row is read again on later frames before the routine gives up."""
+    while ctrl.active:
+        ctrl.step(closed, now)
+        now += 1.0
+
+
+@pytest.mark.parametrize(
+    ("task", "expected"), [("guild_rewards", (1015, 695)), ("history", (910, 695)), ("event_missions", (910, 485))]
+)
+def test_a_tournament_menu_with_heat_and_trophy_puts_guild_beside_history(side_menu, task, expected):
+    """Live 2026-12-30: Heat and Trophy fill row 6, History and Guild row 7, under the same EXIT BATTLE position as the
+    one-icon layout. The Guild tap landed on Heat and opened TOURNAMENT HEAT over the battle."""
+    ctrl, open_icon, state, menu, _, _, taps, _, _, _ = side_menu
+    menu[649:741, 969:1061] = 0
+    _draw_history_icon(menu, 864, 649)
+    _draw_framed_icon(menu, 969, 649, bars=0, hands=False)
+    state["exit_y"] = 786
+    open_icon(task)
+    assert [(point, reason) for point, reason, _ in taps] == [(expected, f"battle_menu:open_{task}")], ctrl.error
+
+
+@pytest.mark.parametrize("task", ["guild_rewards", "history"])
+def test_a_tournament_menu_whose_history_is_in_neither_place_gets_no_lower_tap(side_menu, task):
+    ctrl, open_icon, state, menu, _, closed, taps, _, captures, notices = side_menu
+    menu[649:741, 969:1061] = 0
+    state["exit_y"] = 786
+    open_icon(task)
+    _until_done(ctrl, closed)
+    assert taps == [] and ctrl.phase == RoutinePhase.ABORTED
+    assert len(captures) == 1 and len(notices) == 1
+
+
+def test_the_heat_layout_keeps_the_static_exit_fence_while_any_text_reads_there(side_menu):
+    ctrl, open_icon, state, menu, _, closed, taps, _, _, _ = side_menu
+    menu[649:741, 969:1061] = 0
+    _draw_history_icon(menu, 864, 649)
+    state["exit_y"], state["fence_text"] = 786, "EXIT BATTLE"
+    for task in ("guild_rewards", "history"):
+        open_icon(task)
+        _until_done(ctrl, closed)
+        assert taps == [] and ctrl.phase == RoutinePhase.ABORTED
+
+
 @pytest.mark.parametrize(
     ("exit_y", "task", "expected"),
     [
@@ -339,10 +383,11 @@ def test_a_disputed_layout_notifies_once_across_attempts(side_menu):
 def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(side_menu):
     """Sol S1 (round 3): the old Exit area reads nothing, but its left end is the Exit Battle button, not an empty
     slot. History needs positive same-frame evidence: an icon in its slot and nothing beside it."""
-    ctrl, open_icon, state, menu, _, _, taps, _, captures, _ = side_menu
+    ctrl, open_icon, state, menu, _, closed, taps, _, captures, _ = side_menu
     state["exit_y"], state["fence_text"] = 786, None
     menu[660:730, 870:960:5] = 255  # the Exit Battle button's left end in the old row (about 19% bright)
     open_icon("history")
+    _until_done(ctrl, closed)
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
 
@@ -352,7 +397,7 @@ def test_a_false_tournament_row_with_an_unread_exit_area_still_keeps_the_fence(s
 )
 def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
     """Sol S1 (round 4): a bright strip, or any icon but History, in History's tournament slot keeps the fence."""
-    ctrl, open_icon, state, menu, _, _, taps, _, captures, _ = side_menu
+    ctrl, open_icon, state, menu, _, closed, taps, _, captures, _ = side_menu
     menu[649:741, 969:1061] = 0
     if shape == "strip":
         menu[649:685, 969:1061] = 255
@@ -369,6 +414,7 @@ def test_only_history_s_own_shape_lifts_the_static_exit_fence(side_menu, shape):
         _draw_framed_icon(menu, 969, 649, bars=0 if shape == "framed_no_bars" else 2)
     state["exit_y"], state["fence_text"] = 786, None
     open_icon("history")
+    _until_done(ctrl, closed)
     assert taps == []
     assert ctrl.phase == RoutinePhase.ABORTED and captures and captures[0][1] == "side_menu"
 

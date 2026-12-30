@@ -1,4 +1,5 @@
-"""Leave a known info popup a stray tap opened over the live battle (All Coins Bonuses, an Ultimate Weapon's info).
+"""Leave a known info popup a stray tap opened over the live battle (All Coins Bonuses, an Ultimate Weapon's info, the
+TOURNAMENT HEAT box, which its X closes).
 
 Nothing else owns the screen then: the routine that tapped has ended and the battle HUD is dimmed, so harvesting
 waits and the run plays on unwatched. One menu tap closes the popup: a fresh ADB frame, the game in front, the popup
@@ -176,6 +177,8 @@ class PopupEscapeMixin:
         except ocr.ERRORS:
             return False
         popup = None if from_home else self._read_info_popup(fresh, lines)  # info popups belong to the battle
+        if popup is None and not from_home:
+            popup = self._read_heat_box(fresh, lines)
         if popup is None and (left == "event" or any_overlay):
             # A verified relic box takes priority even if OCR reads the Event header through its dim.
             popup = self._read_relic_box(fresh, lines)
@@ -265,6 +268,17 @@ class PopupEscapeMixin:
         if target is None or not screens.validate_target(popup.name, target, fresh.shape):
             return None
         return _Found(popup.name, popup.facts["title"], popup.facts["title_box"], target, "empty battlefield")
+
+    @staticmethod
+    def _read_heat_box(fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
+        """The TOURNAMENT HEAT box over a tournament battle (screens.identify_battle_heat_box), with its validated X."""
+        try:
+            box = screens.identify_battle_heat_box(fresh, lines, lambda crops: ocr.read_texts(crops, scale=1.5, timeout=8.0))
+        except ocr.ERRORS:
+            return None
+        if box is None or not screens.validate_target(box.name, box.targets["close"], fresh.shape):
+            return None
+        return _Found(box.name, box.facts["title"], box.facts["title_box"], box.targets["close"], "its X")
 
     def _read_relic_box(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> _Found | None:
         """An Event relic's info box (routines/event.relic_dialog) over the Event screen, its return bar read under it,

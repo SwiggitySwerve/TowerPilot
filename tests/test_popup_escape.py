@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import time
 
+import cv2
 import pytest
 
 from tests.support.fakes import SpyTapper, battle_frame, blank_frame, make_collector, record_adb_taps
@@ -1602,3 +1603,96 @@ def test_the_home_gate_refuses_when_the_overlay_crops_cannot_be_read(col, monkey
     target = screens.Target("return", screens.REF_BATTLE_RETURN_BAR, "Tap To Return To Game", ("event",))
     why = eng._home_tap_refusal((x + w // 2, y + h // 2), blank_frame(), target)
     assert why is not None and why.startswith("overlay unread")
+
+
+# ---- the TOURNAMENT HEAT box over a tournament battle (live 2026-12-30) -----------------------------------------
+
+HEAT_TEXTS = ["TOURNAMENT HEAT", "Heat Overheat", ""]  # its title, its tabs and the pre-join dialog's BATTLE place
+HEAT_LINES = [
+    (113, 27, "@ 139.43T"), (200, 95, "1094"), (463, 247, "& TOURNAMENT HEAT"), (472, 952, "x"),
+    (613, 328, "- Increasing Heat -"), (897, 466, "380 / 400"), (1012, 101, "Orb Resistance"),
+    (1014, 853, "Level 86"), (1069, 102, "Instead of destroying enemies, orbs deal 14.0%"), (2098, 60, "Package"),
+    (2121, 575, "Attack Level"), (2330, 60, "Health Level"),
+]
+
+
+def _heat_frame():
+    f = blank_frame()
+    white = (255, 255, 255)
+    cv2.rectangle(f, (34, 436), (1045, 1973), white, 3)
+    for dx in (-1, 1):
+        cv2.line(f, (980 - 24 * dx, 476), (980 + 24 * dx, 524), white, 11)
+    return f
+
+
+@pytest.fixture
+def heat(col, monkeypatch):
+    _obscure(col)
+    col._frames_obj.set_frame(_heat_frame())
+    col._reads["lines"], col._heat_texts = HEAT_LINES, list(HEAT_TEXTS)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: (list(col._heat_texts) + [""] * len(crops))[: len(crops)])
+    return col
+
+
+def _ticks(col, n=5, start=110.0):
+    for i in range(n):
+        col._tick_info_popup(blank_frame(), start + i * popup_escape._POPUP_CHECK_SEC)
+
+
+@pytest.mark.parametrize("unstick", [False, True])
+def test_the_heat_box_is_closed_by_its_x_alone(heat, unstick):
+    if unstick:  # the person's Unstick, long after the box opened
+        heat._reset_popup_episode(clear_overlay=True)
+        heat._popup_last_hud = False
+        _ticks(heat, 1)
+        assert heat._tapper.calls == []
+        assert heat.arm_unstick_escape(100.0)
+    _ticks(heat, 1)
+    (tap,) = heat._tapper.calls
+    x, y, w, h = screens.REF_HEAT_BOX_X
+    assert tap["reason"] == "popup_escape:tournament_heat_info"
+    assert x + 16 <= tap["x"] <= x + w - 16 and y + 16 <= tap["y"] <= y + h - 16
+    _ticks(heat, 12, start=120.0)
+    assert len(heat._tapper.calls) == popup_escape._POPUP_MAX_TAPS and len(heat._notes) == 1
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ["TOURNAMENT HEAT", "Heat Overheat", "BATTLE"],  # the entry dialog: its BATTLE spends the ticket, nav's alone
+        ["TOURNAMENT HEAT", "Heat Overheat", "BATTL"],
+        ["TOURNAMENT", "Heat Overheat", ""],
+        ["TOURNAMENT HEAT", "Heat", ""],
+        ["TOURNAMENT HEAT", "", ""],
+        [],
+    ],
+)
+def test_no_tap_unless_the_heat_box_reads_exactly_and_offers_no_battle(heat, texts):
+    heat._heat_texts = texts
+    _ticks(heat)
+    assert heat._tapper.calls == []
+
+
+@pytest.mark.parametrize("extra", [(1300, 300, "BUY"), (1300, 300, "$4.99"), (1300, 300, "50 GEMS"), (1300, 300, "1 TICKET"), (2090, 400, "BATTLE")])
+def test_no_tap_on_a_heat_box_with_an_offer_or_an_entry_button(heat, extra):
+    heat._reads["lines"] = HEAT_LINES + [extra]
+    _ticks(heat)
+    assert heat._tapper.calls == []
+
+
+def test_no_tap_without_the_heat_boxs_own_frame_and_x(heat):
+    for hide in ((slice(470, 530), slice(945, 1015)), (slice(1960, 1985), slice(100, 950))):
+        f = _heat_frame()
+        f[hide] = 0
+        heat._frames_obj.set_frame(f)
+        _ticks(heat)
+    assert heat._tapper.calls == []
+
+
+def test_the_heat_box_has_no_other_target():
+    good = screens.Target("close", screens.REF_HEAT_BOX_X, "X", ("battle",))
+    assert screens.validate_target("tournament_heat_info", good, SHAPE)
+    x, y, w, h = screens.REF_HEAT_BOX_X
+    for bad in (screens.Target("close", (x - 200, y, w, h), "X", ("battle",)), screens.Target("battle", screens.REF_TOURNEY_HEAT_BATTLE, "BATTLE", ("battle",))):
+        assert not screens.validate_target("tournament_heat_info", bad, SHAPE)
+    assert not screens.validate_target("tournament_heat", good, SHAPE)

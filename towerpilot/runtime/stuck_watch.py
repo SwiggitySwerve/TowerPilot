@@ -16,7 +16,7 @@ The Unstick control (`unstick`, POST /api/unstick) is the person's way to do the
 screen through the same soft-then-hard cancel, drops a queued scan and Claim all, releases nav's hold and expectations
 and makes nav read the screen afresh on the next tick. It sends no tap itself. With no owner on the screen it arms the
 popup episode (runtime/popup_escape.py) for whichever Event / Guild / Daily Missions / Battle History / Store screen,
-or relic info box over the Event screen, is up: that episode's verified, bounded OK / return bar taps leave it (live
+relic info box over the Event screen, or TOURNAMENT HEAT box over the battle, is up: that episode's verified, bounded OK / return bar taps leave it (live
 2026-12-10: a relic box held the Event screen over the battle). Whatever else holds the screen (a ticket dialog, the
 game out of front) is found again and held again.
 """

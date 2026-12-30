@@ -462,6 +462,8 @@ def test_the_cart_icon_is_still_forbidden_for_every_other_routine(monkeypatch, t
 
 def test_the_store_gift_may_tap_the_cart_only_as_its_open_tap(monkeypatch, tmp_path):
     ctrl, state, taps, _logs, frame = _store_routine(monkeypatch, tmp_path, battle=True)
+    # A proven tournament menu, so the static fences alone refuse the taps below
+    monkeypatch.setattr("towerpilot.routines.geometry.tournament_menu_layout", lambda f: "tournament")
     state["screen"] = "hud_open"
     assert ctrl._safe_tap(_cart_point(), frame, reason="battle_menu:open_store_gift", input_display=None) is None
     assert "forbidden zone" in (ctrl.error or "")  # without the explicit exemption
