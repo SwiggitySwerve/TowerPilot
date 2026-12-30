@@ -79,6 +79,12 @@ _TOURNAMENT_ICON_RECTS = {
     "guild_rewards": REF_MENU_HISTORY,
     "history": (REF_MENU_GUILD[0], REF_MENU_GUILD[1] + _MENU_ROW_PX, *REF_MENU_GUILD[2:]),
 }
+# Live 2026-12-30: a tournament menu with Heat and Trophy in row 6, above History and Guild in row 7. EXIT BATTLE sits
+# where it does with Trophy alone, so only History's own icon tells the two apart (`tournament_menu_layout`).
+_TOURNAMENT_HEAT_ICON_RECTS = {
+    "history": (REF_MENU_HISTORY[0], REF_MENU_HISTORY[1] + _MENU_ROW_PX, *REF_MENU_HISTORY[2:]),
+    "guild_rewards": (REF_MENU_GUILD[0], REF_MENU_GUILD[1] + _MENU_ROW_PX, *REF_MENU_GUILD[2:]),
+}
 # WinRT gives the top of the EXIT BATTLE text. The normal label is one icon row above the observed tournament label.
 _EXIT_TOURNAMENT_Y = 786
 _EXIT_NORMAL_Y = _EXIT_TOURNAMENT_Y - _MENU_ROW_PX
@@ -194,6 +200,14 @@ def tournament_history_slot_seen(frame: np.ndarray) -> bool:
     )
 
 
+def tournament_menu_layout(frame: np.ndarray) -> Literal["tournament", "tournament_heat"] | None:
+    """Which tournament icon rows this frame shows, by where History's own icon is; None when it is in neither place."""
+    if tournament_history_slot_seen(frame):
+        return "tournament"
+    icon = _slot_crop(frame, _TOURNAMENT_HEAT_ICON_RECTS["history"])
+    return "tournament_heat" if _history_icon_seen(icon.min(axis=2) > _WHITE_LEVEL) else None
+
+
 def home_history_icon_seen(frame: np.ndarray) -> bool:
     """History's own clock-with-list icon in its Home right-rail slot, on this frame."""
     if frame is None or frame.ndim != 3 or frame.shape[2] != 3:
@@ -204,7 +218,7 @@ def home_history_icon_seen(frame: np.ndarray) -> bool:
 
 @dataclass(frozen=True)
 class SideMenuLayout:
-    name: Literal["normal", "tournament"] | None
+    name: Literal["normal", "tournament", "tournament_heat"] | None
     exit_rect: tuple[int, int, int, int] | None  # tap-frame pixels, including margin
 
     def icon_rect(self, task: str) -> tuple[int, int, int, int] | None:
@@ -214,6 +228,8 @@ class SideMenuLayout:
             return None
         if self.name == "tournament":
             return _TOURNAMENT_ICON_RECTS.get(task, rect)
+        if self.name == "tournament_heat":
+            return _TOURNAMENT_HEAT_ICON_RECTS.get(task, rect)
         return rect
 
 
@@ -244,7 +260,7 @@ def read_side_menu_layout(
         if abs(label_y - _EXIT_NORMAL_Y) <= _EXIT_ROW_TOLERANCE_PX:
             return SideMenuLayout("normal", rect)
         if abs(label_y - _EXIT_TOURNAMENT_Y) <= _EXIT_ROW_TOLERANCE_PX:
-            return SideMenuLayout("tournament", rect)
+            return SideMenuLayout(tournament_menu_layout(frame), rect)
     return SideMenuLayout(None, rect)
 
 

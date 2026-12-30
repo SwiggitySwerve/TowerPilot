@@ -1035,6 +1035,8 @@ def validate_target(
     if screen_name in BATTLE_INFO_POPUPS:
         # The one close target: exactly the empty-battlefield spot above the dialog
         return target.name == "battlefield" and target.rect == detectors.scale_rect(REF_INFO_POPUP_FIELD, frame_shape)
+    if screen_name == "tournament_heat_info":
+        return target.name == "close" and target.rect == detectors.scale_rect(REF_HEAT_BOX_X, frame_shape)
     if screen_name == "tournament_ticket":
         # Rule 2 carve-out: the free ticket reveal's CLAIM button, its exact label read inside it by identify
         return (
@@ -1684,6 +1686,44 @@ def _identify_tournament_heat(
         return None
     raw = {"battle": Target("battle", sr(REF_TOURNEY_HEAT_BATTLE, frame.shape), "BATTLE", ("battle",))}
     return Screen("tournament_heat", {}, _filter_targets("tournament_heat", raw, frame.shape))
+
+
+# The same TOURNAMENT HEAT box opened over a tournament battle from the side menu's Heat icon (live 2026-12-30: a Guild
+# tap landed on that icon, and the box has no return bar). It only lists the heat levels. Its one target is its X: no
+# BATTLE sits below it there, unlike the entry dialog above.
+REF_HEAT_BOX_X = (940, 460, 80, 80)  # the X button (the tap rect); its glyph spans 952-1007 x 472-527
+_HEAT_BOX_X_CENTRE = (980, 500)
+_HEAT_BOX_FRAME_ROWS = ((100, 430, 850, 12), (100, 1967, 850, 12))  # white top (y 435-437) and bottom (y 1972-1974)
+_HEAT_BOX_FRAME_COLS = ((28, 700, 13, 1200), (1039, 700, 13, 1200))  # white left (x 34-35) and right (x 1044-1045)
+_HEAT_BOX = (34, 435, 1012, 1540)
+_HEAT_BOX_REFUSED_RE = re.compile(r"\b(?:BUY|OFFER|PURCHASE|PRICE|TICKETS?|GEMS?|STONES?|CLAIM|STORE)\b", re.IGNORECASE)
+
+
+def identify_battle_heat_box(
+    frame: np.ndarray, lines: Sequence[tuple[int, int, str]], reader: Callable[[list[np.ndarray]], list[str]]
+) -> Screen | None:
+    """The TOURNAMENT HEAT box over a battle: its white frame and X at their fixed places, exactly its title and its
+    Heat and Overheat tabs, nothing priced or offered in it, and no BATTLE read below it."""
+    if not _framed_dialog_layout(frame, _HEAT_BOX_X_CENTRE, rows=_HEAT_BOX_FRAME_ROWS, cols=_HEAT_BOX_FRAME_COLS):
+        return None
+    sr = detectors.scale_rect
+    texts = reader([_crop(frame, sr(r, frame.shape)) for r in (REF_TOURNEY_HEAT_TITLE, REF_TOURNEY_HEAT_TABS, REF_TOURNEY_HEAT_BATTLE)])
+    if len(texts) < 3:
+        return None
+    title, tabs, below = (" ".join(str(t or "").split()) for t in texts[:3])
+    if not _TOURNEY_HEAT_TITLE_RE.match(title) or sorted(tabs.upper().split()) != ["HEAT", "OVERHEAT"]:
+        return None
+    x, y, w, h = sr(_HEAT_BOX, frame.shape)
+    if "BATTL" in below.upper() or any("BATTL" in t.upper() and ly >= y + h for ly, _lx, t in lines):
+        return None
+    if any(
+        x <= lx < x + w and y <= ly < y + h and (_has_price(t) or is_refusal_text(t) or _HEAT_BOX_REFUSED_RE.search(t))
+        for ly, lx, t in lines
+    ):
+        return None
+    close = Target("close", sr(REF_HEAT_BOX_X, frame.shape), "X", ("battle",))
+    facts = {"title": title, "title_box": sr(REF_TOURNEY_HEAT_TITLE, frame.shape)}
+    return Screen("tournament_heat_info", facts, {"close": close})
 
 
 def _identify_tournament_ticket(

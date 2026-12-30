@@ -48,7 +48,7 @@ from towerpilot.routines.geometry import (
     home_history_icon_seen,
     reveal_dismiss,
     read_side_menu_layout,
-    tournament_history_slot_seen,
+    tournament_menu_layout,
 )
 from towerpilot.routines.history import BattleHistoryStore
 from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fit, _inset_refusal
@@ -548,10 +548,10 @@ class BattleMenuRoutine:
             unknown_reason = (
                 "Side Menu layout unknown (EXIT BATTLE label unreadable)"
                 if layout.exit_rect is None
-                else "Side Menu layout unknown (EXIT BATTLE position unrecognized)"
+                else "Side Menu layout unknown (EXIT BATTLE position or icons unrecognized)"
             )
 
-        tournament_history_icon = False
+        old_exit_row_icon = False
         if pt is None:
             task = self.task
             if (
@@ -574,11 +574,11 @@ class BattleMenuRoutine:
                 self._abort(f"refused tap inside Exit Battle on the Side Menu ({reason})")
                 return None
             pt = detectors.sample_interior_point((ix, iy, iw, ih), inset_px=_ICON_INSET_PX)
-            tournament_history_icon = layout.name == "tournament" and task == "history"
+            old_exit_row_icon = layout.name in ("tournament", "tournament_heat") and rect[1] >= REF_FORBIDDEN_EXIT[1]
             # S1: one OCR read must not both move the Exit fence and lift the static one. The static fence's own
-            # area, read separately on this frame, must show no Exit Battle text before History may cross it.
-            if tournament_history_icon and (
-                self._static_exit_area_shows_exit(frame) or not tournament_history_slot_seen(frame)
+            # area, read separately on this frame, must show no Exit Battle text before an icon there may cross it.
+            if old_exit_row_icon and (
+                self._static_exit_area_shows_exit(frame) or tournament_menu_layout(frame) != layout.name
             ):
                 self._abort_unknown_side_menu(frame, "Side Menu layout disputed (EXIT BATTLE still in its old row)")
                 return None
@@ -595,10 +595,10 @@ class BattleMenuRoutine:
             return None
 
         forbidden: list[tuple[int, int, int, int]] = []
-        # The verified tournament History icon occupies the old Exit Battle row. Only its own icon open tap can
+        # A verified tournament History (or Guild) icon occupies the old Exit Battle row. Only its own icon open tap can
         # overlap the static fence on an open menu, and the frame-derived Exit Battle fence above still applies.
         guild_chest = allow_guild_750_chest and guild_guard and menu_state == "obscured"
-        if not (tournament_history_icon or guild_chest):
+        if not (old_exit_row_icon or guild_chest):
             forbidden.append(REF_FORBIDDEN_EXIT)
         # The cart icon sits inside the Store fence: exempt only for the Store Gift routine's own battle open tap
         store_icon = (
