@@ -279,7 +279,7 @@ def test_a_watchdog_return_does_not_leave_a_pending_guild_reveal(col, monkeypatc
     monkeypatch.setattr(routine, "_verified_grab_and_fg", lambda: (frame, None))
     monkeypatch.setattr(routine, "_read_header", lambda f: "GUILD")
     monkeypatch.setattr(routine, "_read_return_bar", lambda f: "TAP TO RETURN TO GAME")
-    monkeypatch.setattr(routine, "_read_lines", lambda f: [])
+    monkeypatch.setattr(routine, "_read_lines", lambda f, **kw: [])
     taps = []
     routine._tap = lambda pt, f, **kw: taps.append(kw["reason"]) or {"ok": True}
     col._track_stuck(0.0)
