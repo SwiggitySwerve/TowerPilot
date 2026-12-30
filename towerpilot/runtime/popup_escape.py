@@ -14,6 +14,9 @@ screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To
 else on that screen. An Event / Guild / Daily Missions / Battle History screen a routine opened from Home gets the same episode; its
 post-condition is Home identified on a fresh frame (nav's last read predates the overlay), not the battle HUD.
 
+The first ten minutes get a look every few seconds, and the same screen after that one a minute, with the same checks
+and what is left of the same tap budget, until the battle HUD or a known screen is back or harvesting stops.
+
 Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
 minute while harvesting is on is logged and notified once, and the frame is saved under logs/captures/unidentified/
 so an escape for it can be written from the real screen: harvesting holds there with no tap.
@@ -30,11 +33,13 @@ from towerpilot.reference_frames import save_reference_frame
 from towerpilot.input import TAP_DRIFT_PX, TAP_JITTER_PX
 from towerpilot.routines.event import EventCursor, relic_dialog
 from towerpilot.routines.geometry import REF_OVERLAY_HEADER, reveal_dismiss
+from towerpilot.routines.overlay_prompt import PROMPT_OVERLAYS, prompt_over
 from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
 _POPUP_CHECK_SEC = 5.0  # one full-frame OCR per this many seconds while the episode lasts
-_POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this is not a stray popup; stop reading
+_POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this gets the slow check below instead
+_POPUP_SLOW_CHECK_SEC = 60.0  # a screen misread until then can still turn readable, and holds harvesting meanwhile
 _POPUP_MAX_TAPS = 3
 _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
@@ -115,7 +120,7 @@ class PopupEscapeMixin:
         """Close a known info popup over the battle with one verified menu tap; True when it tapped."""
         _ = frame  # the decision is made on fresh ADB frames, never on the preview
         left = self._battle_menu.left_overlay
-        any_overlay = self._unstick_escape and left is None  # Unstick: whichever overlay is up, not one routine's
+        any_overlay = self._unstick_escape  # Unstick: whichever overlay is up, even if a routine recorded another
         from_home = self._left_from_home()
         where = "Home" if from_home else "the battle"
         if left is not None and self._popup_watch_from is None:
@@ -141,11 +146,16 @@ class PopupEscapeMixin:
         verify_only = home_side and self._popup_verify_only
         if not self.running or start is None or now < self._popup_next_check_at:
             return False
-        if now - start > _POPUP_WATCH_SEC:
-            self._battle_menu.left_overlay = None  # the episode is over: no later screen inherits the routine's overlay
-            self._unstick_escape = False
-            return False
-        self._popup_next_check_at = now + _POPUP_CHECK_SEC
+        slow = now - start > _POPUP_WATCH_SEC
+        self._popup_next_check_at = now + (_POPUP_SLOW_CHECK_SEC if slow else _POPUP_CHECK_SEC)
+        if slow and self._unstick_escape:
+            # Unstick's leave to close whichever screen is up ends here; a routine's own overlay keeps its slow check,
+            # unless that leave already led to a known screen (then nothing in this episode may tap again)
+            if left is None or self._popup_verify_only:
+                self._reset_popup_episode(clear_overlay=True)
+                return False
+            self._unstick_escape = any_overlay = False
+            home_side = from_home
         got = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
         if isinstance(got, gates.FrameRefusal):
             return False
@@ -176,8 +186,9 @@ class PopupEscapeMixin:
             lines = ocr.read_lines([fresh], scale=1.0, timeout=8.0)[0]
         except ocr.ERRORS:
             return False
-        popup = None if from_home else self._read_info_popup(fresh, lines)  # info popups belong to the battle
-        if popup is None and not from_home:
+        over_battle = any_overlay or not from_home  # info popups belong to the battle; Unstick asks for whatever is up
+        popup = self._read_info_popup(fresh, lines) if over_battle else None
+        if popup is None and over_battle:
             popup = self._read_heat_box(fresh, lines)
         if popup is None and (left == "event" or any_overlay):
             # A verified relic box takes priority even if OCR reads the Event header through its dim.
@@ -209,9 +220,9 @@ class PopupEscapeMixin:
             # That OCR took time too: one more verified frame (game still in front, no battle HUD), unchanged since
             # the first read tile by tile (no dialog opened anywhere since the offer check) and at the header and bar,
             # is the one acted on. Small labels can hide inside a tile's mean. Read Store prices and
-            # Event dialog evidence again before the foreground check on the dispatch frame.
+            # dialog text again before the foreground check on the dispatch frame.
             def final_read(frame: np.ndarray) -> str | None:
-                if popup.name in ("overlay_store", "overlay_event"):
+                if popup.name.removeprefix("overlay_") in PROMPT_OVERLAYS | {"store"}:
                     if not self._overlay_frame_clear(popup.name.removeprefix("overlay_"), frame, None):
                         return "overlay frame not clear"
                 return None
@@ -334,12 +345,7 @@ class PopupEscapeMixin:
                 lines = ocr.read_lines([frame], scale=1.0, timeout=8.0)[0]
             except ocr.ERRORS:
                 return False
-        texts = [t for _y, _x, t in lines]
-        if screens.has_modal_offer_text(texts):
-            return False
-        if name == "event":
-            return not any(screens.EVENT_RELIC_OK_RE.match(t) for t in texts)
-        return name != "store" or screens.return_bar_clear(lines, frame.shape)
+        return prompt_over(name, lines, frame.shape) is None  # the routines' own check; a relic's OK is one too
 
     def _track_unidentified_screen(self, in_battle_hud: bool, now: float, frame: np.ndarray | None = None) -> None:
         """Report once a screen nothing recognises that holds harvesting for _UNIDENTIFIED_HOLD_SEC; never taps.

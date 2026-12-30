@@ -817,10 +817,117 @@ def test_the_abort_handoff_starts_the_episode_without_a_sampled_hud(ovl):
     assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
 
 
-def test_the_episode_ending_clears_the_left_overlay(ovl):
+_LATE = 100.0 + popup_escape._POPUP_WATCH_SEC + 1.0
+
+
+def test_an_overlay_that_becomes_readable_after_the_fast_watch_is_still_left(ovl):
+    """Live 2026-12-30: a menu screen held the game for hours, because nothing looked again after ten minutes."""
     _obscure(ovl)
-    ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_WATCH_SEC + 1.0)
+    header, ovl._texts["header"] = ovl._texts["header"], ""
+    now = 100.0 + popup_escape._POPUP_SETTLE_SEC
+    while now < _LATE + 3600.0:
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert ovl._tapper.calls == [] and ovl._battle_menu.left_overlay == "event"
+    ovl._texts["header"] = header
+    for _ in range(20):
+        ovl._tick_info_popup(blank_frame(), now)
+        now += popup_escape._POPUP_CHECK_SEC
+    assert ovl._tapper.calls and ovl._tapper.calls[0]["reason"] == "popup_escape:overlay_event"
+
+
+def test_the_slow_watch_reads_once_a_minute_and_keeps_the_tap_budget(ovl, monkeypatch):
+    _obscure(ovl)
+    reads = []
+    lines = ocr.read_lines
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: reads.append(1) or lines(crops, **kw))
+    ovl._popup_taps = popup_escape._POPUP_MAX_TAPS
+    for i in range(600):
+        ovl._tick_info_popup(blank_frame(), _LATE + i)
+    assert 9 <= len(reads) <= 30  # up to three reads a look until the spent budget is reported
+    assert ovl._tapper.calls == [] and len(ovl._notes) == 1
+
+
+@pytest.mark.parametrize("end", ["hud", "home", "stop"])
+def test_the_slow_watch_ends_with_its_screen(ovl, end):
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), _LATE)
+    if end == "hud":
+        ovl._track_popup_watch(True, _LATE + 1.0)
+    elif end == "home":
+        ovl._nav.current_screen = "home"
+        ovl._tick_info_popup(blank_frame(), _LATE + 1.0)
+    else:
+        ovl.stop()
     assert ovl._battle_menu.left_overlay is None
+    taps = len(ovl._tapper.calls)
+    ovl._nav.current_screen = "unknown"
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), _LATE + 100.0 * (i + 1))
+    assert len(ovl._tapper.calls) == taps
+
+
+def test_unstick_reaches_no_other_screen_after_the_fast_watch(ovl):
+    """Unstick leaves whichever screen is up: that wider permission ends with its ten minutes."""
+    ovl._battle_menu.left_overlay = None
+    ovl._frames_obj.set_frame(blank_frame())
+    assert ovl.arm_unstick_escape(100.0)
+    ovl._tick_info_popup(blank_frame(), _LATE)
+    assert ovl._unstick_escape is False and ovl._tapper.calls == []
+
+
+@pytest.mark.parametrize("pressed_at", [100.0, _LATE + 60.0])
+def test_unstick_leaves_the_screen_that_is_up_not_the_one_recorded(ovl, pressed_at):
+    """The record is the screen a routine meant to open: a wrong one must not limit the person's Unstick."""
+    ovl._battle_menu.left_overlay = "guild"  # the Event screen is showing
+    _obscure(ovl)
+    ovl._tick_info_popup(blank_frame(), pressed_at - 1.0)
+    assert ovl._tapper.calls == []
+    assert ovl.arm_unstick_escape(pressed_at)
+    assert ovl._tick_info_popup(blank_frame(), pressed_at + popup_escape._POPUP_SETTLE_SEC) is True
+    assert ovl._tapper.calls[0]["reason"] == "popup_escape:overlay_event"
+
+
+@pytest.mark.parametrize("header,name", [(LIVE_EVENT_HEADER, "event"), ("GUILD", "guild"), ("DAILY MISSIONS", "daily"),
+                                         ("BATTLE HISTORY", "history")])
+@pytest.mark.parametrize("label", ["$4.99", "BUY 10 GEMS", "50 GEMS", "CONFIRM", "Special offer"])
+@pytest.mark.parametrize("unstick", [False, True])
+def test_no_return_tap_behind_a_prompt(ovl, header, name, label, unstick):
+    """The bar reads through a dialog's dim: the routines' own prompt check holds here too, however long it stays."""
+    ovl._texts["header"], ovl._battle_menu.left_overlay = header, name
+    ovl._reads["lines"] = [(130, 340, header), (1090, 580, label)]
+    _obscure(ovl)
+    if unstick:
+        assert ovl.arm_unstick_escape(100.0)
+    for t in (100.0 + popup_escape._POPUP_SETTLE_SEC, 300.0, _LATE, _LATE + 3600.0):
+        ovl._tick_info_popup(blank_frame(), t)
+    assert ovl._tapper.calls == []
+
+
+def test_guild_chat_does_not_block_the_return(ovl):
+    ovl._texts["header"], ovl._battle_menu.left_overlay = "GUILD", "guild"
+    ovl._reads["lines"] = [(114, 33, "GUILD"), (750, 157, "Korinth"), (820, 157, "ok"), (2330, 40, "Type a message...")]
+    _obscure(ovl)
+    assert ovl._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC) is True
+
+
+def test_unstick_closes_a_battle_popup_whatever_was_recorded_from_home(col, monkeypatch):
+    col._battle_menu.left_overlay, col._battle_menu.entry = "event", "home"
+    _obscure(col)
+    col._tick_info_popup(blank_frame(), 100.0 + popup_escape._POPUP_SETTLE_SEC)
+    assert col._tapper.calls == []
+    assert col.arm_unstick_escape(200.0)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: [""] * len(crops))
+    assert col._tick_info_popup(blank_frame(), 200.0 + popup_escape._POPUP_SETTLE_SEC) is True
+    assert col._tapper.calls[0]["reason"] == "popup_escape:coin_bonuses"
+
+
+def test_nothing_taps_late_once_unstick_led_to_a_known_screen(ovl):
+    _obscure(ovl)
+    ovl._unstick_escape, ovl._popup_taps, ovl._popup_verify_only = True, 1, True
+    for i in range(5):
+        ovl._tick_info_popup(blank_frame(), _LATE + 100.0 * i)
+    assert ovl._tapper.calls == [] and ovl._battle_menu.left_overlay is None
 
 
 def test_recognition_continues_after_the_stuck_notice(ovl):
