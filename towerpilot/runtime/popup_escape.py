@@ -14,6 +14,9 @@ screens.identify_rail_overlay on the fresh frame, and only the "Tap To Return To
 else on that screen. An Event / Guild / Daily Missions / Battle History screen a routine opened from Home gets the same episode; its
 post-condition is Home identified on a fresh frame (nav's last read predates the overlay), not the battle HUD.
 
+The first ten minutes get a look every few seconds, and the same screen after that one a minute, with the same checks
+and what is left of the same tap budget, until the battle HUD or a known screen is back or harvesting stops.
+
 Separately, a screen nothing recognises (no known screen, no recognised popup or overlay, no owner) for about a
 minute while harvesting is on is logged and notified once, and the frame is saved under logs/captures/unidentified/
 so an escape for it can be written from the real screen: harvesting holds there with no tap.
@@ -34,7 +37,8 @@ from towerpilot.runtime.status import _OFF_BATTLE_SCREENS
 
 _POPUP_SETTLE_SEC = 4.0  # let a closing overlay finish before reading the screen
 _POPUP_CHECK_SEC = 5.0  # one full-frame OCR per this many seconds while the episode lasts
-_POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this is not a stray popup; stop reading
+_POPUP_WATCH_SEC = 600.0  # an obscured spell longer than this gets the slow check below instead
+_POPUP_SLOW_CHECK_SEC = 60.0  # a screen misread until then can still turn readable, and holds harvesting meanwhile
 _POPUP_MAX_TAPS = 3
 _MENU_TAP_INSET_PX = 16
 _TAP_REACH_PX = TAP_JITTER_PX + TAP_DRIFT_PX  # the furthest a dispatched press lands from its point
@@ -141,11 +145,16 @@ class PopupEscapeMixin:
         verify_only = home_side and self._popup_verify_only
         if not self.running or start is None or now < self._popup_next_check_at:
             return False
-        if now - start > _POPUP_WATCH_SEC:
-            self._battle_menu.left_overlay = None  # the episode is over: no later screen inherits the routine's overlay
-            self._unstick_escape = False
-            return False
-        self._popup_next_check_at = now + _POPUP_CHECK_SEC
+        slow = now - start > _POPUP_WATCH_SEC
+        self._popup_next_check_at = now + (_POPUP_SLOW_CHECK_SEC if slow else _POPUP_CHECK_SEC)
+        if slow and self._unstick_escape:
+            # Unstick's leave to close whichever screen is up ends here; a routine's own overlay keeps its slow check,
+            # unless that leave already led to a known screen (then nothing in this episode may tap again)
+            if left is None or self._popup_verify_only:
+                self._reset_popup_episode(clear_overlay=True)
+                return False
+            self._unstick_escape = any_overlay = False
+            home_side = from_home
         got = gates.verified_frame(self._grab_verified_frame, self._check_foreground, self._stop_event)
         if isinstance(got, gates.FrameRefusal):
             return False
