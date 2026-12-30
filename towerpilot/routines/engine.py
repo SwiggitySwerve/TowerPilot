@@ -429,7 +429,11 @@ class BattleMenuRoutine:
         opened = self.phase in (RoutinePhase.WORK, RoutinePhase.RETURN_TO_GAME)
         rail = _HOME_RAIL_ENTRY[task][0] if task in _HOME_RAIL_ENTRY else _BATTLE_ONLY_OVERLAY.get(task or "")
         escapable = self.entry == RoutineEntry.BATTLE or (rail != "store" and self._home_overlay_verified)
-        hand = hand_off and rail is not None and escapable and opened and not self._stop_event.is_set()
+        # With clear reads still owed after a prompt, the overlay is the person's: the escape checks less than those reads
+        hand = (
+            hand_off and rail is not None and escapable and opened
+            and not self._stop_event.is_set() and not self._restore_clear_owed
+        )
         self.left_overlay = rail if hand else None
         self.active = False
         self.phase = RoutinePhase.ABORTED

@@ -2199,6 +2199,24 @@ def test_a_step_that_ends_before_the_check_restarts_the_two_clear_looks(tmp_path
     assert ctrl.step(frame, 130.0) and (taps or swipes)
 
 
+@pytest.mark.parametrize("battle", [False, True])
+@pytest.mark.parametrize("how", ["abort", "hard_cancel"])
+@pytest.mark.parametrize("prompt", [False, True])
+def test_an_abort_while_clear_looks_are_owed_leaves_the_overlay_to_the_person(tmp_path, monkeypatch, prompt, how, battle):
+    # The popup escape checks less than the restore does: it would tap the return bar with the prompt still up
+    page = [*_EVENT_PAGE, (1090, 580, "50 GEMS")] if prompt else _EVENT_PAGE
+    ctrl, state, _taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle, event_pages=[page])
+    ctrl.start("event_missions", battle_live=battle, **({} if battle else {"entry": "home"}))
+    state["screen"], ctrl.phase, ctrl._home_overlay_verified = "event", "return_to_game", True
+    if prompt:
+        assert ctrl.step(frame, 100.0)
+    if how == "abort":
+        ctrl._abort("game out of front")
+    else:
+        ctrl.cancel(hard=True, stall_reason="stuck")
+    assert ctrl.active is False and ctrl.left_overlay == (None if prompt else "event")
+
+
 def test_looks_that_never_settle_after_a_prompt_are_bounded(tmp_path, monkeypatch):
     ctrl, state, taps, _, frame = _home_routine(
         tmp_path, monkeypatch, event_pages=[[*_EVENT_PAGE, (1090, 580, "50 GEMS")], _EVENT_PAGE]
