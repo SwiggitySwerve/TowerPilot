@@ -22,6 +22,7 @@ from towerpilot.app_updater import AppUpdater
 from towerpilot.battle_menu import BattleHistoryStore, BattleMenuRoutine
 from towerpilot.capture import FrameSource
 from towerpilot.input import Tapper
+from towerpilot.known_screens import OFF_BATTLE_SCREENS
 from towerpilot.loadouts import AccountStore
 from towerpilot.enums import NAV_STATE_CONFIRMING_BATTLE, HoldReason
 from towerpilot.nav import MenuNavigator, VerifiedTapContext, _flow_any_enabled as _nav_flow_any_enabled
@@ -35,7 +36,7 @@ from towerpilot.runtime.popup_escape import PopupEscapeMixin
 from towerpilot.runtime.memory_stores import _MemoryAccountStore, _MemoryBattleHistoryStore, _MemoryProfileStore
 from towerpilot.runtime.routine_scheduler import ROUTINE_PATHS, RoutineSchedulerMixin, _ROUTINE_REFUSALS  # noqa: F401  (re-exported)
 from towerpilot.runtime.run_observer import RunObserverMixin
-from towerpilot.runtime.status import StatusMixin, _OFF_BATTLE_SCREENS
+from towerpilot.runtime.status import StatusMixin
 from towerpilot.runtime.stuck_watch import StuckWatchMixin
 from towerpilot.runtime.tap_gates import TapGatesMixin
 from towerpilot.runtime.touch_watch import TouchWatch
@@ -625,7 +626,7 @@ class GemCollector(
         # One harvest entry point; the screen picks the routine: battle HUD rail vs Home rail.
         if not in_battle_hud:
             # No battle HUD on a screen nav knows is outside a run: say so instead of "hud_obscured".
-            off_why = "off_battle" if ok or self._nav.current_screen in _OFF_BATTLE_SCREENS else why
+            off_why = "off_battle" if ok or self._nav.current_screen in OFF_BATTLE_SCREENS else why
             self.fg_status = f"waiting ({off_why})" if self._cfg["floating_gems"]["enabled"] else "off"
             self.ad_pending_due_at = None
             self._step_home_ad_gem(frame, now, waiting_why=off_why)

@@ -9,11 +9,10 @@ from typing import Any
 
 from towerpilot import detectors
 from towerpilot.battle_menu import HOME_ENTRY_TASKS
+from towerpilot.known_screens import OFF_BATTLE_SCREENS
 from towerpilot.nav import run_outlook
 from towerpilot.profiles import auto_tournament_on, done_reason, presets_match, preview_next, should_direct_retry, tier_matches
 from towerpilot.routines import registry as routine_registry
-
-_OFF_BATTLE_SCREENS = frozenset({"home", "cards", "modules"})  # nav screens that are known to be outside a run
 
 
 def _nav_prop(attr: str) -> property:
@@ -240,7 +239,7 @@ class StatusMixin:
                     "menu_state": menu_state,
                     "blocker": blocker,
                     # The last run's wave only; current_wave itself stays for the run ledger and Setup Test.
-                    "wave": None if screen_name in _OFF_BATTLE_SCREENS else self.current_wave,
+                    "wave": None if screen_name in OFF_BATTLE_SCREENS else self.current_wave,
                     "tier": self.current_tier,
                     "elapsed_sec": elapsed_sec,
                     "frozen": self.frozen,

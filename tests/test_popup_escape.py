@@ -1198,6 +1198,37 @@ def test_an_unidentified_screen_for_a_minute_is_reported_once(unid):
     assert unid._tapper.calls == []
 
 
+def test_a_known_screen_nobody_left_open_is_named_with_its_way_out(unid, monkeypatch):
+    """The person (or a stray tap) opened the Guild screen: Tower Pilot knows it, so the notice says what closes it."""
+    saved = []
+    monkeypatch.setattr(popup_escape, "save_reference_frame", lambda *a: saved.append(a))
+    monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [[(100, 300, "GUILD")]])
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["GUILD", "Tap To Return To Game"])
+    hold = popup_escape._UNIDENTIFIED_HOLD_SEC
+    for t in (1000.0, 1000.0 + hold, 1000.0 + 5 * hold):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert [h["screen"] for h in _holds(unid)] == ["guild"]
+    assert len(unid._notes) == 1 and "The Guild screen" in unid._notes[0] and "Unstick" in unid._notes[0]
+    assert saved == [] and unid._tapper.calls == []
+
+
+@pytest.mark.parametrize("lines", [[(100, 300, "SOMETHING NEW")], None])
+def test_a_screen_the_list_does_not_have_is_still_reported_with_its_frame(unid, monkeypatch, lines):
+    saved = []
+
+    def read(crops, **kw):
+        if lines is None:
+            raise ocr.ERRORS[0]("down") if isinstance(ocr.ERRORS, tuple) else ocr.ERRORS("down")
+        return [lines]
+
+    monkeypatch.setattr(popup_escape, "save_reference_frame", lambda *a: saved.append(a))
+    monkeypatch.setattr(ocr, "read_lines", read)
+    monkeypatch.setattr(ocr, "read_texts", lambda crops, **kw: ["", ""][: len(crops)])
+    for t in (1000.0, 1000.0 + popup_escape._UNIDENTIFIED_HOLD_SEC):
+        unid._track_unidentified_screen(False, t, blank_frame())
+    assert len(saved) == 1 and "does not recognise the screen" in unid._notes[0]
+
+
 def test_no_unidentified_hold_on_a_tick_whose_recogniser_takes_the_screen(unid, monkeypatch):
     """The hold is judged after this tick's recognisers: one that taps the popup leaves nothing to report."""
     monkeypatch.setattr(ocr, "read_lines", lambda crops, **kw: [list(COIN_LINES)])

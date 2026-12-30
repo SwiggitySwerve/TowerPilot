@@ -2,6 +2,7 @@
 
 Minimal vision-driven emulator stream viewer and gem collector for **The Tower** in an Android emulator:
 ADB socket frames in (or an emulator's native preview), human-like ADB socket taps out. Operating systems, emulators and OCR engines plug in through `towerpilot/platforms/`, `towerpilot/emulators/` and `towerpilot/ocr_engines/`; nothing else checks which one it runs on. No memory reading, no modded APK, no game artwork shipped.
+Every game screen it can name, its one way out and who may use it: `towerpilot/known_screens.py` (the tap rules below still decide each tap).
 
 ## Hard rules
 

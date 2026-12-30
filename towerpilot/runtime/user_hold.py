@@ -21,15 +21,11 @@ import time
 import numpy as np
 
 from towerpilot import detectors, screens
+from towerpilot.known_screens import PRIZE_RESUME_SCREENS, RESUME_SCREENS
 
 USER_QUIET_SEC = 30.0  # the owner, 2026-12-08: a 30 s back-off after the person's last touch
 USER_WAIT_NOTIFY_SEC = 600.0  # quiet but on a screen to wait at this long: one notice (a menu left open overnight)
 _RESUME_CHECK_SEC = 3.0  # off battle, how often the screen is read while waiting for one to carry on from
-_RESUME_SCREENS = frozenset({
-    "home", "game_stats", "tournament_stats", "update_available", "event_boost_offer", "holiday_calendar",
-    "welcome_back", "free_ticket",
-})
-_PRIZE_RESUME_SCREENS = frozenset({"tournament_board", "tournament_prize"})  # nav only reads a sent CLAIM's result there
 # The dashboard's Unstick banner after a long wait (the stuck watch itself is quiet during the hold)
 _LONG_WAIT_REASON = "paused for your touches: waiting for the battle or Home"
 
@@ -144,7 +140,7 @@ class UserHoldMixin:
             name: str | None = screens.identify(frame).name
         except Exception:
             name = None  # an unread screen
-        if name in _RESUME_SCREENS or (self._nav.prize_claim_pending and name in _PRIZE_RESUME_SCREENS):
+        if name in RESUME_SCREENS or (self._nav.prize_claim_pending and name in PRIZE_RESUME_SCREENS):
             return True
         # Screen reading down: GAME STATS by its layout, as nav's own fallback finds it
         return name in (None, "unknown") and detectors.game_stats_layout(frame) is not None
