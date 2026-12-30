@@ -188,6 +188,7 @@ class BattleMenuRoutine:
         self._return_attempts: int = 0
         self._return_taps_sent: int = 0
         self._return_prev: np.ndarray | None = None
+        self._return_unread: str | None = None  # why the last look refused the return bar; the reason if looks run out
         self._restore_section = ""
         self._restore_swipes = 0
         self._restore_prev: np.ndarray | None = None
@@ -476,6 +477,7 @@ class BattleMenuRoutine:
         self._waiting_dismiss = False
         self._pending_claim = None
         self._return_attempts = 0
+        self._return_unread = None
         self.phase = RoutinePhase.RETURN_TO_GAME
         self.detail = f"Returning to battle ({reason})"
         return True
@@ -911,8 +913,8 @@ class BattleMenuRoutine:
             return False
         bar_text = self._read_return_bar(frame)
         if "RETURN TO GAME" not in bar_text and "RETURN" not in bar_text:
-            self._abort(f"return bar not verified (saw '{bar_text[:40]}') — refusing blind tap")
-            return False
+            self._return_unread = f"return bar not verified (saw '{bar_text[:40]}') — refusing blind tap"
+            return False  # one unreadable frame: the return phase looks again, up to its own attempt limit
         scaled = detectors.scale_rect(REF_RETURN_BAR, frame.shape)
         pt = self._tap_point(scaled, 16)
         if pt is None:
@@ -1308,15 +1310,15 @@ class BattleMenuRoutine:
                     return True
                 self._return_attempts += 1
                 if self._return_attempts > _MAX_RETURN_ATTEMPTS:
-                    return self._abort("could not return to battle from overlay")
+                    return self._abort(self._return_unread or "could not return to battle from overlay")
                 if not self._return_tap_ready(fresh):
                     self._next_step_at = now + self._step_delay_sec
                     return True
-                ok = self._tap_verified_return_to_game(fresh, disp, reason=f"battle_menu:return_{self.task}")
+                self._return_unread = None
+                self._tap_verified_return_to_game(fresh, disp, reason=f"battle_menu:return_{self.task}")
                 if not self.active:
                     return False
-                if ok:
-                    self._next_step_at = now + self._step_delay_sec
+                self._next_step_at = now + self._step_delay_sec
                 return True
 
             return False

@@ -1955,6 +1955,34 @@ def test_a_finished_routine_leaves_whatever_its_restore_scroll_does(tmp_path, mo
     assert ctrl.left_overlay is None
 
 
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("unreadable", [1, 2, 3, None])
+def test_an_unreadable_return_bar_gets_more_looks_before_the_routine_gives_up(tmp_path, monkeypatch, entry, unreadable):
+    """From the battle one bad frame ended the routine with its screen left open; from Home it looked again."""
+    ctrl, state, taps, logs, frame = _home_routine(
+        tmp_path, monkeypatch, battle=entry == "battle", guild_page=_GUILD_CHAT
+    )
+    ctrl.start("guild_rewards", battle_live=entry == "battle", entry=entry)
+    ctrl.phase, state["screen"], ctrl._home_overlay_verified = "return_to_game", "guild", True
+    looks = []
+    grab, read = ctrl._grab, ctrl._read_return_bar
+
+    def new_look(*a, **kw):
+        looks.append(1)
+        return grab(*a, **kw)
+
+    ctrl._grab = new_look
+    ctrl._read_return_bar = lambda f: "" if unreadable is None or len(looks) <= unreadable else read(f)
+    _run(ctrl, frame)
+
+    returns = [r for _, r in taps if r == "battle_menu:return_guild_rewards"]
+    if unreadable is None:
+        assert returns == [] and ctrl.phase == "aborted" and ctrl.left_overlay == "guild"
+        assert 4 <= len(looks) <= 6
+    else:
+        assert len(returns) == 1 and ctrl.phase == "done" and ctrl.error is None
+
+
 @pytest.mark.parametrize("case", ["cancel", "abort", "sent", "chat", "wrong", "bar", "owed", "refused"])
 def test_guild_restore_skips_unsafe_frames_and_never_retries_refusal(tmp_path, monkeypatch, case):
     page = _GUILD_CHAT if case == "chat" else _MEMBERS_LIST
