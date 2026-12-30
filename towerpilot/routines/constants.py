@@ -10,3 +10,7 @@ _MAX_RETURN_ATTEMPTS = 4
 # After a claim tap: ticks to wait out a chest opening with nothing to tap, and taps (SKIP / dismiss) per claim
 _REWARD_WAIT_TICKS = 8
 _MAX_REWARD_TAPS = 3
+# Live 2026-12-01/02: a tapped chest read unclaimed for ~6 s before its reward reveal opened; retapped about once a
+# second, chests took 5 to 14 taps. Seconds from the last claim tap to wait for the reveal before settling the claim
+# (Guild and Weekly Challenge chests).
+_REVEAL_WAIT_SEC = 15.0

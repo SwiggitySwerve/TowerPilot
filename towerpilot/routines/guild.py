@@ -8,14 +8,11 @@ from typing import Any
 import numpy as np
 
 from towerpilot import detectors, screens
-from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES
+from towerpilot.routines.constants import _MAX_CLAIMS_PER_RUN, _MAX_FAILURES, _REVEAL_WAIT_SEC
 from towerpilot.routines.context import WorkerContext
 from towerpilot.routines.geometry import REF_FORBIDDEN_GUILD_LEAVE, REF_FORBIDDEN_GUILD_STORE, ScrollDrag, _pt_in_rect
 from towerpilot.routines.vision import _green_checkmark_ratio
 
-# Live 2026-12-01/02: a tapped chest read unclaimed for ~6 s before its reward reveal opened; retapped about once a
-# second, chests took 5 to 14 taps. Seconds from the last claim tap to wait for the reveal before settling the claim.
-_REVEAL_WAIT_SEC = 15.0
 # Live 2026-12-07: a busy battle drops taps (a chest opened on its third tap, 15 s apart; two runs gave up after three).
 # While its claim is pending, a chest that still reads claimable is tapped again this often, up to this many taps; a
 # tap that did land only opens the same chest, whose one reveal counts the claim once.

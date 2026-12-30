@@ -311,7 +311,8 @@ def _home_routine(
     the overlay's bottom bar reads; `header` overrides the overlay header; `refuse_open` makes the tapper refuse
     the rail tap. Event / Guild page lines are given at 1080x2560 and scaled to `shape`. Each tap's keyword
     arguments are kept in `state["tap_kw"]`. `popups` names the screens (keys of `_POPUP_LINES`) shown over the
-    overlay on the frames after each claim tap, one per frame, the last one staying until a SKIP tap. `battle`
+    overlay on the frames after each claim tap, one per frame, the last one staying until a SKIP tap ("overlay":
+    nothing covers it on that frame). `battle`
     fakes the battle HUD instead of Home once the overlay is left. `guild_page` is the Guild tab it opens on, until a
     Members tab tap shows the Members page (`members_tab_works=False`: the tap changes nothing);
     `guild_after_claim` is the Guild page read after the first chest tap.
@@ -433,7 +434,8 @@ def _home_routine(
 
     def grab():
         if state["popup_queue"]:
-            state["popup"] = state["popup_queue"].pop(0) if len(state["popup_queue"]) > 1 else state["popup_queue"][0]
+            name = state["popup_queue"].pop(0) if len(state["popup_queue"]) > 1 else state["popup_queue"][0]
+            state["popup"] = None if name == "overlay" else name
         return frame, None
 
     monkeypatch.setattr(screens, "identify", fake_identify)
@@ -625,10 +627,21 @@ _CLAIM_CASES = {
 }
 
 
-def _claim_routine(tmp_path, monkeypatch, case: str, *, battle: bool, popups=None):
-    """A routine already on the overlay with one claim showing, opened from Home or from the battle side menu."""
+def _show_reveal(ctrl) -> None:
+    """Put the reveal over the fake overlay now (the fake game shows it until its SKIP)."""
+    if not any(r.startswith("battle_menu:skip_reward_") for r, _kw in ctrl.fake_state["tap_kw"]):
+        ctrl.fake_state["popup"] = "reveal"
+
+
+def _claim_routine(tmp_path, monkeypatch, case: str, *, battle: bool, popups=None, events=None, **kw):
+    """A routine already on the overlay with one claim showing, opened from Home or from the battle side menu.
+    `events` collects the logged event names."""
     task, pages, claim = _CLAIM_CASES[case]
-    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, daily_pages=pages, popups=popups, battle=battle)
+    kw.setdefault("daily_pages", pages)
+    ctrl, state, taps, logs, frame = _home_routine(tmp_path, monkeypatch, popups=popups, battle=battle, **kw)
+    ctrl.fake_state = state
+    if events is not None:
+        ctrl._log = lambda msg, **entry: events.append(entry.get("event"))
     if battle:
         ctrl.start(task, battle_live=True)
     else:
@@ -653,6 +666,121 @@ def test_a_reward_reveal_after_a_claim_is_skipped_once_and_the_run_carries_on(tm
     (x, y), _r = taps[1]
     sx, sy, sw, sh = battle_menu.REF_REWARD_SKIP_BUTTON
     assert sx + _MARGIN <= x <= sx + sw - _MARGIN and sy + _MARGIN <= y <= sy + sh - _MARGIN
+
+
+# --- Weekly chest: its reveal can open after the overlay still read on the first post-claim frames -----------
+
+_SKIPPED = ["battle_menu:claim_weekly_5", "battle_menu:skip_reward_daily_quests", "battle_menu:return_daily_quests"]
+_NOT_SKIPPED = ["battle_menu:claim_weekly_5", "battle_menu:return_daily_quests"]
+
+
+def _weekly(tmp_path, monkeypatch, *, battle, popups=None, checkmark=False):
+    """The chest keeps reading claimable after its tap unless its checkmark is drawn, so a retap would show."""
+    events: list[str] = []
+    ctrl, taps, frame, _task, _claim = _claim_routine(
+        tmp_path, monkeypatch, "weekly", battle=battle, popups=popups, events=events,
+        chest_checkmark=checkmark, daily_pages=[_DAILY_CHEST_PAGE, _DAILY_CHEST_PAGE],
+    )
+    return ctrl, taps, frame, events
+
+
+def _assert_weekly(ctrl, taps, events, reasons, *, claimed: int, unverified: int) -> None:
+    assert ctrl.error is None and ctrl.active is False
+    assert [r for _pt, r in taps] == reasons
+    assert ctrl.last_result["claimed"] == claimed
+    assert events.count("daily_reward_claimed") == claimed
+    assert events.count("battle_menu_claim_unverified") == unverified
+
+
+def _until_claim_tap(ctrl, taps, frame) -> float:
+    now = 100.0
+    while not taps:
+        now += 2.0
+        assert ctrl.step(frame, now)
+    return now
+
+
+def _finish_run(ctrl, frame, now: float) -> None:
+    for _ in range(30):
+        now += 2.0
+        if not ctrl.step(frame, now):
+            break
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_weekly_chest_reveal_that_opens_after_the_overlay_still_read_is_skipped_and_counted(tmp_path, monkeypatch, battle):
+    """Live, from 2026-12-14: 0.9 s after claim_weekly_N the overlay still read, so the claim was dropped as
+    unverified and the routine left; the reveal then opened over it and the return bar could not be read."""
+    ctrl, taps, frame, events = _weekly(
+        tmp_path, monkeypatch, battle=battle, popups=["overlay", "overlay", "anim", "anim", "reveal"]
+    )
+    _run(ctrl, frame)
+    _assert_weekly(ctrl, taps, events, _SKIPPED, claimed=1, unverified=0)
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_weekly_chest_reveal_that_opens_during_the_return_is_skipped_and_counted(tmp_path, monkeypatch, battle):
+    """The wait ran out (15 s) and leaving began: the reveal is still SKIPped and credited."""
+    ctrl, taps, frame, events = _weekly(tmp_path, monkeypatch, battle=battle)
+    now = _until_claim_tap(ctrl, taps, frame)
+    while ctrl.phase == "work":
+        now += 2.0
+        assert ctrl.step(frame, now)
+    assert events.count("battle_menu_claim_unverified") == 1 and len(taps) == 1
+    real = ctrl._grab
+    ctrl._grab = lambda: (_show_reveal(ctrl), real())[1]
+    _finish_run(ctrl, frame, now)
+    _assert_weekly(ctrl, taps, events, _SKIPPED, claimed=1, unverified=1)
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_cancel_while_a_weekly_chest_reveal_is_owed_still_skips_it(tmp_path, monkeypatch, battle):
+    ctrl, taps, frame, events = _weekly(tmp_path, monkeypatch, battle=battle, popups=["overlay"] * 3 + ["reveal"])
+    now = _until_claim_tap(ctrl, taps, frame)
+    ctrl.cancel()
+    _finish_run(ctrl, frame, now)
+    assert [r for _pt, r in taps] == _SKIPPED
+    assert ctrl.active is False and events.count("daily_reward_claimed") == 1
+
+
+@pytest.mark.parametrize("popups", [None, ["overlay"] * 3 + ["reveal"]], ids=["no-reveal", "late-reveal"])
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_weekly_chest_checkmark_counts_once_with_or_without_a_later_reveal(tmp_path, monkeypatch, battle, popups):
+    ctrl, taps, frame, events = _weekly(tmp_path, monkeypatch, battle=battle, popups=popups, checkmark=True)
+    _run(ctrl, frame)
+    _assert_weekly(ctrl, taps, events, _SKIPPED if popups else _NOT_SKIPPED, claimed=1, unverified=0)
+
+
+@pytest.mark.parametrize("battle", [False, True])
+def test_a_weekly_chest_with_no_checkmark_and_no_reveal_ends_unverified_without_a_retap(tmp_path, monkeypatch, battle):
+    ctrl, taps, frame, events = _weekly(tmp_path, monkeypatch, battle=battle)
+    now = _until_claim_tap(ctrl, taps, frame)
+    progress = ctrl.work_progress
+    for _ in range(6):  # 12 s: still waiting, nothing else tapped, nothing settled
+        now += 2.0
+        assert ctrl.step(frame, now)
+    assert ctrl.phase == "work" and len(taps) == 1 and "battle_menu_claim_unverified" not in events
+    assert ctrl.work_progress == progress  # a bounded wait, not progress: the stall watch (60 s) outlasts it
+    _finish_run(ctrl, frame, now)
+    _assert_weekly(ctrl, taps, events, _NOT_SKIPPED, claimed=0, unverified=1)
+
+
+@pytest.mark.parametrize("popups", [None, ["overlay"] * 2 + ["reveal"]], ids=["no-proof", "late-reveals"])
+def test_a_second_weekly_chest_is_tapped_only_after_the_first_proved_itself(tmp_path, monkeypatch, popups):
+    page = [(196, 803, "completed 10/35"), (448, 137, "5"), (447, 323, "10"), (523, 30, "0/8 Missions")]
+    events: list[str] = []
+    ctrl, taps, frame, _task, _claim = _claim_routine(
+        tmp_path, monkeypatch, "weekly", battle=False, popups=popups, events=events,
+        chest_checkmark=False, daily_pages=[page, page],
+    )
+    _run(ctrl, frame, steps=80)
+
+    skip = ["battle_menu:skip_reward_daily_quests"]
+    first, second = "battle_menu:claim_weekly_5", "battle_menu:claim_weekly_10"
+    expected = [first, *skip, second, *skip] if popups else [first]
+    assert [r for _pt, r in taps] == [*expected, "battle_menu:return_daily_quests"]
+    assert ctrl.error is None and ctrl.last_result["claimed"] == (2 if popups else 0)
+    assert events.count("daily_reward_claimed") == ctrl.last_result["claimed"]
 
 
 @pytest.mark.parametrize("battle", [False, True])

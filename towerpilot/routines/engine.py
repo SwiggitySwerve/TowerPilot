@@ -194,8 +194,8 @@ class BattleMenuRoutine:
         self._claims_done: int = 0
         self._claim_attempts: int = 0
         self._pending_claim: dict[str, Any] | None = None
-        # A settled claim whose reveal may still open (Guild): no other target is tapped until it does, and a reveal
-        # then counts it, once, if it was not counted already
+        # A settled chest claim (Guild, Weekly Challenge) whose reveal may still open: a reveal then counts it, once, if
+        # it was not counted already
         self._unrevealed_claim: dict[str, Any] | None = None
         self._resume_work_after_reveal: bool = False
         self._unverified_streak: int = 0
@@ -326,7 +326,7 @@ class BattleMenuRoutine:
                 self._cancelling = True
                 self._waiting_dismiss = False
                 if self._pending_claim and self._pending_claim.get("reveal_proves"):
-                    # A delayed Guild reveal still belongs to this claim while returning.
+                    # A delayed chest reveal still belongs to this claim while returning.
                     self._unrevealed_claim = dict(self._pending_claim)
                 self._pending_claim = None
                 if not (
@@ -910,7 +910,7 @@ class BattleMenuRoutine:
         else:
             back = token in hdr and screens.is_return_bar_label(bar)
         if back:
-            # A Guild claim's reveal still owed (pending, or settled unrevealed) keeps this step first on every tick, so
+            # A chest claim's reveal still owed (pending, or settled unrevealed) keeps this step first on every tick, so
             # a worker read that fails after this one cannot hand that reveal to the worker as a wrong screen
             self._waiting_dismiss = self._reveal_owed()
             self._reward_waits = self._reward_taps = 0
@@ -928,7 +928,7 @@ class BattleMenuRoutine:
 
     def _credit_reveal(self, frame: np.ndarray) -> None:
         """A reveal its SKIP gate passed proves the claim it belongs to, once: the pending claim a reveal proves
-        (Guild), else the settled claim it was still owed to (no tap on any other target since), unless counted."""
+        (a chest), else the settled claim it was still owed to (no tap on any other target since), unless counted."""
         pending = self._pending_claim
         if pending is not None and pending.get("reveal_proves"):
             self._confirm_pending_claim(kind=pending["kind"], still_present=False, frame=frame)
@@ -1054,7 +1054,7 @@ class BattleMenuRoutine:
                 return True
 
     def _reveal_owed(self) -> bool:
-        """A Guild claim's reveal may still open: its pending claim a reveal proves, or a settled claim still owed one."""
+        """A chest claim's reveal may still open: its pending claim a reveal proves, or a settled claim still owed one."""
         pending = self._pending_claim
         return bool(pending and pending.get("reveal_proves")) or self._unrevealed_claim is not None
 
@@ -1205,7 +1205,10 @@ class BattleMenuRoutine:
                     if dialog is not None:
                         event.close_relic_dialog(self, fresh, disp, now, dialog)
                         return self.active
-                if self.task == "guild_rewards" and self._claim_attempts and self._step_reward_screen(fresh, disp, now):
+                chest_run = self.task == "guild_rewards" or self._unrevealed_claim is not None or any(
+                    key[0] == "daily_chest" for key in self._seen_keys
+                )  # Daily Quest claims alone open no reveal
+                if chest_run and self._claim_attempts and self._step_reward_screen(fresh, disp, now):
                     # A claim's reveal can open after its claim settled or once leaving began: the post-claim step owns
                     # the tick (its SKIP checks and cap, its bounded wait) until the overlay reads back, so the return
                     # bar is tapped only from the overlay and the reveal is never left open
@@ -1215,7 +1218,8 @@ class BattleMenuRoutine:
                     # The overlay is back but the claim's reveal wait is not out (the failure cap left early): leaving
                     # now could let that reveal open over the battle. Keep looking for it, then take the bar.
                     self._failures = 0  # this tick's capture and reads succeeded: only consecutive failures abort
-                    self.detail = f"Waiting for Guild chest ({owed.get('key')}) to open before returning"
+                    chest = "Guild" if owed.get("kind") == "guild_chest" else "Weekly"
+                    self.detail = f"Waiting for {chest} chest ({owed.get('key')}) to open before returning"
                     self._next_step_at = now + self._step_delay_sec
                     return True
                 if self._resume_work_after_reveal:
@@ -1403,6 +1407,7 @@ class BattleMenuRoutine:
             self._log("Daily Quest claimed", event="daily_quest_claimed", count=self._claims_done)
         elif kind == "daily_chest":
             ms = pending.get("key")
+            self._seen_keys.add(("daily_chest", ms))  # claimed this run: never tapped or counted again
             self.detail = f"Claimed weekly chest ({ms})"
             self._log("Weekly Challenge chest claimed", event="daily_reward_claimed", milestone=ms, count=self._claims_done)
         elif kind == "event_mission":
