@@ -1913,6 +1913,48 @@ def test_guild_restores_only_inside_members_list_and_stops_when_still(tmp_path, 
     assert len(taps) == 2
 
 
+_DAILY_SCROLLED = [(196, 803, "completed 0/35"), *_ROW_AT_LEFT_END[1:], (1185, 43, "Reach wave 50")]
+_EVENT_SCROLLED = [(970, 950, "1/3"), (1010, 43, "Reach wave 60")]
+
+
+@pytest.mark.parametrize("entry", ["home", "battle"])
+@pytest.mark.parametrize("swipe_result", ["lands", "list_does_not_move", "refused", "raises"])
+@pytest.mark.parametrize("task", ["history", "daily_quests", "guild_rewards", "event_missions"])
+def test_a_finished_routine_leaves_whatever_its_restore_scroll_does(tmp_path, monkeypatch, task, swipe_result, entry):
+    """The scroll back is optional: its failure never claims again, loses the result or keeps the screen open."""
+    ctrl, state, taps, _, frame = _home_routine(
+        tmp_path, monkeypatch, battle=entry == "battle", chest_art=False, guild_page=_MEMBERS_LIST,
+        daily_pages=[_DAILY_SCROLLED], event_pages=[_EVENT_SCROLLED, _EVENT_PAGE],
+    )
+    swipes = []
+
+    def swipe(start, end, f, **kw):
+        swipes.append(kw["reason"])
+        if swipe_result == "raises":
+            raise OSError("adb socket closed")
+        if swipe_result == "refused":
+            return None
+        if swipe_result == "lands":
+            state["event_page"] = 1
+        return {"ok": True}
+
+    ctrl._swipe_fn = swipe
+    ctrl.start(task, battle_live=entry == "battle", entry=entry)
+    ctrl.phase, ctrl._page = "return_to_game", 2
+    ctrl._claims_done = 2
+    section = {"history": "history", "daily_quests": "daily", "guild_rewards": "guild", "event_missions": "event"}[task]
+    state["screen"] = section
+    _run(ctrl, frame, steps=60)
+
+    assert swipes and all(r.startswith(f"battle_menu:restore_{section}_") for r in swipes)
+    assert len(swipes) <= (1 if swipe_result == "refused" else 2)
+    assert [r for _, r in taps if "claim" in r] == []
+    assert ctrl.phase == "done" and ctrl.error is None
+    assert task == "history" or ctrl.last_result["claimed"] == 2
+    assert state["screen"] == "home"  # the harness's name for the screen the return bar leads to, the battle included
+    assert ctrl.left_overlay is None
+
+
 @pytest.mark.parametrize("case", ["cancel", "abort", "sent", "chat", "wrong", "bar", "owed", "refused"])
 def test_guild_restore_skips_unsafe_frames_and_never_retries_refusal(tmp_path, monkeypatch, case):
     page = _GUILD_CHAT if case == "chat" else _MEMBERS_LIST
