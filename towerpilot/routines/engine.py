@@ -191,6 +191,8 @@ class BattleMenuRoutine:
         self._restore_swipes = 0
         self._restore_prev: np.ndarray | None = None
         self._restore_stills = 0
+        self._restore_blocked_reads = 0  # this run's reads that showed a prompt over the overlay
+        self._restore_suspect = False  # the last read showed one: no drag or return tap until two clear reads
         self._page: int = 0
         self._claims_done: int = 0
         self._claim_attempts: int = 0
@@ -751,26 +753,27 @@ class BattleMenuRoutine:
             return f"forbidden or purchase prompt in bottom bar ({bar[:48]})"
         return None
 
-    def _restore_obstructed(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> bool:
-        """A dialog over a readable overlay blocks both the drag and the return bar behind it."""
-        if screens.has_modal_offer_text([t for _, _, t in lines]):
-            return True
+    def _restore_obstruction(self, fresh: np.ndarray, lines: list[tuple[int, int, str]]) -> str | None:
+        """The text of a dialog over a readable overlay, which blocks the drag and the return bar behind it; or None."""
+        offer = next((t for _, _, t in lines if screens.has_modal_offer_text([t])), None)
+        if offer is not None:
+            return offer
         sx, sy = fresh.shape[1] / detectors.REF_W, fresh.shape[0] / detectors.REF_H
         chest_lo, chest_hi = daily.chest_band(sy)
         for y, x, text in lines:
             label = text.strip().upper()
             if label in {"OK", "0K", "SKIP", "NEXT", "YES", "NO"} or re.search(r"\b(CANCEL|CONFIRM|PURCHASE)\b", label):
-                return True
+                return text
             # Event Boost has its own price at the far right of the Missions tab, outside the scroll lane.
             if screens.has_currency_price(text) and not (
                 self.task == "event_missions" and x >= 790 * sx and 360 * sy <= y <= 1200 * sy
             ):
-                return True
+                return text
             # The Daily chest band has its own stricter number-only check. A dirty row cannot be scrolled.
             if self.task == "daily_quests" and chest_lo <= y <= chest_hi:
                 continue
             if screens.has_gem_price(text):
-                return True
+                return text
             if re.search(r"\bBUY\b", label):
                 if self.task == "event_missions" and event.completed_cards_at_top(y, x, label, lines, sx, sy):
                     continue
@@ -778,8 +781,22 @@ class BattleMenuRoutine:
                 # letters ("Buy IO battle upgrades", live 2026-12-24), which the gem price check above cannot see.
                 mission = self.task in ("daily_quests", "event_missions") and x <= 120 * sx and y >= 380 * sy
                 if not (mission and re.match(r"BUY\s+[\dIOLS]+\s+(?!GEMS?\b)\w+", label)):
-                    return True
-        return False
+                    return text
+        return None
+
+    def _restore_look_again(self, fresh: np.ndarray, text: str) -> bool:
+        """A prompt over the overlay: no drag or tap on this tick. A list still settling can misread as one (live
+        2026-12-30: clear a second later), so only a run's repeated reads abort it."""
+        self._restore_suspect = True
+        self._restore_blocked_reads += 1
+        self._log(
+            f"Text over {_TASK_LABELS[self.task]} reads as a prompt ({text[:48]}); looking again",
+            event="battle_menu_restore_blocked", task=self.task, text=text[:80], reads=self._restore_blocked_reads,
+        )
+        if self._restore_blocked_reads >= _MAX_FAILURES:
+            reference_frames.save_reference_frame(fresh, "restore_blocked", keep=6)
+            self._abort(f"dialog or purchase prompt over the routine screen (read '{text[:48]}')", hand_off=False)
+        return True
 
     def _restore_scroll(
         self, fresh: np.ndarray, disp: int | None, event_lines: list[tuple[int, int, str]],
@@ -796,14 +813,18 @@ class BattleMenuRoutine:
         try:
             hdr, bar = self._read_header(fresh), self._read_return_bar(fresh)
             if self._forbidden_overlay_text(hdr, bar) or screens.identify_rail_overlay(hdr, bar) != _HOME_RAIL_ENTRY[self.task][0]:
-                return False
+                return self._restore_suspect and self._restore_look_again(fresh, f"{hdr} / {bar}")
             lines = event_lines if self.task == "event_missions" else self._read_lines(
                 fresh, scale=1.0 if self.task == "history" else 1.5
             )
         except ocr.ERRORS:
-            return False  # an optional read must not strand a completed routine
-        if self._restore_obstructed(fresh, lines):
-            self._abort("dialog or purchase prompt over the routine screen", hand_off=False)
+            # An optional read must not strand a completed routine, unless a prompt was just seen
+            return self._restore_suspect and self._restore_look_again(fresh, "unreadable")
+        blocked = self._restore_obstruction(fresh, lines)
+        if blocked is not None:
+            return self._restore_look_again(fresh, blocked)
+        if self._restore_suspect:
+            self._restore_suspect = False  # clear once: a dialog read only now and then needs a second clear look
             return True
         if self.task == "history":
             drag = history.restore_drag(fresh, lines)
