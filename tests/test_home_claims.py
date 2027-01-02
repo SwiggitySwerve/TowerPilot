@@ -2353,6 +2353,50 @@ def test_an_abort_while_clear_looks_are_owed_leaves_the_overlay_to_the_person(tm
     assert ctrl.active is False and ctrl.left_overlay == (None if prompt else "event")
 
 
+@pytest.mark.parametrize("battle", [False, True])
+@pytest.mark.parametrize("failed_reads", [1, 3, 99])
+@pytest.mark.parametrize("task", ["event_missions", "guild_rewards"])
+def test_a_failed_full_read_gets_more_looks_before_the_return_tap(tmp_path, monkeypatch, task, failed_reads, battle):
+    from towerpilot import ocr
+
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=battle)
+    ctrl.start(task, battle_live=battle, **({} if battle else {"entry": "home"}))
+    state["screen"], ctrl.phase = _OVERLAY[task], "return_to_game"
+    real, left = ctrl._read_lines, [failed_reads]
+
+    def read(img, **kw):
+        if img.shape == frame.shape and left[0]:
+            left[0] -= 1
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return real(img, **kw)
+
+    ctrl._read_lines = read
+    for i in range(min(failed_reads, 3)):
+        assert ctrl.step(frame, 90.0 + 3 * i) and not taps
+    _run(ctrl, frame)  # reads that never recover do not strand the routine: the bar's own read still gates the tap
+    assert [r for _pt, r in taps] == [f"battle_menu:return_{task}"] and ctrl.error is None
+
+
+def test_a_prompt_behind_a_failed_full_read_blocks_the_return_tap(tmp_path, monkeypatch):
+    from towerpilot import ocr
+
+    page = [*_EVENT_PAGE, (1090, 580, "50 GEMS")]
+    ctrl, state, taps, _, frame = _home_routine(tmp_path, monkeypatch, battle=True, event_pages=[page])
+    ctrl.start("event_missions", battle_live=True)
+    state["screen"], ctrl.phase = "event", "return_to_game"
+    real, left = ctrl._read_lines, [1]
+
+    def read(img, **kw):
+        if img.shape == frame.shape and left[0]:
+            left[0] -= 1
+            raise ocr.OCRReplyError("Incomplete OCR batch response")
+        return real(img, **kw)
+
+    ctrl._read_lines = read
+    _run(ctrl, frame)
+    assert not taps and ctrl.phase == "aborted" and "50 GEMS" in ctrl.error
+
+
 def test_looks_that_never_settle_after_a_prompt_are_bounded(tmp_path, monkeypatch):
     ctrl, state, taps, _, frame = _home_routine(
         tmp_path, monkeypatch, event_pages=[[*_EVENT_PAGE, (1090, 580, "50 GEMS")], _EVENT_PAGE]

@@ -1,7 +1,7 @@
 # Tournament Heat menu
-> **Status:** In Progress
+> **Status:** Done
 > **Created:** 2026-12-30
-> **Updated:** 2026-12-30
+> **Updated:** 2027-01-02
 > **Priority:** High
 > **Tags:** routines, tournament, recovery
 
@@ -19,7 +19,7 @@ Find Guild and History in the side menu by where History's own icon is, not by t
 
 ## Key files
 
-- [Side menu geometry](../towerpilot/routines/geometry.py) tells the two tournament menus apart.
+- [Side menu geometry](../towerpilot/routines/geometry.py) finds each icon by its look.
 - [Screens](../towerpilot/screens.py) identifies the box, and [popup recovery](../towerpilot/runtime/popup_escape.py) closes it.
 
 ---
@@ -33,3 +33,13 @@ The menu now has Heat and Trophy in row 6 and History and Guild in row 7. The on
 ## Success criteria
 
 In a tournament, Guild Rewards opens the Guild screen, completes and returns to the battle. Unstick or the automatic recovery closes an open TOURNAMENT HEAT box and the battle is read again.
+
+---
+
+## Verification
+
+[PR #181](https://github.com/SwiggitySwerve/TowerPilot/pull/181) merged as `c6905f6d`. [PR #185](https://github.com/SwiggitySwerve/TowerPilot/pull/185), merged as `0413c2d4`, replaced its fixed icon positions: each icon is now found by its look.
+
+On 2026-12-30, in the tournament with Heat and Trophy, Unstick closed the box with one tap on its X (02:27:39) and Guild Rewards completed (02:31:49). From 16:43 that day to 2027-01-01, routines on 2.12.1 opened Guild and History in the tournament menu with Trophy alone and in the normal menu.
+
+Finding icons by their look in the Heat menu was checked on a saved frame only.

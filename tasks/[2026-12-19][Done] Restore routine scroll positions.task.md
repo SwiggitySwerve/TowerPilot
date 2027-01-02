@@ -1,7 +1,7 @@
 # Restore routine scroll positions
-> **Status:** In Progress
+> **Status:** Done
 > **Created:** 2026-12-19
-> **Updated:** 2026-12-19
+> **Updated:** 2027-01-02
 > **Priority:** Medium
 > **Tags:** routines, history, rewards
 
@@ -32,3 +32,13 @@ The five-page History test closed on the fifth page before the change. In the [G
 ## Success criteria
 
 Verify that each routine returns to its starting position from battle and Home, preserves results and exits even when a swipe fails or the list stops moving. Reopen each section after deployment to check the retained position.
+
+---
+
+## Verification
+
+`93716d8e` (2026-12-19) lets lists settle after the reset swipes. [PR #180](https://github.com/SwiggitySwerve/TowerPilot/pull/180) added offline tests of the four routines from battle and Home, including refused swipes.
+
+On 2027-01-02 at 00:10, on 2.12.1, each routine ran once from battle after an earlier run had scrolled its list. Screencaps taken as each screen opened showed History at the newest run, Daily with the first weekly chests and the first mission, Guild at its first member and Event at its first mission.
+
+No routine has been opened from Home since the change, so that side is tested offline only.
