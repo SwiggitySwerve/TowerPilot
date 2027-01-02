@@ -57,6 +57,7 @@ from towerpilot.routines.vision import _has_dangerous_overlay_text, _home_tap_fi
 
 VALID_TASKS = registry.task_ids()
 _RESTORE_OWED_STEPS = 20  # steps a run may spend owing clear reads after a prompt read, before it aborts
+_RESTORE_UNREAD_LOOKS = 3  # extra looks a run gets when its full read fails before the return tap
 
 # Off-battle the same overlays open from Home (Event / Guild from the left rail, Daily Missions from the
 # top-right MISSIONS button, Battle History from the right-rail History icon, Store Gift from the bottom-bar
@@ -197,6 +198,7 @@ class BattleMenuRoutine:
         self._restore_blocked_reads = 0  # this run's reads that showed a prompt over the overlay
         self._restore_clear_owed = 0  # clear reads still needed after one, before any drag or return tap
         self._restore_owed_steps = 0  # steps spent owing them
+        self._restore_unread = 0  # failed full reads while leaving, with no prompt seen
         self._restore_prompt = ""  # what that read showed
         self._page: int = 0
         self._claims_done: int = 0
@@ -804,9 +806,14 @@ class BattleMenuRoutine:
                 fresh, scale=1.0 if self.task == "history" else 1.5
             )
         except ocr.ERRORS:
-            # An optional read must not strand a completed routine, unless a prompt was just seen
-            return suspect and self._restore_look_again(fresh, None)
-        lines = lines or []
+            lines = None
+        if lines is None:
+            if suspect:
+                return self._restore_look_again(fresh, None)
+            # Not read, so not checked for a prompt: look again. Reads that keep failing must not strand a finished
+            # routine, so after that it leaves by the return bar, which has its own verified read
+            self._restore_unread += 1
+            return self._restore_unread <= _RESTORE_UNREAD_LOOKS
         if reveal_dismiss(lines, fresh.shape) is not None:
             # A reward reveal is no prompt, and covers the bar: the popup escape closes it by its own OK or SKIP
             self._restore_clear_owed = 0

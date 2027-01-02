@@ -140,7 +140,7 @@ The Setup Test surrender (`POST /api/setup-test`, `towerpilot/setup_test.py`) is
 | `towerpilot/runtime/status.py` | `status()`, `battle_menu_status()` and flow proxies for `/api/status` |
 | `towerpilot/runtime/memory_stores.py` | In-memory store subclasses |
 | `towerpilot/routines/registry.py` | `RoutineSpec` and the `ROUTINES` tuple: ids, labels, config keys, defaults, priority, per-context path; derived views and the catalog served in `/api/status` |
-| `towerpilot/routines/geometry.py` | Leaf module: every forbidden rect, menu and header geometry, `_TASK_ICON_RECTS`, `_pt_in_rect` |
+| `towerpilot/routines/geometry.py` | Leaf module: every forbidden rect, menu and header geometry, the side-menu icon shapes `_ICON_SHAPES`, `_pt_in_rect` |
 | `towerpilot/routines/constants.py`, `towerpilot/routines/vision.py` | Shared limits and delays; pure helpers shared by more than one routine |
 | `towerpilot/routines/engine.py` | `BattleMenuRoutine` core: start/cancel/status/step, open/verify/return, `_safe_tap`, `_home_tap_refusal`, `WORKERS` dispatch, per-routine cursor factories (`WORKER_CURSORS`) and `last_results` |
 | `towerpilot/routines/context.py` | `WorkerContext` protocol: the only surface a worker may touch (state, parsers, gated `_safe_tap` / `_swipe` / `_tap_point`); the raw tap, frame and foreground callbacks, lock, stop event and notifier are absent |
@@ -191,7 +191,7 @@ Production files:
 1. Add a `RoutineSpec` to the `ROUTINES` tuple in `towerpilot/routines/registry.py` (id, label, config keys, defaults, first-run offset, priority, per-context path). For a routine with an auto toggle, also add its id to `AUTO_ORDER` in the same file; the module's order check refuses an auto routine missing from it. Config defaults and validation, the `app.py` patch allowlist, the collector tables and the `routines.catalog` in `/api/status` are all views of these tuples.
 2. Add a worker module `towerpilot/routines/<name>.py` with a `step_work` function. It takes a `WorkerContext` (`towerpilot/routines/context.py`), not the controller, and owns its scan cursor: a cursor dataclass plus a `new_cursor()` factory, registered in `WORKER_CURSORS` in `towerpilot/routines/engine.py` (a stateless worker needs neither).
 3. Import it and add its `WORKERS` entry in `towerpilot/routines/engine.py`. Importing the engine fails if `WORKERS` and the registry ids disagree.
-4. Add the routine's icon rect to `_TASK_ICON_RECTS` in `towerpilot/routines/geometry.py`.
+4. Add the shape of the routine's side-menu icon to `_ICON_SHAPES` in `towerpilot/routines/geometry.py`, measured from a frame of the open menu.
 5. For an auto routine, add its two flat status fields (the auto flag and the interval) to the `Routines` model in `towerpilot/schema/status.py`, because the status model is closed.
 
 Tests and fixtures that pin these by hand and must be updated (9 files):

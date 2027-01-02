@@ -842,8 +842,9 @@ def test_guild_body_reads_that_keep_timing_out_while_a_claim_waits_still_abort(
     ctrl, taps, logs = _run_guild_chest_with_slow_reveal(
         tmp_path, monkeypatch, reveal_after=99.0, body_read_fails_at=frozenset(float(t) for t in range(1, 80))
     )
-    # The reveal still owed, the cap leaves through the return phase: it waits out the reveal's 15 s, then the bar
-    assert [(t, r) for t, r in taps] == [(0.0, "battle_menu:claim_guild_500"), (15.0, "battle_menu:return_guild_rewards")]
+    # The reveal still owed, the cap leaves through the return phase: it waits out the reveal's 15 s, then three more looks
+    # for a prompt (its full reads still fail), then the bar
+    assert [(t, r) for t, r in taps] == [(0.0, "battle_menu:claim_guild_500"), (18.0, "battle_menu:return_guild_rewards")]
     assert [e["at"] for e in logs if e.get("event") == "battle_menu_step_error"] == [1.0, 2.0, 3.0, 4.0]
     assert ctrl.active is False and (ctrl.error or "").startswith("step kept failing")
     assert ctrl._claims_done == 0

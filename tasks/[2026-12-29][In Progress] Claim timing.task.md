@@ -1,7 +1,7 @@
 # Claim timing
 > **Status:** In Progress
 > **Created:** 2026-12-29
-> **Updated:** 2026-12-29
+> **Updated:** 2027-01-02
 > **Priority:** High
 > **Tags:** routines, rewards, timing
 
@@ -41,3 +41,14 @@ After deployment, a weekly chest logs `claim_weekly_N`, `skip_reward_daily_quest
 ## Follow-ups left out
 
 A few routines still give up after one bad read: the Daily and Guild header (2 aborts in 286 opens), the menu just after it opens (3 in 526) and an unread Store countdown (1 in 106).
+
+A weekly chest whose tap never registers is tried once per run and ends with 0 claimed and no notice. It has not happened live. If it does, notify once when a run ends with a chest unverified.
+
+---
+
+## Progress
+
+[PR #179](https://github.com/SwiggitySwerve/TowerPilot/pull/179) merged as `a66fc173` and runs live.
+
+- **Weekly chest: done.** Chest 15 (2026-12-30 02:10) and chest 30 (2027-01-01 10:46) were each claimed, revealed and counted, and the routine completed.
+- **Event claim after a scroll: still waiting.** None of the runs up to 2027-01-02 found a mission to claim after a scroll.
